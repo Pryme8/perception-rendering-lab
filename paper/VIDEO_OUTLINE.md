@@ -1,4 +1,4 @@
-# Video outline and shot list (draft 1, for the owner to steer)
+# Video outline and shot list (draft 2, after the 2026-12-24 optimisation pass; for the owner to steer)
 
 Working title: **Three ways to draw without triangles: what worked, what did not**
 
@@ -12,10 +12,10 @@ Tone: an honest lab notebook, not a product launch. Each method gets its strengt
 - **Disclosure, spoken and on screen.** The owner was the architect and set every direction. Claude Code wrote the code,
   ran the measurements and wrote this script. Nothing is peer reviewed.
 - **Stage.** Stated early and at the end: weeks of work, one machine, demos rather than engines. Speed-ups so far
-  (support maps 6.6 to 57 times slower than triangles down to about 3 to 9; packet build 22.3 s to 0.24 s) make more
+  (support maps 6.6 to 57 times slower than triangles down to about 2.5 to 9; packet build 22.3 s to 0.24 s) make more
   gains likely. They are not shown yet.
 - **Wording.** "Perception-inspired", never "how perception works".
-- **Footage.** All captured live from the demos at 1280 by 800, with the frame-time readout visible where a speed is quoted.
+- **Footage.** All captured live from the demos at 1920 by 1080, canvas only (no control panel); labels and numbers are drawn over it as infographics.
 - **Overlays.** One idea per graphic, labels in plain words, the caveat in the same colour weight as the claim.
 
 ## Structure
@@ -28,7 +28,7 @@ Tone: an honest lab notebook, not a product launch. Each method gets its strengt
 | 3 | The question | 0:35 | Can one representation do several of those jobs at once |
 | 4 | Resonant surfaces | 3:30 | A surface as agreeing waves; many effects from one sum; slower than triangles |
 | 5 | Support maps | 2:15 | One image is the picture and the collider; convex shapes only |
-| 6 | One thread | 2:00 | An ordering, not a renderer; real packing gain for our files, small elsewhere |
+| 6 | One thread | 2:45 | An ordering, not a renderer; how it shrinks a file, shown step by step; nearly half off our files, a few percent over the standard curves elsewhere |
 | 7 | Scorecard | 1:00 | Side-by-side table against triangles, wins and losses |
 | 8 | What is not known, what is next | 0:45 | Early stage, open problems, where to read more |
 | 9 | Sign-off | 0:20 | Disclosure again, link to the report |
@@ -62,35 +62,42 @@ Tone: an honest lab notebook, not a product launch. Each method gets its strengt
   on a surface; where their phases agree is the surface. Then the pipeline strip for "packets draw themselves".
 - **4b One sum, many effects (1:10).** Footage: `show` scene with each effect switched on in turn: shadows and soft
   shadows (lamp slider moving), see-through, smoke, mist with light shafts, glow and gathered light, plasma ball,
-  dropping ball striking and rippling. Overlay per effect: its extra cost where measured (soft shadows +0.02 ms).
+  dropping ball striking and rippling. Overlay per effect: its cost where measured. Whole scene 3.6 to 3.9 ms at 1080p with everything redrawn; still single shapes 0.55 to 1.26 ms with shadows and gathered light cached.
 - **4c Real data (0:50).** Footage: artery with click-to-measure (median width error 0.020 mm), noisy terrain scan
   cleaned (error 0.87% to 0.29%), C60 molecule, dam-break liquid (label: first test, about 20 frames a second, not validated).
 - **4d A whole town (0:40).** Footage: Hill Valley, textures switch on and off, compare-with-triangles panel.
-  Overlay: 168,831 packets, 6.3 ms against 0.11 ms for triangles; holes 5.8%, wrong layer 7.3%.
-- **Caveats spoken:** about 57 times slower than triangles on the town; holes at grazing angles; ragged teeth at some
-  sharp edges; prior work on point splatting is close and our search was capped.
+  Overlay: 168,909 packets, 5.0 ms with every pass redrawn and 1.8 ms cached (1280 by 800; the old code read 5.2 ms in the same session); holes 3.9%, wrong layer 8.2%. Triangles read 0.11 ms earlier but 0.6 to 2.7 ms in this session on old and new code alike, so show no ratio on screen until that is re-run.
+- **Caveats spoken:** tens of times slower than triangles on the town; holes at grazing angles; wrong-layer pixels; prior work on point splatting is close and our search was capped.
 
 ### 5. Support maps (2:15)
 - **5a The idea (0:45).** Footage: `wild/index.html` test shapes, then the support-map images beside each shape.
   Infographic: "for every direction, how far does the shape reach" stored as a small picture; a ray finds the surface
   by asking that picture a few times.
 - **5b Draw and collide from one thing (0:40).** Footage: `wild/collide.html`, drop the pile twice; morphing shapes.
-  Overlay: drawn shape and collider agree to about 0.0001 units.
-- **5c Soft shadows with no extra rays (0:20).** Footage: car, lamp-size slider. Overlay: 0.39 to 0.46 ms hard, 0.46 to 0.52 ms soft.
+  Overlay: drawn shape and collider agree to about 0.0002 units at the median (0.002 at the 95th centile).
+- **5c Soft shadows with no extra rays (0:20).** Footage: car, lamp-size slider. Overlay: 0.38 ms hard, 0.59 ms soft (1280 by 800); two-sided edge; no many-ray reference yet.
 - **5d A whole town (0:30).** Footage: `wild/scene.html`, patches against sealed solids. Overlay: 41,074 parts to
-  10,096; about 0.3 ms against 0.05 to 0.10 ms for triangles.
+  10,096; 0.48 ms patches, 0.25 ms sealed, against 0.10 ms for triangles (second agent's earlier run; not re-measured after the last changes).
 - **Caveats spoken:** convex shapes only, so real models must be split and the splitter is crude; trees become lumps;
-  3 to 9 times slower than triangles on simple scenes.
+  2.5 to 9 times slower than triangles.
 
 ### 6. One thread (2:00)
 - **6a The idea (0:30).** Footage: `thread/index.html`, the thread drawing itself over a shape. Narration: this was meant
   to be a renderer and turned out to be an ordering.
-- **6b Why order shrinks files (0:40).** Infographic: the same points in shuffled order (long jumps) and thread order
-  (short steps); "store the step, not the position"; bar chart 16, 11.0, 7.2 bytes a packet.
+- **6b How the packing works (0:50).** Animated explainer, `thread/explain.html` (drawn from real data, not a mock-up):
+  1. the same 2,000 points joined in the order they were made: long jumps across the shape;
+  2. the line re-drawn in thread order: short steps;
+  3. "store the step, not the position": one point's three big numbers beside one step's three small ones;
+  4. two histograms of the stored numbers, before (spread out) and after (piled at zero), with the measured
+     entropy under each.
+- **6b2 What it saves (0:35).** Same page, bar charts from `thread/packet_order.mjs` and `thread/PACKET_ORDER.md`:
+  16 bytes a packet as written, 11.1 coarse-to-fine and compressed, 8.5 in thread order (7.2 on the town); then
+  Morton 8.94, Hilbert 8.84, thread 8.52; then coloured points Morton 4.99, Hilbert 4.89, thread 4.41. Caption:
+  lossless, every number comes back exactly.
 - **6c Streaming (0:25).** Footage: the town streaming at 1 Mbit/s with the stats line. Overlay: first picture after
   8 KB (0.7% of the file); complete after 9.9 s.
 - **6d Does it beat existing tools (0:25).** Infographic: four-row verdict table. Our packets: clear gain. Real splats:
-  3 to 5%. Scanner-ordered LiDAR: no gain, LAZ wins. Triangle meshes: no gain, Draco wins.
+  2% over Hilbert, 4.5% with colour. Scanner-ordered LiDAR: no gain, LAZ wins. Triangle meshes: no gain, Draco wins.
 - **Caveats spoken:** ordering points along a curve is an old idea; ours is a path through the data rather than a grid.
 
 ### 7. Scorecard (1:00)

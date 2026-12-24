@@ -52,13 +52,14 @@ The picture is drawn by finding where the waves agree.
 # --- 4b. One sum, many effects
 Because everything is one sum of waves, a lot comes along with it.
 Shadows are the same sum, taken from the light.
-Give the lamp a size, and the shadow's edge softens, for two hundredths of a millisecond.
+Give the lamp a size, and the shadow's edge softens.
 Turn the agreement down, and a solid becomes glass, then smoke.
 Mist catches the light in shafts.
 Packets can glow, and gather light from their neighbours.
 Strike the surface, and the wave travels across it.
 A ball can fall, hit, and ripple.
-In this scene all of that takes about four milliseconds a frame.
+In this scene all of that takes a little under four milliseconds a frame.
+When nothing moves, the shadows and gathered light are kept from the last frame, and a single shape draws in about one.
 [pause 1.0]
 
 # --- 4c. Real data
@@ -76,11 +77,12 @@ It runs at about twenty frames a second, and we have not checked it against real
 Here is a whole town, converted from an ordinary model: about one hundred and seventy thousand packets.
 Its textures are looked up for every pixel, through the packets.
 Now the cost.
-The town takes six point three milliseconds to draw.
-The same town as triangles takes about a tenth of a millisecond.
-That is nearly sixty times slower.
-About six percent of the pixels are holes, mostly where you look along a surface.
-Some sharp edges come out ragged.
+The town takes about five milliseconds to draw when things move, and under two when they are still.
+The same town as triangles took about a tenth of a millisecond in our best run.
+That is tens of times slower.
+About four percent of the pixels are holes, mostly where you look along a surface.
+About eight percent land on the wrong layer.
+Sharp edges used to come out ragged; they are now cut from the model's own edges.
 And earlier work on drawing with points comes close to this idea.
 Our search for it was short.
 [pause 1.5]
@@ -96,15 +98,16 @@ To draw it, a ray asks the picture a few questions and finds the surface.
 # --- 5b. Draw and collide
 The same picture answers a second question: are two shapes touching?
 So what you see and what collides are one thing.
-Here, they agree to about a ten thousandth of a unit.
+Here, they agree to about two ten thousandths of a unit.
 Shapes can blend into each other, and the collisions follow, with nothing to keep in step.
 [pause 1.0]
 
 # --- 5c. Soft shadows
 Shadows can be soft here too, without sending extra rays.
 The picture tells a ray how closely it passed the shape's outline.
-The cost is under a tenth of a millisecond on this car.
-The soft edge only grows outward, which a real lamp does not do.
+On this car, hard shadows take about four tenths of a millisecond, and soft ones about six.
+The soft edge now spreads both ways from the hard line, as a real lamp's does.
+We have not yet checked it against a many-ray reference.
 [pause 1.0]
 
 # --- 5d. Town and limits
@@ -112,7 +115,7 @@ The limit is the word convex.
 A real model has to be cut into convex parts, and our cutter is crude.
 The town became forty one thousand parts.
 Sealing them into solids brought that to ten thousand, and three times faster.
-But trees turned into lumps, and it is still three to six times slower than triangles.
+But trees turned into lumps, and it is still two and a half to five times slower than triangles.
 [pause 1.5]
 
 # --- 6a. One thread, the idea
@@ -122,14 +125,28 @@ As a way to draw, it gave us nothing.
 As a way to put points in order, it did.
 [pause 1.0]
 
-# --- 6b. Why order shrinks files
-A file of points in no particular order jumps all over the shape.
-Along a thread, every point sits next to the last one.
-So we store the small step, not the position.
-Our packets take sixteen bytes each.
+# --- 6b. How the packing works
+Here is why order matters.
+These are the points of a shape, in the order a program happened to make them.
+Draw a line from each one to the next, and it jumps all over the shape.
+To store a point like this, you have to write down where it is: three large numbers.
+Now put the same points in thread order.
+Each one sits next to the last, so the line becomes one short step after another.
+So we store the step, not the position.
+A step is a small number, and small numbers repeat.
+Look at the sizes of the steps: before, spread everywhere; after, piled up near zero.
+A file full of the same few small numbers is exactly what an ordinary compressor shrinks well.
+[pause 1.0]
+
+# --- 6b2. What it saves
+Now the sizes, measured on real files.
+Our packets take sixteen bytes each as written.
 Sorted from coarse to fine, and compressed, eleven.
-In thread order, a little over seven.
-Nothing is lost: the numbers come back exactly.
+In thread order, eight and a half.
+That is nearly half the file gone, and nothing is lost: every number comes back exactly.
+On the town, it is a little over seven bytes a packet.
+We also tried the two standard ways of ordering points, which follow a grid: the Morton curve and the Hilbert curve.
+The thread is smaller than both: about four percent on our packets, and ten percent on a cloud of coloured points.
 [pause 1.0]
 
 # --- 6c. Streaming
@@ -143,7 +160,7 @@ It starts as a blur, sharpens, and is complete in ten seconds.
 Does it beat the tools people already use?
 We tested it, and mostly, no.
 On our own packets, it is a clear gain.
-On real Gaussian splats, three to five percent.
+On real Gaussian splats, two percent over the Hilbert curve, and four and a half when the thread also follows colour.
 On laser scans that are already in scanner order, nothing, and the standard format beats us.
 On ordinary triangle models, nothing: the existing packers are far smaller.
 Putting points in order along a curve is an old idea.
@@ -152,9 +169,9 @@ Ours follows the data instead of a grid, and that helps most when the data has n
 
 # --- 7. Scorecard
 So here is the score.
-Resonant surfaces: many effects from one sum, about sixty times slower than triangles on a town, with holes.
-Support maps: one picture draws and collides, three to nine times slower on simple scenes, convex shapes only.
-One thread: not a renderer, but a packing and streaming order for our own files.
+Resonant surfaces: many effects from one sum, tens of times slower than triangles on a town, with holes.
+Support maps: one picture draws and collides, two and a half to nine times slower, convex shapes only.
+One thread: not a renderer, but a packing and streaming order that halves our own files and edges out the standard curves.
 Triangles are still the fastest way to draw a still scene.
 [pause 1.5]
 

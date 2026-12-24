@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>One thread: how the packing works</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0e1013; }
+  canvas { display: block; width: 100vw; height: 100vh; object-fit: contain; background: #0e1013; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script type="module">
+// An animated explainer for the video: why thread order makes a point file smaller.
+// Parts 1 to 4 are computed here from 12,000 points on a torus knot (the walk is thread/fast_thread.mjs, the same
+// code the measurements use). Part 5 shows file sizes measured by thread/packet_order.mjs and
+// thread/codec_compare.mjs (see thread/PACKET_ORDER.md); those are typed in below, not computed here.
+// ?t=12 holds one moment; window.explain.seek(t) sets the time for a recording; otherwise it plays and loops.
+import { fastThreadOrder } from './fast_thread.mjs';
+
+const cv = document.getElementById('c'), g = cv.getContext('2d'), W = 1920, H = 1080;
+const INK = '#e9e6df', DIM = '#8d929b', ORANGE = '#f4a261', BLUE = '#6fb3d9', GRID = '#252a31';
+const FONT = (px, w = 400) => `${w} ${px}px "Segoe UI", system-ui, sans-serif`;
+
+// ---- data: points on the surface of a torus knot, in no particular order
+const N = 12000, rnd = (s => () => (s = Math.imul(s ^ s >>> 15, 2246822507) ^ Math.imul(s ^ s >>> 13, 3266489909), ((s ^= s >>> 16) >>> 0) / 2 ** 32))(7);
+const P = new Float64Array(N * 3);
+for (let i = 0; i < N; i++) {
+  const u = rnd() * Math.PI * 2, v = rnd() * Math.PI * 2, r = 1 + .45 * Math.cos(3 * u);
+  const c = [r * Math.cos(2 * u), r * Math.sin(2 * u), .45 * Math.sin(3 * u)];
+  const e = 1e-3, r2 = 1 + .45 * Math.cos(3 * (u + e)), d = [r2 * Math.cos(2 * (u + e)) - c[0], r2 * Math.sin(2 * (u + e)) - c[1], .45 * Math.sin(3 * (u + e)) - c[2]];
+  const dl = Math.hypot(...d), t = d.map(x => x / dl), up = [0, 0, 1];
+  let n1 = [t[1] * up[2] - t[2] * up[1], t[2] * up[0] - t[0] * up[2], t[0] * up[1] - t[1] * up[0]]; const l1 = Math.hypot(...n1); n1 = n1.map(x => x / l1);
+  const n2 = [t[1] * n1[2] - t[2] * n1[1], t[2] * n1[0] - t[0] * n1[2], t[0] * n1[1] - t[1] * n1[0]];
+  for (let k = 0; k < 3; k++) P[i * 3 + k] = c[k] + .2 * (Math.cos(v) * n1[k] + Math.sin(v) * n2[k]);
+}
+const made = Array.from({ length: N }, (_, i) => i), thread = fastThreadOrder(P, N);
+// positions as 16-bit whole numbers, as a file would hold them
+const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+for (let i = 0; i < N; i++) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], P[i * 3 + k]); hi[k] = Math.max(hi[k], P[i * 3 + k]); }
+const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+const Q = new Int32Array(N * 3); for (let i = 0; i < N; i++) for (let k = 0; k < 3; k++) Q[i * 3 + k] = Math.round((P[i * 3 + k] - lo[k]) / span * 65535);
+const steps = ord => { const d = new Int32Array((N - 1) * 3); for (let j = 1; j < N; j++) for (let k = 0; k < 3; k++) d[(j - 1) * 3 + k] = Q[ord[j] * 3 + k] - Q[ord[j - 1] * 3 + k]; return d; };
+const entropy = a => { const m = new Map(); for (const x of a) m.set(x, (m.get(x) || 0) + 1); let h = 0; for (const c of m.values()) { const p = c / a.length; h -= p * Math.log2(p); } return h; };
+const pathLen = ord => { let s = 0; for (let j = 1; j < N; j++) s += Math.hypot(P[ord[j] * 3] - P[ord[j - 1] * 3], P[ord[j] * 3 + 1] - P[ord[j - 1] * 3 + 1], P[ord[j] * 3 + 2] - P[ord[j - 1] * 3 + 2]); return s; };
+const dMade = steps(made), dThread = steps(thread);
+const absT = Array.from(dThread, Math.abs).sort((x, y) => x - y), p95 = absT[Math.floor(absT.length * .95)], med = absT[absT.length >> 1];
+const stat = { med, p95, hMade: entropy(dMade), hThread: entropy(dThread), lenMade: pathLen(made), lenThread: pathLen(thread) };
+const hist = (d, bins = 121, range = 65536) => { const h = new Float64Array(bins); for (const x of d) { const b = Math.floor((x + range) / (2 * range) * bins); h[Math.max(0, Math.min(bins - 1, b))]++; } return h; };
+const histMade = hist(dMade), histThread = hist(dThread);
+
+// ---- drawing helpers
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), ease = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+const fade = (t, a, b, f = .6) => clamp((t - a) / f) * clamp((b - t) / f);
+function proj(i, ang, cx, cy, sc) { const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], ca = Math.cos(ang), sa = Math.sin(ang);
+  const X = x * ca - y * sa, Y = x * sa + y * ca, tilt = .95, Yt = Y * Math.cos(tilt) - z * Math.sin(tilt); return [cx + X * sc, cy + Yt * sc]; }
+function cloud(ang, cx, cy, sc, alpha) { g.fillStyle = INK; g.globalAlpha = alpha * .55; for (let i = 0; i < N; i++) { const [x, y] = proj(i, ang, cx, cy, sc); g.fillRect(x - 1, y - 1, 2, 2); } g.globalAlpha = 1; }
+function path(ord, upto, ang, cx, cy, sc, colour, alpha, width) { const m = Math.max(2, Math.floor(upto * N)); g.strokeStyle = colour; g.globalAlpha = alpha; g.lineWidth = width; g.lineJoin = 'round'; g.beginPath();
+  for (let j = 0; j < m; j++) { const [x, y] = proj(ord[j], ang, cx, cy, sc); j ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
+  const [hx, hy] = proj(ord[m - 1], ang, cx, cy, sc); g.globalAlpha = alpha; g.fillStyle = colour; g.beginPath(); g.arc(hx, hy, 7, 0, 7); g.fill(); g.globalAlpha = 1; }
+function text(s, x, y, px, colour = INK, w = 400, align = 'left', alpha = 1) { g.globalAlpha = alpha; g.font = FONT(px, w); g.fillStyle = colour; g.textAlign = align; g.fillText(s, x, y); g.globalAlpha = 1; }
+function title(s, sub, a) { text(s, 110, 130, 58, INK, 600, 'left', a); if (sub) text(sub, 110, 186, 30, DIM, 400, 'left', a); }
+function bars(rows, x, y, w, max, grow, a, unit) { rows.forEach(([label, v, colour], i) => { const yy = y + i * 118, k = ease(grow - i * .35);
+  text(label, x, yy - 14, 30, INK, 400, 'left', a); g.globalAlpha = a; g.fillStyle = GRID; g.fillRect(x, yy, w, 54); g.fillStyle = colour; g.fillRect(x, yy, w * v / max * k, 54); g.globalAlpha = 1;
+  text((v * k).toFixed(v < 10 ? 2 : 1) + ' ' + unit, x + w * v / max * k + 18, yy + 39, 34, colour, 600, 'left', a * clamp(k * 2)); }); }
+function histo(h, x, y, w, hh, colour, grow, a, label, bits) { const top = Math.max(...histThread) / (N * 3) ; g.globalAlpha = a; g.fillStyle = GRID; g.fillRect(x, y + hh, w, 2);
+  const bw = w / h.length; g.fillStyle = colour; for (let i = 0; i < h.length; i++) { const v = Math.pow(h[i] / (N * 3) / top, .5) * hh * ease(grow); g.fillRect(x + i * bw, y + hh - v, bw - 1, v); } g.globalAlpha = 1;
+  text(label, x, y - 24, 32, INK, 600, 'left', a); text('big step back', x, y + hh + 40, 24, DIM, 400, 'left', a); text('no step', x + w / 2, y + hh + 40, 24, DIM, 400, 'center', a); text('big step forward', x + w, y + hh + 40, 24, DIM, 400, 'right', a);
+  text(bits.toFixed(1) + ' bits of surprise per number', x, y + hh + 92, 34, colour, 600, 'left', a * ease(grow)); }
+
+// ---- the film: five parts, 52 seconds
+const END = 52;
+function draw(t) {
+  g.fillStyle = '#0e1013'; g.fillRect(0, 0, W, H);
+  const ang = t * .12;
+  let a;
+  // 1. the order they were made in (0 to 10)
+  if ((a = fade(t, 0, 10)) > 0) { title('The same points, in the order they were made', 'Join each point to the next one in the file', a);
+    cloud(ang, 960, 620, 330, a); path(made, ease((t - 1.5) / 6) * .04, ang, 960, 620, 330, BLUE, a * .8, 1.4);
+    text('Line so far: ' + (stat.lenMade * ease((t - 1.5) / 6) * .04).toFixed(0) + ' units for ' + Math.floor(ease((t - 1.5) / 6) * .04 * N) + ' points', 110, 1000, 34, BLUE, 600, 'left', a);
+    text('It jumps across the whole shape every time.', 1810, 1000, 34, DIM, 400, 'right', a * clamp(t - 6)); }
+  // 2. thread order (10 to 21)
+  if ((a = fade(t, 10, 21)) > 0) { title('The same points, in thread order', 'Always step to the nearest point not yet visited', a);
+    cloud(ang, 960, 620, 330, a); const k = ease((t - 11.5) / 7.5); path(thread, k, ang, 960, 620, 330, ORANGE, a, 1.5);
+    text('Line so far: ' + (stat.lenThread * k).toFixed(0) + ' units for ' + Math.floor(k * N) + ' points', 110, 1000, 34, ORANGE, 600, 'left', a);
+    text('All ' + N.toLocaleString() + ' points: ' + stat.lenThread.toFixed(0) + ' units, against ' + stat.lenMade.toFixed(0) + ' before', 1810, 1000, 34, DIM, 400, 'right', a * clamp(t - 18.5)); }
+  // 3. store the step, not the position (21 to 30)
+  if ((a = fade(t, 21, 30)) > 0) { title('Store the step, not the position', 'Three numbers either way. Small ones are cheap to store.', a);
+    const j = 200 + Math.floor((t - 21) / 1.5) % 6 * 137, i0 = thread[j - 1], i1 = thread[j];
+    const box = (x, head, vals, colour, note) => { g.globalAlpha = a; g.strokeStyle = colour; g.lineWidth = 3; g.strokeRect(x, 330, 700, 470); g.globalAlpha = 1;
+      text(head, x + 40, 400, 36, colour, 600, 'left', a); vals.forEach((v, k) => { text('xyz'[k], x + 60, 500 + k * 90, 44, DIM, 400, 'left', a); text(v.toLocaleString(), x + 640, 500 + k * 90, 72, INK, 600, 'right', a); }); text(note, x + 40, 860, 30, DIM, 400, 'left', a); };
+    box(180, 'Where the point is', [Q[i1 * 3], Q[i1 * 3 + 1], Q[i1 * 3 + 2]], BLUE, 'anything from 0 to 65,535');
+    box(1040, 'How far it is from the last one', [Q[i1 * 3] - Q[i0 * 3], Q[i1 * 3 + 1] - Q[i0 * 3 + 1], Q[i1 * 3 + 2] - Q[i0 * 3 + 2]], ORANGE, 'half are under ' + stat.med.toLocaleString() + ', and 95 in 100 are under ' + stat.p95.toLocaleString());
+    text('→', 960, 590, 90, DIM, 400, 'center', a); text('Point ' + j + ' of ' + N.toLocaleString() + ' along the thread', 960, 1000, 30, DIM, 400, 'center', a); }
+  // 4. what the stored numbers look like (30 to 40)
+  if ((a = fade(t, 30, 40)) > 0) { title('What ends up in the file', 'How often each size of step turns up (taller means more often)', a);
+    histo(histMade, 130, 360, 780, 440, BLUE, (t - 31) / 2, a, 'Order they were made in', stat.hMade);
+    histo(histThread, 1010, 360, 780, 440, ORANGE, (t - 33.5) / 2, a, 'Thread order', stat.hThread);
+    text('A file of the same few small numbers is what an ordinary compressor shrinks best.', 960, 1010, 32, DIM, 400, 'center', a * clamp(t - 36)); }
+  // 5. measured sizes (40 to 52)
+  if ((a = fade(t, 40, 46)) > 0) { title('What it saves', 'Our packet files, about 12,000 packets, three shapes. Lossless: every number comes back exactly.', a);
+    bars([['As written today', 16, DIM], ['Coarse to fine, then compressed', 11.14, BLUE], ['Thread order, then compressed', 8.52, ORANGE]], 260, 380, 1100, 16, (t - 40.6) * 1.2, a, 'bytes a packet');
+    text('47% smaller than the file as written', 260, 1000, 36, ORANGE, 600, 'left', a * clamp(t - 43)); }
+  if ((a = fade(t, 46, END)) > 0) { title('Against the standard orders', 'Same compressor, same data, only the order changes', a);
+    text('Our packets (bytes a packet)', 130, 300, 32, INK, 600, 'left', a);
+    bars([['Morton curve', 8.94, DIM], ['Hilbert curve', 8.84, BLUE], ['Thread', 8.52, ORANGE]], 130, 400, 560, 8.94, (t - 46.5) * 1.3, a, '');
+    text('200,000 coloured points (bytes a point)', 1010, 300, 32, INK, 600, 'left', a);
+    bars([['Morton curve', 4.99, DIM], ['Hilbert curve', 4.89, BLUE], ['Thread', 4.41, ORANGE]], 1010, 400, 560, 4.99, (t - 47.5) * 1.3, a, '');
+    text('3.6% and 9.8% smaller than Hilbert. On data that already has a good order (laser scans, triangle meshes) it gains nothing.', 960, 1010, 30, DIM, 400, 'center', a * clamp(t - 49.5)); }
+}
+
+const hold = new URLSearchParams(location.search).get('t');
+let seekT = hold !== null ? +hold : null; const t0 = performance.now();
+window.explain = { seek(t) { seekT = t; }, play() { seekT = null; }, END, stat };
+(function loop() { draw(seekT !== null ? seekT : (performance.now() - t0) / 1000 % END); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
