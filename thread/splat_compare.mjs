@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 import draco3d from 'draco3d';
 import { MeshoptEncoder } from 'meshoptimizer';
+import { fastThreadOrder as threadOrder, hilbertOrder } from './fast_thread.mjs';
 const deflate = b => zlib.deflateRawSync(b, { level: 9 }).length;
 await MeshoptEncoder.ready; const enc = await draco3d.createEncoderModule({});
 
@@ -17,31 +18,7 @@ function mortonOrder(q, n) {
   for (let i = 0; i < n; i++) key[i] = part(q[i*3]) + 2 * part(q[i*3+1]) + 4 * part(q[i*3+2]);
   return Array.from({ length: n }, (_, i) => i).sort((a, b) => key[a] - key[b]);
 }
-// One thread: always step to the nearest splat not yet visited. "Nearest" is distance in space, plus (if w > 0) w times the
-// squared difference of the attribute bytes, so the thread can prefer a neighbour that also looks alike.
-function threadOrder(q, n, A, ch, w = 0) {
-  let lo = Infinity, hi = 0; for (const v of q) { if (v < lo) lo = v; if (v > hi) hi = v; }
-  const G = Math.max(4, Math.min(256, Math.round(Math.cbrt(n / 2)))), cs = (hi - lo + 1) / G, cell = (i, k) => Math.min(G - 1, (q[i*3+k] - lo) / cs | 0);
-  const head = new Int32Array(G * G * G).fill(-1), next = new Int32Array(n), prev = new Int32Array(n), cellOf = new Int32Array(n);
-  for (let i = 0; i < n; i++) { const c = cell(i, 0) + G * (cell(i, 1) + G * cell(i, 2)); cellOf[i] = c; next[i] = head[c]; prev[i] = -1; if (head[c] >= 0) prev[head[c]] = i; head[c] = i; }
-  const drop = i => { if (prev[i] >= 0) next[prev[i]] = next[i]; else head[cellOf[i]] = next[i]; if (next[i] >= 0) prev[next[i]] = prev[i]; };
-  const order = [0]; drop(0); let cur = 0;
-  for (let left = n - 1; left > 0; left--) {
-    const cx = cell(cur, 0), cy = cell(cur, 1), cz = cell(cur, 2), x = q[cur*3], y = q[cur*3+1], z = q[cur*3+2]; let best = -1, bd = Infinity;
-    for (let R = 0; R < G; R++) {
-      if (best >= 0 && bd <= ((R - 1) * cs) ** 2) break;                     // nothing in a farther shell can be nearer (the attribute term only adds)
-      for (let a = Math.max(0, cx - R); a <= Math.min(G - 1, cx + R); a++) for (let b = Math.max(0, cy - R); b <= Math.min(G - 1, cy + R); b++)
-        for (let c = Math.max(0, cz - R); c <= Math.min(G - 1, cz + R); c++) {
-          if (Math.max(Math.abs(a - cx), Math.abs(b - cy), Math.abs(c - cz)) !== R) continue;
-          for (let j = head[a + G * (b + G * c)]; j >= 0; j = next[j]) { let d = (q[j*3] - x) ** 2 + (q[j*3+1] - y) ** 2 + (q[j*3+2] - z) ** 2;
-            if (w > 0 && d < bd) { let s = 0; for (let k = 0; k < ch; k++) s += (A[j*ch+k] - A[cur*ch+k]) ** 2; d += w * s; }
-            if (d < bd) { bd = d; best = j; } }
-        }
-    }
-    order.push(best); drop(best); cur = best;
-  }
-  return order;
-}
+// threadOrder imported from ./fast_thread.mjs.
 
 // fields of the quantised record: [typed array, values per splat, bytes per value]
 function pack(F, n, order, delta = true) {   // per value: difference to the previous splat (wrapping), zigzag, one stream per byte
@@ -83,7 +60,8 @@ for (const name of ['gs_Skull.splat', 'Halo_Believe.splat']) {
       sc[i*3+k] = Math.round((Math.log(Math.max(dv.getFloat32(i * 32 + 12 + k * 4, true), 1e-7)) - slo) / (shi - slo) * 4095); }
     col.set(file.subarray(i * 32 + 24, i * 32 + 28), i * 4); rot.set(file.subarray(i * 32 + 28, i * 32 + 32), i * 4); }
   const F = [[q, 3, 2], [sc, 3, 2], [col, 4, 1], [rot, 4, 1]], ids = Array.from({ length: n }, (_, i) => i), line = {}, parts = {};
-  const orders = [['file order', ids], ['grid curve (Morton)', mortonOrder(q, n)]], times = [];
+  const tH0 = Date.now(), hilb = hilbertOrder(q, n, 16), tH = Date.now() - tH0;
+  const orders = [['file order', ids], ['grid curve (Morton)', mortonOrder(q, n)], ['3D Hilbert curve', hilb]], times = [];
   for (const w of [0, 30, 300, 3000]) { const t0 = Date.now(), o = threadOrder(q, n, col, 4, w); times.push(Date.now() - t0); orders.push([w ? `one thread, colour weight ${w}` : 'one thread (space only)', o]); }
   for (const [label, o] of orders) {
     const buf = pack(F, n, o); check(F, n, o, buf); line[`delta+deflate, ${label}`] = deflate(buf) / n;
@@ -92,8 +70,9 @@ for (const name of ['gs_Skull.splat', 'Halo_Believe.splat']) {
   }
   line['deflate only, file order (no delta)'] = deflate(pack(F, n, ids, false)) / n;
   line['Draco kd-tree (orders splats itself)'] = draco(F, n, 1) / n;
-  line['Draco sequential, one thread (space only)'] = draco(F, n, 0, orders[2][1]) / n;
-  console.log(`\n${name}: ${n} splats; the file is 32 bytes a splat, ${(deflate(file) / n).toFixed(2)} deflated as it is; quantised record 20; thread orders took ${times.join(', ')} ms`);
+  line['Draco sequential, 3D Hilbert'] = draco(F, n, 0, hilb) / n;
+  line['Draco sequential, one thread (space only)'] = draco(F, n, 0, orders[3][1]) / n;
+  console.log(`\n${name}: ${n} splats; the file is 32 bytes a splat, ${(deflate(file) / n).toFixed(2)} deflated as it is; quantised record 20; Hilbert ${tH} ms, thread orders took ${times.join(', ')} ms`);
   for (const [k, v] of Object.entries(line).sort((a, b) => a[1] - b[1])) console.log(`    ${v.toFixed(2).padStart(6)}  ${k}`);
   console.log('  delta+deflate by field (position, scale, colour, rotation):');
   for (const [k, v] of Object.entries(parts)) console.log(`    ${v.map(x => x.toFixed(2)).join('  ')}   ${k}`);

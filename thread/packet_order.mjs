@@ -1,6 +1,7 @@
 // Is the thread order a better order for the .rsp packet file than the progressive order?  node thread/packet_order.mjs
 // The packet set is fixed; only the file order changes. Quantisation is that of resonant/index.html encode().
 import zlib from 'node:zlib';
+import { fastWalkIds, hilbert3d } from './fast_thread.mjs';
 
 const HALF = 1.5, FIT = 1.15, TARGET = 12000, SEEDS = [11, 12, 13], L = 9;
 let N = 0;   // packets in the current set
@@ -75,14 +76,10 @@ const range = n => Array.from({ length: n }, (_, i) => i);
 const morton = (pos, i) => { let m = 0; const q = [0,1,2].map(k => Math.min(1023, (pos[i*3+k] / HALF * .5 + .5) * 1024 | 0));
   for (let b = 9; b >= 0; b--) for (let k = 0; k < 3; k++) m = m * 2 + (q[k] >> b & 1); return m; };
 const byMorton = (S, ids) => ids.map(i => [morton(S.pos, i), i]).sort((a, b) => a[0] - b[0]).map(a => a[1]);
-function walk(S, ids, start) {   // thread/index.html: nearest unvisited, starting where the last pass ended
-  const left = ids.slice(), out = []; let cur = start;
-  while (left.length) {
-    let best = 0;
-    if (cur >= 0) { let bd = Infinity; for (let k = 0; k < left.length; k++) { const d = d2(S.pos, cur, S.pos, left[k]); if (d < bd) { bd = d; best = k; } } }
-    cur = left[best]; out.push(cur); left[best] = left[left.length - 1]; left.pop();
-  }
-  return out;
+const hilb = (pos, i) => { const q = [0,1,2].map(k => Math.min(1023, Math.max(0, (pos[i*3+k] / HALF * .5 + .5) * 1024 | 0))); return hilbert3d(q[0], q[1], q[2], 10); };
+const byHilbert = (S, ids) => ids.map(i => [hilb(S.pos, i), i]).sort((a, b) => a[0] - b[0]).map(a => a[1]);
+function walk(S, ids, start) {   // thread/index.html: exact nearest unvisited via balanced median-split kd-tree
+  return fastWalkIds(S.pos, ids, start);
 }
 const levels = S => range(S.level.at(-1) + 1).map(l => range(N).filter(i => S.level[i] === l));
 const threadOrder = S => levels(S).reduce((out, ids) => out.concat(walk(S, ids, out.length ? out.at(-1) : -1)), []);
@@ -103,13 +100,26 @@ function farthest(S) {
     cur = best; }
   return out;
 }
+function farthestLevelsWalk(S) {
+  const fp = farthest(S), lvSizes = levels(S).map(a => a.length), out = [];
+  let at = 0;
+  for (const sz of lvSizes) {
+    const slice = fp.slice(at, at + sz); at += sz;
+    const w = walk(S, slice, out.length ? out.at(-1) : -1);
+    for (const id of w) out.push(id);
+  }
+  return out;
+}
 const ORDERS = {
   'progressive (current file)': S => range(N),
   'farthest point': farthest,
   'Morton, whole file': S => byMorton(S, range(N)),
+  '3D Hilbert, whole file': S => byHilbert(S, range(N)),
   'walk, whole file (no levels)': S => walk(S, range(N), -1),
   'thread (levels + walk)': threadOrder,
+  'farthest levels + walk': farthestLevelsWalk,
   'levels + Morton': S => levels(S).flatMap(ids => byMorton(S, ids)),
+  'levels + 3D Hilbert': S => levels(S).flatMap(ids => byHilbert(S, ids)),
   'levels + walk, runs of 32 shuffled': S => chunked(S, 32, 5),
   'levels + walk, runs of 8 shuffled': S => chunked(S, 8, 5),
 };
@@ -120,6 +130,22 @@ function deltas(recs, order, bits) {   // wrapped difference to the previous rec
   const out = [], prev = bits.map(() => 0);
   for (const i of order) out.push(recs[i].map((v, f) => { const m = 2 ** bits[f], h = m / 2;
     const d = ((v - prev[f]) % m + m + h) % m - h; prev[f] = v; return d >= 0 ? 2 * d : -2 * d - 1; }));
+  return out;
+}
+function linearDeltas(recs, order, bits, alpha = 1) {   // 2nd-order predictor on positions: pred = prev + round(alpha * prevStep); 1st-order on normals/colour
+  const out = [], prev = bits.map(() => 0), step = [0, 0, 0];
+  let idx = 0;
+  for (const i of order) {
+    const row = recs[i].map((v, f) => {
+      const m = 2 ** bits[f], h = m / 2;
+      const pred = f < 3 && idx >= 2 ? prev[f] + Math.round(alpha * step[f]) : prev[f];
+      const d = ((v - pred) % m + m + h) % m - h;
+      if (f < 3) step[f] = idx >= 1 ? (((v - prev[f]) % m + m + h) % m - h) : 0;
+      prev[f] = v;
+      return d >= 0 ? 2 * d : -2 * d - 1;
+    });
+    out.push(row); idx++;
+  }
   return out;
 }
 function planes(rows, bits) {   // one stream per field per byte, so deflate sees like with like
@@ -154,6 +180,8 @@ function sizes(S, order) {
     'delta, one width per field': widest.reduce((a, b) => a + b) / 8,
     'delta, widths per 128': blockPacked(rows, 128) / N,
     'delta + deflate': deflate(planes(rows, BITS)) / N,
+    'linear(0.5) + deflate': deflate(planes(linearDeltas(S.recs, order, BITS, 0.5), BITS)) / N,
+    'linear(1.0) + deflate': deflate(planes(linearDeltas(S.recs, order, BITS, 1.0), BITS)) / N,
     'delta + deflate, in 9 chunks': chunked9(S, rows) / N,
     'coarse 14/8 bit, delta + deflate': deflate(planes(deltas(S.coarse, order, CBITS), CBITS)) / N,
     'pos only': deflate(planes(rows.map(r => r.slice(0, 3)), [16,16,16])) / N,
@@ -201,7 +229,7 @@ const table = (title, keys) => {
   console.log(`\nMean over shapes:\n\n| Order | ${keys.join(' | ')} |\n|---|${keys.map(() => '---').join('|')}|`);
   for (const [on, byShape] of Object.entries(all)) console.log(`| ${on} | ${keys.map(k => mean(Object.values(byShape).flat(), k).toFixed(2)).join(' | ')} |`);
 };
-table('Bytes per packet (record is 16; 13 carry data)', ['deflated .rsp, no delta', 'delta, one width per field', 'delta, widths per 128', 'delta + deflate', 'delta + deflate, in 9 chunks', 'coarse 14/8 bit, delta + deflate', 'pos only', 'nor only', 'col only']);
+table('Bytes per packet (record is 16; 13 carry data)', ['deflated .rsp, no delta', 'delta, one width per field', 'delta, widths per 128', 'delta + deflate', 'linear(0.5) + deflate', 'linear(1.0) + deflate', 'delta + deflate, in 9 chunks', 'coarse 14/8 bit, delta + deflate', 'pos only', 'nor only', 'col only']);
 table('Prefix gap, as a multiple of a perfect arrangement (1 = ideal)', ['1/16', '1/4', '1/2', 'worst of 41', 'thin %, average of 41', 'thin %, worst of 41']);
 const spread = Math.max(...Object.values(all).flatMap(b => Object.values(b).map(r => Math.max(...r.map(x => x['delta + deflate'])) - Math.min(...r.map(x => x['delta + deflate'])))));
 console.log('\nLargest spread of delta+deflate between seeds:', spread.toFixed(3), 'bytes a packet');

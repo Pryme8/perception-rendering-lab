@@ -107,3 +107,8 @@ closest published work covers each part. The measurable gains from "thread-ness"
 than the same samples unordered, and four to seven times fewer holes than discs at narrow widths. Worth keeping as
 a **file and streaming order** for whatever primitive the main project settles on (its wave packets could be
 wound the same way). Not worth pursuing as a renderer in its own right.
+
+
+## KD-tree walk and 3D Hilbert baseline (2026-12-24)
+
+The nearest-unvisited walk in `thread/index.html` and the comparison scripts now shares `thread/fast_thread.mjs` (a balanced median-split KD-tree verified against brute force with 0 wrong steps across 6 test cases), removing the O(N²) fallback and cutting walk time on sparse clouds by up to 112×. Against an exact 3D Hilbert curve baseline (Skilling 2004), thread order remains smaller on packet files, unordered point clouds, and real Gaussian splats (details in `thread/PACKET_ORDER.md`).

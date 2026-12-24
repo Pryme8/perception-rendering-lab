@@ -6,31 +6,12 @@
 import zlib from 'node:zlib';
 import draco3d from 'draco3d';
 import { MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
+import { fastThreadOrder as threadOrder } from './fast_thread.mjs';
 const deflate = b => zlib.deflateRawSync(b, { level: 9 }).length;
 await MeshoptEncoder.ready; await MeshoptDecoder.ready;
 const enc = await draco3d.createEncoderModule({});
 
-function threadOrder(q, n) {   // one thread: always step to the nearest point not yet visited (grid search, growing shells)
-  let lo = Infinity, hi = 0; for (const v of q) { if (v < lo) lo = v; if (v > hi) hi = v; }
-  const G = Math.max(4, Math.min(256, Math.round(Math.cbrt(n / 2)))), cs = (hi - lo + 1) / G, cell = (i, k) => Math.min(G - 1, (q[i*3+k] - lo) / cs | 0);
-  const head = new Int32Array(G * G * G).fill(-1), next = new Int32Array(n), prev = new Int32Array(n), cellOf = new Int32Array(n);
-  for (let i = 0; i < n; i++) { const c = cell(i, 0) + G * (cell(i, 1) + G * cell(i, 2)); cellOf[i] = c; next[i] = head[c]; prev[i] = -1; if (head[c] >= 0) prev[head[c]] = i; head[c] = i; }
-  const drop = i => { if (prev[i] >= 0) next[prev[i]] = next[i]; else head[cellOf[i]] = next[i]; if (next[i] >= 0) prev[next[i]] = prev[i]; };
-  const order = [0]; drop(0); let cur = 0;
-  for (let left = n - 1; left > 0; left--) {
-    const cx = cell(cur, 0), cy = cell(cur, 1), cz = cell(cur, 2), x = q[cur*3], y = q[cur*3+1], z = q[cur*3+2]; let best = -1, bd = Infinity;
-    for (let R = 0; R < G; R++) {
-      if (best >= 0 && bd <= ((R - 1) * cs) ** 2) break;                     // nothing in a farther shell can be nearer
-      for (let a = Math.max(0, cx - R); a <= Math.min(G - 1, cx + R); a++) for (let b = Math.max(0, cy - R); b <= Math.min(G - 1, cy + R); b++)
-        for (let c = Math.max(0, cz - R); c <= Math.min(G - 1, cz + R); c++) {
-          if (Math.max(Math.abs(a - cx), Math.abs(b - cy), Math.abs(c - cz)) !== R) continue;
-          for (let j = head[a + G * (b + G * c)]; j >= 0; j = next[j]) { const d = (q[j*3] - x) ** 2 + (q[j*3+1] - y) ** 2 + (q[j*3+2] - z) ** 2; if (d < bd) { bd = d; best = j; } }
-        }
-    }
-    order.push(best); drop(best); cur = best;
-  }
-  return order;
-}
+// threadOrder imported from ./fast_thread.mjs.
 
 // ---------- meshes
 function bumpySphere(level) {

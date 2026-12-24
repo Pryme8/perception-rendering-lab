@@ -52,6 +52,7 @@
 </details>
 <div id="error" role="alert"></div>
 <script type="module">
+import { fastWalkIds } from './fast_thread.mjs';
 const $ = id => document.getElementById(id);
 const N_TARGET = +new URLSearchParams(location.search).get('n') || 40000, LEVELS = 9, BOX = 1.3;
 const seeded = s => () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32);
@@ -130,22 +131,10 @@ function windThread(S, target) {
       if (ok) { taken[i] = 1; insert(i); fresh.push(i); order.push(i); }
     }
     order.length -= fresh.length;
-    // nearest-neighbour walk through this pass
-    const cell = r * 1.5, ci = 1 / cell, left = new Set(fresh); head.fill(-1);
-    for (const i of fresh) { const k = key(pos[i*3], pos[i*3+1], pos[i*3+2], ci); next[i] = head[k]; head[k] = i; }
-    const done = new Uint8Array(M);
-    let cur = last >= 0 ? last : fresh[0];
-    while (left.size) {
-      const x = pos[cur*3], y = pos[cur*3+1], z = pos[cur*3+2]; let best = -1, bd = Infinity;
-      for (let ring = 1; ring <= 3 && best < 0; ring++)
-        for (let a = -ring; a <= ring; a++) for (let b = -ring; b <= ring; b++) for (let c = -ring; c <= ring; c++) {
-          if (ring > 1 && Math.max(Math.abs(a), Math.abs(b), Math.abs(c)) < ring) continue;
-          for (let j = head[key(x + a*cell, y + b*cell, z + c*cell, ci)]; j >= 0; j = next[j]) { if (done[j]) continue;
-            const dx = pos[j*3]-x, dy = pos[j*3+1]-y, dz = pos[j*3+2]-z, d = dx*dx + dy*dy + dz*dz; if (d < bd) { bd = d; best = j; } } }
-      if (best < 0) for (const j of left) { const dx = pos[j*3]-x, dy = pos[j*3+1]-y, dz = pos[j*3+2]-z, d = dx*dx + dy*dy + dz*dz; if (d < bd) { bd = d; best = j; } }
-      done[best] = 1; left.delete(best); order.push(best); passOf.push(lv); cur = best;
-    }
-    last = cur; passEnd.push(order.length);
+    // nearest-neighbour walk through this pass (balanced median-split kd-tree, no O(N^2) fallback)
+    const walked = fastWalkIds(pos, fresh, last);
+    for (const best of walked) { order.push(best); passOf.push(lv); }
+    last = walked.length ? walked[walked.length - 1] : last; passEnd.push(order.length);
   }
   const n = order.length, P = new Float32Array(n * 3), Nn = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const j = order[i] * 3; P.set(pos.subarray(j, j + 3), i * 3); Nn.set(S.nor.subarray(j, j + 3), i * 3); }
@@ -340,6 +329,21 @@ async function start() {
   }
   window.demo = { P, bench, coverage: (len, fill = P.fill, discs) => coverage(T, ref, countAt(len), fill, discs), signalSize: sh => signalSize(T, sh), countAt, get T() { return T; }, load: n => { P.shape = n; load(n); } };
   requestAnimationFrame(frame);
+  if (new URLSearchParams(location.search).get('bench') === '1') {
+    const pre = document.createElement('pre'); pre.id = 'benchOut';
+    pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:540px;max-height:85vh;overflow:auto;background:#111e;color:#9f9;padding:8px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
+    pre.textContent = 'Running ?bench=1…'; document.body.appendChild(pre);
+    setTimeout(async () => {
+      const out = {};
+      for (const name of ['bunny', 'sphere', 'rings']) {
+        P.shape = name; load(name);
+        const b = await bench(1, 30, [1280, 800]);
+        out[name] = { n: T.n, buildMs: +T.buildMs.toFixed(1), gpuMs: +b.ms.toFixed(2), bytesPerSample: +T.size.bytesPerSample.toFixed(2) };
+      }
+      P.shape = 'bunny'; load('bunny');
+      pre.textContent = 'BENCH_DONE ' + JSON.stringify(out);
+    }, 300);
+  }
 }
 start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
 </script>

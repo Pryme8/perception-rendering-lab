@@ -184,3 +184,10 @@ rotation 3.38 to 3.34. Letting the thread also prefer a like-coloured neighbour 
   14 bytes are close to noise for any ordering. The earlier 37 to 40% was on smooth made-up colours; real splats are not smooth.
 - Not compared with the formats built for splats (SPZ, SOG, compressed PLY). They win by coding the attributes more coarsely
   or as images, which is a different lever from ordering. No spherical harmonics in these files.
+
+
+## Balanced KD-tree walk and 3D Hilbert curve baseline (2026-12-24)
+
+- **Exact KD-tree walk (`thread/fast_thread.mjs`):** Replaced the uniform spatial grid with a balanced median-split KD-tree (3-way partition + in-leaf swap-removal). Verified against brute-force nearest-unvisited on 6 cases (uniform, clustered, duplicates, colour-weighted, n=17, n=2) with 0 wrong steps. Walk time dropped from 28.96 s to 259 ms (112×) on the 243,775-point simulated scan, 846 → 87 ms on `autzen_trim.laz`, and 1,075 → 319 ms on `Halo_Believe.splat`.
+- **3D Hilbert curve baseline (Skilling 2004, verified 512/512 unit steps):** Added alongside Morton order in `packet_order.mjs`, `codec_compare.mjs`, and `splat_compare.mjs`. Thread order remains smaller than 3D Hilbert across packets (`levels + Hilbert` 8.84 → `thread` 8.52 → `farthest levels + walk` 8.51 B/packet), 200k knot pos+RGB (Hilbert 4.89 → thread 4.41; Draco sequential + thread 4.18), and real splats (`gs_Skull`: Hilbert 15.21 → thread 14.91 / colour-weighted 14.51; `Halo_Believe`: Hilbert 14.90 → thread 14.56 / colour-weighted 14.22).
+- **Second-order linear position prediction (`packet_order.mjs`):** Negative result (8.52 B/packet at `alpha = 0.5`, 8.60 at `alpha = 1.0`, vs 8.52 first-order delta).
