@@ -49,6 +49,30 @@ Where they cancel, there is nothing.
 The picture is drawn by finding where the waves agree.
 [pause 1.0]
 
+# --- 4a2. How it works, shown flat
+Here is the idea in two dimensions.
+A shape is a list of packets: each one a position, a facing direction, and a small patch size.
+Nothing joins them.
+Each packet carries a small wave, with its crest lying exactly on the packet.
+Now add every packet's wave together.
+The crests join into one band that follows the shape.
+Where the packets agree, and the wave is at its crest, that is the surface.
+It was never stored. It is found.
+To draw a pixel, a ray makes a first guess, on the nearest packet's own flat patch.
+The wave there tells it how far off it is, because phase is distance.
+It steps once, checks once more, and draws.
+Two sums for each pixel, and no search.
+Scramble the packets' timing, and the agreement falls away: the surface lets go.
+[pause 1.0]
+
+# --- 4a3. Inside one frame
+These are the renderer's own buffers, read back live.
+First, every packet draws a flat disc, and the nearest gives a first depth.
+Then the wave sum: its phase, and how strongly the packets agree.
+The same pass adds up the directions the packets face, and their colours.
+Step the depth by the phase, light it, and that is the picture.
+[pause 1.0]
+
 # --- 4b. One sum, many effects
 Because everything is one sum of waves, a lot comes along with it.
 Shadows are the same sum, taken from the light.
@@ -94,6 +118,19 @@ Take a rounded, convex shape, and ask one question in every direction: how far d
 Store the answers as a small picture.
 That picture is the shape.
 To draw it, a ray asks the picture a few questions and finds the surface.
+[pause 1.0]
+
+# --- 5a2. How it works, shown flat
+In two dimensions, the question is easy to see.
+Pick a direction, and slide a line in until it just touches the shape.
+How far out is that line? That is one answer.
+Go all the way round, write the answers down, and that strip of numbers is the shape.
+In three dimensions the strip becomes a small square picture.
+To draw, a ray tries a direction: the touching line is a wall the shape cannot cross.
+It tries a few more, each time taking the farthest crossing, and in a handful of lookups it has the surface.
+To collide, two shapes ask the same pictures for a direction with a gap between them.
+If there is none, they touch.
+And if you average two pictures, you get the shape in between, ready to draw and to collide.
 [pause 1.0]
 
 # --- 5b. Draw and collide

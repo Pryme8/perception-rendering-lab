@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Resonant surfaces: the principle in two dimensions</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0e1013; }
+  canvas { display: block; width: 100vw; height: 100vh; object-fit: contain; background: #0e1013; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script type="module">
+// An animated explainer for the video: the resonant-surfaces idea in a flat, two-dimensional world.
+// Everything drawn is computed here with the method's own formulas (resonant/CONCEPT.md, "Core maths" and
+// "Second render path"), with sharpness p = 0 and no phase lock, so it is the plain form of the sum:
+//   wave of packet i at x:  a_i(x) e^{i(K d_i + phi_i)},  d_i = (x - x_i) . n_i,  a_i a Gaussian patch
+//   psi(x) = sum of the waves (scaled so that full agreement on the surface is 1);  surface where the phase of psi is zero and |psi| > 0.3
+//   along a ray: t1 = t0 - theta / (K s),  s = r . (weighted mean normal)
+// ?t=12 holds one moment; window.explain.seek(t) sets the time for a recording; otherwise it plays and loops.
+const cv = document.getElementById('c'), g = cv.getContext('2d'), W = 1920, H = 1080;
+const INK = '#e9e6df', DIM = '#8d929b', ORANGE = '#f4a261', BLUE = '#6fb3d9';
+const FONT = (px, w = 400) => `${w} ${px}px "Segoe UI", system-ui, sans-serif`;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), ease = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+const fade = (t, a, b, f = .6) => clamp((t - a) / f) * clamp((b - t) / f);
+
+// ---- the flat world: a closed curve, sampled into packets
+const N = 56, LAMBDA = .5, K = 2 * Math.PI / LAMBDA, ST = .26, SN = .16, THR = .3;
+const curve = u => { const r = 1.75 * (1 + .22 * Math.cos(2 * u) + .1 * Math.sin(3 * u + .6)); return [1.35 * r * Math.cos(u) + .9, r * Math.sin(u) - .05]; };
+const rnd = (s => () => (s = Math.imul(s ^ s >>> 15, 2246822507) ^ Math.imul(s ^ s >>> 13, 3266489909), ((s ^= s >>> 16) >>> 0) / 2 ** 32))(5);
+const PK = Array.from({ length: N }, (_, i) => { const u = (i + .5) / N * Math.PI * 2, p = curve(u), q = curve(u + 1e-3), tx = q[0] - p[0], ty = q[1] - p[1], l = Math.hypot(tx, ty);
+  return { x: p[0], y: p[1], nx: ty / l, ny: -tx / l, jit: rnd() * 2 - 1 }; });
+const SHOW = [...PK.keys()].sort((a, b) => ((a * 23) % N) - ((b * 23) % N));   // the order packets are added in part 3: scattered, to show nothing joins them
+
+// the sum at one point, over the packets in `use`, with phases scrambled by (1 - coherence)
+function sum(x, y, use, coh, out) { let re = 0, im = 0, a = 0, nx = 0, ny = 0;
+  for (const i of use) { const p = PK[i], dx = x - p.x, dy = y - p.y, d = dx * p.nx + dy * p.ny; if (d > 3 * SN || d < -3 * SN) continue;
+    const l = dy * p.nx - dx * p.ny; if (l > 3 * ST || l < -3 * ST) continue;
+    const w = Math.exp(-.5 * (d * d / (SN * SN) + l * l / (ST * ST))), ph = K * d + p.jit * Math.PI * (1 - coh);
+    re += w * Math.cos(ph); im += w * Math.sin(ph); a += w; nx += w * p.nx; ny += w * p.ny; }
+  out.re = re; out.im = im; out.a = a; out.nx = nx; out.ny = ny; return out; }
+
+// ---- the picture of the field: a grid 4 screen pixels to a cell, drawn into a small canvas and scaled up
+const VX = 110, VY = 230, VW = 1700, VH = 740, GW = 425, GH = 185, SC = VH / 4.6;     // SC: screen pixels per world unit
+const toS = (x, y) => [VX + VW / 2 + x * SC, VY + VH / 2 - y * SC], toW = (sx, sy) => [(sx - VX - VW / 2) / SC, -(sy - VY - VH / 2) / SC];
+const off = Object.assign(document.createElement('canvas'), { width: GW, height: GH }), og = off.getContext('2d'), img = og.createImageData(GW, GH), S = {};
+// kind: 'wave' = the real part of the plain sum (stripes); 'agree' = the normalised sum, bright where packets agree; line: mark the surface
+function field(use, coh, kind, line, alpha) {
+  const th = new Float32Array(GW * GH), ok = new Uint8Array(GW * GH), px = img.data;
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) { const [x, y] = toW(VX + (i + .5) * 4, VY + (j + .5) * 4); sum(x, y, use, coh, S);
+    const k = i + j * GW, o = k * 4, str = Math.hypot(S.re, S.im) / FULL;
+    let v, s; if (kind === 'wave') { v = clamp(S.re / .9, -1, 1); s = Math.abs(v); } else { v = clamp(S.re / FULL, -1, 1); s = Math.abs(v); }
+    const c = v >= 0 ? [244, 162, 97] : [111, 179, 217]; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 255 * clamp(s) * .85;
+    th[k] = Math.atan2(S.im, S.re); ok[k] = str > THR && Math.abs(th[k]) < 1.2 ? 1 : 0; }
+  og.putImageData(img, 0, 0); g.globalAlpha = alpha; g.imageSmoothingEnabled = true; g.drawImage(off, VX, VY, VW, VH);
+  if (line > 0) { g.fillStyle = '#ffffff'; g.globalAlpha = alpha * line;      // the surface: cells where the phase passes through zero and the packets agree
+    for (let j = 0; j < GH - 1; j++) for (let i = 0; i < GW - 1; i++) { const k = i + j * GW; if (!ok[k]) continue;
+      if ((ok[k + 1] && th[k] * th[k + 1] <= 0) || (ok[k + GW] && th[k] * th[k + GW] <= 0)) g.fillRect(VX + i * 4 + 1, VY + j * 4 + 1, 5, 5); } }
+  g.globalAlpha = 1; }
+
+// ---- drawing helpers
+function text(s, x, y, px, colour = INK, w = 400, align = 'left', alpha = 1) { g.globalAlpha = alpha; g.font = FONT(px, w); g.fillStyle = colour; g.textAlign = align; g.fillText(s, x, y); g.globalAlpha = 1; }
+function title(s, sub, a) { text(s, 110, 130, 58, INK, 600, 'left', a); if (sub) text(sub, 110, 186, 30, DIM, 400, 'left', a); }
+function foot(s, a, colour = DIM) { text(s, 960, 1030, 32, colour, 400, 'center', a); }
+function outline(a) { g.globalAlpha = a; g.strokeStyle = DIM; g.lineWidth = 1.5; g.setLineDash([6, 8]); g.beginPath(); for (let i = 0; i <= 200; i++) { const [x, y] = toS(...curve(i / 200 * Math.PI * 2)); i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); g.setLineDash([]); g.globalAlpha = 1; }
+function packet(i, a, colour = INK, arrow = true) { const p = PK[i], [x, y] = toS(p.x, p.y), tx = -p.ny, ty = p.nx; g.globalAlpha = a; g.strokeStyle = colour; g.fillStyle = colour; g.lineWidth = 3; g.beginPath();
+  g.moveTo(x - tx * ST * SC * .8, y + ty * ST * SC * .8); g.lineTo(x + tx * ST * SC * .8, y - ty * ST * SC * .8); g.stroke();
+  if (arrow) { g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + p.nx * 26, y - p.ny * 26); g.stroke(); } g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); g.globalAlpha = 1; }
+const ALL = [...PK.keys()];
+const FULL = PK.reduce((m, p) => m + sum(p.x, p.y, ALL, 1, {}).a, 0) / N;      // the sum of weights on the surface: strength 1 means every packet there agrees
+
+// ---- the ray of part 5: first guess on the nearest packet's own plane, then two steps by the phase
+const RAY = (() => { const o = [-5.6, 1.35], tgt = [-.55, .45], l = Math.hypot(tgt[0] - o[0], tgt[1] - o[1]), r = [(tgt[0] - o[0]) / l, (tgt[1] - o[1]) / l];
+  let t0 = 1e9; for (const p of PK) { const den = r[0] * p.nx + r[1] * p.ny; if (den > -.05) continue; const t = ((p.x - o[0]) * p.nx + (p.y - o[1]) * p.ny) / den, hx = o[0] + r[0] * t - p.x, hy = o[1] + r[1] * t - p.y;
+    if (t > 0 && Math.hypot(hx, hy) < ST * .8 && t < t0) t0 = t; }
+  const at = t => [o[0] + r[0] * t, o[1] + r[1] * t], pts = [];
+  let t = t0; for (let k = 0; k < 3; k++) { const p = at(t); sum(p[0], p[1], ALL, 1, S); const theta = Math.atan2(S.im, S.re), s = (r[0] * S.nx + r[1] * S.ny) / S.a, str = Math.hypot(S.re, S.im) / S.a;
+    pts.push({ t, theta, str: str * S.a / FULL }); t = t - theta / (K * s); }
+  return { o, r, at, pts }; })();
+
+// ---- the film: six parts, 62 seconds
+const END = 62;
+function draw(t) {
+  g.fillStyle = '#0e1013'; g.fillRect(0, 0, W, H);
+  let a;
+  // 1. a shape as a list of packets (0 to 9)
+  if ((a = fade(t, 0, 9)) > 0) { title('A shape is a list of packets', 'Shown flat, in two dimensions. Each packet has a position, a facing direction and a small patch size.', a);
+    outline(a * (1 - ease((t - 2) / 2)) * .9); const m = Math.floor(ease((t - 1) / 4) * N); for (let k = 0; k < m; k++) packet(SHOW[k], a);
+    foot(m + ' packets. Nothing joins them: no triangles, no list of neighbours.', a * clamp(t - 5)); }
+  // 2. each packet carries a small wave (9 to 19)
+  if ((a = fade(t, 9, 19)) > 0) { title('Each packet carries a small wave', 'A crest (orange) lies exactly on the packet, with a trough (blue) just in front and just behind.', a);
+    const use = t < 14 ? [8] : t < 16.5 ? [8, 9] : [8, 9, 10]; field(use, 1, 'wave', 0, a); for (const i of ALL) packet(i, a * (use.includes(i) ? 1 : .18), INK, use.includes(i));
+    foot(t < 14 ? 'One packet. Its wave fades out a short way off in every direction.' : 'Its neighbours carry the same wave, tilted to their own direction. Where they overlap, they add.', a); }
+  // 3. add them all up (19 to 30)
+  if ((a = fade(t, 19, 30)) > 0) { title('Add all the waves together', 'One sum over every packet. This is the only thing the method ever computes.', a);
+    const m = Math.max(3, Math.floor(ease((t - 19.5) / 6.5) * N)), use = SHOW.slice(0, m); field(use, 1, 'wave', 0, a); for (const i of use) packet(i, a * .5, INK, false);
+    foot(m + ' of ' + N + ' packets added. The crests join into one band that follows the shape.', a); }
+  // 4. where the waves agree, there is a surface (30 to 41)
+  if ((a = fade(t, 30, 41)) > 0) { title('Where the waves agree, there is a surface', 'Brightness: how strongly the packets agree. White line: agreement above 0.3 and the wave exactly at its crest.', a);
+    field(ALL, 1, 'agree', ease((t - 32.5) / 1.5), a); outline(a * .5 * clamp(t - 36));
+    foot(t < 36 ? 'No surface was stored. It is found, wherever the sum says so.' : 'Dashed: the curve the packets were sampled from. The found surface lies on it.', a); }
+  // 5. finding it along a ray (41 to 52)
+  if ((a = fade(t, 41, 52)) > 0) { title('Drawing a pixel: guess, then step by the phase', 'The wave tells the ray how far off it is. Phase is distance: one full turn is one wavelength.', a);
+    field(ALL, 1, 'agree', .7, a * .8); const R = RAY, [ox, oy] = toS(...R.o), k = t < 44.5 ? 0 : t < 47.5 ? 1 : 2, hop = k === 0 ? 0 : ease((t - (k === 1 ? 44.5 : 47.5)) / .8);
+    const tt = k === 0 ? R.pts[0].t * ease((t - 41.6) / 1.6) : R.pts[k - 1].t + (R.pts[k].t - R.pts[k - 1].t) * hop, [px, py] = toS(...R.at(tt)), [ex, ey] = toS(...R.at(R.pts[0].t + .5));
+    g.globalAlpha = a; g.strokeStyle = INK; g.lineWidth = 2; g.beginPath(); g.moveTo(ox, oy); g.lineTo(ex, ey); g.stroke(); g.fillStyle = INK; g.beginPath(); g.arc(ox, oy, 9, 0, 7); g.fill();
+    g.fillStyle = '#fff'; g.strokeStyle = '#0e1013'; g.lineWidth = 3; g.beginPath(); g.arc(px, py, 11, 0, 7); g.fill(); g.stroke(); g.globalAlpha = 1; text('eye', ox, oy - 22, 26, DIM, 400, 'center', a);
+    const P = R.pts, deg = x => (x * 180 / Math.PI).toFixed(1) + '°', mm = x => (x * 1000 / LAMBDA / 10).toFixed(1) + '% of a wavelength';
+    const rows = [['1. First guess', 'the nearest packet\'s own flat patch', 'phase there: ' + deg(P[0].theta) + ', so it is off by ' + mm(Math.abs(P[1].t - P[0].t))], ['2. Step by the phase', 'one sum, one move', 'phase now: ' + deg(P[1].theta)], ['3. Confirm', 'sum once more', 'phase ' + deg(P[2].theta) + ', agreement ' + P[2].str.toFixed(2) + ': draw the pixel']];
+    rows.forEach((r, i) => { const on = clamp((t - [42.6, 45.2, 48.2][i]) / .5) * a, y = 640 + i * 112; text(r[0], 110, y, 32, ORANGE, 600, 'left', on); text(r[1], 110, y + 32, 24, DIM, 400, 'left', on); text(r[2], 110, y + 64, 26, INK, 400, 'left', on); });
+    foot('Two sums per pixel. No search through a volume, and no triangle to hit.', a * clamp(t - 49)); }
+  // 6. turn the agreement down (52 to 62)
+  if ((a = fade(t, 52, END)) > 0) { const coh = t < 54 ? 1 : t < 58 ? 1 - .8 * ease((t - 54) / 3) : .2 + .8 * ease((t - 58.5) / 2.5);
+    title('Turn the agreement down, and the surface lets go', 'Same packets, same places. Only their timing is scrambled.', a); field(ALL, coh, 'agree', 1, a);
+    text('Phase coherence ' + Math.round(coh * 100) + '%', 110, 960, 36, ORANGE, 600, 'left', a);
+    foot('This one number is how a solid becomes glass, then smoke. A pixel can also report how sure it is that anything is there.', a); }
+}
+
+const hold = new URLSearchParams(location.search).get('t');
+let seekT = hold !== null ? +hold : null; const t0 = performance.now();
+window.explain = { seek(t) { seekT = t; }, play() { seekT = null; }, END, ray: RAY.pts };
+(function loop() { draw(seekT !== null ? seekT : (performance.now() - t0) / 1000 % END); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>

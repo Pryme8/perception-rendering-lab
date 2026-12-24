@@ -26,8 +26,8 @@ Tone: an honest lab notebook, not a product launch. Each method gets its strengt
 | 1 | Who is talking, and how this was made | 0:35 | AI did the building, a person did the steering |
 | 2 | How pictures are normally drawn | 1:00 | Triangles, and the separate systems bolted on beside them |
 | 3 | The question | 0:35 | Can one representation do several of those jobs at once |
-| 4 | Resonant surfaces | 3:30 | A surface as agreeing waves; many effects from one sum; slower than triangles |
-| 5 | Support maps | 2:15 | One image is the picture and the collider; convex shapes only |
+| 4 | Resonant surfaces | 4:50 | A surface as agreeing waves; many effects from one sum; slower than triangles |
+| 5 | Support maps | 3:10 | One image is the picture and the collider; convex shapes only |
 | 6 | One thread | 2:45 | An ordering, not a renderer; how it shrinks a file, shown step by step; nearly half off our files, a few percent over the standard curves elsewhere |
 | 7 | Scorecard | 1:00 | Side-by-side table against triangles, wins and losses |
 | 8 | What is not known, what is next | 0:45 | Early stage, open problems, where to read more |
@@ -60,6 +60,13 @@ Tone: an honest lab notebook, not a product launch. Each method gets its strengt
 ### 4. Resonant surfaces (3:30)
 - **4a The idea (0:50).** Footage: Slice and Echo modes on the figure, then the cube. Infographic: little wave packets
   on a surface; where their phases agree is the surface. Then the pipeline strip for "packets draw themselves".
+- **4a2 How it works, shown flat (1:00).** `resonant/explain.html`, a 2D world computed with the method's own
+  formulas (plain form: no sharpening, no phase lock): packets appear; one packet's wave; the sum building up packet by
+  packet; the surface line where agreement is above 0.3 and phase is zero; a ray's first guess and its two phase steps
+  with the real numbers (phase 11.4 degrees at the guess, 0.1 after one step); coherence dropped to 20% and back.
+- **4a3 Inside one frame (0:20).** `paper/video/buffers.js` over the live `show` scene: six tiles read back from the
+  renderer's own targets (first depth, phase, agreement, summed directions, summed colour, the picture). The tiles
+  refresh about 9 times a second because of the read-back; say so on screen (it does).
 - **4b One sum, many effects (1:10).** Footage: `show` scene with each effect switched on in turn: shadows and soft
   shadows (lamp slider moving), see-through, smoke, mist with light shafts, glow and gathered light, plasma ball,
   dropping ball striking and rippling. Overlay per effect: its cost where measured. Whole scene 3.6 to 3.9 ms at 1080p with everything redrawn; still single shapes 0.55 to 1.26 ms with shadows and gathered light cached.
@@ -73,6 +80,11 @@ Tone: an honest lab notebook, not a product launch. Each method gets its strengt
 - **5a The idea (0:45).** Footage: `wild/index.html` test shapes, then the support-map images beside each shape.
   Infographic: "for every direction, how far does the shape reach" stored as a small picture; a ray finds the surface
   by asking that picture a few times.
+- **5a2 How it works, shown flat (0:55).** `wild/explain.html`, 2D, computed from support points only: the touching
+  line swept round a shape; the answers written into a graph and a strip of 256 numbers; a ray finding the surface in
+  8 lookups (found 3.0510, exact 3.0511); two shapes and the direction of widest gap until they touch; two strips
+  averaged into the shape in between. Then the real stored picture beside the live morphing shape
+  (`x4-support-stored-picture`; the tile shows the page's 64 by 64 preview of the 128 by 128 map).
 - **5b Draw and collide from one thing (0:40).** Footage: `wild/collide.html`, drop the pile twice; morphing shapes.
   Overlay: drawn shape and collider agree to about 0.0002 units at the median (0.002 at the 95th centile).
 - **5c Soft shadows with no extra rays (0:20).** Footage: car, lamp-size slider. Overlay: 0.38 ms hard, 0.59 ms soft (1280 by 800); two-sided edge; no many-ray reference yet.

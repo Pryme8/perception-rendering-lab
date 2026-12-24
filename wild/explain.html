@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Support maps: the principle in two dimensions</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0e1013; }
+  canvas { display: block; width: 100vw; height: 100vh; object-fit: contain; background: #0e1013; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script type="module">
+// An animated explainer for the video: the support-map idea in a flat, two-dimensional world.
+// Everything drawn is computed here with the method's own formulas (wild/CONCEPT.md, "Core maths"):
+//   support point x(n): the point of the shape farthest along direction n;  h(n) = n . x(n): how far it reaches
+//   a ray o + t d enters the shape at  t = max over n (with n . d < 0) of  n . (x(n) - o) / (n . d)
+//   two shapes are apart by  max over n of  [ -h_A(n) - h_B(-n) ]  (each h measured from one common origin)
+//   blend:  x(n) = (1 - s) x_A(n) + s x_B(n)  is a convex shape for every s
+// In three dimensions the list of answers is a small picture; here it is a strip.
+// ?t=12 holds one moment; window.explain.seek(t) sets the time for a recording; otherwise it plays and loops.
+const cv = document.getElementById('c'), g = cv.getContext('2d'), W = 1920, H = 1080;
+const INK = '#e9e6df', DIM = '#8d929b', ORANGE = '#f4a261', BLUE = '#6fb3d9', GRID = '#252a31', GREEN = '#8fd19e';
+const FONT = (px, w = 400) => `${w} ${px}px "Segoe UI", system-ui, sans-serif`;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), ease = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+const fade = (t, a, b, f = .6) => clamp((t - a) / f) * clamp((b - t) / f);
+
+// ---- shapes, each given only by its support point (the farthest point in a direction), about its own centre
+const rot = (f, ang) => (nx, ny) => { const c = Math.cos(ang), s = Math.sin(ang), p = f(nx * c + ny * s, -nx * s + ny * c); return [p[0] * c - p[1] * s, p[0] * s + p[1] * c]; };
+const ellipse = (a, b) => (nx, ny) => { const l = Math.hypot(a * nx, b * ny) || 1; return [a * a * nx / l, b * b * ny / l]; };
+const roundBox = (hx, hy, r) => (nx, ny) => [Math.sign(nx) * hx + r * nx, Math.sign(ny) * hy + r * ny];
+const roundTri = (R, r) => (nx, ny) => { let best = -1e9, out = null; for (let k = 0; k < 3; k++) { const a = Math.PI / 2 + k * 2.094395, v = [R * Math.cos(a), R * Math.sin(a)], d = v[0] * nx + v[1] * ny; if (d > best) { best = d; out = v; } } return [out[0] + r * nx, out[1] + r * ny]; };
+const BEAN = rot(roundBox(1.25, .55, .45), .35), EGG = rot(ellipse(1.5, .95), -.4), TRI = rot(roundTri(1.1, .35), .2);
+const M = 256, dirs = Array.from({ length: M }, (_, i) => [Math.cos(i / M * 2 * Math.PI), Math.sin(i / M * 2 * Math.PI)]);
+const table = f => dirs.map(d => { const p = f(d[0], d[1]); return { p, h: p[0] * d[0] + p[1] * d[1] }; });       // the "picture": one answer per direction
+const T_BEAN = table(BEAN), T_EGG = table(EGG), T_TRI = table(TRI);
+
+// ---- drawing helpers. World units to screen: centre (cx, cy), SC pixels a unit, y up.
+const SC = 150;
+function text(s, x, y, px, colour = INK, w = 400, align = 'left', alpha = 1) { g.globalAlpha = alpha; g.font = FONT(px, w); g.fillStyle = colour; g.textAlign = align; g.fillText(s, x, y); g.globalAlpha = 1; }
+function title(s, sub, a) { text(s, 110, 130, 58, INK, 600, 'left', a); if (sub) text(sub, 110, 186, 30, DIM, 400, 'left', a); }
+function foot(s, a, colour = DIM) { text(s, 960, 1030, 32, colour, 400, 'center', a); }
+function shape(tab, cx, cy, a, fill = '#1c2129', stroke = INK, upto = M) { g.globalAlpha = a; g.beginPath(); for (let i = 0; i <= upto; i++) { const p = tab[i % M].p; i ? g.lineTo(cx + p[0] * SC, cy - p[1] * SC) : g.moveTo(cx + p[0] * SC, cy - p[1] * SC); }
+  if (upto === M) { g.closePath(); g.fillStyle = fill; g.fill(); } g.strokeStyle = stroke; g.lineWidth = 3; g.stroke(); g.globalAlpha = 1; }
+function line(x0, y0, x1, y1, colour, width, a, dash) { g.globalAlpha = a; g.strokeStyle = colour; g.lineWidth = width; g.setLineDash(dash || []); g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.setLineDash([]); g.globalAlpha = 1; }
+function dot(x, y, r, colour, a) { g.globalAlpha = a; g.fillStyle = colour; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.globalAlpha = 1; }
+// the touching line square to direction n at the support point, the reach from the centre, and the support point
+function ask(f, cx, cy, ang, a, colour = ORANGE) { const n = [Math.cos(ang), Math.sin(ang)], p = f(n[0], n[1]), h = p[0] * n[0] + p[1] * n[1], fx = cx + n[0] * h * SC, fy = cy - n[1] * h * SC;
+  line(cx, cy, fx, fy, colour, 3, a); line(fx - n[1] * 330, fy - n[0] * 330, fx + n[1] * 330, fy + n[0] * 330, colour, 1.5, a * .8, [8, 8]); dot(cx + p[0] * SC, cy - p[1] * SC, 9, colour, a); dot(cx, cy, 5, INK, a); return h; }
+// the strip of answers: brightness is how far the shape reaches in that direction; and the same answers as a graph
+function strip(tab, x, y, w, hgt, a, upto = M, hi = -1) { const lo = .75, top = 2; for (let i = 0; i < upto; i++) { const v = clamp((tab[i].h - lo) / (top - lo)); g.globalAlpha = a; g.fillStyle = `rgb(${40 + 215 * v | 0},${40 + 190 * v | 0},${45 + 160 * v | 0})`; g.fillRect(x + i * w / M, y, w / M + 1, hgt); }
+  g.globalAlpha = a; g.strokeStyle = DIM; g.lineWidth = 1; g.strokeRect(x, y, w, hgt); if (hi >= 0) { g.strokeStyle = ORANGE; g.lineWidth = 3; g.strokeRect(x + hi * w / M - 3, y - 5, 7, hgt + 10); } g.globalAlpha = 1; }
+function graph(tab, x, y, w, hgt, a, upto = M, colour = ORANGE) { g.globalAlpha = a; g.fillStyle = GRID; g.fillRect(x, y + hgt, w, 2); g.strokeStyle = colour; g.lineWidth = 3; g.beginPath(); for (let i = 0; i < upto; i++) { const yy = y + hgt - tab[i].h / 2.1 * hgt; i ? g.lineTo(x + i * w / M, yy) : g.moveTo(x + i * w / M, yy); } g.stroke(); g.globalAlpha = 1; }
+
+// ---- part 3: a ray finds the surface by asking the picture a few times (a three-way search for the best direction)
+const RAY = (() => { const o = [-4.6, 1.35], tg = [.15, -.25], l = Math.hypot(tg[0] - o[0], tg[1] - o[1]), d = [(tg[0] - o[0]) / l, (tg[1] - o[1]) / l];
+  const F = ang => { const n = [Math.cos(ang), Math.sin(ang)], nd = n[0] * d[0] + n[1] * d[1]; if (nd > -1e-3) return -1e9; const p = BEAN(n[0], n[1]); return (n[0] * (p[0] - o[0]) + n[1] * (p[1] - o[1])) / nd; };
+  const back = Math.atan2(-d[1], -d[0]); let lo = back - 1.45, hi = back + 1.45; const tries = [{ ang: back, t: F(back) }];
+  for (let k = 0; k < 7; k++) { const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3, f1 = F(m1), f2 = F(m2); if (f1 < f2) lo = m1; else hi = m2; const b = f1 > f2 ? m1 : m2; tries.push({ ang: b, t: Math.max(f1, f2) }); }
+  let exact = -1e9; for (let i = 0; i < 20000; i++) exact = Math.max(exact, F(back - 1.5 + 3 * i / 20000));
+  return { o, d, tries, exact }; })();
+// ---- part 4: the gap between two shapes from the same answers
+function gap(ta, ca, tb, cb) { let best = -1e9, bi = 0; for (let i = 0; i < M; i++) { const n = dirs[i], j = (i + M / 2) % M, v = n[0] * (cb[0] - ca[0]) + n[1] * (cb[1] - ca[1]) - ta[i].h - tb[j].h; if (v > best) { best = v; bi = i; } } return { d: best, i: bi }; }
+
+// ---- the film: five parts, 58 seconds
+const END = 58, CX = 620, CY = 610;
+function draw(t) {
+  g.fillStyle = '#0e1013'; g.fillRect(0, 0, W, H);
+  let a;
+  // 1. one question in every direction (0 to 10)
+  if ((a = fade(t, 0, 10)) > 0) { title('One question, asked in every direction', 'How far does the shape reach this way? Shown flat, in two dimensions.', a);
+    shape(T_BEAN, CX, CY, a); const ang = .5 + ease((t - 1) / 8) * 4.2, h = ask(BEAN, CX, CY, ang, a);
+    text('reach: ' + h.toFixed(2), 1180, 520, 64, ORANGE, 600, 'left', a); text('direction: ' + Math.round(ang * 180 / Math.PI % 360) + '°', 1180, 590, 36, DIM, 400, 'left', a);
+    text('The dashed line just touches the shape.', 1180, 680, 30, DIM, 400, 'left', a); text('The dot is where it touches.', 1180, 722, 30, DIM, 400, 'left', a); }
+  // 2. write the answers down (10 to 21)
+  if ((a = fade(t, 10, 21)) > 0) { title('Write the answers down, and that is the shape', 'One answer per direction, all the way round. Brighter means it reaches farther.', a);
+    const k = ease((t - 10.8) / 6.5), upto = Math.max(2, Math.floor(k * M)), ang = upto / M * 2 * Math.PI; shape(T_BEAN, CX, CY, a * .35); shape(T_BEAN, CX, CY, a, null, ORANGE, upto); if (k < 1) ask(BEAN, CX, CY, ang, a);
+    text('reach, for each direction 0° to 360°', 1130, 400, 28, DIM, 400, 'left', a); graph(T_BEAN, 1130, 420, 680, 200, a, upto); strip(T_BEAN, 1130, 700, 680, 70, a, upto, k < 1 ? upto - 1 : -1);
+    text('the stored strip: ' + M + ' numbers', 1130, 810, 28, DIM, 400, 'left', a);
+    foot('Nothing else is kept. In three dimensions the strip becomes a small square picture, one per shape.', a * clamp(t - 17.5)); }
+  // 3. drawing: a ray asks the picture a few times (21 to 34)
+  if ((a = fade(t, 21, 34)) > 0) { title('Drawing: a ray asks the picture a few times', 'Each answer is a line the shape cannot cross. The ray takes the farthest crossing it finds.', a);
+    const cx = 1000, cy = CY, R = RAY, k = Math.min(R.tries.length - 1, Math.max(0, Math.floor((t - 22.5) / 1.25))), S = p => [cx + p[0] * SC, cy - p[1] * SC];
+    shape(T_BEAN, cx, cy, a); const [ox, oy] = S(R.o), [ex, ey] = S([R.o[0] + R.d[0] * 7, R.o[1] + R.d[1] * 7]); line(ox, oy, ex, ey, INK, 2, a); dot(ox, oy, 9, INK, a); text('eye', ox, oy - 22, 26, DIM, 400, 'center', a);
+    for (let i = 0; i <= k && t > 22.5; i++) { const tr = R.tries[i], n = [Math.cos(tr.ang), Math.sin(tr.ang)], p = BEAN(n[0], n[1]), [px, py] = S(p), on = i === k ? 1 : .22;
+      line(px - n[1] * 420, py - n[0] * 420, px + n[1] * 420, py + n[0] * 420, ORANGE, i === k ? 2.5 : 1.2, a * on, [8, 8]); dot(px, py, 7, ORANGE, a * on);
+      const [hx, hy] = S([R.o[0] + R.d[0] * tr.t, R.o[1] + R.d[1] * tr.t]); dot(hx, hy, i === k ? 11 : 6, i === k ? '#fff' : ORANGE, a * (i === k ? 1 : .5)); }
+    if (t > 22.5) { text('lookups: ' + (k + 1), 110, 760, 44, ORANGE, 600, 'left', a); text('distance found: ' + R.tries[k].t.toFixed(4), 110, 820, 32, INK, 400, 'left', a); text('true distance:    ' + R.exact.toFixed(4), 110, 864, 32, DIM, 400, 'left', a); }
+    foot('The line that gives the hit is the surface there, so its direction is the normal used for lighting.', a * clamp(t - 31)); }
+  // 4. colliding: the same answers (34 to 46)
+  if ((a = fade(t, 34, 46)) > 0) { title('Colliding: the same pictures, a different question', 'Find a direction with a gap between the two. If there is none, they touch.', a);
+    const ca = [-1.6, 0], cb = [2.9 - 2.35 * ease((t - 35.5) / 7), .35], G = gap(T_BEAN, ca, T_TRI, cb), n = dirs[G.i], cx = 900, cy = CY, S = p => [cx + p[0] * SC, cy - p[1] * SC], hit = G.d <= 0;
+    const [ax, ay] = S(ca), [bx, by] = S(cb); shape(T_BEAN, ax, ay, a, '#1c2129', hit ? ORANGE : INK); shape(T_TRI, bx, by, a, '#1c2129', hit ? ORANGE : INK);
+    if (!hit) { const pa = T_BEAN[G.i].p, pb = T_TRI[(G.i + M / 2) % M].p, A = S([ca[0] + pa[0], ca[1] + pa[1]]), B = S([cb[0] + pb[0], cb[1] + pb[1]]);
+      for (const q of [A, B]) line(q[0] - n[1] * 300, q[1] - n[0] * 300, q[0] + n[1] * 300, q[1] + n[0] * 300, GREEN, 1.5, a, [8, 8]);
+      line(A[0], A[1], A[0] + n[0] * G.d * SC, A[1] - n[1] * G.d * SC, GREEN, 4, a); dot(A[0], A[1], 7, GREEN, a); dot(B[0], B[1], 7, GREEN, a); }
+    text(hit ? 'touching' : 'gap: ' + G.d.toFixed(2), 110, 880, 56, hit ? ORANGE : GREEN, 600, 'left', a); text(hit ? 'no direction has a gap' : 'widest gap is in direction ' + Math.round(G.i / M * 360) + '°', 110, 930, 30, DIM, 400, 'left', a);
+    foot('What is drawn and what collides are the same numbers, so they cannot drift apart.', a * clamp(t - 42.5)); }
+  // 5. blending two pictures (46 to 58)
+  if ((a = fade(t, 46, END)) > 0) { const s = .5 - .5 * Math.cos((t - 47) / 9.5 * 2 * Math.PI) , mix = T_BEAN.map((q, i) => ({ p: [q.p[0] * (1 - s) + T_EGG[i].p[0] * s, q.p[1] * (1 - s) + T_EGG[i].p[1] * s], h: q.h * (1 - s) + T_EGG[i].h * s }));
+    title('Mix two pictures, and get the shape in between', 'Average the answers direction by direction. Every mix is a real convex shape that draws and collides.', a);
+    shape(T_BEAN, 330, 560, a * .8); shape(mix, 960, 560, a, '#1c2129', ORANGE); shape(T_EGG, 1590, 560, a * .8);
+    strip(T_BEAN, 130, 830, 400, 50, a); strip(mix, 760, 830, 400, 50, a); strip(T_EGG, 1390, 830, 400, 50, a); text(Math.round((1 - s) * 100) + '% of the left, ' + Math.round(s * 100) + '% of the right', 960, 930, 32, ORANGE, 600, 'center', a);
+    foot('The limit: this only describes shapes with no dents. Anything else must be cut into such pieces first.', a * clamp(t - 53)); }
+}
+
+const hold = new URLSearchParams(location.search).get('t');
+let seekT = hold !== null ? +hold : null; const t0 = performance.now();
+window.explain = { seek(t) { seekT = t; }, play() { seekT = null; }, END, ray: RAY };
+(function loop() { draw(seekT !== null ? seekT : (performance.now() - t0) / 1000 % END); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
