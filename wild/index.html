@@ -54,6 +54,7 @@
     <label>Portal steps (max)<output></output><input type="range" id="iters" min="0" max="48" step="1" value="24"></label>
     <label class="check"><input type="checkbox" id="polish" checked>Refine normals</label>
     <label class="check"><input type="checkbox" id="shadows" checked>Shadows</label>
+    <label>Lamp size (0 = hard shadows)<output></output><input type="range" id="soft" min="0" max="0.2" step="0.005" value="0.06"></label>
     <button id="measure">Measure accuracy and speed</button>
     <div id="stats"></div>
   </div>
@@ -319,26 +320,26 @@ fn partHit(pi: i32, o: vec3f, d: vec3f, rev: bool, useExact: bool) -> Hit {
   h.n = normalize(P.m0.xyz * h.n.x + P.m1.xyz * h.n.y + P.m2.xyz * h.n.z);
   return h;
 }
-struct SHit { t: f32, n: vec3f, col: vec4f };
+struct SHit { t: f32, n: vec3f, col: vec4f, id: f32 };   // id: the part whose own outside surface was hit, or -1 (ground, a cut wall)
 // One drawn part, with its cutters subtracted. t = 1e9 means no hit nearer than "limit".
 fn traceOne(i: i32, o: vec3f, d: vec3f, useExact: bool, limit: f32) -> SHit {
-  var out: SHit; out.t = 1e9; out.n = vec3f(0., 1., 0.); let P = parts[i];
+  var out: SHit; out.t = 1e9; out.n = vec3f(0., 1., 0.); out.id = -1.; let P = parts[i];
   let h = partHit(i, o, d, false, useExact); if (!h.ok || h.t >= limit) { return out; }
-  var t = h.t; var n = h.n; var col = P.col;
+  var t = h.t; var n = h.n; var col = P.col; var id = f32(i);
   if (P.k.y >= 0.) {                     // subtract cutters: slide along the ray out of any cutter the point sits in
     let tout = partHit(i, o, d, true, useExact).t;
     for (var rep = 0; rep < 2; rep++) { for (var c = 0; c < 2; c++) {
       let ci = i32(select(P.k.y, P.k.z, c == 1)); if (ci < 0) { continue; }
       let hc = partHit(ci, o, d, false, useExact); if (!hc.ok || hc.t > t + 1e-4) { continue; }
-      let ec = partHit(ci, o, d, true, useExact); if (ec.t > t) { t = ec.t; n = -ec.n; col = parts[ci].col; }
+      let ec = partHit(ci, o, d, true, useExact); if (ec.t > t) { t = ec.t; n = -ec.n; col = parts[ci].col; id = -1.; }
     } }
     if (t >= tout - 1e-4) { return out; }
   }
-  if (t > 1e-3 && t < limit) { out.t = t; out.n = n; out.col = col; }
+  if (t > 1e-3 && t < limit) { out.t = t; out.n = n; out.col = col; out.id = id; }
   return out;
 }
 fn trace(o: vec3f, d: vec3f, useExact: bool) -> SHit {
-  var best: SHit; best.t = 1e9; best.n = vec3f(0., 1., 0.); best.col = vec4f(0.);
+  var best: SHit; best.t = 1e9; best.n = vec3f(0., 1., 0.); best.col = vec4f(0.); best.id = -1.;
   let np = i32(u.view.z);
   for (var i = 0; i < np; i++) {
     if (parts[i].k.x > .5) { continue; }
@@ -353,6 +354,57 @@ fn shadowed(p: vec3f, l: vec3f, useExact: bool) -> bool {
     let h = partHit(i, p, l, false, useExact); if (h.ok && h.t > 2e-3) { return true; }
   }
   return false;
+}
+// Soft shadows from a lamp with a size, with no extra rays. Looking along the ray to the lamp, a part's outline is
+// its support map read in directions square to the ray. How far a ray that misses the part clears that outline is
+// the largest of dot(ray point - farthest point, direction) over those directions. The search keeps two farthest
+// points and asks next in the direction square to the line between them, towards the ray, so it settles on a flat
+// side as well as on a curve. The lamp is counted as hidden in proportion to that clearance against the lamp's width
+// at the blocker's distance. The soft edge lies wholly outside the hard shadow, so shadows grow a little with the
+// lamp instead of keeping their middle line.
+fn segDist(a: vec3f, b: vec3f) -> f32 { let ab = b - a; let t = clamp(dot(-a, ab) / max(dot(ab, ab), 1e-12), 0., 1.); let c = a + t * ab; return dot(c, c); }
+fn softPart(pi: i32, o: vec3f, dw: vec3f, a: f32) -> f32 {
+  let P = parts[pi]; let q = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
+  let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
+  let dl = vec3f(dot(P.m0.xyz, dw), dot(P.m1.xyz, dw), dot(P.m2.xyz, dw)); let d = normalize(dl);
+  let rb = P.a.x; let oc = ol - P.mid.xyz; let bq = dot(oc, d);
+  let reach = rb + 2. * a * (rb - bq); let off = sqrt(max(dot(oc, oc) - bq * bq, 0.));
+  var vis = 1.;
+  // Only parts that are not wholly behind the point, and whose bound the ray passes near enough.
+  if (rb - bq > 0. && off <= reach && off > 1e-6) {
+    // Farthest points are kept as seen from the ray, flattened along it: fa and fb. ta and tb: how far along the ray they lie.
+    var e = normalize(oc - bq * d); var s = sup(pi, e) - oc; var ta = dot(s, d); var fa = s - ta * d;
+    var best = dot(-fa, e); var tBest = ta;
+    e = normalize(-fa + e * 1e-6); s = sup(pi, e) - oc; var tb = dot(s, d); var fb = s - tb * d;
+    var g = dot(-fb, e); if (g > best) { best = g; tBest = tb; }
+    for (var k = 0; k < 5; k++) {
+      var n = cross(d, fb - fa); if (dot(n, fa) > 0.) { n = -n; }
+      e = normalize(n + e * 1e-6); s = sup(pi, e) - oc; let tc = dot(s, d); let fc = s - tc * d;
+      g = dot(-fc, e); if (g > best) { best = g; tBest = tc; }
+      if (segDist(fa, fc) < segDist(fc, fb)) { fb = fc; tb = tc; } else { fa = fc; ta = tc; }
+    }
+    let edge = smoothstep(mix(rb, reach, .5), reach, off);             // no step where the search stops looking
+    let t = clamp(best / max(2. * a * tBest, 1e-5), 0., 1.);
+    // The hit test and this search differ by a hair at the rim. A ray that misses but runs within that hair inside the
+    // outline counts as dark; deeper inside, the part is not in the way at all (it is behind the point, or wraps it).
+    let rim = smoothstep(.02, .05, -best / rb);
+    vis = mix(select(rim, t * t * (3. - 2. * t), best > 0.), 1., edge);
+    vis = select(vis, 1., tBest <= 0.);
+  }
+  return vis;
+}
+// How much of the lamp a point sees: 0 or 1 for a point lamp, in between at the edge of a shadow when the lamp has a
+// size (u.sun.w). own: the part the point lies on; a convex part cannot shade its own outside surface.
+fn sunlight(p: vec3f, l: vec3f, useExact: bool, own: i32) -> f32 {
+  let hard = shadowed(p, l, useExact);
+  var vis = 1.; let np = i32(u.view.z);
+  if (!hard && u.sun.w > 0. && !useExact) {
+    for (var i = 0; i < np; i++) {
+      if (parts[i].k.x < .5 && i != own) { vis = min(vis, softPart(i, p, l, u.sun.w)); }
+    }
+  }
+  if (hard || !(vis >= 0. && vis <= 1.)) { vis = 0.; }
+  return vis;
 }
 fn camRay(uv: vec2f) -> vec3f { return normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); }
 `;
@@ -387,15 +439,15 @@ const DRAW = SHADE + /* wgsl */`
     let x = clamp(abs(h.t - e.t) / .01, 0., 1.);                                          // full scale = 1% of a unit
     return vec4f(mix(vec3f(.08, .1, .12), vec3f(1., .9, .3), sqrt(x)), 1.);
   }
-  var col: vec3f; var p: vec3f; var n: vec3f; var alb: vec3f; var gloss = .1; var hit = h.t < 1e8;
+  var col: vec3f; var p: vec3f; var n: vec3f; var alb: vec3f; var gloss = .1; var hit = h.t < 1e8; var own = -1;
   let tg = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
   if (tg < h.t) { hit = true; p = ro + tg * rd; n = vec3f(0., 1., 0.); alb = groundAlb(p); }
-  else if (hit) { p = ro + h.t * rd; n = h.n; alb = h.col.rgb; gloss = h.col.a; }
+  else if (hit) { p = ro + h.t * rd; n = h.n; alb = h.col.rgb; gloss = h.col.a; own = i32(h.id); }
   if (!hit) { col = sky(rd); }
   else if (mode == 1) { col = n * .5 + .5; }
   else {
     var sun = max(dot(n, L), 0.);
-    if (u.opt.y > .5 && sun > 0. && shadowed(p + n * 4e-3, L, mode == 3)) { sun = 0.; }
+    if (u.opt.y > .5 && sun > 0.) { sun *= sunlight(p + n * 4e-3, L, mode == 3, own); }
     col = lit(p, n, alb, gloss, rd, sun);
   }
   return tone(col, frag.xy);
@@ -471,7 +523,7 @@ fn shadePart(v: V, cull: bool) -> Out {
   let p = ro + h.t * rd; let z = dot(p - ro, u.fwd.xyz); o.depth = (z - .1) * 100. / 99.9 / z;
   if (u.opt.x == 1.) { o.col = tone(h.n * .5 + .5, v.clip.xy); return o; }
   let L = normalize(u.sun.xyz); var sun = max(dot(h.n, L), 0.);
-  if (u.opt.y > .5 && sun > 0. && shadowed(p + h.n * 4e-3, L, false)) { sun = 0.; }
+  if (u.opt.y > .5 && sun > 0.) { sun *= sunlight(p + h.n * 4e-3, L, false, i32(h.id)); }
   o.col = tone(lit(p, h.n, h.col.rgb, h.col.a, rd, sun), v.clip.xy); return o;
 }
 @fragment fn fsProxy(v: V) -> Out { return shadePart(v, true); }
@@ -482,7 +534,7 @@ fn shadePart(v: V, cull: bool) -> Out {
   let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
   let ro = u.pos.xyz; let rd = camRay(uv); var col = sky(rd);
   if (rd.y < -1e-5) { let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.); var sun = max(dot(n, normalize(u.sun.xyz)), 0.);
-    if (u.opt.y > .5 && shadowed(p + n * 4e-3, normalize(u.sun.xyz), false)) { sun = 0.; }
+    if (u.opt.y > .5) { sun *= sunlight(p + n * 4e-3, normalize(u.sun.xyz), false, -1); }
     col = select(lit(p, n, groundAlb(p), .1, rd, sun), n * .5 + .5, u.opt.x == 1.); }
   return tone(col, frag.xy);
 }`;
@@ -675,7 +727,7 @@ async function start() {
     
   }
   const uni = (c, w, h, np, iters, mode, shadows, mpart = 0) => new Float32Array([...c.pos, c.shift, ...c.right, c.tan * c.aspect, ...c.up, c.tan, ...c.fwd, 0,
-    w, h, np, iters, mode, shadows, 2.5 / S, mpart, .45, .8, .35, 0, dbg.t, $('polish').checked ? dbg.pol : 0, opts.solver, 0]);
+    w, h, np, iters, mode, shadows, 2.5 / S, mpart, .45, .8, .35, +$('soft').value, dbg.t, $('polish').checked ? dbg.pol : 0, opts.solver, 0]);
   const useTris = () => $('renderer').value === 'tri';
   const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 2 });
   const qres = stamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
@@ -777,7 +829,7 @@ async function start() {
   $('size').addEventListener('change', e => setSize(+e.target.value));
   $('measure').addEventListener('click', measure);
   for (const id of ['renderer', 'detail', 'scene']) $(id).addEventListener('change', () => { $('stats').textContent = ''; statAt = 0; });
-  for (const id of ['morph', 'iters']) { const el = $(id), sync = () => el.previousElementSibling.textContent = id === 'morph' ? `${MORPH[Math.floor(el.value) % 8]} → ${MORPH[(Math.floor(el.value) + 1) % 8]}` : el.value;
+  for (const id of ['morph', 'iters', 'soft']) { const el = $(id), sync = () => el.previousElementSibling.textContent = id === 'morph' ? `${MORPH[Math.floor(el.value) % 8]} → ${MORPH[(Math.floor(el.value) + 1) % 8]}` : el.value;
     el.addEventListener('input', () => { sync(); if (id === 'morph') $('auto').checked = false; }); sync(); }
   const ptr = new Map(); let pinch = 0;
   canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0; });

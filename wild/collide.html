@@ -30,6 +30,7 @@
     <option value="h2">Mesh hull, 162 vertices</option></select></label>
   <label class="check"><input type="checkbox" id="run" checked>Run</label>
   <label class="check"><input type="checkbox" id="shadows" checked>Shadows</label>
+  <label>Lamp size (0 = hard shadows) <input type="range" id="soft" min="0" max="0.2" step="0.005" value="0.06"></label>
   <button id="drop">Drop again</button>
   <div id="stats"></div>
 </div>
@@ -403,6 +404,44 @@ fn partHit(pi: i32, o: vec3f, d: vec3f) -> Hit {
   var h = enter(pi, vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q)), normalize(vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d))));
   h.n = P.m0.xyz * h.n.x + P.m1.xyz * h.n.y + P.m2.xyz * h.n.z; return h;
 }
+// Soft shadows from a lamp with a size, with no extra rays. Looking along the ray to the lamp, a part's outline is
+// its support map read in directions square to the ray. How far a ray that misses the part clears that outline is
+// the largest of dot(ray point - farthest point, direction) over those directions. The search keeps two farthest
+// points and asks next in the direction square to the line between them, towards the ray, so it settles on a flat
+// side as well as on a curve. The lamp is counted as hidden in proportion to that clearance against the lamp's width
+// at the blocker's distance. The soft edge lies wholly outside the hard shadow, so shadows grow a little with the
+// lamp instead of keeping their middle line.
+fn segDist(a: vec3f, b: vec3f) -> f32 { let ab = b - a; let t = clamp(dot(-a, ab) / max(dot(ab, ab), 1e-12), 0., 1.); let c = a + t * ab; return dot(c, c); }
+fn softPart(pi: i32, o: vec3f, dw: vec3f, a: f32) -> f32 {
+  let P = parts[pi]; let q = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
+  let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
+  let dl = vec3f(dot(P.m0.xyz, dw), dot(P.m1.xyz, dw), dot(P.m2.xyz, dw)); let d = normalize(dl);
+  let rb = P.a.x; let oc = ol; let bq = dot(oc, d);
+  let reach = rb + 2. * a * (rb - bq); let off = sqrt(max(dot(oc, oc) - bq * bq, 0.));
+  var vis = 1.;
+  // Only parts that are not wholly behind the point, and whose bound the ray passes near enough.
+  if (rb - bq > 0. && off <= reach && off > 1e-6) {
+    // Farthest points are kept as seen from the ray, flattened along it: fa and fb. ta and tb: how far along the ray they lie.
+    var e = normalize(oc - bq * d); var s = sup(pi, e) - oc; var ta = dot(s, d); var fa = s - ta * d;
+    var best = dot(-fa, e); var tBest = ta;
+    e = normalize(-fa + e * 1e-6); s = sup(pi, e) - oc; var tb = dot(s, d); var fb = s - tb * d;
+    var g = dot(-fb, e); if (g > best) { best = g; tBest = tb; }
+    for (var k = 0; k < 5; k++) {
+      var n = cross(d, fb - fa); if (dot(n, fa) > 0.) { n = -n; }
+      e = normalize(n + e * 1e-6); s = sup(pi, e) - oc; let tc = dot(s, d); let fc = s - tc * d;
+      g = dot(-fc, e); if (g > best) { best = g; tBest = tc; }
+      if (segDist(fa, fc) < segDist(fc, fb)) { fb = fc; tb = tc; } else { fa = fc; ta = tc; }
+    }
+    let edge = smoothstep(mix(rb, reach, .5), reach, off);             // no step where the search stops looking
+    let t = clamp(best / max(2. * a * tBest, 1e-5), 0., 1.);
+    // The hit test and this search differ by a hair at the rim. A ray that misses but runs within that hair inside the
+    // outline counts as dark; deeper inside, the part is not in the way at all (it is behind the point, or wraps it).
+    let rim = smoothstep(.02, .05, -best / rb);
+    vis = mix(select(rim, t * t * (3. - 2. * t), best > 0.), 1., edge);
+    vis = select(vis, 1., tBest <= 0.);
+  }
+  return vis;
+}
 `;
 const DRAW = WGSL + /* wgsl */`
 fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(d.y * 1.4 + .15, 0., 1.)); }
@@ -410,15 +449,18 @@ fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55),
 @fragment fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
   let ro = u.pos.xyz; let rd = normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); let np = i32(u.view.z);
-  var t = 1e9; var n = vec3f(0., 1., 0.); var alb = vec3f(0.); var gloss = .35;
-  for (var i = 0; i < np; i++) { let h = partHit(i, ro, rd); if (h.ok && h.t < t && h.t > 0.) { t = h.t; n = h.n; alb = parts[i].col.rgb; } }
+  var t = 1e9; var n = vec3f(0., 1., 0.); var alb = vec3f(0.); var gloss = .35; var own = -1;
+  for (var i = 0; i < np; i++) { let h = partHit(i, ro, rd); if (h.ok && h.t < t && h.t > 0.) { t = h.t; n = h.n; alb = parts[i].col.rgb; own = i; } }
   let tg = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
-  if (tg < t) { t = tg; n = vec3f(0., 1., 0.); let p = ro + tg * rd; let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
+  if (tg < t) { t = tg; own = -1; n = vec3f(0., 1., 0.); let p = ro + tg * rd; let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
     alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch); if (max(abs(p.x), abs(p.z)) > u.sun.w) { alb *= .55; } gloss = .05; }
   var col = sky(rd);
   if (t < 1e8) {
     let p = ro + t * rd; let L = normalize(u.sun.xyz); var sun = max(dot(n, L), 0.);
-    if (u.view.w > .5 && sun > 0.) { let q = p + n * 4e-3; for (var i = 0; i < np; i++) { let h = partHit(i, q, L); if (h.ok && h.t > 2e-3) { sun = 0.; break; } } }
+    if (u.view.w > .5 && sun > 0.) { let q = p + n * 4e-3; var hard = false; for (var i = 0; i < np; i++) { let h = partHit(i, q, L); if (h.ok && h.t > 2e-3) { hard = true; break; } }
+      // u.fwd.w: the lamp's size. A convex body cannot shade its own outside surface, so it is left out of the soft edge.
+      var vis = 1.; if (!hard && u.fwd.w > 0.) { for (var i = 0; i < np; i++) { if (i != own) { vis = min(vis, softPart(i, q, L, u.fwd.w)); } } }
+      if (hard || !(vis >= 0. && vis <= 1.)) { vis = 0.; } sun *= vis; }
     let spec = pow(max(dot(n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
     col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
   }
@@ -588,7 +630,7 @@ async function start() {
     const aspect = w/h, tan = .36, cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw)*cp, Math.sin(cam.pitch), Math.cos(cam.yaw)*cp];
     const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7, 0], mul(back, dist));
     device.queue.writeBuffer(pbo, 0, packParts(world));
-    device.queue.writeBuffer(ubo, 0, new Float32Array([...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), 0,
+    device.queue.writeBuffer(ubo, 0, new Float32Array([...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), +$('soft').value,
       w, h, world.length, $('shadows').checked ? 1 : 0, .45, .8, .35, HALF]));
     const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
     for (let r = 0; r < repeat; r++) {

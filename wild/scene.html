@@ -21,7 +21,10 @@
   <label>Model file<input type="file" id="file" accept=".glb,.gltf,.obj,.babylon"></label>
   <button id="town">Load Hill Valley (60 MB from babylonjs.com)</button>
   <label>Draw with<select id="renderer"><option value="proxy">Support maps</option><option value="tri">Triangles (source mesh)</option></select></label>
-  <label>Parts<select id="method"><option value="patch">Convex surface patches</option><option value="piece">One hull per connected piece</option></select></label>
+  <label>Parts<select id="method"><option value="patch">Convex surface patches</option><option value="piece">One hull per connected piece</option><option value="sealed">Sealed solids</option></select></label>
+  <label>Sealed: voxels on long side<select id="long"><option>16</option><option selected>32</option><option>64</option></select></label>
+  <label>Sealed: max parts per object<select id="most"><option>8</option><option selected>24</option><option>96</option></select></label>
+  <label>Sealed: fill<select id="rays"><option value="0">Flood from outside</option><option value="4">Flood + 4 of 6 rays</option></select></label>
   <label>Map size<select id="size"><option selected>32</option><option>64</option></select></label>
   <button id="measure" disabled>Measure speed and error</button>
   <div id="stats">Pick a file or load the town. Each part gets one flat colour (sampled from its texture); no textures, shadows, transparency or animation.</div>
@@ -31,6 +34,7 @@
 <script type="module">
 import { icosphere, staticMesh, polytope } from './mesh.js';
 import { WGSL, SHADE, PROXY } from './support-shaders.js';
+import { SEAL, objectsOf, sealObject } from './seal.js';
 const $ = id => document.getElementById(id), canvas = $('c');
 const status = s => { $('stats').textContent = s; };
 const tick = () => new Promise(r => setTimeout(r));
@@ -247,8 +251,18 @@ function targets() {
 async function build(model, method) {
   targets();
   const t0 = performance.now(), parts = [];
-  let done = 0;
-  for (const u of model.units) {
+  let done = 0, sealed = null;
+  if (method === 'sealed') {          // objects run across meshes, so this does not go mesh by mesh
+    Object.assign(SEAL, { rays: +$('rays').value, long: +$('long').value, maxParts: +$('most').value });
+    const objects = objectsOf(model.units.flatMap(u => u.tris), SEAL);
+    sealed = { objects: objects.length, surface: 0, enclosed: 0, byRays: 0, ...SEAL };
+    let last = performance.now();
+    for (const tris of objects) {
+      const base = parts.length; for (const p of sealObject(tris, SEAL, sealed)) parts.push(finishPart(p)); for (const t of tris) t.g = base + t.part;
+      done++;
+      if (performance.now() - last > 500) { status(`Sealing… ${done}/${objects.length} objects, ${parts.length} parts`); await tick(); last = performance.now(); }
+    }
+  } else for (const u of model.units) {
     const base = parts.length; parts.push(...partsOf(u, method).map(finishPart)); for (const t of u.tris) t.g = base + t.part;
     if (++done % 20 === 0) { status(`Splitting… ${done}/${model.units.length} meshes, ${parts.length} parts`); await tick(); }
   }
@@ -317,7 +331,7 @@ async function build(model, method) {
   const tbind = p => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [ent[0]] });
 
   const bytes = atlas.byteLength;
-  return { method, parts: parts.length, drawn: N, dropped, flat: drawn.filter(p => p.flat).length, splitMs, ntri, bytes,
+  return { method, sealed, parts: parts.length, drawn: N, dropped, flat: drawn.filter(p => p.flat).length, splitMs, ntri, bytes,
     bundles: { hide: hb.finish(), shade: sb.finish() }, drawnParts: drawn, proxy, inside, back, bind, pvb, tri, tback, tvb, tbind: tbind(tri), tbbind: tbind(tback),
     resources: [tex, pbo, ivb, iib, pvb, tvb] };
 }
@@ -390,7 +404,7 @@ async function measure() {
   status(describe() + `\n\nGPU per frame, 1280×800\nsupport maps ${proxy.toFixed(2)} ms\nsource triangles ${tri.toFixed(2)} ms\nsupport-map CPU ${r.cpuMs.toFixed(1)} ms\n\nAgainst the triangles, this view (% of pixels they cover)\nextra ${err.extra}%  missing ${err.missing}%\ndepth differs by > 0.05 of 20 units: ${err.depthOff}%`);
   return r;
 }
-const describe = () => `${data.total.toLocaleString()} source triangles (${built.ntri.toLocaleString()} drawn, degenerate ones skipped)\n${built.parts.toLocaleString()} convex parts (${built.flat.toLocaleString()} flat)` +
+const describe = () => (built.sealed ? `${built.sealed.objects.toLocaleString()} objects, ${built.sealed.long} voxels, up to ${built.sealed.maxParts} parts each\n` : '') + `${data.total.toLocaleString()} source triangles (${built.ntri.toLocaleString()} drawn, degenerate ones skipped)\n${built.parts.toLocaleString()} convex parts (${built.flat.toLocaleString()} flat)` +
   (built.dropped ? `, ${built.dropped} NOT drawn (atlas full)` : '') + `\n${data.units.length} meshes, ${(built.bytes / 1e6).toFixed(0)} MB of ${S}² maps, split ${(built.splitMs / 1000).toFixed(1)} s` +
   `\nNot drawn: ${data.skipped.transparent} see-through submeshes. Flat colour per part. No textures, shadows, transparency or animation.`;
 
@@ -411,7 +425,7 @@ async function load(root, file, box) {
 }
 $('file').addEventListener('change', e => { const f = e.target.files[0]; if (f) load('', f); });
 $('town').addEventListener('click', () => load(TOWN.url, TOWN.file, TOWN.box));
-for (const id of ['method', 'size']) $(id).addEventListener('change', () => data && rebuild().catch(e => status('Failed: ' + e.message)));
+for (const id of ['method', 'size', 'long', 'most', 'rays']) $(id).addEventListener('change', () => data && rebuild().catch(e => status('Failed: ' + e.message)));
 $('measure').addEventListener('click', measure);
 let drag = null;
 canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; });
