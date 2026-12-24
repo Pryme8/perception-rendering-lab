@@ -11,6 +11,12 @@ prior work, and a plain statement of how AI was used).
 None of the three beats triangles at drawing a static scene. Each makes something else cheap that triangles
 need a separate system for.
 
+All three are at a very early stage of research and development: weeks of work, one machine, demos rather than
+engines. The numbers here are a first measurement, not a ceiling. Where effort went into speed it paid quickly
+(support maps went from 6.6 to 57 times slower than triangles to about 3 to 9; the resonant packet build for a
+345,451-packet town went from 22.3 s to 0.24 s by moving to the GPU), and much is still untried, so further gains
+in speed and capability look likely. They are not yet shown.
+
 | Method | Folder | Branch | Idea |
 |---|---|---|---|
 | Resonant surfaces | `resonant/` | `method/resonant-surfaces` | Wave packets; a surface is where their phases agree. Babylon.js + WebGPU. |

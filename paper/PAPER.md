@@ -43,6 +43,12 @@ is not new.
 
 ## 1. Aim and scope
 
+**Stage of the work.** All three are at a very early stage of research and development: weeks of work, one machine, demos rather than
+engines. The numbers here are a first measurement, not a ceiling. Where effort went into speed it paid quickly
+(support maps went from 6.6 to 57 times slower than triangles to about 3 to 9; the resonant packet build for a
+345,451-packet town went from 22.3 s to 0.24 s by moving to the GPU), and much is still untried, so further gains
+in speed and capability look likely. They are not yet shown.
+
 The human author's aim was rendering that comes closer to how people and animals perceive the world than
 conventional renderers do. The methods borrow three ideas from perception research:
 
@@ -530,6 +536,20 @@ worst. Replacing the collider by a stand-in and placing bodies at "just touching
 
 GPU narrow phase: 4,096 pairs in 2.3 ms against 66 ms on the CPU, but 3.8 ms once results are read back,
 and slower than the CPU below a few hundred pairs.
+
+**Soft shadows from the outline.** With a lamp of angular size a, the ray to the lamp that misses a part still
+passes its outline at some clearance c = max over directions e square to the ray of e . (x - s(e)), where s is the
+part's support map. Seven lookups find c, and the lamp is counted as hidden in proportion to c / (a t), t being the
+distance to the blocker. No extra rays are cast. Cost at 777 by 949: car 0.39 to 0.46 ms hard, 0.46 to 0.52 ms
+soft; 100 shapes 0.79 against 1.25 ms. The soft edge lies outside the hard shadow only, parts combine by the
+darkest, and the result was judged by eye with no many-ray reference.
+
+**Sealed solids for scene files.** Grouping the town's triangles into 1,008 objects, voxelising each (32 on the
+long side) and fitting hulls to the pieces gives 10,096 parts instead of 41,074, 83 MB of maps instead of 337, and
+0.29 to 0.34 ms of GPU time instead of 0.82 to 1.13 (triangles 0.05 to 0.10 ms; lowest of five medians, noisy).
+Missing pixels fall (3.40/1.26/5.86% to 2.03/0.88/0.87% in three views) but small depth errors above 0.05 units
+about double in two views (5.7 to 11.4%), trees become lumps and window colours are lost. Flood fill from outside
+does not seal open backs or floors; the gain comes from larger fitted hulls.
 
 ### 4.4 Assessment
 

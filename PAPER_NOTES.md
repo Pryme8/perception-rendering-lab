@@ -189,3 +189,13 @@ identical, phases 0.0005 rad at the 99th centile (worst 0.05, showcase). Times (
 24 ms, knot 1,005 to 47, showcase 3,165 to 77, Hill Valley at 345,451 packets 22.3 s to 0.24 s. Packet choosing
 with typed arrays: 12.7 s to 3.5 s, same packets. Ripple links are now made on the first strike. Left on the CPU:
 reading the scene (6 s for the town), choosing packets, coarse cell lists.
+
+Support maps, 2026-12-24: soft shadows from the outline (index.html, collide.html, "Lamp size"): clearance of the
+sun ray from each part's outline by seven support lookups, hidden fraction = clearance / (lamp size x blocker
+distance), outside the hard shadow only. 777x949, lamp 0.1 against 0: car 0.39-0.46 to 0.46-0.52 ms, 100 shapes
+0.79 to 1.25 ms. By eye only. A two-sided ramp failed (inside search climbs to the far side; rings and arcs).
+Sealed solids (scene.html, seal.js; agent's numbers, part count and map size re-checked by the orchestrator: 10,096
+parts, 83 MB, split 24.3 s): town 41,074 to 10,096 parts, 337 to 83 MB, GPU .82/1.13/.88 to .29/.33/.34 ms, missing
+3.40/1.26/5.86 to 2.03/.88/.87 %, depth off > .05 units 5.7/4.8/13.6 to 11.4/11.6/13.2 %. Flood fill does not seal
+open shells. Not checked: grouping object by object, colour error, cube and torus through the new path.
+Framing agreed with the owner: all three methods are very early; present further gains as likely, not shown.
