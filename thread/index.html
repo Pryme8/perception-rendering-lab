@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>One thread</title>
+<style>
+  :root { color-scheme: dark; --ink:#ece7df; --dim:#a39d94; --line:#ffffff24; --hot:#f2a36b; }
+  * { box-sizing: border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#0b0b0e; color:var(--ink);
+    font:14px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+  #panel { position:fixed; left:16px; top:16px; width:270px; max-height:calc(100% - 32px); overflow:auto;
+    background:#131318e6; border:1px solid var(--line); border-radius:8px; }
+  summary { padding:10px 14px; font-weight:600; cursor:pointer; }
+  .body { padding:2px 14px 14px; display:grid; gap:12px; }
+  .seg { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  button { font:inherit; color:inherit; background:none; border:0; padding:7px 4px; cursor:pointer; }
+  .seg button[aria-pressed=true] { background:var(--ink); color:#131318; }
+  #play { background:var(--hot); color:#1c1009; font-weight:600; border-radius:6px; }
+  label { display:grid; grid-template-columns:1fr auto; gap:2px 8px; }
+  label output { color:var(--dim); font-variant-numeric:tabular-nums; }
+  label input[type=range] { grid-column:1/-1; width:100%; margin:0; accent-color:var(--hot); }
+  label.check { grid-template-columns:auto 1fr; align-items:center; }
+  .check input { accent-color:var(--hot); margin:0; }
+  #stats { color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; border-top:1px solid var(--line); padding-top:10px; white-space:pre-line; }
+  #error { position:fixed; inset:0; display:none; place-content:center; padding:24px; text-align:center; background:#0b0b0e; }
+  :focus-visible { outline:2px solid var(--hot); outline-offset:2px; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="A shape drawn by one continuous thread. Drag to orbit, scroll to zoom."></canvas>
+<details id="panel" open>
+  <summary>One thread</summary>
+  <div class="body">
+    <div class="seg" id="shape">
+      <button data-v="sphere" aria-pressed="false">Sphere</button>
+      <button data-v="bunny" aria-pressed="true">Bunny</button>
+      <button data-v="rings" aria-pressed="false">Rings</button>
+    </div>
+    <div class="seg" id="mode">
+      <button data-v="0" aria-pressed="true">Solid</button>
+      <button data-v="1" aria-pressed="false">Thread</button>
+      <button data-v="2" aria-pressed="false">Passes</button>
+    </div>
+    <button id="play">Wind the thread</button>
+    <label>Thread length<output></output><input type="range" id="len" min="0" max="1" step="0.001" value="1"></label>
+    <label>Ribbon width<output></output><input type="range" id="fill" min="0.1" max="1.4" step="0.01" value="0.9"></label>
+    <label class="check"><input type="checkbox" id="tun">Show tunnel jumps</label>
+    <div id="stats">Winding the thread…</div>
+  </div>
+</details>
+<div id="error" role="alert"></div>
+<script type="module">
+const $ = id => document.getElementById(id);
+const N_TARGET = +new URLSearchParams(location.search).get('n') || 40000, LEVELS = 9, BOX = 1.3;
+const seeded = s => () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32);
+
+// ---------------------------------------------------------------- shapes (signed distance, approximate is fine)
+const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * .25; };
+const sph = (x, y, z, cx, cy, cz, r) => Math.hypot(x - cx, y - cy, z - cz) - r;
+function cap(x, y, z, ax, ay, az, bx, by, bz, r) {
+  const px = x - ax, py = y - ay, pz = z - az, dx = bx - ax, dy = by - ay, dz = bz - az;
+  const h = Math.max(0, Math.min(1, (px*dx + py*dy + pz*dz) / (dx*dx + dy*dy + dz*dz)));
+  return Math.hypot(px - dx*h, py - dy*h, pz - dz*h) - r;
+}
+const SHAPES = {
+  sphere: (x, y, z) => Math.hypot(x, y, z) - .95,
+  bunny: (x, y, z) => {
+    const ex = x / .55, ey = (y + .25) / .5, ez = z / .7, el = Math.hypot(ex, ey, ez);
+    let d = (el - 1) * .5;                                   // body
+    d = smin(d, sph(x, y, z, 0, .35, .5, .33), .12);         // head
+    d = smin(d, cap(x, y, z, .12, .6, .45, .22, 1.05, .3, .08), .06);
+    d = smin(d, cap(x, y, z, -.12, .6, .45, -.22, 1.05, .3, .08), .06);
+    d = smin(d, sph(x, y, z, 0, -.2, -.72, .14), .05);       // tail
+    d = smin(d, sph(x, y, z, .28, -.68, .35, .16), .08);
+    return smin(d, sph(x, y, z, -.28, -.68, .35, .16), .08);
+  },
+  rings: (x, y, z) => {                                      // three separate pieces: the thread must jump
+    const a = Math.hypot(Math.hypot(x + .35, y) - .6, z) - .14;
+    const b = Math.hypot(Math.hypot(x - .35, z) - .6, y) - .14;
+    return Math.min(a, b, sph(x, y, z, 0, 1.0, 0, .17));
+  },
+};
+
+// ---------------------------------------------------------------- surface samples from a distance function
+function sampleSurface(f, want, seed) {
+  const rnd = seeded(seed), G = 40, cs = 2 * BOX / G, eps = .012, h = 1e-3, cells = [];
+  for (let k = 0; k < G; k++) for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
+    const x = -BOX + (i + .5) * cs, y = -BOX + (j + .5) * cs, z = -BOX + (k + .5) * cs;
+    if (Math.abs(f(x, y, z)) < cs * 1.6) cells.push(x, y, z);
+  }
+  const pos = new Float32Array(want * 3), nor = new Float32Array(want * 3), nc = cells.length / 3;
+  let n = 0, tries = 0, inShell = 0;
+  while (n < want && tries < want * 400) {
+    tries++;
+    const c = (rnd() * nc | 0) * 3;
+    let x = cells[c] + (rnd() - .5) * cs, y = cells[c+1] + (rnd() - .5) * cs, z = cells[c+2] + (rnd() - .5) * cs, d = f(x, y, z);
+    if (Math.abs(d) > eps * 4) continue;
+    let gx, gy, gz, g2;
+    const grad = () => { gx = (f(x+h,y,z) - f(x-h,y,z)) / (2*h); gy = (f(x,y+h,z) - f(x,y-h,z)) / (2*h); gz = (f(x,y,z+h) - f(x,y,z-h)) / (2*h); g2 = gx*gx + gy*gy + gz*gz || 1e-12; };
+    grad(); if (Math.abs(d) / Math.sqrt(g2) > eps) continue;
+    inShell++;
+    for (let it = 0; it < 4; it++) { const s = d / g2; x -= gx * s; y -= gy * s; z -= gz * s; d = f(x, y, z); grad(); }
+    const gl = Math.sqrt(g2);
+    pos[n*3] = x; pos[n*3+1] = y; pos[n*3+2] = z; nor[n*3] = gx / gl; nor[n*3+1] = gy / gl; nor[n*3+2] = gz / gl; n++;
+  }
+  return { n, pos, nor, area: inShell / tries * nc * cs ** 3 / (2 * eps) };
+}
+
+// ---------------------------------------------------------------- one thread
+// Passes: each pass is an evenly spread set of new points, twice as many as the one before, so every
+// prefix that ends on a pass covers the whole shape. Within a pass the thread walks to the nearest
+// unvisited point, starting where the previous pass stopped.
+function windThread(S, target) {
+  const { pos, n: M } = S, taken = new Uint8Array(M), order = [], passOf = [], passEnd = [];
+  const rFinal = Math.sqrt(.62 * S.area / target), HB = 1 << 18, head = new Int32Array(HB), next = new Int32Array(M);
+  const key = (x, y, z, inv) => ((Math.floor(x * inv) * 73856093) ^ (Math.floor(y * inv) * 19349663) ^ (Math.floor(z * inv) * 83492791)) & (HB - 1);
+  let last = -1;
+  for (let lv = 0; lv <= LEVELS; lv++) {
+    const r = rFinal * 2 ** ((LEVELS - lv) / 2), inv = 1 / r, r2 = r * r, fresh = [];
+    head.fill(-1);
+    const insert = i => { const k = key(pos[i*3], pos[i*3+1], pos[i*3+2], inv); next[i] = head[k]; head[k] = i; };
+    for (const i of order) insert(i);
+    for (let i = 0; i < M; i++) { if (taken[i]) continue;
+      const x = pos[i*3], y = pos[i*3+1], z = pos[i*3+2]; let ok = true;
+      for (let a = -1; a <= 1 && ok; a++) for (let b = -1; b <= 1 && ok; b++) for (let c = -1; c <= 1 && ok; c++)
+        for (let j = head[key(x + a*r, y + b*r, z + c*r, inv)]; j >= 0; j = next[j]) {
+          const dx = pos[j*3]-x, dy = pos[j*3+1]-y, dz = pos[j*3+2]-z; if (dx*dx + dy*dy + dz*dz < r2) { ok = false; break; } }
+      if (ok) { taken[i] = 1; insert(i); fresh.push(i); order.push(i); }
+    }
+    order.length -= fresh.length;
+    // nearest-neighbour walk through this pass
+    const cell = r * 1.5, ci = 1 / cell, left = new Set(fresh); head.fill(-1);
+    for (const i of fresh) { const k = key(pos[i*3], pos[i*3+1], pos[i*3+2], ci); next[i] = head[k]; head[k] = i; }
+    const done = new Uint8Array(M);
+    let cur = last >= 0 ? last : fresh[0];
+    while (left.size) {
+      const x = pos[cur*3], y = pos[cur*3+1], z = pos[cur*3+2]; let best = -1, bd = Infinity;
+      for (let ring = 1; ring <= 3 && best < 0; ring++)
+        for (let a = -ring; a <= ring; a++) for (let b = -ring; b <= ring; b++) for (let c = -ring; c <= ring; c++) {
+          if (ring > 1 && Math.max(Math.abs(a), Math.abs(b), Math.abs(c)) < ring) continue;
+          for (let j = head[key(x + a*cell, y + b*cell, z + c*cell, ci)]; j >= 0; j = next[j]) { if (done[j]) continue;
+            const dx = pos[j*3]-x, dy = pos[j*3+1]-y, dz = pos[j*3+2]-z, d = dx*dx + dy*dy + dz*dz; if (d < bd) { bd = d; best = j; } } }
+      if (best < 0) for (const j of left) { const dx = pos[j*3]-x, dy = pos[j*3+1]-y, dz = pos[j*3+2]-z, d = dx*dx + dy*dy + dz*dz; if (d < bd) { bd = d; best = j; } }
+      done[best] = 1; left.delete(best); order.push(best); passOf.push(lv); cur = best;
+    }
+    last = cur; passEnd.push(order.length);
+  }
+  const n = order.length, P = new Float32Array(n * 3), Nn = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { const j = order[i] * 3; P.set(pos.subarray(j, j + 3), i * 3); Nn.set(S.nor.subarray(j, j + 3), i * 3); }
+  return { n, pos: P, nor: Nn, passOf: Uint8Array.from(passOf), passEnd, area: S.area };
+}
+const spacing = (T, count) => Math.sqrt(T.area / Math.max(count, 1));
+// Samples in the passes that are complete at this length: they alone decide how wide the ribbon must be.
+function settled(T, count) { let c = T.passEnd[0]; for (const e of T.passEnd) if (e <= count) c = e; return Math.min(c, Math.max(count, 1)); }
+// The thread "tunnels" (is not drawn) where a step is too long for its pass, or where it would cut
+// through space between two different sheets of surface instead of running along one.
+function markTunnels(T) {
+  T.tun = new Uint8Array(T.n); T.tun[T.n - 1] = 1;
+  for (let i = 0; i + 1 < T.n; i++) { const p = T.passOf[i], cnt = T.passEnd[p] - (p ? T.passEnd[p-1] : 0), j = i * 3;
+    const dx = T.pos[j+3]-T.pos[j], dy = T.pos[j+4]-T.pos[j+1], dz = T.pos[j+5]-T.pos[j+2], L = Math.hypot(dx, dy, dz);
+    const nn = T.nor[j]*T.nor[j+3] + T.nor[j+1]*T.nor[j+4] + T.nor[j+2]*T.nor[j+5], lift = Math.abs(dx*T.nor[j] + dy*T.nor[j+1] + dz*T.nor[j+2]);
+    T.tun[i] = L > 2.6 * Math.sqrt(T.area / cnt) || nn < .5 || lift > .45 * L ? 1 : 0; }
+}
+
+// ---------------------------------------------------------------- measurements
+function coverage(T, ref, count, fill, discsOnly) {
+  const w = fill * spacing(T, settled(T, count)), cell = Math.max(w * 2, .02), ci = 1 / cell, grid = new Map();
+  const K = (x, y, z) => (Math.floor(x * ci) + 512) + 1024 * ((Math.floor(y * ci) + 512) + 1024 * (Math.floor(z * ci) + 512));
+  for (let i = 0; i < count; i++) { const k = K(T.pos[i*3], T.pos[i*3+1], T.pos[i*3+2]); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(i); }
+  let holes = 0, e2 = 0, hit = 0;
+  for (let q = 0; q < ref.n; q++) {
+    const x = ref.pos[q*3], y = ref.pos[q*3+1], z = ref.pos[q*3+2]; let bd = Infinity, off = 0;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+      const list = grid.get(K(x + a*cell, y + b*cell, z + c*cell)); if (!list) continue;
+      for (const i of list) {
+        const ax = T.pos[i*3], ay = T.pos[i*3+1], az = T.pos[i*3+2]; let dx = 0, dy = 0, dz = 0;
+        if (i + 1 < count && !T.tun[i] && !discsOnly) { dx = T.pos[i*3+3]-ax; dy = T.pos[i*3+4]-ay; dz = T.pos[i*3+5]-az; }
+        const px = x-ax, py = y-ay, pz = z-az, l2 = dx*dx + dy*dy + dz*dz, t = l2 ? Math.max(0, Math.min(1, (px*dx + py*dy + pz*dz) / l2)) : 0;
+        const rx = px - dx*t, ry = py - dy*t, rz = pz - dz*t, on = rx*T.nor[i*3] + ry*T.nor[i*3+1] + rz*T.nor[i*3+2];
+        const d = Math.sqrt(Math.max(rx*rx + ry*ry + rz*rz - on*on, 0));       // distance within the ribbon's plane
+        if (d < bd && Math.abs(on) < 2 * w) { bd = d; off = on; }
+      } }
+    if (bd > w) holes++; else { hit++; e2 += off * off; }
+  }
+  return { holes: holes / ref.n * 100, rms: Math.sqrt(e2 / Math.max(hit, 1)) / BOX * 100, width: w };
+}
+// Size of the thread as a signal: 14-bit positions stored as steps from the previous sample, plus the
+// normal stored as one twist angle about the thread's direction. Reported as entropy, the floor a coder can reach.
+function entropy(sym) { const m = new Map(); for (const s of sym) m.set(s, (m.get(s) || 0) + 1); let h = 0; for (const c of m.values()) { const p = c / sym.length; h -= p * Math.log2(p); } return h; }
+function signalSize(T, shuffle) {
+  const n = T.n, idx = Array.from({ length: n }, (_, i) => i), q = 16383 / (2 * BOX), rnd = seeded(5);
+  if (shuffle) for (let i = n - 1; i > 0; i--) { const j = rnd() * (i + 1) | 0; [idx[i], idx[j]] = [idx[j], idx[i]]; }
+  const d = [[], [], []], tw = []; let prev = [0, 0, 0], err = 0, pt = 0, ref = null, outright = 0;
+  for (let s = 0; s < n; s++) { const i = idx[s], p = [0, 1, 2].map(a => Math.round((T.pos[i*3+a] + BOX) * q));
+    for (let a = 0; a < 3; a++) d[a].push(p[a] - prev[a]);
+    // twist: angle of the normal around the step direction, measured from a frame carried along the thread
+    let t = [p[0]-prev[0], p[1]-prev[1], p[2]-prev[2]]; const tl = Math.hypot(...t) || 1; t = t.map(v => v / tl);
+    const nrm = [T.nor[i*3], T.nor[i*3+1], T.nor[i*3+2]];
+    if (shuffle || s === 0 || T.tun[i - 1]) { outright++; ref = nrm; prev = p; pt = 0; continue; }
+    if (!ref) ref = Math.abs(t[1]) < .9 ? [0, 1, 0] : [1, 0, 0];
+    let rd = ref[0]*t[0] + ref[1]*t[1] + ref[2]*t[2]; let u = ref.map((v, a) => v - rd * t[a]); let ul = Math.hypot(...u);
+    if (ul < 1e-3) { u = Math.abs(t[1]) < .9 ? [0, 1, 0] : [1, 0, 0]; rd = u[0]*t[0] + u[1]*t[1] + u[2]*t[2]; u = u.map((v, a) => v - rd * t[a]); ul = Math.hypot(...u); }
+    u = u.map(v => v / ul); const v = [t[1]*u[2]-t[2]*u[1], t[2]*u[0]-t[0]*u[2], t[0]*u[1]-t[1]*u[0]];
+    const ang = Math.atan2(nrm[0]*v[0] + nrm[1]*v[1] + nrm[2]*v[2], nrm[0]*u[0] + nrm[1]*u[1] + nrm[2]*u[2]);
+    const qa = Math.round(ang / (2 * Math.PI) * 256) & 255, back = qa / 256 * 2 * Math.PI;
+    const dec = u.map((x, a) => x * Math.cos(back) + v[a] * Math.sin(back));
+    err += Math.acos(Math.min(1, dec[0]*nrm[0] + dec[1]*nrm[1] + dec[2]*nrm[2])) ** 2;
+    tw.push((qa - pt) & 255); pt = qa; ref = dec; prev = p; }
+  const posBits = entropy(d[0]) + entropy(d[1]) + entropy(d[2]), nrmBits = ((tw.length ? entropy(tw) * tw.length : 0) + 16 * outright) / n, bits = posBits + nrmBits;
+  return { bytesPerSample: bits / 8, posBytes: posBits / 8, normalBytes: nrmBits / 8, total: bits / 8 * n, normalErrDeg: Math.sqrt(err / Math.max(tw.length, 1)) * 180 / Math.PI };
+}
+
+// ---------------------------------------------------------------- GPU
+const WGSL = /* wgsl */`
+struct U { vp: mat4x4f, eye: vec4f, p: vec4f, q: vec4f };   // p = half-width, count, colour mode, total; q = passes, head glow
+struct Smp { pos: vec3f, lim: f32, n: vec3f, lap: f32 };
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> S: array<Smp>;
+struct V { @builtin(position) clip: vec4f, @location(0) loc: vec3f, @location(1) na: vec3f, @location(2) nb: vec3f,
+  @location(3) world: vec3f, @location(4) @interpolate(flat) info: vec2f };
+@vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V {
+  let A = S[ii]; let B = S[min(ii + 1u, u32(u.p.y) - 1u)];
+  var d = B.pos - A.pos; var L = length(d); var nb = B.n;
+  if (A.lim > .5 || L < 1e-6) { L = 0.; nb = A.n; d = cross(A.n, select(vec3f(0., 1., 0.), vec3f(1., 0., 0.), abs(A.n.y) > .9)); }
+  let t = normalize(d); let s = normalize(cross(A.n, t)); let w = u.p.x;
+  let k = array<vec2f, 6>(vec2f(0., -1.), vec2f(1., -1.), vec2f(0., 1.), vec2f(0., 1.), vec2f(1., -1.), vec2f(1., 1.))[vi];
+  let along = mix(-w, L + w, k.x); let p = A.pos + t * along + s * k.y * w;
+  var o: V; o.clip = u.vp * vec4f(p, 1.); o.loc = vec3f(along, k.y * w, L); o.na = A.n; o.nb = nb; o.world = p;
+  o.info = vec2f(f32(ii), A.lap); return o;
+}
+fn hue(h: f32) -> vec3f { return clamp(abs(fract(h + vec3f(0., 2. / 3., 1. / 3.)) * 6. - 3.) - 1., vec3f(0.), vec3f(1.)); }
+@fragment fn fs(v: V) -> @location(0) vec4f {
+  let w = u.p.x; let L = v.loc.z;
+  let dx = v.loc.x - clamp(v.loc.x, 0., L); let r = length(vec2f(dx, v.loc.y)) / w;
+  if (r > 1.) { discard; }
+  let n = normalize(mix(v.na, v.nb, clamp(v.loc.x / max(L, 1e-6), 0., 1.)));
+  let view = normalize(u.eye.xyz - v.world);
+  if (dot(n, view) < -.05) { discard; }
+  var base = vec3f(.86, .8, .72);
+  let t = v.info.x / u.p.w;
+  if (u.p.z > 1.5) { base = mix(vec3f(.9, .5, .25), vec3f(.25, .55, .85), v.info.y / u.q.x); }
+  else if (u.p.z > .5) { base = mix(vec3f(.5), hue(t * 2.), .75) * (.75 + .25 * cos(v.info.x * .7)); }
+  let l = max(dot(n, normalize(vec3f(.5, .8, .4))), 0.); var c = base * (.14 + .95 * l + .12 * max(n.y, 0.));
+  c *= 1. - .25 * smoothstep(.6, 1., r) * step(.5, u.p.z);                 // edge shading shows the yarn in thread view
+  let headAge = u.p.y - 1. - v.info.x; c += vec3f(1., .6, .25) * u.q.y * exp(-headAge / 60.);
+  return vec4f(pow(c, vec3f(1. / 2.2)), 1.);
+}
+// tunnel jumps drawn as faint lines
+@vertex fn vt(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> @builtin(position) vec4f {
+  let A = S[ii]; let B = S[min(ii + 1u, u32(u.p.y) - 1u)];
+  if (A.lim < .5) { return vec4f(2., 2., 2., 1.); }
+  return u.vp * vec4f(select(A.pos, B.pos, vi == 1u), 1.);
+}
+@fragment fn ft() -> @location(0) vec4f { return vec4f(.35, .6, 1., 1.) * .35; }`;
+
+const canvas = $('c'), cam = { yaw: .5, pitch: .2, zoom: 1 };
+const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k*4+r] * b[c*4+k]; o[c*4+r] = s; } return o; };
+function viewProj(aspect) {
+  const d = 4.4 * cam.zoom, cp = Math.cos(cam.pitch), e = [Math.sin(cam.yaw) * cp * d, Math.sin(cam.pitch) * d, Math.cos(cam.yaw) * cp * d];
+  const f = e.map(v => -v / d), r = [-f[2], 0, f[0]].map(v => v / Math.hypot(f[0], f[2])), up = [r[1]*f[2]-r[2]*f[1], r[2]*f[0]-r[0]*f[2], r[0]*f[1]-r[1]*f[0]];
+  const dotE = v => -(v[0]*e[0] + v[1]*e[1] + v[2]*e[2]);
+  const V = new Float32Array([r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0, dotE(r), dotE(up), -dotE(f), 1]);
+  const t = 1 / Math.tan(.38), n = .1, fa = 30, Pm = new Float32Array([t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, fa / (n - fa), -1, 0, 0, n * fa / (n - fa), 0]);
+  return { m: mul(Pm, V), eye: e };
+}
+let drag = null;
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointermove', e => { if (!drag) return; cam.yaw -= (e.clientX - drag[0]) * .006; cam.pitch = Math.max(-1.4, Math.min(1.4, cam.pitch + (e.clientY - drag[1]) * .006)); drag = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', () => drag = null);
+canvas.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(.4, Math.min(2.5, cam.zoom * Math.exp(e.deltaY * .001))); }, { passive: false });
+
+const P = { shape: 'bunny', mode: 0, len: 1, fill: .9, tun: false, playing: false, fixed: null };
+let T = null, ref = null, info = '';
+const countAt = len => Math.max(2, Math.round(T.passEnd[0] * (T.n / T.passEnd[0]) ** len));   // log scale: equal slider steps double the thread
+function fail(m) { $('error').textContent = m; $('error').style.display = 'grid'; }
+
+async function start() {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) return fail('This demo needs WebGPU, which this browser or graphics driver does not provide.');
+  const device = await adapter.requestDevice(), ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: 'opaque' });
+  device.addEventListener('uncapturederror', e => console.error(e.error.message));
+  const mod = device.createShaderModule({ code: WGSL });
+  const layout = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: 3, buffer: {} }, { binding: 1, visibility: 3, buffer: { type: 'read-only-storage' } }] });
+  const pl = device.createPipelineLayout({ bindGroupLayouts: [layout] }), ds = { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' };
+  const ribbon = device.createRenderPipeline({ layout: pl, vertex: { module: mod, entryPoint: 'vs' }, fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] }, depthStencil: ds });
+  const lines = device.createRenderPipeline({ layout: pl, vertex: { module: mod, entryPoint: 'vt' }, primitive: { topology: 'line-list' }, depthStencil: { ...ds, depthWriteEnabled: false },
+    fragment: { module: mod, entryPoint: 'ft', targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } } }] } });
+  const ubo = device.createBuffer({ size: 112, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  let sbo = null, bind = null, depth = null;
+
+  function load(name) {
+    const t0 = performance.now(), f = SHAPES[name];
+    T = windThread(sampleSurface(f, N_TARGET * 3.5 | 0, 11), N_TARGET); ref = sampleSurface(f, 6000, 99);
+    markTunnels(T); const data = new Float32Array(T.n * 8);
+    for (let i = 0; i < T.n; i++) { data.set(T.pos.subarray(i*3, i*3+3), i*8); data[i*8+3] = T.tun[i]; data.set(T.nor.subarray(i*3, i*3+3), i*8+4); data[i*8+7] = T.passOf[i]; }
+    sbo?.destroy(); sbo = device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(sbo, 0, data);
+    bind = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: sbo } }] });
+    let jumps = 0, len = 0; for (let i = 0; i + 1 < T.n; i++) { const d = Math.hypot(T.pos[i*3+3]-T.pos[i*3], T.pos[i*3+4]-T.pos[i*3+1], T.pos[i*3+5]-T.pos[i*3+2]); T.tun[i] ? jumps++ : len += d; }
+    T.jumps = jumps; T.length = len; T.buildMs = performance.now() - t0; T.size = signalSize(T, false);
+    info = `${T.n.toLocaleString()} samples in ${T.passEnd.length} passes\nThread length ${len.toFixed(0)} units, ${jumps} jumps (${(jumps / T.n * 100).toFixed(1)}%)\nSignal size ${(T.size.total / 1024).toFixed(0)} KB (${T.size.bytesPerSample.toFixed(2)} bytes a sample)`;
+  }
+  let avg = 16, last = performance.now(), statAt = 0, cov = null, covKey = '';
+  function draw(count) {
+    const dpr = Math.min(devicePixelRatio, 1.5), w = P.fixed?.[0] ?? Math.max(1, Math.round(innerWidth * dpr)), h = P.fixed?.[1] ?? Math.max(1, Math.round(innerHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h || !depth) { canvas.width = w; canvas.height = h; depth?.destroy(); depth = device.createTexture({ size: [w, h], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT }); }
+    const vp = viewProj((P.fixed ? w : w - Math.min(290 * dpr, w * .3)) / h), u = new Float32Array(28); u.set(vp.m, 0); u.set(vp.eye, 16);
+    u.set([P.fill * spacing(T, settled(T, count)), count, P.mode, T.n, T.passEnd.length - 1, P.playing ? 1.5 : 0], 20);
+    device.queue.writeBuffer(ubo, 0, u);
+    const enc = device.createCommandEncoder(), pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: .012, g: .012, b: .016, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+      depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } });
+    pass.setViewport(P.fixed ? 0 : Math.min(290 * dpr, w * .3), 0, P.fixed ? w : w - Math.min(290 * dpr, w * .3), h, 0, 1); pass.setBindGroup(0, bind); pass.setPipeline(ribbon); pass.draw(6, count);
+    if (P.tun) { pass.setPipeline(lines); pass.draw(2, count - 1); }
+    pass.end(); device.queue.submit([enc.finish()]);
+  }
+  function frame(ms) {
+    requestAnimationFrame(frame); avg += (Math.min(ms - last, 200) - avg) * .05; last = ms;
+    if (P.playing) { P.len = Math.min(1, P.len + .0022); $('len').value = P.len; sync.len(); if (P.len >= 1) { P.playing = false; $('play').textContent = 'Wind the thread'; } }
+    const count = countAt(P.len); draw(count);
+    if (ms > statAt) { statAt = ms + 400; const key = P.shape + count + P.fill;
+      if (key !== covKey && !P.playing) { covKey = key; cov = coverage(T, ref, count, P.fill); }
+      $('stats').textContent = `Drawing ${count.toLocaleString()} of ${info}` + (cov && !P.playing ? `\nHoles ${cov.holes.toFixed(1)}%, surface error ${cov.rms.toFixed(2)}%` : '') + `\n${Math.round(1000 / avg)} frames per second`; }
+  }
+  const sync = { len: () => $('len').previousElementSibling.textContent = Math.round(P.len * 100) + '%', fill: () => $('fill').previousElementSibling.textContent = P.fill.toFixed(2) };
+  for (const id of ['len', 'fill']) { sync[id](); $(id).addEventListener('input', () => { P[id] = +$(id).value; sync[id](); if (id === 'len') P.playing = false; }); }
+  $('tun').addEventListener('change', () => P.tun = $('tun').checked);
+  const group = (id, set) => $(id).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; for (const x of $(id).children) x.setAttribute('aria-pressed', x === b); set(b.dataset.v); });
+  group('shape', v => { P.shape = v; $('stats').textContent = 'Winding the thread…'; setTimeout(() => { load(v); covKey = ''; }, 30); });
+  group('mode', v => P.mode = +v);
+  $('play').addEventListener('click', () => { P.playing = !P.playing; if (P.playing && P.len >= 1) P.len = 0; $('play').textContent = P.playing ? 'Pause' : 'Wind the thread'; });
+  load(P.shape);
+  async function bench(len, frames = 60, size = [1280, 800]) {       // GPU time per frame, drawn back to back
+    P.fixed = size; const count = countAt(len); draw(count); await device.queue.onSubmittedWorkDone();
+    const t = performance.now(); for (let i = 0; i < frames; i++) draw(count); await device.queue.onSubmittedWorkDone();
+    P.fixed = null; return { count, ms: (performance.now() - t) / frames };
+  }
+  window.demo = { P, bench, coverage: (len, fill = P.fill, discs) => coverage(T, ref, countAt(len), fill, discs), signalSize: sh => signalSize(T, sh), countAt, get T() { return T; }, load: n => { P.shape = n; load(n); } };
+  requestAnimationFrame(frame);
+}
+start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
+</script>
+</body>
+</html>
