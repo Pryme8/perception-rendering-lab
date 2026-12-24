@@ -19,9 +19,129 @@
     "fps": 30.0,
     "media": [
       {
-        "name": "s1-town-streaming",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\s1-town-streaming.mp4",
-        "seconds": 16.966667,
+        "name": "r2-figure-modes",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r2-figure-modes.mp4",
+        "seconds": 15.966667,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r5-cube",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r5-cube.mp4",
+        "seconds": 9.933333,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r1-show-effects",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r1-show-effects.mp4",
+        "seconds": 25.966667,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r3-figure-coarse-to-fine",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r3-figure-coarse-to-fine.mp4",
+        "seconds": 11.933333,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r4-figure-coherence",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r4-figure-coherence.mp4",
+        "seconds": 9.966667,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r6-plasma",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r6-plasma.mp4",
+        "seconds": 9.933333,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r6-drop",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r6-drop.mp4",
+        "seconds": 9.933333,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r6-artery",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r6-artery.mp4",
+        "seconds": 11.9,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r6-scan",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r6-scan.mp4",
+        "seconds": 8.966667,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r6-c60",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r6-c60.mp4",
+        "seconds": 8.966667,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r6-liquid",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r6-liquid.mp4",
+        "seconds": 9.933333,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "r7-city-orbit",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\r7-city-orbit.mp4",
+        "seconds": 13.933333,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "w2-morph",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\w2-morph.mp4",
+        "seconds": 9.933333,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "w3-hundred-shapes",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\w3-hundred-shapes.mp4",
+        "seconds": 9.9,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "w4-collide-drop",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\w4-collide-drop.mp4",
+        "seconds": 15.9,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "w1-car-soft-shadow",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\w1-car-soft-shadow.mp4",
+        "seconds": 13.9,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -43,9 +163,17 @@
         "fps": 30.0
       },
       {
-        "name": "w1-car-soft-shadow",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\w1-car-soft-shadow.mp4",
+        "name": "t2-thread-winding",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\t2-thread-winding.mp4",
         "seconds": 13.9,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "s1-town-streaming",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\s1-town-streaming.mp4",
+        "seconds": 16.966667,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -57,11 +185,11 @@
         "clips": [
           {
             "media": "",
-            "start": 1.6,
-            "length": 3.4,
+            "start": 5.0,
+            "length": 2.6,
             "content": {
               "kind": "text",
-              "text": "First picture\n0.15 s, 8 KB\n0.7% of the file",
+              "text": "Echo view\nthe phase of the summed wave",
               "font": "Segoe UI",
               "bold": true,
               "size": 0.034,
@@ -105,11 +233,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 3.0,
+                  "at": 2.2,
                   "value": 1.0
                 },
                 {
-                  "at": 3.4,
+                  "at": 2.6,
                   "value": 0.0
                 }
               ]
@@ -117,11 +245,11 @@
           },
           {
             "media": "",
-            "start": 5.4,
-            "length": 5.5,
+            "start": 9.0,
+            "length": 2.8,
             "content": {
               "kind": "text",
-              "text": "Each level about\ndoubles the packets\n13,271 > 26,113 > 50,337 > 94,367",
+              "text": "Slice view\nthe surface is the line\nwhere the phase is zero",
               "font": "Segoe UI",
               "bold": true,
               "size": 0.034,
@@ -165,11 +293,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 5.1,
+                  "at": 2.4,
                   "value": 1.0
                 },
                 {
-                  "at": 5.5,
+                  "at": 2.8,
                   "value": 0.0
                 }
               ]
@@ -177,11 +305,11 @@
           },
           {
             "media": "",
-            "start": 11.3,
-            "length": 5.3,
+            "start": 27.3,
+            "length": 10.5,
             "content": {
               "kind": "text",
-              "text": "Complete\n9.9 s, 1,191 KB",
+              "text": "3.6 to 3.9 ms a frame\n1920 by 1080, everything redrawn",
               "font": "Segoe UI",
               "bold": true,
               "size": 0.034,
@@ -225,11 +353,371 @@
                   "value": 1.0
                 },
                 {
-                  "at": 4.8999999999999995,
+                  "at": 10.1,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.5,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 38.2,
+            "length": 13.2,
+            "content": {
+              "kind": "text",
+              "text": "Still single shapes\n0.55 to 1.26 ms\nshadows and gathered light cached",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 12.799999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 13.2,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 66.1,
+            "length": 4.5,
+            "content": {
+              "kind": "text",
+              "text": "Phase coherence lowered",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 4.1,
+                  "value": 1.0
+                },
+                {
+                  "at": 4.5,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 94.78,
+            "length": 10.1,
+            "content": {
+              "kind": "text",
+              "text": "Half within 0.006 mm\n19 in 20 within 0.43 mm\nwidths 2.2 to 4.8 mm, 420 places",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.7,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.1,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 106.62999999999998,
+            "length": 7.2,
+            "content": {
+              "kind": "text",
+              "text": "Surface error\n0.87% down to 0.29%",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 6.8,
+                  "value": 1.0
+                },
+                {
+                  "at": 7.2,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 124.46999999999998,
+            "length": 8.1,
+            "content": {
+              "kind": "text",
+              "text": "About 20 frames a second\nNot validated",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 7.699999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.1,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 134.35,
+            "length": 5.7,
+            "content": {
+              "kind": "text",
+              "text": "168,909 packets\n5.0 ms redrawn, 1.8 ms cached\n1280 by 800",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
                   "value": 1.0
                 },
                 {
                   "at": 5.3,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.7,
                   "value": 0.0
                 }
               ]
@@ -237,11 +725,11 @@
           },
           {
             "media": "",
-            "start": 18.42,
-            "length": 10.2,
+            "start": 140.35,
+            "length": 6.1,
             "content": {
               "kind": "text",
-              "text": "41,074 parts\n337 MB of 32 by 32 pictures",
+              "text": "Holes: 3.9% of pixels\nWrong layer: 8.2%",
               "font": "Segoe UI",
               "bold": true,
               "size": 0.034,
@@ -285,11 +773,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 9.799999999999999,
+                  "at": 5.699999999999999,
                   "value": 1.0
                 },
                 {
-                  "at": 10.2,
+                  "at": 6.1,
                   "value": 0.0
                 }
               ]
@@ -297,11 +785,11 @@
           },
           {
             "media": "",
-            "start": 30.270000000000003,
-            "length": 4.7,
+            "start": 167.95999999999998,
+            "length": 14.1,
             "content": {
               "kind": "text",
-              "text": "10,096 parts\n83 MB",
+              "text": "Drawn shape and collider agree\nto 0.0002 units, half the time\n0.002 units, 19 times in 20",
               "font": "Segoe UI",
               "bold": true,
               "size": 0.034,
@@ -345,11 +833,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 4.3,
+                  "at": 13.7,
                   "value": 1.0
                 },
                 {
-                  "at": 4.7,
+                  "at": 14.1,
                   "value": 0.0
                 }
               ]
@@ -357,67 +845,7 @@
           },
           {
             "media": "",
-            "start": 35.27,
-            "length": 5.2,
-            "content": {
-              "kind": "text",
-              "text": "0.26 ms a frame\ntriangles: 0.08 ms\n1280 by 800, one run",
-              "font": "Segoe UI",
-              "bold": true,
-              "size": 0.034,
-              "colour": "#f4a261",
-              "outline_colour": "#000000",
-              "shadow_y": 0.004,
-              "shadow_blur": 0.012,
-              "shadow_colour": "#000000c0",
-              "align": "right",
-              "wrap": 0.4,
-              "line_height": 1.25,
-              "box_colour": "#0e1013d8",
-              "box_padding": 0.022,
-              "box_radius": 0.012,
-              "reveal": 1.0
-            },
-            "transform": {
-              "x": 0.96,
-              "y": 0.06,
-              "scale": 1.0,
-              "scale_x": 1.0,
-              "scale_y": 1.0,
-              "rotation": 0.0,
-              "anchor_x": 1.0,
-              "anchor_y": 0.0,
-              "opacity": 1.0,
-              "crop_left": 0.0,
-              "crop_right": 0.0,
-              "crop_top": 0.0,
-              "crop_bottom": 0.0,
-              "blend": "normal"
-            },
-            "keys": {
-              "opacity": [
-                {
-                  "at": 0.0,
-                  "value": 0.0
-                },
-                {
-                  "at": 0.4,
-                  "value": 1.0
-                },
-                {
-                  "at": 4.8,
-                  "value": 1.0
-                },
-                {
-                  "at": 5.2,
-                  "value": 0.0
-                }
-              ]
-            }
-          },
-          {
-            "media": "",
-            "start": 42.150000000000006,
+            "start": 183.80999999999997,
             "length": 5.5,
             "content": {
               "kind": "text",
@@ -477,7 +905,7 @@
           },
           {
             "media": "",
-            "start": 47.95,
+            "start": 189.61,
             "length": 6.3,
             "content": {
               "kind": "text",
@@ -534,6 +962,486 @@
                 }
               ]
             }
+          },
+          {
+            "media": "",
+            "start": 197.65999999999997,
+            "length": 10.2,
+            "content": {
+              "kind": "text",
+              "text": "41,074 parts\n337 MB of 32 by 32 pictures",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.799999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.2,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 209.50999999999996,
+            "length": 4.7,
+            "content": {
+              "kind": "text",
+              "text": "10,096 parts\n83 MB",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 4.3,
+                  "value": 1.0
+                },
+                {
+                  "at": 4.7,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 214.50999999999996,
+            "length": 5.2,
+            "content": {
+              "kind": "text",
+              "text": "0.26 ms a frame\ntriangles: 0.08 ms\n1280 by 800, one run",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 4.8,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.2,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 221.38999999999996,
+            "length": 5.7,
+            "content": {
+              "kind": "text",
+              "text": "It set out to be a renderer.\nIt turned out to be an order.",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.3,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.7,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 227.38999999999996,
+            "length": 6.1,
+            "content": {
+              "kind": "text",
+              "text": "Bytes a packet, lossless\n16 as written\n11.1 coarse to fine\n8.5 in thread order",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.699999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 6.1,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 235.33999999999995,
+            "length": 3.4,
+            "content": {
+              "kind": "text",
+              "text": "First picture\n0.15 s, 8 KB\n0.7% of the file",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 3.0,
+                  "value": 1.0
+                },
+                {
+                  "at": 3.4,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 239.13999999999996,
+            "length": 5.5,
+            "content": {
+              "kind": "text",
+              "text": "Each level about\ndoubles the packets\n13,271 > 26,113 > 50,337 > 94,367",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.1,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.5,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 245.03999999999996,
+            "length": 5.3,
+            "content": {
+              "kind": "text",
+              "text": "Complete\n9.9 s, 1,191 KB",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 4.8999999999999995,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.3,
+                  "value": 0.0
+                }
+              ]
+            }
           }
         ]
       },
@@ -543,10 +1451,10 @@
           {
             "media": "",
             "start": 0.3,
-            "length": 16.3,
+            "length": 15.3,
             "content": {
               "kind": "text",
-              "text": "A town sent at 1 megabit a second",
+              "text": "A surface nobody stored",
               "font": "Segoe UI",
               "bold": true,
               "size": 0.058,
@@ -590,11 +1498,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 15.9,
+                  "at": 14.9,
                   "value": 1.0
                 },
                 {
-                  "at": 16.3,
+                  "at": 15.3,
                   "value": 0.0
                 }
               ]
@@ -602,7 +1510,907 @@
           },
           {
             "media": "",
-            "start": 17.220000000000002,
+            "start": 16.22,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "Flat faces and sharp edges",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 26.1,
+            "length": 25.3,
+            "content": {
+              "kind": "text",
+              "text": "One sum, many effects",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 24.900000000000002,
+                  "value": 1.0
+                },
+                {
+                  "at": 25.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 52.02,
+            "length": 11.3,
+            "content": {
+              "kind": "text",
+              "text": "Detail is a dial",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 63.9,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "Take the agreement away",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 73.82,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "Glass, glow and strands",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 83.69999999999999,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "The same packets answer collisions",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 93.57999999999998,
+            "length": 11.3,
+            "content": {
+              "kind": "text",
+              "text": "A model artery, measured",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 105.42999999999998,
+            "length": 8.4,
+            "content": {
+              "kind": "text",
+              "text": "A noisy scan, cleaned by the sum",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.0,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.4,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 114.34999999999998,
+            "length": 8.4,
+            "content": {
+              "kind": "text",
+              "text": "A molecule",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.0,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.4,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 123.26999999999998,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "Liquid: a first test",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 133.15,
+            "length": 13.3,
+            "content": {
+              "kind": "text",
+              "text": "A whole town as packets",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 12.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 13.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 147.03,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "One picture is the whole shape",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 156.91,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "Many shapes, no triangles",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 166.76,
+            "length": 15.3,
+            "content": {
+              "kind": "text",
+              "text": "Draw and collide from one thing",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 14.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 15.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 182.61,
+            "length": 13.3,
+            "content": {
+              "kind": "text",
+              "text": "Soft shadows from the outline",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 12.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 13.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 196.46,
             "length": 11.4,
             "content": {
               "kind": "text",
@@ -662,7 +2470,7 @@
           },
           {
             "media": "",
-            "start": 29.070000000000004,
+            "start": 208.30999999999997,
             "length": 11.4,
             "content": {
               "kind": "text",
@@ -722,11 +2530,11 @@
           },
           {
             "media": "",
-            "start": 40.95,
+            "start": 220.18999999999997,
             "length": 13.3,
             "content": {
               "kind": "text",
-              "text": "Soft shadows from the outline",
+              "text": "One thread through every point",
               "font": "Segoe UI",
               "bold": true,
               "size": 0.058,
@@ -779,6 +2587,66 @@
                 }
               ]
             }
+          },
+          {
+            "media": "",
+            "start": 234.03999999999996,
+            "length": 16.3,
+            "content": {
+              "kind": "text",
+              "text": "A town sent at 1 megabit a second",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 15.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 16.3,
+                  "value": 0.0
+                }
+              ]
+            }
           }
         ]
       },
@@ -788,10 +2656,10 @@
           {
             "media": "",
             "start": 0.3,
-            "length": 16.3,
+            "length": 15.3,
             "content": {
               "kind": "text",
-              "text": "Hill Valley as 168,909 packets, in thread order, coarse levels first",
+              "text": "The figure is a cloud of loose packets. The skin is where their waves agree.",
               "font": "Segoe UI",
               "size": 0.03,
               "colour": "#b9bec7",
@@ -834,11 +2702,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 15.9,
+                  "at": 14.9,
                   "value": 1.0
                 },
                 {
-                  "at": 16.3,
+                  "at": 15.3,
                   "value": 0.0
                 }
               ]
@@ -846,7 +2714,892 @@
           },
           {
             "media": "",
-            "start": 17.220000000000002,
+            "start": 16.22,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "Edges come from the source model: each packet is cut where its face ends.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 26.1,
+            "length": 25.3,
+            "content": {
+              "kind": "text",
+              "text": "Shadows, see-through, smoke, mist and glow all read the same summed wave.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 24.900000000000002,
+                  "value": 1.0
+                },
+                {
+                  "at": 25.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 52.02,
+            "length": 11.3,
+            "content": {
+              "kind": "text",
+              "text": "Fewer, larger packets give a rougher figure; adding packets sharpens it. No second model.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 63.9,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "Scramble the packets' timing and the surface roughens, then lets go.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 73.82,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "A hollow glass ball, a stem and tendrils, all packets in the one sum.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 83.69999999999999,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "The ball asks the summed wave where the surface is. There is no separate collision shape.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 93.57999999999998,
+            "length": 11.3,
+            "content": {
+              "kind": "text",
+              "text": "37,966 packets. Width read from the wave against the model's own width.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 105.42999999999998,
+            "length": 8.4,
+            "content": {
+              "kind": "text",
+              "text": "Scattered points average out, because disagreeing waves cancel.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.0,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.4,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 114.34999999999998,
+            "length": 8.4,
+            "content": {
+              "kind": "text",
+              "text": "Sixty atoms of a carbon cage, drawn as packets.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.0,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.4,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 123.26999999999998,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "Moving particles carry the packets, so the surface re-forms every frame.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 133.15,
+            "length": 13.3,
+            "content": {
+              "kind": "text",
+              "text": "Hill Valley, textures looked up through the packets.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 12.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 13.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 147.03,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "Blend two stored pictures and you get the shape in between, ready to draw.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 156.91,
+            "length": 9.3,
+            "content": {
+              "kind": "text",
+              "text": "Each one is drawn by asking its picture a few times along every ray.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 166.76,
+            "length": 15.3,
+            "content": {
+              "kind": "text",
+              "text": "The physics reads the same pictures the renderer does, so what you see is what hits.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 14.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 15.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 182.61,
+            "length": 13.3,
+            "content": {
+              "kind": "text",
+              "text": "The stored picture already knows the shape's edge, so no extra rays are sent.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 12.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 13.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 196.46,
             "length": 11.4,
             "content": {
               "kind": "text",
@@ -905,7 +3658,7 @@
           },
           {
             "media": "",
-            "start": 29.070000000000004,
+            "start": 208.30999999999997,
             "length": 11.4,
             "content": {
               "kind": "text",
@@ -964,11 +3717,11 @@
           },
           {
             "media": "",
-            "start": 40.95,
+            "start": 220.18999999999997,
             "length": 13.3,
             "content": {
               "kind": "text",
-              "text": "The stored picture already knows the shape's edge, so no extra rays are sent.",
+              "text": "Always step to the nearest point not yet visited. Colour shows how far along the thread.",
               "font": "Segoe UI",
               "size": 0.03,
               "colour": "#b9bec7",
@@ -1020,6 +3773,65 @@
                 }
               ]
             }
+          },
+          {
+            "media": "",
+            "start": 234.03999999999996,
+            "length": 16.3,
+            "content": {
+              "kind": "text",
+              "text": "Hill Valley as 168,909 packets, in thread order, coarse levels first",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 15.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 16.3,
+                  "value": 0.0
+                }
+              ]
+            }
           }
         ]
       },
@@ -1029,7 +3841,7 @@
           {
             "media": "",
             "start": 0.3,
-            "length": 16.32,
+            "length": 15.32,
             "content": {
               "kind": "shape",
               "shape": "rounded_rectangle",
@@ -1066,11 +3878,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 15.92,
+                  "at": 14.92,
                   "value": 1.0
                 },
                 {
-                  "at": 16.32,
+                  "at": 15.32,
                   "value": 0.0
                 }
               ]
@@ -1078,8 +3890,8 @@
           },
           {
             "media": "",
-            "start": 17.220000000000002,
-            "length": 11.25,
+            "start": 16.22,
+            "length": 9.28,
             "content": {
               "kind": "shape",
               "shape": "rounded_rectangle",
@@ -1116,11 +3928,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 10.85,
+                  "at": 8.879999999999999,
                   "value": 1.0
                 },
                 {
-                  "at": 11.25,
+                  "at": 9.28,
                   "value": 0.0
                 }
               ]
@@ -1128,7 +3940,57 @@
           },
           {
             "media": "",
-            "start": 29.070000000000004,
+            "start": 26.1,
+            "length": 25.32,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 24.92,
+                  "value": 1.0
+                },
+                {
+                  "at": 25.32,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 52.02,
             "length": 11.28,
             "content": {
               "kind": "shape",
@@ -1178,7 +4040,557 @@
           },
           {
             "media": "",
-            "start": 40.95,
+            "start": 63.9,
+            "length": 9.32,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.92,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.32,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 73.82,
+            "length": 9.28,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.879999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.28,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 83.69999999999999,
+            "length": 9.28,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.879999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.28,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 93.57999999999998,
+            "length": 11.25,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.85,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.25,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 105.42999999999998,
+            "length": 8.32,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 7.92,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.32,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 114.34999999999998,
+            "length": 8.32,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 7.92,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.32,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 123.26999999999998,
+            "length": 9.28,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.879999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.28,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 133.15,
+            "length": 13.28,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 12.879999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 13.28,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 147.03,
+            "length": 9.28,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.879999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.28,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 156.91,
+            "length": 9.25,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.85,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.25,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 166.76,
+            "length": 15.25,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 14.85,
+                  "value": 1.0
+                },
+                {
+                  "at": 15.25,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 182.61,
             "length": 13.25,
             "content": {
               "kind": "shape",
@@ -1225,6 +4637,206 @@
                 }
               ]
             }
+          },
+          {
+            "media": "",
+            "start": 196.46,
+            "length": 11.25,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.85,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.25,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 208.30999999999997,
+            "length": 11.28,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.879999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.28,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 220.18999999999997,
+            "length": 13.25,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 12.85,
+                  "value": 1.0
+                },
+                {
+                  "at": 13.25,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 234.03999999999996,
+            "length": 16.32,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 15.92,
+                  "value": 1.0
+                },
+                {
+                  "at": 16.32,
+                  "value": 0.0
+                }
+              ]
+            }
           }
         ]
       },
@@ -1232,13 +4844,88 @@
         "name": "footage",
         "clips": [
           {
-            "media": "s1-town-streaming",
+            "media": "r2-figure-modes",
             "start": 0.0,
-            "length": 16.92
+            "length": 15.92
+          },
+          {
+            "media": "r5-cube",
+            "start": 15.92,
+            "length": 9.88
+          },
+          {
+            "media": "r1-show-effects",
+            "start": 25.8,
+            "length": 25.92
+          },
+          {
+            "media": "r3-figure-coarse-to-fine",
+            "start": 51.72,
+            "length": 11.88
+          },
+          {
+            "media": "r4-figure-coherence",
+            "start": 63.6,
+            "length": 9.92
+          },
+          {
+            "media": "r6-plasma",
+            "start": 73.52,
+            "length": 9.88
+          },
+          {
+            "media": "r6-drop",
+            "start": 83.39999999999999,
+            "length": 9.88
+          },
+          {
+            "media": "r6-artery",
+            "start": 93.28,
+            "length": 11.85
+          },
+          {
+            "media": "r6-scan",
+            "start": 105.12999999999998,
+            "length": 8.92
+          },
+          {
+            "media": "r6-c60",
+            "start": 114.04999999999998,
+            "length": 8.92
+          },
+          {
+            "media": "r6-liquid",
+            "start": 122.96999999999998,
+            "length": 9.88
+          },
+          {
+            "media": "r7-city-orbit",
+            "start": 132.85,
+            "length": 13.88
+          },
+          {
+            "media": "w2-morph",
+            "start": 146.73,
+            "length": 9.88
+          },
+          {
+            "media": "w3-hundred-shapes",
+            "start": 156.61,
+            "length": 9.85
+          },
+          {
+            "media": "w4-collide-drop",
+            "start": 166.45999999999998,
+            "length": 15.85
+          },
+          {
+            "media": "w1-car-soft-shadow",
+            "start": 182.30999999999997,
+            "length": 13.85
           },
           {
             "media": "w5-town-patches",
-            "start": 16.92,
+            "start": 196.15999999999997,
             "length": 11.85,
             "transform": {
               "x": 0.5,
@@ -1259,7 +4946,7 @@
           },
           {
             "media": "w6-town-sealed",
-            "start": 28.770000000000003,
+            "start": 208.00999999999996,
             "length": 11.88,
             "transform": {
               "x": 0.5,
@@ -1279,9 +4966,14 @@
             }
           },
           {
-            "media": "w1-car-soft-shadow",
-            "start": 40.650000000000006,
+            "media": "t2-thread-winding",
+            "start": 219.88999999999996,
             "length": 13.85
+          },
+          {
+            "media": "s1-town-streaming",
+            "start": 233.73999999999995,
+            "length": 16.92
           }
         ]
       }

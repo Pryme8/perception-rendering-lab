@@ -149,4 +149,4 @@ Decided: one film of about 12 minutes. Tools are the ones in `Z:/Work/gitHub/FLM
 
 ## Overlays
 
-Built in MusicMachine by `paper/video/overlays.py` (project `paper/video/m2/overlays.json`, tempo 60 so a beat is a second). Done so far: streaming, town as patches, town sealed, car soft shadow. Each shot has a title and note on a panel lower left and measured numbers on a card top right.
+Built in MusicMachine by `paper/video/overlays.py` (project `paper/video/m2/overlays.json`, tempo 60 so a beat is a second). Done: all 19 recorded 3D shots (12 resonant surfaces, 6 support maps including collision, the thread winding and the streaming shot), 250.7 s laid end to end in film order. The explainer clips (x1 to x4, t1) carry their own labels and are not in the project yet. Each shot has a title and note on a panel lower left and measured numbers on a card top right.
