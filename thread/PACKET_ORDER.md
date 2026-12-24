@@ -84,3 +84,37 @@ A second file version: same header, packets in thread order, delta coded, deflat
 (the browser's `DecompressionStream` should be enough; not tried). Reordering can be done at save time on the output
 of `progressive()`, because it only permutes packets inside a level. It needs the level boundaries, which
 `progressive()` does not return at present, and it changes which packets a mid-level count setting shows.
+
+## Against Draco and meshoptimizer (2026-12-24)
+
+`node thread/codec_compare.mjs` (draco3d 1.5.9, meshoptimizer 1.3.0, both from npm). Every codec gets the same
+points, already rounded to a cubic grid, and must return them exactly; order is free. Bytes a point, 200,000 random
+points on the knot surface with RGB, and a SIMULATED one-turn laser scan (64 rings, 4,000 steps, 243,775 returns,
+intensity, 1 cm range noise; a made-up street, not real LiDAR data).
+
+| | Knot 16 bit, xyz | Knot 16 bit, xyz+RGB | Scan 16 bit, xyz | Scan 16 bit, xyz+I | Scan 12 bit, xyz+I |
+|---|---|---|---|---|---|
+| Raw | 6 | 9 | 6 | 7 | 7 |
+| Draco kd-tree (orders points itself) | 3.44 | 6.97 | 1.98 | 2.82 | 1.23 |
+| meshoptimizer + deflate, grid-curve (Morton) order | 3.90 | 5.02 | 2.00 | 2.80 | 1.36 |
+| Our delta + deflate, grid-curve order | 3.84 | 4.99 | 1.93 | 2.58 | 1.16 |
+| Our delta + deflate, scanner's firing order | n/a | n/a | 1.84 | 2.51 | 1.12 |
+| Our delta + deflate, one thread | 3.52 | 4.41 | 1.62 | 2.26 | 0.98 |
+| meshoptimizer + deflate, one thread | 3.60 | 4.56 | 1.63 | 2.42 | 1.16 |
+| Draco sequential, one thread | 3.40 | 4.18 | 1.79 | 2.43 | 1.10 |
+
+What this supports:
+- Thread order beats the grid-curve order in every row, by 8 to 16% with our packing, and beats the scanner's own firing order by about 10%.
+- The order works as a pre-pass for existing tools. Fed points in thread order, meshoptimizer's vertex codec gets 8 to 18% smaller than with
+  the grid-curve order, and Draco's sequential mode goes from no gain at all (6.01 on the knot) to the smallest file on the knot. The files
+  stay ordinary Draco and meshoptimizer files.
+- Against Draco's kd-tree mode, positions alone on random surface points are a tie (within 3%). With colour the thread order is 37 to 40%
+  smaller on the knot, because the kd-tree's order is poor for attributes. On the simulated scan it is 18 to 20% smaller.
+
+What it does not support:
+- No real scan was used. Real LiDAR has dropouts, several echoes and moving objects.
+- Not compared with LAZ (the usual LiDAR codec), MPEG G-PCC, or the Gaussian-splat formats. Those are the real competition.
+- Triangle meshes were not tested; Draco's mesh mode predicts from connectivity and should win there.
+- Making the thread is slow as written: 0.3 s for 200,000 surface points but 17 s for the 243,775-point scan (nearest-unvisited search
+  that crawls where the scan is sparse). Decoding costs nothing extra.
+- One run each, one seed each. The Draco kd-tree round trip was checked on positions; our packing is checked on every run.
