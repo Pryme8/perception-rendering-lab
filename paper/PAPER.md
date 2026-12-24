@@ -310,11 +310,11 @@ pipeline has been tested.
 ### 2.8 Demonstrations, uses and a whole scene (added 2026-12-24)
 
 All of these are scenes in the same demo (`resonant/?scene=<name>`), drawn by the path of Section 2.3 with the
-shadows and gathered light of Section 3. Measured at 1280 by 800 on the one machine of Section 9.
+shadows and gathered light of Section 3. Measured at 1280 by 800 on the one machine of Section 10.
 
 | Scene (`name`) | What it shows | Measured |
 |---|---|---|
-| One sum, everything (`show`) | Curved and sharp-edged shapes, shadows, gathered light from a glowing ball, a glass ball, mist, and the ball finding the floor through the collision query, in one picture | 37,707 packets; moving scene (all 12 passes run every frame): 3.6–3.9 ms dynamic at 1920×1080 (base was 3.79 ms at 1080p, 4.1 ms earlier at 1280×800; timestamp queries) |
+| One sum, everything (`show`) | Curved and sharp-edged shapes, shadows, gathered light from a glowing ball, a glass ball, mist, and the ball finding the floor through the collision query, in one picture | 37,707 packets; moving scene (all 12 passes run every frame): **3.49 ms** dynamic at 1920×1080 after GI-spread grid and `RESOLVE` glass fast-path (was 3.6–3.9 ms with edge-AA, base 3.79 ms at 1080p, 4.1 ms earlier at 1280×800; timestamp queries) |
 | Artery with an aneurysm (`artery`) | Vessels of 3.0 to 4.4 mm inside see-through tissue; a click measures the width of the vessel there by walking inwards and asking the same sum for the opposite wall | 610 packets tested away from forks: median error 0.020 mm, 90th centile 0.044 mm, 26 (4.3%) wrong by more than a tenth, 6 with no answer; packet spacing 0.43 mm |
 | Molecule C60 (`c60`) | Sixty overlapping spheres at the corners of a truncated icosahedron, fused by the sum | 35,715 packets; 3.8% of probe points have no surface (the inward seams between atoms); error 0.98% of size |
 | Terrain from a noisy scan (`scan`) | Packets made straight from 150,000 points with a direction each; no triangle and no meshing step | Input noise 0.87% of size (RMS); summed surface 0.29% with the phase lock off, 0.52% with it on |
@@ -465,7 +465,10 @@ reference itself has noise near 0.01):
 | Torus knot | 0.0664 | 0.0630 | 0.0078 | 0.982 |
 | Figure | 0.0819 | 0.0807 | 0.0105 | 0.962 |
 
-Cost at 777×949: rays 0.26 ms, spread 0.22 ms. After the sky brightness was doubled, the packets whose light
+Cost at 777×949: rays 0.26 ms, spread 0.22 ms (on the 37,707-packet `show` scene at 1920×1080, replacing the
+brute-force `N × K` loop in `SPREAD_FRAG` with an exact `8×8×8` spatial grid over the 1,024 gatherers cut spread
+from 0.212 ms to **0.098 ms**, `2.16×` faster, agreeing with brute force to `maxAbs = 0.00024` / `meanAbs = 0.000007`
+in `f16` on `c60`). After the sky brightness was doubled, the packets whose light
 changed were 94% of the way after one frame and 99.7% after four, as Proposition 8 predicts for light-coloured
 surfaces. Layout matters: 1,024 pixels each looping over 64 rays cost 3.4 ms; the same rays as 16 copies of
 the picture with 4 rays each cost 0.26 ms.
@@ -577,34 +580,109 @@ pairs the CPU remains faster because of readback latency.
 
 In `wild/collide.html` (36 rigid and morphing bodies, 1280×800), moving from the full-screen per-pixel loop to
 the 42-plane proxy renderer with hardware-filtered `rgba32float` texture arrays, a separate hard-shadow path,
-and two-sided soft shadows cut GPU render time from 0.472 / 0.714 / 0.859 ms (base) to **0.085–0.094 ms** (no
-shadows, `5.0–5.5×`), **0.322–0.328 ms** (hard shadows, `2.2×`), and **0.433–0.439 ms** (two-sided soft shadows,
-lamp size 0.06, `2.0×`).
+two-sided soft shadows, specialized shadowless proxy pipelines, and light-space `32×32` tile shadow binning cut
+GPU render time from 0.472 / 0.714 / 0.859 ms (base) to **0.081 ms** (no shadows, `5.8×`), **0.288 ms** (hard
+shadows, `2.5×`, vs `0.422 ms` untiled), and **0.446 ms** (two-sided soft shadows, lamp size 0.06, `1.9×`, vs
+`0.635 ms` untiled; `0` pixel difference vs untiled).
 Drawn vs collider separation over 2,990 random pairs agrees to **0.00017** units at the median, **0.00209** at
 the 95th percentile, **0.00586** at the 99th, and **0.0629** worst (`0` EPA failures, after guarding degenerate
 silhouette portals in `refine()`).
 
-**Centered two-sided soft shadows from the outline.** An initial one-sided version only softened outside the
-hard shadow (growing shadows with lamp size) because its inward search produced rings and arcs. The updated
-shader (`wild/support-shaders.js`, shared by `index.html` and `collide.html`) keeps the fast `partHit` loop when
-lamp size is 0 (avoiding register/stack pressure from the 16-vertex EPA arrays in hard-shadow mode) and for
-`amp > 0` combines a Step-1-only 2D outline test (skipping 3D portal refinement whenever `bq < -rb - 2e-3 * len`,
-and falling back to exact entry `t_in > 2e-3 * len` otherwise so points inside CSG cutouts or overlapping sibling
-parts do not self-shadow) with:
+**Full GPU-resident rigid-body physics (`wild/gpu-physics.js`, `wild/collide.html`).** To eliminate the CPU–GPU
+readback bottleneck that kept the earlier narrow-phase shader slower than the CPU below a few hundred pairs, we
+moved the entire rigid-body simulation loop onto the GPU (`csPrep` → `csBroad` with 5 arena walls + body–body
+sphere pairs → `csPrepInd` → `csPhysGjk` → `csPhysEpa` via indirect dispatch → 6 iterations of fixed-point
+`i32` atomic relaxed-Jacobi `csSolveContacts` + `csSolveApply` → `csIntegrate`), reading and writing the
+renderer's shared `parts` (`pbo`) storage buffer directly with **zero CPU readback per frame** (morphing shapes
+update their support weights live on GPU inside static conservative 42-plane bounding proxies). Measured alone on
+RTX 5080 at `1280×800` after 90 warm-up frames (2 substeps/frame, `0` NaN and `0` out-of-bounds across all runs):
+
+| Bodies | GPU physics (2 substeps) | Render (no sh) | Render (hard, untiled) | Render (soft 0.06, untiled) | Combined GPU (phys + soft) | Active pairs / EPA / contacts |
+|---:|---:|---:|---:|---:|---:|---:|
+| 36 | **0.820 ms** | 0.088 ms | 0.355 ms | 0.525 ms | **1.552 ms** | 68 / 38 / 187 |
+| 128 | **1.875 ms** | 0.233 ms | 1.741 ms | 2.475 ms | **4.621 ms** | 787 / 416 / 917 |
+| 256 | **2.360 ms** | 0.433 ms | 5.411 ms | 7.543 ms | **10.144 ms** | 2,958 / 1,553 / 2,571 |
+
+At 256 bodies, the entire rigid + morphing physics step (2,958 broad-phase pairs, 1,553 EPA jobs, 2,571 contacts)
+takes **2.360 ms** and primary proxy rendering takes **0.433 ms** (`2.79 ms` combined without shadows); untiled
+`O(N)` soft shadows over 256 GPU-owned bodies dominate the remaining `7.54 ms`, showing that GPU-side shadow tile
+binning is the next scaling lever past ~100 GPU-resident bodies.
+
+![256 GPU-simulated support-map bodies](figures/sm-collide-gpu256.png)
+
+*Figure 4b. 256 rigid and live-morphing support-map bodies simulated 100% on the GPU (`wild/collide.html`, zero
+CPU readback, 2.36 ms GPU physics + 7.54 ms untiled soft-shadow render at 1280×800).*
+
+**Non-triangle baseline: analytic SDF sphere tracing (`wild/sdf-baseline.html`).** To compare against a widely
+used non-triangle implicit representation on the exact same GPU and scenes (addressing Threat to Validity #5), we
+implemented Hart (1996) sphere tracing (96 primary steps, 48-step hard / IQ $k=16$ soft shadows, unaccelerated
+linear primitive scan without a BVH) on `test` (3 shapes), `car` (19 rounded/box/cylinder parts + 4 CSG wheel-well
+cuts), `bench` (100 shapes) at `1280×800`, and `c60` (60 spheres) at `1920×1080`:
+
+| Scene (resolution) | Analytic SDF off / hard / soft | Ours (Support Maps or Resonant Compute) | Speedup vs linear SDF |
+|---|---:|---:|---:|
+| `test` 3 shapes (1280×800) | 0.520 / 0.945 / 0.939 ms | Support Maps: ~0.09 / ~0.18 / ~0.28 ms | ~3–6× |
+| `car` 19 parts + 4 CSG cuts (1280×800) | 3.561 / 6.292 / 6.236 ms | Support Maps (tiled): **0.168 / 0.337 / 0.468 ms** | **21× / 19× / 13×** |
+| `bench` 100 shapes (1280×800) | 14.896 / 26.280 / 26.400 ms | Support Maps (tiled): **0.160 / 0.270 / 0.394 ms** | **93× / 97× / 67×** |
+| `c60` 60 spheres (1920×1080) | 11.943 / 18.564 / 19.048 ms | Resonant Compute (28.3k pkts, sh+GI): **0.889 static / 1.780 dyn** | **10–21×** |
+
+*Fairness note:* This SDF baseline is a straightforward linear primitive loop (no BVH or bounding-proxy
+rasterization), whereas Support Maps use 42-plane rasterized proxies + `32×32` light-space tiles and Resonant uses
+`16×16` screen-space compute tiles; a BVH- or proxy-accelerated SDF renderer would narrow these gaps substantially.
+
+![Analytic SDF car baseline](figures/sm-sdf-car.png)
+
+*Figure 4c. Analytic SDF sphere-traced car baseline (`wild/sdf-baseline.html`, 19 primitives + 4 CSG wheel-well
+cuts, 6.24 ms soft shadows vs 0.47 ms for Support Maps on the same GPU).*
+
+**Centered two-sided soft shadows, light-space tile binning, and 64-ray area-light reference.** An initial
+one-sided version only softened outside the hard shadow (growing shadows with lamp size) because its inward search
+produced rings and arcs. The updated shader (`wild/support-shaders.js`, shared by `index.html` and `collide.html`)
+uses specialized shadowless proxy pipelines when shadows are off (stripping the 16-vertex EPA arrays), keeps the
+fast `partHit` loop when lamp size is 0, and bins occluders into a `32×32` orthographic light-space tile grid
+(`buildShadowTiles`, inflating each part's radius conservatively by `amp * maxT * 1.08 + 0.02` so every pixel
+checks only the parts whose penumbra cone can reach it — verified **0 pixel difference** out of 1,024,000 pixels
+against the full `O(N)` loop on `car` and `bench`, hard and soft). For `amp > 0` it combines a Step-1-only 2D
+outline test (skipping 3D portal refinement whenever `bq < -rb - 2e-3 * len`, and falling back to exact entry
+`t_in > 2e-3 * len` otherwise so points inside CSG cutouts or overlapping sibling parts do not self-shadow) with:
 - **Inside the silhouette:** 16-vertex 2D EPA from the enclosing outline triangle (stopping at `2e-4 * rb`,
   with an early umbra exit returning `0` whenever the inscribed triangle's minimum edge distance already
   exceeds `amp * maxT`, so deep umbra costs zero EPA iterations).
 - **Outside the silhouette:** exact 10-step 2D GJK distance to the convex silhouette (replacing an earlier
   7-lookup cross-product loop that degenerated at rounded corners).
-Both sides project onto the exact closest point along the silhouette edge (`mix(t_i, t_j, u)`) so the
-blocker distance $t$ and penumbra half-width $a\,t$ match continuously across the silhouette boundary and
-harden naturally at contact points. Measured alone on GPU at 1280×800 (`128²` maps, proxy renderer, lamp size
-0.06 vs 0): car **0.176 ms** no shadow (base 0.170), **0.378 ms** hard (base 0.465, −19%), **0.587 ms** soft
-(base 0.632, −7%); 100 shapes **0.167 ms** no shadow (base 0.161), **1.111 ms** hard (base 1.137; was 1.599
-before splitting hard out of the EPA function), **1.480 ms** soft (base 1.881, −21%). Convergence as lamp size
-approaches zero (`soft = 0.0005` vs hard `soft = 0`) matches hard shadows to 7 silhouette-edge pixels on `car`
-(down from 1,299 false self-shadowed cutout/overlap pixels before fixing `t_in > 2e-3`). A many-ray ground-truth
-area-light reference comparison is still owed.
+Both sides project onto the exact closest point along the silhouette edge (`mix(t_i, t_j, u)`) so the blocker
+distance $t$ and penumbra half-width $a\,t$ match continuously across the silhouette boundary and harden naturally
+at contact points.
+
+Measured alone on RTX 5080 at 1280×800 (`128²` maps, proxy renderer, untiled → `32×32` tiled):
+
+| Scene | No shadows | Hard (untiled → tiled) | Soft 0.06 (untiled → tiled) | Triangles (no sh) |
+|---|---:|---:|---:|---:|
+| Car (19 parts + 4 cuts) | 0.168 ms | 0.419 → **0.337 ms** (1.24×) | 0.639 → **0.468 ms** (1.37×) | 0.013 ms |
+| 100 shapes (`bench`) | 0.160 ms | 1.178 → **0.270 ms** (4.36×) | 1.581 → **0.394 ms** (4.01×) | 0.023 ms |
+| Torus (16 parts) | 0.089 ms | 0.380 → **0.237 ms** (1.60×) | 0.592 → **0.376 ms** (1.57×) | 0.010 ms |
+| Morph (1 part) | 0.027 ms | 0.100 → 0.117 ms | 0.168 → **0.167 ms** | 0.010 ms |
+
+Convergence as lamp size approaches zero (`soft = 0.0005` vs hard `soft = 0`) matches hard shadows to 7
+silhouette-edge pixels on `car` (down from 1,299 false self-shadowed cutout/overlap pixels before fixing
+`t_in > 2e-3`).
+
+**Accuracy against 64-ray area-light ground truth (`wild.shadowAccuracy`).** Over `256×256` camera rays per scene,
+each hit point traces 64 Vogel-disc shadow rays across the circular lamp of angular half-width `amp` (`partHit`
+against all occluders) and compares visibility against our single-pass two-sided outline estimator:
+
+| Scene (lamp `amp`) | Surface px / Penumbra px | All-px MAE / RMSE | Correlation $r$ | Penumbra MAE / RMSE | Penumbra Bias / P95 |
+|---|---:|---:|---:|---:|---:|
+| Car (`0.06`) | 62,754 / 389 | 0.0002 / 0.0029 | **0.9998** | 0.0314 / 0.0374 | +0.0020 / 0.0668 |
+| Car (`0.12`) | 62,754 / 759 | 0.0004 / 0.0044 | **0.9995** | 0.0312 / 0.0397 | +0.0029 / 0.0722 |
+| Test 3 shapes (`0.06`) | 62,071 / 1,073 | 0.0005 / 0.0047 | **0.9997** | 0.0292 / 0.0359 | −0.0060 / 0.0599 |
+| 100 shapes (`0.06`) | 61,941 / 3,082 | 0.0015 / 0.0085 | **0.9995** | 0.0305 / 0.0382 | −0.0092 / 0.0680 |
+| Morph (`0.06`) | 62,976 / 471 | 0.0002 / 0.0032 | **0.9997** | 0.0297 / 0.0366 | −0.0023 / 0.0622 |
+
+Across all five cases the single-pass outline penumbra achieves $r \ge 0.9995$, ~3% penumbra MAE (`0.029–0.031`),
+and near-zero bias (`−0.009` to `+0.003`) without casting multiple shadow rays. Remaining penumbra error comes
+from overlapping multi-occluder penumbrae (`min` combination instead of joint solid-angle integration) and the
+cubic `smoothstep` profile against the circular-disc cap area.
 
 **Whole scene (`wild/scene.html`, 1280×800, 32² maps).** Baking the support-map atlas on the GPU via a compute
 shader (with 256-byte aligned row stride), collapsing all parts into two batched draws (`hide` + `shade`, carrying
@@ -691,6 +769,23 @@ losslessly against exact 3D Hilbert across all datasets:
   beats all by 2.5–3.2×.
 - **LLM weights (negative result, `thread/llm/`):** permuting hidden neurons of DistilGPT-2 MLP blocks gave
   <0.1% on f32 (<1% on int8); theoretical permutation ceiling is only 0.00083 B/weight.
+- **Branching MST, relational anchors, spectral lifting, and rigid-transform instancing (`thread/relational_compare.mjs`,
+  all lossless-verified):**
+  - *Minimum Spanning Tree (Merry et al. 2006):* across `sphere`/`cube`/`knot` (12k packets, whole file), MST
+    averages **7.54 B/pt** (`9.32` / `3.77` / `9.54`) against **7.58 B/pt** (`9.48` / `3.64` / `9.63`) for whole-file
+    `One Thread` (0.5% difference: removing dead-end chain jumps trims residuals by 0.14–0.43 B/pt, while coding
+    tree branching degrees costs ~0.27 B/pt). On `gs_Skull.splat` (32,768 splats), MST is `15.66` vs `15.58` for
+    `One Thread`. On a multi-component scene (`arch`: 8 identical rotated building modules, 12k packets), MST wins
+    by 16% (`2.97` vs `3.54` B/pt).
+  - *Single global reference, local hub-and-spoke anchors (`C = 32`), and anchor PCA + exact integer Haar lifting:*
+    all lose to `One Thread` on every dataset (`+10–81%` global ref; `+0.45–1.79` B/pt hub-and-spoke due to the
+    $\sqrt{C/\pi}$ cluster-radius penalty; `+0.54–1.08` B/pt PCA+Haar due to 9-shear integer lifting spread and
+    chunk resets).
+  - *Rigid-transform instancing (`(anchor_id, R, t)` + exact residuals):* world-axis KD-tree chunking destroys
+    rotational symmetry (`7/512` chunks matched on `arch`, `4.73` B/pt). Segmenting natural connected components
+    instead matches `7/8` rotated copies on `arch` and compresses losslessly to **0.85 B/pt** (`4.16×` smaller than
+    `One Thread`, `5.5×` smaller than 3D Hilbert), while giving no gain on non-repeating organic shapes (`sphere`,
+    `knot`, `gs_Skull`).
 
 ![One thread at 8%, 35% and 100% of its length](figures/fig-thread.png)
 
@@ -732,8 +827,8 @@ novelty claim is submitted.
   Our measured 4.5% gain of a colour-aware thread over 3D Hilbert (5.4% over Morton) on real splats
   (`thread/PACKET_ORDER.md`) confirms the same attribute-aware effect as [Yin et al. 2025‡]; Dual-Hilbert
   splat compression [Zhu et al. 2026‡] and adaptive-origin Morton (AOMO) [Chen et al. 2026‡] target the same
-  boundary-jump problem. We now benchmark directly against an exact 3D Hilbert order (Section 5); a branching
-  minimum-spanning-tree coder [Merry et al. 2006‡] remains an owed baseline.
+  boundary-jump problem. We benchmark directly against both an exact 3D Hilbert order and a branching
+  minimum-spanning-tree coder [Merry et al. 2006‡] (Section 5).
 - **Progressive streaming.** QSplat and Potree [Schuetz 2015‡] stream a hierarchy coarse to fine; octree
   differencing does the same for live scans [Kammerl et al. 2012‡]. For Gaussian splats, compression is
   surveyed in [Bagdasarian et al. 2025‡], a learned importance order gives any splat count as a prefix
@@ -770,8 +865,8 @@ progressive file order serving as detail level, light cache and occluder set.
 
 | | Costs | Gives without a separate system |
 |---|---|---|
-| Resonant surfaces | 0.55–1.26 ms static single shapes, 1.34–2.35 ms dynamic (shadows+GI), 3.6–3.9 ms dynamic moving showcase at 1080p (many times triangle time); 166 MB of screen buffers (`f16` depth) | Level of detail by truncation, existence confidence, ripples, dissolve and smoke, distance query, light cache |
-| Support maps | 2.5 to 9 times triangle time (0.25–0.48 ms on Hill Valley, 0.18 ms no-shadow / 0.38 ms hard / 0.59 ms soft-shadow car at 1280×800); convex parts only | Collider identical to the picture; two-sided soft penumbrae without extra shadow rays; sums, blends and hulls as image arithmetic |
+| Resonant surfaces | 0.55–1.10 ms static single shapes, 1.25–2.11 ms dynamic (shadows+GI), **3.49 ms** dynamic moving showcase at 1080p (many times triangle time); 166–174 MB of screen buffers (`f16` depth) | Level of detail by truncation, existence confidence, ripples, dissolve and smoke, distance query, light cache |
+| Support maps | 2.5 to 9 times triangle time without shadows (0.25–0.48 ms on Hill Valley, 0.17 / 0.34 / 0.47 ms on `car` and 0.16 / 0.27 / 0.39 ms on 100 shapes for off / hard / soft shadows at 1280×800); convex parts only | Collider identical to the picture; two-sided soft penumbrae (`r >= 0.9995` vs 64-ray area light) without extra shadow rays; sums, blends and hulls as image arithmetic |
 | One thread | Not a renderer; ~2× Hilbert sort time via KD-tree | Smaller packet/point/splat files (beating Morton and 3D Hilbert), progressive loading |
 
 Uses that follow from these properties and that we have not tested: displaying sensor data that is already
@@ -779,19 +874,158 @@ amplitude and phase (ultrasound, optical coherence tomography, sonar) with the c
 confidence map; lighting scanned point clouds without building a mesh; clearance checking where the picture
 and the collider must not differ (robot grasping, surgical tools).
 
-## 8. Reproducing
+## 8. Future directions: modern GPU algorithms and proposed hardware architecture
+
+All three methods above run slower than conventional triangles on current GPUs for one structural reason: modern
+GPUs devote their fixed-function silicon (triangle setup, Hi-Z, ROP blending, texture filtering, RT BVH traversal)
+to triangle rasterization and ray–triangle intersection. This section separates **what we have already adapted
+for current GPUs** (measured in Sections 2–5) from **unbuilt software adaptations** and **proposed chip
+architecture** (neither simulated nor fabricated).
+
+### 8.1 Adapting real-time GPU rendering techniques
+
+Six techniques borrowed from modern real-time engines are implemented and measured in this repository:
+(1) perspective-exact oriented ellipsoid footprints for wave packets (following FlashGS [Feng et al. 2025‡]);
+(2) `32×32` light-space 2D tile shadow binning (`buildShadowTiles`, cutting 100-shape hard/soft shadows `4.0–4.4×`
+with zero pixel error); (3) specialized shadowless proxy pipelines stripping EPA register state; (4) an exact
+`8×8×8` spatial grid for `SPREAD_FRAG` (`2.16×` faster GI spread with FP16 ULP equivalence); (5) a 5-tap
+`tTex` `anyGlass` pre-check and refracted-`uBack` guard in `RESOLVE('draw')` (recovering `~0.30 ms` on `show`);
+and (6) a **purpose-built compute-first tile-based WebGPU engine for Resonant Surfaces** (`resonant/engine.html`
+and `resonant/compute-engine.js`, zero Babylon.js, zero fullscreen MRT stack).
+
+**Measured prototype: compute-first tile engine (`resonant/engine.html`, 1920×1080, RTX 5080, alone on GPU).**
+Unlike 3D Gaussian Splatting, which must run a per-frame GPU radix sort because alpha blending is non-commutative,
+both Round 0 (`min(t)`) and Rounds 1–2 (complex wave summation) of Resonant Surfaces are **commutative and
+order-independent**. The engine therefore projects packets once, assigns them to `16×16` screen tiles via linear
+$O(M)$ atomic counting-binning (`csProject` + single-workgroup `csScan` + `csBin`, **0.03–0.09 ms total** with
+zero radix sort), and executes Round 0, Round 1, Round 2, full-resolution dual-layer glass (tracking `(tOpaque,
+tGlass)` simultaneously in FP32 registers with zero screen-door checkerboard artifacts), shadowed volumetric mist,
+and GGX shading + 1024² FP32 shadow sampling inside one compute kernel (`csMain`) using `6 KB` of workgroup shared
+memory (`BATCH = 64` packets) and FP32 registers. Multi-bounce global illumination runs purely in compute
+(`csGiGather` at 1 workgroup per gatherer, **0.122 ms**, `2.8×` faster than Babylon's two-pass `giR`+`giA`, plus
+an `8×8×8` spatial-grid `csGiSpread` in **0.058–0.098 ms**). Screen + 1024² FP32 shadow VRAM drops from **174 MB**
+(Babylon.js MRT stack) to **12.0 MB (`14.5×` less)**. Repeating components remain natively instanced in VRAM as one
+canonical packet buffer plus 64-byte `(R, t, s)` instance records (moving the bouncing ball in `show` uploads 320
+bytes instead of 5.4 MB), and save/load end-to-end as binary `.rsi` (`RSI2`) files combining thread-ordered delta +
+deflate canonical packets, 40-byte rigid instance tables, and sparse exact crease clip planes:
+
+| Scene (1920×1080, full features) | Canonical / Logical pkts (inst) | Babylon MRT static / dyn | Compute tile static / dyn | `.rsi` (`RSI2`) size (B/logical pkt) | Triangles |
+|---|---:|---:|---:|---:|---:|
+| `cube` (sh) | 5,736 / 5,736 (1) | — | **0.393** / 0.663 ms | — | 0.004 ms |
+| `figure` (sh + GI) | 8,708 / 8,708 (1) | 0.586 / 1.250 ms | **0.359** (`1.63×`) / **1.026 ms** (`1.22×`) | — | 0.006 ms |
+| `knot` (sh + GI) | 15,488 / 15,488 (1) | 1.096 / 2.111 ms | **0.689** (`1.59×`) / **1.507 ms** (`1.40×`) | — | 0.008 ms |
+| `c60` (sh + GI) | 28,301 / 28,301 (1) | 2.193 / 3.593 ms (35.7k) | **0.889** (`2.47×`) / **1.780 ms** (`2.02×`) | — | 0.010 ms |
+| `show` (5 inst, sh + GI + full-res glass + mist) | 36,452 / 36,452 (5) | moving: 3.485 ms | **1.279** / **2.516 ms** (`1.39×`) | 207 KB (`5.69`, `2.81×` vs `.rsp`) | 0.010 ms |
+| `arch8` (8 bldgs + floor, sh + GI) | 5,222 / 14,301 (9) | — | **0.889** / 1.516 ms | 25.7 KB (`1.79`, `8.92×` vs `.rsp`) | 0.016 ms |
+| `arch64` (64 bldgs + floor, sh + GI) | **9,112 / 90,823** (65, `10×` less VRAM) | — | **1.403** / **2.775 ms** | **52.5 KB (`0.579`, `27.7×` vs `.rsp`)** | 0.015 ms |
+
+*Notes:* `arch64.rsi` (`RSI2`, including sparse exact crease clip planes so reloaded building silhouettes stay
+sharp) encodes in 30.7 ms, decodes in 4.9 ms, and rebuilds phases on GPU in 22.8 ms. On 5,000-ray mesh accuracy at
+1280×800, FP32 in-register resolve gives `0.000%` holes / `0.000%` extra / `0.0000%` RMS on `cube`, `1.07%` holes /
+`0.081%` surfRms on `figure`, and `1.20%` holes / `0.049%` surfRms on instanced `arch8`. Per-packet UV texture
+atlases (`resonant/index.html`) are not yet ported to `engine.html`.
+
+![Compute tile engine showcase](figures/res-engine-show.png)
+
+*Figure 5a. Pure-WebGPU compute tile engine (`resonant/engine.html?scene=show`): full-resolution dual-layer glass
+in FP32 registers (no checkerboard), compute multi-bounce GI, shadowed volumetric mist, and exact crease clips at
+1.28 ms static / 2.52 ms dynamic (1080p, 12.0 MB screen + shadow VRAM).*
+
+![Instanced 64-building town loaded from 52.5 KB RSI2](figures/res-engine-arch64.png)
+
+*Figure 5b. 64 instanced buildings (90,823 logical packets from 9,112 canonical packets = 854 KB VRAM) reloaded
+from a 52.5 KB `.rsi` (`RSI2`) file with sparse exact crease clips (`0.579` bytes per logical packet, 1.40 ms
+static / 2.78 ms dynamic at 1080p).*
+
+**Negative empirical result — compact polynomial envelope + minimax `sincos` (`fastKernel` toggle in
+`resonant/engine.html`):** We tested replacing the Gaussian `exp` + `cos`/`sin` in `evalSumAt` with a compact
+cubic polynomial envelope $(1 - r^2)^3$ and degree-3 minimax `sincos` approximation. On RTX 5080 at 1080p, it
+saved only **3–4%** on curved scenes (`figure` `1.026 → 0.99 ms`, `knot` `1.507 → 1.45 ms`), was slightly
+**slower (+3%)** on sharp scenes where `sharp != 0` still branches, and nearly **doubled surface RMS error**
+(`figure` `0.137% → 0.215%`, `knot` `0.086% → 0.137%`). Profiling indicates `evalSumAt` on Blackwell is bound by
+tile-loop control flow and shared-memory loads rather than SFU transcendental throughput; simply skipping
+`exp(sharp * dn)` when `abs(sharp) < 1e-4` keeps full Gaussian accuracy without paying the penalty. `fastKernel`
+is left off by default.
+
+Four further software adaptations are well-established on current GPUs and target the remaining measured
+bottlenecks (**unbuilt**):
+
+1. **Hi-Z cluster culling and screen-error prefix LoD (Resonant + One Thread).** Progressive `.rss` files already
+   store coarse-to-fine levels; grouping packets into bounding-sphere clusters (analogous to Nanite cluster DAGs)
+   and testing each cluster against a hierarchical-Z pyramid lets a GPU cull occluded clusters and pick each
+   cluster's packet prefix by projected screen spacing ($\Delta_{\text{screen}} \approx 1\text{–}2$ px), eliminating
+   over-drawing fine packets in the distance.
+2. **Visibility-buffer rim-only support search and quad portal warm-starting (Support Maps).** In `wild/`, every
+   covered pixel runs ~12 support lookups even deep inside flat or gently curved interiors. Rasterizing an
+   inscribed or coarse polytope mesh into a visibility buffer and running the full portal search only on
+   silhouette/rim tiles (where neighboring triangle normals or depths diverge)—or running 1 portal solve per
+   `2×2` pixel quad and warm-starting the other 3 pixels from the converged `(A, B, C)` simplex—would cut per-pixel
+   support reads by `3–4×` on interiors while preserving exact curved silhouettes.
+3. **Separable 2D discrete Legendre transform for orthographic shadows (Support Maps) and GPU-side shadow binning.**
+   By Proposition 10, the entry depth of a convex body along parallel rays is the 2D convex conjugate
+   (Legendre–Fenchel transform) of its support function, separable into two 1D $O(M)$ lower-envelope passes
+   (Lucet's algorithm). In parallel, moving `buildShadowTiles` to a compute shader would bring the `4×` shadow
+   speedup of Section 4.3 to GPU-resident physics worlds (`wild/collide.html` at 256 bodies).
+4. **LBVH / ReSTIR reuse for packet global illumination (Resonant).** `csGiGather` currently tests 64 rays
+   against 384 discs linearly (`0.122 ms` in compute, `0.34 ms` in Babylon). Indexing the coarse discs in a 2-level
+   LBVH or Morton-ordered BVH and applying temporal reservoir resampling (ReSTIR) would allow 4–8× more occluder
+   discs without raising per-frame ray cost.
+
+### 8.2 Proposed GPU hardware architecture (not built or simulated)
+
+Even with the software adaptations above, these representations expose five structural mismatches with current
+GPU silicon. The architectural additions below are **proposed research directions** directly motivated by the
+bottlenecks measured in Sections 2–5; none have been taped out or cycle-simulated:
+
+1. **Programmable tile-local SRAM accumulator with complex MAC (`cmac`).** Triangle rasterizers stream fragments
+   through fixed-function ROP blend units backed by global DRAM/L2. Scatter-accumulate renderers (resonant wave
+   packets, 3D Gaussian splatting, surfels) instead need many small overlapping footprints summed at one pixel
+   before resolving once. Dedicated tile-local SRAM (`64–128 KB` per shader core cluster) wired directly to a
+   fused FP32/FP16 complex multiply-accumulate instruction (`cmac`: $(a+bi) \mathrel{+}= w\,(c+di)$) and native
+   tile-wide reduction/resolve would make multi-attribute wave accumulation register-speed rather than DRAM-bound.
+2. **Fixed-function quadratic / ellipsoid footprint rasterizer.** Current GPUs only rasterize linear triangles,
+   forcing every circular disc or oriented 2D ellipse to be wrapped in an oversized 2-triangle quad (wasting
+   `~21–50%` of fragments outside the ellipse, and far more on grazing anisotropic packets). Adding a native
+   conic/ellipsoid setup mode to the hardware rasterizer—evaluating $A x^2 + B xy + C y^2 + D x + E y + F \le 1$
+   directly in the tile stamp generator—would eliminate quad overdraw and vertex-shader corner expansion for all
+   splat- and packet-based renderers.
+3. **Fused wave-packet SFU (`GABOR` / `CEXP`).** Resonant surfaces (and Gabor/phasor representations generally)
+   are bottlenecked by evaluating $w = e^{-r_t^2 - r_n^2 + p d_n}(\cos\phi + i\sin\phi)$ per packet-pixel pair.
+   Today's SFUs issue `exp2`, `cos`, and `sin` at 1/4–1/8 the throughput of FP32 FMA. A small fused table-lookup +
+   piecewise-quadratic interpolation unit (`GABOR(r2, dn, phi) -> (w_re, w_im, w_env)`) running at half or full
+   FMA rate would remove the primary ALU bottleneck of complex wave fields at modest die area.
+4. **Convex Support Traversal Unit (CSTU) and hardware `TEXTURE_OCTAHEDRAL` TMU.** Just as modern GPUs added
+   dedicated RT Cores for BVH traversal and ray–triangle tests, support-map rendering and GPU narrow-phase physics
+   share one tiny inner kernel: bilinear lookup on an octahedral sphere map plus 2D simplex/portal/GJK/EPA updates.
+   Three hardware features would bring support maps near triangle parity while accelerating physics simultaneously:
+   - *Native `TEXTURE_OCTAHEDRAL` addressing in the TMU:* hardware octahedral folding with seam-aware border
+     mirroring and full-rate FP32 bilinear filtering (avoiding the current 1/2–1/4 rate `rgba32float` filter path
+     and manual shader `octEnc` ALU).
+   - *Fixed-function Support Traversal Unit (CSTU):* a register-resident 3-vertex portal / 4-vertex GJK simplex
+     stepper with a hardware 16-vertex 2D EPA scratchpad, executing `enter()`, `shadowPart()`, and `NARROW_GJK/EPA`
+     off the general shader register file (eliminating the register-pressure spills measured in Section 4.3).
+   - *Fine-grained intra-loop lane compaction:* evolved Shader Execution Reordering (SER) that compacts converged
+     lanes *between* iterations of variable-length iterative loops (`enter`, `shadowPart`, `GJK`), eliminating the
+     warp-tail latency where 1 grazing silhouette pixel holds 31 converged neighbors idle.
+5. **Streaming prefix delta-zigzag DMA reconstructor.** Modern GPUs already include hardware LZ/GDeflate
+   decompression engines (DirectStorage / RTX IO). Pairing a lightweight fixed-function bit-plane delta + zigzag
+   prefix-sum filter onto that DMA engine would unpack thread-ordered `.rsz`/`.rss` packet streams directly from
+   NVMe/network into GPU vertex/storage buffers at wire speed with zero CPU staging.
+
+## 9. Reproducing
 
 ```
 npm install
 npm start
 ```
 
-Open `http://localhost:8123` in Chrome or Edge with WebGPU. Demos: `resonant/`, `wild/`, `wild/collide.html`,
-`thread/`. Each folder has a `CONCEPT.md` with every table in full and the settings behind it.
-`thread/packet_order.mjs` regenerates the file-size table with Node. Each demo exposes its measurement
-functions on `window` (`rs`, `wild`); the accuracy tables come from those functions, not from offline tools.
+Open `http://localhost:8123` in Chrome or Edge with WebGPU. Demos: `resonant/`, `resonant/engine.html`, `wild/`,
+`wild/collide.html`, `wild/sdf-baseline.html`, `thread/`. Each folder has a `CONCEPT.md` with every table in full
+and the settings behind it. `thread/packet_order.mjs` and `thread/relational_compare.mjs` regenerate the
+compression tables with Node. Each demo exposes its measurement functions on `window` (`rs`, `eng`, `wild`, `col`,
+`sdf`); the accuracy and timing tables come from those functions, not from offline tools.
 
-## 9. Threats to validity
+## 10. Threats to validity
 
 1. **One machine, one browser, one GPU.** Nothing was run elsewhere.
 2. **Timer resolution.** Triangle baselines sit at or under the timer's step, so ratios against them are
@@ -799,20 +1033,22 @@ functions on `window` (`rs`, `wild`); the accuracy tables come from those functi
 3. **Self-measurement.** The same AI system wrote the code, the reference and the comparison. Support-map
    and thread numbers come from side agents and were mostly not re-run.
 4. **Small samples.** The detail-level table rests on 290 to 660 rays a cell.
-5. **Baselines.** We compared against triangles and against exact intersection, not against implicit MLS,
-   surfel splatting, sphere-traced distance fields or 3D Gaussian splatting.
+5. **Baselines.** We compared against triangles, exact intersection, and an unaccelerated linear-scan analytic SDF
+   sphere-tracing baseline (`wild/sdf-baseline.html`), not against BVH-accelerated SDFs, implicit MLS, surfel
+   splatting, or 3D Gaussian splatting.
 6. **Judged by eye.** Materials, mist, see-through, smoke, plasma, bounced light and glow have no reference.
 7. **Models.** Mostly generated or simple shapes plus one imported production demo scene (Hill Valley, 352k
    triangles) and three real external point/splat datasets (`autzen_trim.laz`, `gs_Skull.splat`,
    `Halo_Believe.splat`); no rigged/animated assets or wide multi-asset benchmark suite.
 8. **Prior work.** Searches were capped and read mostly as summaries. Items marked † or ‡ were not read in full.
 9. **Perception.** No perceptual experiment was run.
-10. **Open faults.** Up to 4.9% ray-along depth error on rays skimming a flat face in resonant surfaces
-    (perpendicular surface error ≤0.184%); 1.84% of the figure's pixels missing; support-map soft shadows
-    have not yet been compared pixel-for-pixel against a many-ray area-light reference; thread order has not
-    been compared against a branching spanning-tree coder or splat-specific formats (SPZ, SOG).
+10. **Open faults and unbuilt proposals.** Up to 4.9% ray-along depth error on rays skimming a flat face in
+    resonant surfaces (perpendicular surface error ≤0.184%); 1.84% of the figure's pixels missing; thread order
+    has not been compared against splat-specific lossy formats (SPZ, SOG); the unbuilt software adaptations in
+    Section 8.1 and the proposed hardware architecture in Section 8.2 have not been implemented, simulated, or
+    fabricated.
 
-## 10. Contributions
+## 11. Contributions
 
 **Pryme8** conceived the project and its aim; asked the questions that led to each method (waves as
 surfaces; two wavelengths and packets as level of detail; a single thread; collision, materials, smoke,

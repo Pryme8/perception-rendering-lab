@@ -17,17 +17,18 @@ All three are at an early stage of research and development: weeks of work, one 
 engines. The numbers here are working measurements, not a ceiling. Where effort went into speed it paid
 quickly: support maps went from 6.6–57× slower than triangles to 2.5–9× (with Hill Valley, not re-measured after the last changes, dropping to
 0.48 ms GPU / 0.3 ms CPU for 41,074 patches and 0.25 ms GPU / 0.2 ms CPU for 10,096 sealed solids, and
-two-sided centered soft shadows running in 0.59 ms on the car vs 0.38 ms hard at 1280×800); the resonant
+light-space tiled two-sided soft shadows running in 0.47 ms on the car vs 0.34 ms hard and 0.39 ms soft /
+0.27 ms hard on 100 shapes at 1280×800, matching a 64-ray area-light reference to `r ≥ 0.9995`); the resonant
 packet build for a 345,451-packet town went from 22.3 s to 0.24 s on the GPU and the moving multi-effect
-showcase (`show`, shadows + GI + glass + mist) runs in 3.6–3.9 ms dynamic at 1080p (static scenes with
-cached shadows + GI run in 0.55–2.16 ms); and One Thread's KD-tree walk sped up sparse point clouds by up
+showcase (`show`, shadows + GI + glass + mist + edge-AA) runs in 3.49 ms dynamic at 1080p (static scenes with
+cached shadows + GI run in 0.55–2.19 ms); and One Thread's KD-tree walk sped up sparse point clouds by up
 to 112× while beating both Morton and 3D Hilbert curves on unordered point clouds and real Gaussian splats.
 
 | Method | Folder | Branch | Idea |
 |---|---|---|---|
-| Resonant surfaces | `resonant/` | `method/resonant-surfaces` | Wave packets; a surface is where their phases agree. Babylon.js + WebGPU. |
-| One thread | `thread/` | `method/one-thread` | One framed curve / lossless compression order; beats Morton and 3D Hilbert on packets, point clouds, and real splats (KD-tree walk). |
-| Support maps | `wild/` | `method/support-maps` | Convex shapes stored as farthest-point images, drawn directly with centered two-sided soft shadows, and collided from the same images (`wild/collide.html`, `wild/scene.html`). |
+| Resonant surfaces | `resonant/` | `method/resonant-surfaces` | Wave packets; a surface is where their phases agree. Babylon.js + WebGPU (`index.html`) and a full-parity pure-WebGPU tile-compute + rigid-instancing engine (`engine.html`, 12 MB VRAM, compute GI, full-res glass, mist, `.rsi` codec at `0.58 B/logical pkt` on 64 instanced buildings). |
+| One thread | `thread/` | `method/one-thread` | One framed curve / lossless compression order; beats Morton and 3D Hilbert on packets, point clouds, and real splats (KD-tree walk); compared with MST and rigid instancing (`relational_compare.mjs`). |
+| Support maps | `wild/` | `method/support-maps` | Convex shapes stored as farthest-point images, drawn directly with tiled two-sided soft shadows (`index.html`), collided and simulated 100% on GPU up to 256 bodies (`collide.html`), loaded from meshes (`scene.html`), and compared against analytic SDF sphere tracing (`sdf-baseline.html`). |
 
 `main` holds the merged state of every method plus the shared notes. Results, limits and prior work for the
 eventual article are logged in [PAPER_NOTES.md](PAPER_NOTES.md). Rules for anyone (human or AI agent) working
