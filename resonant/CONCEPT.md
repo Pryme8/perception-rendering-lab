@@ -321,6 +321,34 @@ GPU time at 777×949, ball scene, shadows on, one run: final pass 0.013 ms witho
 Not built: see-through surfaces, reflections of the scene itself, more than one light, materials per packet
 or in the packet file, volumes made of packets, shading of ripples in this path.
 
+## See-through surfaces and smoke (2026-12-24)
+
+Self-drawn path only. Both are checked by eye on the dropping-ball scene; neither has an accuracy number.
+
+- **See-through, with no extra passes.** The first-depth pass gives up every other pixel of the see-through object
+  (a checkerboard), so those pixels settle on whatever lies behind it. The wave sum already keeps objects apart,
+  so each pixel resolves one layer cleanly. The final pass reads a pixel and its four neighbours: the ones that
+  belong to the object give the front layer, the others the back layer. The back layer is looked up a few pixels
+  to the side, by how far the surface is turned from the eye, which gives a lens-like shift. Shine and sky
+  reflection stay on top; the shadow of the see-through object is lighter. Checkerboard (screen-door)
+  transparency is a known technique; using it here is not claimed as new.
+  Limits: each layer has half the pixels, so the back layer is slightly blurred; one see-through object; a
+  single object shows nothing behind itself, because discs facing away are not drawn; the shift is not real
+  refraction.
+- **Smoke: packets leaving the surface.** A dissolve value frees packets from the top of the object down. A freed
+  packet is dropped from the first-depth and wave-sum passes and drawn in one extra pass as a soft puff that only
+  adds up; it drifts up and outward, grows and thins. Puffs behind the resolved surface are faded out. The final
+  pass turns the summed amount into how much is hidden, and lights or shadows the smoke at its mean depth.
+  Honest reading: this reuses the packet records, but the smoke itself does not use their phase. It is ordinary
+  additive particle smoke. The surface and the smoke are not yet one sum in which agreement of phase decides
+  which you see; that remains the untried idea.
+  Limits: smoke casts no shadow and is not lit through itself; a packet changes from surface to puff in one
+  step; the dissolve front shows single discs.
+
+GPU time at 777×949, ball scene, shadows on, one run: final pass 0.022 ms plain, 0.163 ms with see-through at
+0.8; smoke pass 0.004 ms idle, 0.035 ms at dissolve 0.45, 0.124 ms at 0.8. The cube's accuracy with both off is
+unchanged by this work (three-face view, 20,000 rays: 0.000% missing, 0.13% extra, RMS 0.0015%).
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit

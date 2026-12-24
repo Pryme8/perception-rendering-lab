@@ -66,6 +66,8 @@
     <label class="s">Roughness (when packets draw themselves)<output></output><input type="range" id="rough" min="0.06" max="1" step="0.01" value="0.45"></label>
     <label class="s">Metal<output></output><input type="range" id="metal" min="0" max="1" step="0.01" value="0"></label>
     <label class="s">Glow<output></output><input type="range" id="glow" min="0" max="3" step="0.05" value="0"></label>
+    <label class="s">See-through<output></output><input type="range" id="clear" min="0" max="0.95" step="0.01" value="0"></label>
+    <label class="s">Dissolve into smoke<output></output><input type="range" id="diss" min="0" max="1" step="0.01" value="0"></label>
     <label class="s">Mist (with shadows on, shows light shafts)<output></output><input type="range" id="fog" min="0" max="1.2" step="0.01" value="0"></label>
     <label class="s">Ball hardness (Dropping ball)<output></output><input type="range" id="hard" min="1.6" max="3.8" step="0.05" value="2.5"></label>
     <label class="s">Ball density (Dropping ball)<output></output><input type="range" id="dens" min="0.5" max="8" step="0.1" value="2"></label>
@@ -88,7 +90,7 @@
 const HALF = 1.5, DIM = 160, CD = DIM / 8, VOX = 2 * HALF / DIM, CELL = VOX * 8;   // field volume and its coarse cells
 const THR = .3, PING_SPEED = 3, MAXN = 40000, STRIDE = 24, MAXLIST = 5e6, FIT = 1.15;
 const $ = id => document.getElementById(id);
-const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false, shadow: false, hard: 2.5, dens: 2, rough: .45, metal: 0, glow: 0, fog: 0 };
+const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false, shadow: false, hard: 2.5, dens: 2, rough: .45, metal: 0, glow: 0, fog: 0, clear: 0, diss: 0 };
 const RATIO = 2.5;   // the second wave is this many times longer
 const seeded = s => () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32);
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -252,6 +254,16 @@ struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, shar
 var<storage,read> packets : array<Packet>;
 uniform viewProjection: mat4x4f;
 uniform info: vec4f;       // packets in use, K, disc radius and footprint radius in units of the packet's width
+uniform diss: vec4f;       // how far the dissolve has gone, bottom and top of the dissolving object, its number
+fn hash1(i: f32) -> f32 {
+  return fract(sin(i * 12.9898 + 1.3) * 43758.5453);
+}
+// Above zero, this packet has left the surface and drifts as smoke. The top of the object goes first.
+fn looseness(k: Packet, i: f32) -> f32 {
+  if (uniforms.diss.x <= 0. || abs(k.pad - uniforms.diss.w) > .5) { return 0.; }
+  let h = clamp((k.p.y - uniforms.diss.y) / max(uniforms.diss.z - uniforms.diss.y, 1e-4), 0., 1.);
+  return max(uniforms.diss.x * 1.35 - (.75 * (1. - h) + .35 * hash1(i)), 0.);
+}
 `;
 const VIS_VERT = /* wgsl */`
 attribute position: vec3f;   // corner x, corner y, packet number
@@ -271,7 +283,7 @@ fn main(input: VertexInputs) -> FragmentInputs {
   let R = uniforms.info.z * k.st * select(1., 1.6, dot(k.clipA.xyz, k.clipA.xyz) > .5);   // beside a fold the disc is cut anyway, so it can be wider and close cracks along the crease
   let wp = c + R * (vertexInputs.position.x * ex + vertexInputs.position.y * ey);
   var clip = uniforms.viewProjection * vec4f(wp, 1.);
-  if (vertexInputs.position.z >= uniforms.info.x) { clip = vec4f(2., 2., 2., 1.); }
+  if (vertexInputs.position.z >= uniforms.info.x || looseness(k, vertexInputs.position.z) > 0.) { clip = vec4f(2., 2., 2., 1.); }
   vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(c, R); vertexOutputs.vN = k.n; vertexOutputs.vA = k.clipA; vertexOutputs.vB = k.clipB; vertexOutputs.vId = k.pad;
   vertexOutputs.position = clip;
 }`;
@@ -284,7 +296,7 @@ varying vB: vec4f;
 varying vId: f32;
 uniform camPos: vec3f;
 uniform viewProjection: mat4x4f;
-uniform tune: vec4f;       // x: discs turned further from the eye than this cosine are not drawn
+uniform tune: vec4f;       // x: discs turned further from the eye than this cosine are not drawn, y: number of the see-through object or -1
 fn octEncode(n: vec3f) -> vec2f {     // a direction packed into two numbers
   let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
   return select((1. - abs(p.yx)) * select(vec2f(-1.), vec2f(1.), p >= vec2f(0.)), p, n.z >= 0.);
@@ -297,6 +309,8 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   // close hairline cracks, but pushed back so that the other face wins wherever it has a disc of its own.
   let slack = .06 * fragmentInputs.vC.w; let over = max(dot(fragmentInputs.vPos, fragmentInputs.vA.xyz) - fragmentInputs.vA.w, dot(fragmentInputs.vPos, fragmentInputs.vB.xyz) - fragmentInputs.vB.w);
   if (over > slack) { discard; }
+  // A see-through object gives up every other pixel, so that those pixels settle on whatever lies behind it.
+  if (abs(fragmentInputs.vId - uniforms.tune.y) < .5 && (u32(fragmentInputs.position.x) + u32(fragmentInputs.position.y)) % 2u == 1u) { discard; }
   let clip = uniforms.viewProjection * vec4f(fragmentInputs.vPos + v / t * select(0., 4. * slack, over > 0.), 1.);
   fragmentOutputs.fragDepth = clip.z / clip.w;
   fragmentOutputs.color = vec4f(t, fragmentInputs.vId, octEncode(normalize(fragmentInputs.vN)));   // depth, which object, and which way the winning disc faces
@@ -321,7 +335,7 @@ fn main(input: VertexInputs) -> FragmentInputs {
   let wp = k.p + R * (vertexInputs.position.x * uniforms.camRight + vertexInputs.position.y * uniforms.camUp);
   var clip = uniforms.viewProjection * vec4f(wp, 1.);
   let away = k.p - uniforms.camPos;
-  if (vertexInputs.position.z >= uniforms.info.x || dot(k.n, away) > uniforms.size.z * length(away)) { clip = vec4f(2., 2., 2., 1.); }
+  if (vertexInputs.position.z >= uniforms.info.x || looseness(k, vertexInputs.position.z) > 0. || dot(k.n, away) > uniforms.size.z * length(away)) { clip = vec4f(2., 2., 2., 1.); }
   vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(k.p, k.st); vertexOutputs.vN = vec4f(k.n, k.sn);
   vertexOutputs.vQ = vec4f(k.phase, k.amp, k.sharp, k.mat); vertexOutputs.vCol = k.col; vertexOutputs.vId = k.pad;
   vertexOutputs.position = clip;
@@ -361,6 +375,47 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   fragmentOutputs.fragData1 = vec4f(g * n, g * cos(ph2));
   fragmentOutputs.fragData2 = vec4f(g * fragmentInputs.vCol, g * sin(ph2));
 }`;
+// Smoke: packets that have left the surface are drawn as soft round puffs that only add up. The picture holds how
+// much smoke lies along each pixel's ray and, weighted by that, how far away it is.
+const SMOKE_VERT = /* wgsl */`
+attribute position: vec3f;
+${PACKETS}
+uniform camRight: vec3f;
+uniform camUp: vec3f;
+uniform camPos: vec3f;
+uniform puff: vec4f;       // time, strength of one puff
+varying vQ: vec3f;
+varying vT: vec2f;
+@vertex
+fn main(input: VertexInputs) -> FragmentInputs {
+  let i = vertexInputs.position.z; let k = packets[u32(i)];
+  let s = looseness(k, i); let h1 = hash1(i + .37); let h2 = hash1(i * 1.7 + 5.1); let tm = uniforms.puff.x;
+  let c = k.p + k.n * (.3 * s) + vec3f(0., .75 * s, 0.)
+    + s * .22 * vec3f(sin(tm * (.7 + h1) + 6.28 * h2), .4 * sin(tm * .9 + 6.28 * h1), cos(tm * (.6 + h2) + 6.28 * h1));
+  let R = k.st * (1.6 + 7. * s);
+  let wp = c + R * (vertexInputs.position.x * uniforms.camRight + vertexInputs.position.y * uniforms.camUp);
+  var clip = uniforms.viewProjection * vec4f(wp, 1.);
+  if (i >= uniforms.info.x || s <= 0.) { clip = vec4f(2., 2., 2., 1.); }
+  let thin = 1.6 / (1.6 + 7. * s);
+  vertexOutputs.vQ = vec3f(vertexInputs.position.xy, uniforms.puff.y * thin * thin * exp(-2. * s));
+  vertexOutputs.vT = vec2f(distance(c, uniforms.camPos), R);
+  vertexOutputs.position = clip;
+}`;
+const SMOKE_FRAG = /* wgsl */`
+varying vQ: vec3f;
+varying vT: vec2f;
+uniform size: vec4f;
+var tTex: texture_2d<f32>;
+var tTexSampler: sampler;
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let r2 = dot(fragmentInputs.vQ.xy, fragmentInputs.vQ.xy);
+  if (r2 > 1.) { discard; }
+  let first = textureSampleLevel(tTex, tTexSampler, fragmentInputs.position.xy * uniforms.size.xy, 0.);
+  let soft = clamp((first.x - fragmentInputs.vT.x) / fragmentInputs.vT.y + .5, 0., 1.);
+  let a = fragmentInputs.vQ.z * exp(-3.5 * r2) * (1. - r2) * soft;
+  fragmentOutputs.color = vec4f(a, a * fragmentInputs.vT.x, 0., 0.);
+}`;
 // One shader, three jobs. Each reads a depth and the waves summed there, and steps to where the summed phase is zero.
 // 'step' writes that corrected depth so the waves can be summed again at it; 'draw' shades it; 'probe' writes the
 // surface point so the result can be read back and checked. A pixel is kept only where the waves agree in strength,
@@ -394,11 +449,26 @@ uniform matB: vec4f;        // object 1
 fn sky(d: vec3f) -> vec3f {
   return mix(vec3f(.04, .045, .06), vec3f(.35, .45, .65), smoothstep(-.3, .7, d.y));
 }
+uniform glass: vec4f;       // see-through object: how solid it looks, its number, how dark its shadow is, how far it bends the view
+uniform smokeCol: vec4f;    // smoke colour, and 1 when there is smoke
+var smokeTex: texture_2d<f32>;
+var smokeTexSampler: sampler;
+const OFFS = array<vec2f, 5>(vec2f(0., 0.), vec2f(1., 0.), vec2f(-1., 0.), vec2f(0., 1.), vec2f(0., -1.));
+struct Lit {
+  d: vec3f,
+  s: vec3f,
+}
 uniform lightVP: mat4x4f;
 uniform lightPos: vec4f;   // position, and how much farther counts as shadowed
 uniform shadow: vec4f;     // on or off, row direction of the light's picture, 1 / its size, most the margin may grow
 var lightTex: texture_2d<f32>;
 var lightTexSampler: sampler;
+// One tap of the light's picture: 1 when the point is farther from the light than the first surface there, less
+// when that surface is the see-through object.
+fn shadeTap(uv: vec2f, d: f32) -> f32 {
+  let w = textureSampleLevel(lightTex, lightTexSampler, uv, 0.);
+  return f32(w.x + w.z < d) * select(1., uniforms.glass.z, uniforms.glass.x < .999 && abs(w.y - uniforms.glass.y) < .5);
+}
 fn shadowAt(p: vec3f, facing: f32) -> f32 {   // facing: how squarely the surface faces the light
   if (uniforms.shadow.x < .5) { return 0.; }
   let c = uniforms.lightVP * vec4f(p, 1.); let ndc = c.xyz / c.w;
@@ -406,18 +476,40 @@ fn shadowAt(p: vec3f, facing: f32) -> f32 {   // facing: how squarely the surfac
   if (abs(ndc.x) > .99 || abs(ndc.y) > .99) { return 0.; }
   let d = distance(p, uniforms.lightPos.xyz) - uniforms.lightPos.w * min(1. / max(facing, 1e-3), uniforms.shadow.w); let s = uniforms.shadow.z;   // light skimming a surface needs a wider margin
   let q = uv / s - .5; let f = fract(q); let b = (floor(q) + .5) * s;
-  let a = f32(dot(textureSampleLevel(lightTex, lightTexSampler, b, 0.).xz, vec2f(1.)) < d); let a1 = f32(dot(textureSampleLevel(lightTex, lightTexSampler, b + vec2f(s, 0.), 0.).xz, vec2f(1.)) < d);
-  let a2 = f32(dot(textureSampleLevel(lightTex, lightTexSampler, b + vec2f(0., s), 0.).xz, vec2f(1.)) < d); let a3 = f32(dot(textureSampleLevel(lightTex, lightTexSampler, b + vec2f(s, s), 0.).xz, vec2f(1.)) < d);
+  let a = shadeTap(b, d); let a1 = shadeTap(b + vec2f(s, 0.), d);
+  let a2 = shadeTap(b + vec2f(0., s), d); let a3 = shadeTap(b + vec2f(s, s), d);
   return mix(mix(a, a1, f.x), mix(a2, a3, f.x), f.y);
+}
+// The surface's own light: d is what a see-through surface lets the background replace, s is shine, which stays.
+fn shade(h: Hit, rd: vec3f) -> Lit {
+  var n = h.n; let p = h.p; let base = h.base;
+  if (dot(n, rd) > 0.) { n = -n; }
+  let L = select(normalize(vec3f(-.45, .8, -.4)), normalize(uniforms.lightPos.xyz - p), uniforms.shadow.x > .5);
+  let lit = 1. - shadowAt(p, dot(n, L));
+  let M = select(uniforms.matA, uniforms.matB, h.first.y > .5); let rough = clamp(M.x, .06, 1.); let metal = M.y;
+  let V = -rd; let H = normalize(L + V); let nl = max(dot(n, L), 0.); let nv = max(dot(n, V), 1e-3); let nh = max(dot(n, H), 0.); let vh = max(dot(V, H), 0.);
+  let a2 = rough * rough * rough * rough; let dd = nh * nh * (a2 - 1.) + 1.; let k = rough * rough * .5;
+  let F0 = mix(vec3f(.04), base, metal);
+  let spec = min(a2 / (3.14159 * dd * dd) / ((nl * (1. - k) + k) * (nv * (1. - k) + k) * 4. + 1e-4), 12.) * (F0 + (1. - F0) * pow(1. - vh, 5.));
+  let mirror = sky(reflect(rd, n)) * (F0 + (max(vec3f(1. - rough), F0) - F0) * pow(1. - nv, 5.)) * (1. - .7 * rough);
+  return Lit(base * (1. - metal) * (.16 + lit * 1.15 * nl + .14 * max(n.y, 0.)) + base * M.z, lit * nl * spec + mirror);
 }`}
-@fragment
-fn main(input: FragmentInputs) -> FragmentOutputs {
-  let uv = fragmentInputs.position.xy * uniforms.size.xy;
+struct Hit {
+  ok: bool,
+  t: f32,
+  p: vec3f,
+  n: vec3f,
+  base: vec3f,
+  first: vec4f,
+  s1: f32,
+  th1: f32,
+}
+// What one pixel's sums say: whether there is a surface on this ray, and where, facing which way, in what colour.
+fn resolve(uv: vec2f, ro: vec3f, rd: vec3f) -> Hit {
   let first = textureSampleLevel(tTex, tTexSampler, uv, 0.); let t0 = first.x;
   let A = textureSampleLevel(sumA, sumASampler, uv, 0.);
   let B = textureSampleLevel(sumB, sumBSampler, uv, 0.);
   let Cc = textureSampleLevel(sumC, sumCSampler, uv, 0.);
-  let ro = uniforms.camPos; let rd = normalize(fragmentInputs.vPos - ro);
   var n = normalize(B.xyz + vec3f(1e-12));
   let norm = A.w / max(A.z, 1e-20); let K = uniforms.wave.x; let K2 = K * uniforms.wave.y; let two = uniforms.wave.z > .5;
   let w2 = vec2f(B.w, Cc.w);                                   // the longer wave's sum
@@ -440,23 +532,70 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let slope = min(dot(rd, B.xyz) / max(len, 1e-20), -uniforms.tune.x);   // the shallowest angle the step is trusted at
   let t = t0 - clamp(e / slope, -lim, lim);
   let p = ro + rd * t;
+  return Hit(ok, t, p, n, Cc.rgb / max(A.z, 1e-20), first, s1, th1);
+}
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let uv = fragmentInputs.position.xy * uniforms.size.xy;
+  let ro = uniforms.camPos; let rd = normalize(fragmentInputs.vPos - ro);
+  let stepX = dpdx(fragmentInputs.vPos); let stepY = dpdy(fragmentInputs.vPos) * sign(dpdy(uv.y));   // one pixel across and down, in the world
+  let h = resolve(uv, ro, rd); let ok = h.ok; let t = h.t; let p = h.p; let n = h.n; let first = h.first; let t0 = first.x; let s1 = h.s1; let th1 = h.th1;
   ${kind === 'step' ? 'let whole = floor(t * 32.) / 32.;   // half floats hold about three digits: keep the remainder separately when asked (size.w)\n  fragmentOutputs.color = vec4f(select(6e4, select(t, whole, uniforms.size.w > .5), ok), first.y, select(first.z, t - whole, uniforms.size.w > .5), first.w);' : kind === 'probe' ? 'if (!ok) { fragmentOutputs.color = vec4f(t0, s1, th1, -1. - f32(dot(rd, n) > -uniforms.test.y)); } else {\n  fragmentOutputs.color = vec4f(p, 1. + shadowAt(p, dot(select(n, -n, dot(n, rd) > 0.), normalize(uniforms.lightPos.xyz - p)))); }' : `
-  let fog = uniforms.tune.z; var colour = vec3f(0.); var depth = .99999; var tEnd = length(fragmentInputs.vPos - ro);
-  if (ok) {
-    let base = Cc.rgb / max(A.z, 1e-20);
-    if (dot(n, rd) > 0.) { n = -n; }
-    let L = select(normalize(vec3f(-.45, .8, -.4)), normalize(uniforms.lightPos.xyz - p), uniforms.shadow.x > .5);
-    let lit = 1. - shadowAt(p, dot(n, L));
-    // Material of the object this pixel belongs to: roughness, metal, glow.
-    let M = select(uniforms.matA, uniforms.matB, first.y > .5); let rough = clamp(M.x, .06, 1.); let metal = M.y;
-    let V = -rd; let H = normalize(L + V); let nl = max(dot(n, L), 0.); let nv = max(dot(n, V), 1e-3); let nh = max(dot(n, H), 0.); let vh = max(dot(V, H), 0.);
-    let a2 = rough * rough * rough * rough; let dd = nh * nh * (a2 - 1.) + 1.; let k = rough * rough * .5;
-    let F0 = mix(vec3f(.04), base, metal);
-    let spec = min(a2 / (3.14159 * dd * dd) / ((nl * (1. - k) + k) * (nv * (1. - k) + k) * 4. + 1e-4), 12.) * (F0 + (1. - F0) * pow(1. - vh, 5.));
-    let mirror = sky(reflect(rd, n)) * (F0 + (max(vec3f(1. - rough), F0) - F0) * pow(1. - nv, 5.)) * (1. - .7 * rough);
-    colour = base * (1. - metal) * (.16 + lit * 1.15 * nl + .14 * max(n.y, 0.)) + lit * nl * spec + mirror + base * M.z;
-    let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t;
-  } else if (fog <= 0.) { discard; }
+  let fog = uniforms.tune.z; var colour = vec3f(0.); var depth = .99999; var tEnd = length(fragmentInputs.vPos - ro); var drawn = false;
+  let alpha = uniforms.glass.x; let gid = uniforms.glass.y;
+  if (alpha > .999) {
+    if (ok) { let l = shade(h, rd); colour = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; drawn = true; }
+  } else {
+    // See-through. The see-through object holds every other pixel and what lies behind it holds the rest, so this
+    // pixel and its four neighbours between them carry both layers. The front layer is averaged from those of the
+    // five that belong to the object, the back layer from those that do not.
+    var taps: array<Hit, 5>; var rays: array<vec3f, 5>;
+    var gp = vec3f(0.); var gn = vec3f(0.); var gb = vec3f(0.); var gc = 0.;
+    for (var i = 0; i < 5; i++) {
+      let o = OFFS[i]; let r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro);
+      let k = resolve(uv + o * uniforms.size.xy, ro, r); taps[i] = k; rays[i] = r;
+      if (k.ok && abs(k.first.y - gid) < .5) { gp += k.p; gn += select(k.n, -k.n, dot(k.n, r) > 0.); gb += k.base; gc += 1.; }
+    }
+    let selfFront = ok && abs(first.y - gid) < .5;
+    if (!selfFront && gc < 1.5) {
+      if (ok) { let l = shade(h, rd); colour = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; drawn = true; }
+    } else {
+      let fp = gp / gc; let fn_ = normalize(gn); let ft = distance(fp, ro);
+      let front = shade(Hit(true, ft, fp, fn_, gb / gc, vec4f(ft, gid, 0., 0.), 1., 0.), rd);
+      // What is seen through a curved surface is shifted: look a few pixels to the side, by how far the surface
+      // is turned from the eye. The shift keeps to the pixels that hold the back layer.
+      let side = fn_ - rd * dot(fn_, rd); let scale = ft / max(length(fragmentInputs.vPos - ro), 1e-3);
+      var off = round(vec2f(dot(side, stepX) / dot(stepX, stepX), dot(side, stepY) / dot(stepY, stepY)) * (-uniforms.glass.w / scale));
+      if (u32(abs(off.x) + abs(off.y)) % 2u == 1u) { off.x += 1.; }
+      let moved = dot(off, off) > .5;
+      var back = vec3f(0.); var bc = 0.;
+      for (var i = 0; i < 5; i++) {
+        var k = taps[i]; var r = rays[i];
+        if (moved) { let o = OFFS[i] + off; r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro); k = resolve(uv + o * uniforms.size.xy, ro, r); }
+        if (k.first.x < 1e3 && abs(k.first.y - gid) < .5) { continue; }
+        bc += 1.;
+        if (k.ok) { let l = shade(k, r); back += l.d + l.s; }
+      }
+      back /= max(bc, 1.);
+      let fres = .04 + .96 * pow(1. - max(dot(fn_, -rd), 0.), 5.);
+      colour = front.d * alpha + front.s + back * (1. - alpha) * (1. - fres) * mix(vec3f(1.), gb / gc, .5);
+      let clip = uniforms.viewProjection * vec4f(fp, 1.); depth = clip.z / clip.w; tEnd = ft; drawn = true;
+    }
+  }
+  // Smoke lies in front of the surface (puffs behind it were not added): it hides what is behind it and is lit or
+  // shadowed at its mean depth.
+  if (uniforms.smokeCol.w > .5) {
+    var sm = textureSampleLevel(smokeTex, smokeTexSampler, uv, 0.).xy;
+    if (alpha <= .999) {
+      sm = .5 * sm + .125 * (textureSampleLevel(smokeTex, smokeTexSampler, uv + OFFS[1] * uniforms.size.xy, 0.).xy + textureSampleLevel(smokeTex, smokeTexSampler, uv + OFFS[2] * uniforms.size.xy, 0.).xy
+        + textureSampleLevel(smokeTex, smokeTexSampler, uv + OFFS[3] * uniforms.size.xy, 0.).xy + textureSampleLevel(smokeTex, smokeTexSampler, uv + OFFS[4] * uniforms.size.xy, 0.).xy);
+    }
+    if (sm.x > 2e-3) {
+      let ps = ro + rd * (sm.y / sm.x); let clear = exp(-sm.x);
+      colour = colour * clear + uniforms.smokeCol.rgb * (.3 + .7 * (1. - shadowAt(ps, 1.))) * (.6 + .4 * clear) * (1. - clear); drawn = true;
+    }
+  }
+  if (!drawn && fog <= 0.) { discard; }
   if (fog > 0.) {
     // Mist: walk from where the ray enters the volume to the surface (or out the far side). Each step asks the
     // light's picture whether that point of air is lit, so shadows show as dark shafts through the mist.
@@ -817,21 +956,22 @@ async function start() {
   // Resources for packets drawing themselves: quads for discs and footprints, and the render targets they fill.
   const W = BABYLON.ShaderStore.ShadersStoreWGSL;
   W.rsVisVertexShader = VIS_VERT; W.rsVisFragmentShader = VIS_FRAG; W.rsFieldVertexShader = FIELD_VERT; W.rsFieldFragmentShader = FIELD_FRAG;
+  W.rsSmokeVertexShader = SMOKE_VERT; W.rsSmokeFragmentShader = SMOKE_FRAG;
   W.rsStepFragmentShader = RESOLVE('step'); W.rsDrawFragmentShader = RESOLVE('draw'); W.rsProbeFragmentShader = RESOLVE('probe');
   const quads = name => { const m = new BABYLON.Mesh(name, scene), pos = new Float32Array(MAXN * 12), idx = new Uint32Array(MAXN * 6), vd = new BABYLON.VertexData();
     for (let i = 0; i < MAXN; i++) { pos.set([-1, -1, i, 1, -1, i, 1, 1, i, -1, 1, i], i * 12); const o = i * 4; idx.set([o, o + 1, o + 2, o, o + 2, o + 3], i * 6); }
     vd.positions = pos; vd.indices = idx; vd.applyToMesh(m); m.alwaysSelectAsActiveMesh = true; m.isPickable = false; scene.removeMesh(m); return m; };
   const volume = name => { const m = BABYLON.MeshBuilder.CreateBox(name, { size: 2 * HALF, sideOrientation: BABYLON.Mesh.BACKSIDE }, scene); m.isPickable = false; scene.removeMesh(m); return m; };
   const WGSL = { shaderLanguage: BABYLON.ShaderLanguage.WGSL }, HF = C.TEXTURETYPE_HALF_FLOAT, NEAR = C.TEXTURE_NEAREST_SAMPLINGMODE, rtSize = { width: 4, height: 4 };
-  const disMat = name => new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsVis', fragment: 'rsVis' }, { attributes: ['position'], uniforms: ['viewProjection', 'info', 'camPos', 'tune'], storageBuffers: ['packets'], ...WGSL });
+  const disMat = name => new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsVis', fragment: 'rsVis' }, { attributes: ['position'], uniforms: ['viewProjection', 'info', 'diss', 'camPos', 'tune'], storageBuffers: ['packets'], ...WGSL });
   const visMat = disMat('vis'), visMatL = disMat('visL');
   const sumMat = name => { const m = new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsField', fragment: 'rsField' }, { attributes: ['position'],
-      uniforms: ['viewProjection', 'info', 'camPos', 'camRight', 'camUp', 'wave', 'size'], samplers: ['t0Tex'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
+      uniforms: ['viewProjection', 'info', 'diss', 'camPos', 'camRight', 'camUp', 'wave', 'size'], samplers: ['t0Tex'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
     m.alphaMode = C.ALPHA_ONEONE_ONEONE; m.disableDepthWrite = true; m.depthFunction = C.ALWAYS; return m; };
   const fieldMat = sumMat('field'), field2Mat = sumMat('field2'), fieldMatL = sumMat('fieldL'), fieldMatL2 = sumMat('fieldL2');
   for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2]) { m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; }
   const resolveMat = kind => new BABYLON.ShaderMaterial(kind, scene, { vertex: 'resonant', fragment: 'rs' + kind }, { attributes: ['position'],
-    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex'], ...WGSL });
+    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'glass', 'smokeCol', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex', 'smokeTex'], ...WGSL });
   const stepMat = resolveMat('Step'), drawMat = resolveMat('Draw'), probeMat = resolveMat('Probe');
   const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: depth });
     t.clearColor = new BABYLON.Color4(6e4, 0, 0, 0); t.renderList = [mesh]; return t; };
@@ -842,6 +982,13 @@ async function start() {
   const vis = depthTarget('firstDepth', discs, true), field = sumTarget('waveSum', prints), step = depthTarget('correctedDepth', stepBox, false), field2 = sumTarget('waveSum2', prints2);
   const probe = new BABYLON.RenderTargetTexture('probe', rtSize, scene, { generateMipMaps: false, type: C.TEXTURETYPE_FLOAT, samplingMode: NEAR, generateDepthBuffer: false });
   probe.clearColor = new BABYLON.Color4(0, 0, 0, 0); probe.renderList = [probeBox];
+  // Smoke: loose packets as puffs that add up, cut where they pass behind the surface found above.
+  const smokeMat = new BABYLON.ShaderMaterial('smoke', scene, { vertex: 'rsSmoke', fragment: 'rsSmoke' }, { attributes: ['position'],
+    uniforms: ['viewProjection', 'info', 'diss', 'camPos', 'camRight', 'camUp', 'puff', 'size'], samplers: ['tTex'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
+  smokeMat.alphaMode = C.ALPHA_ONEONE_ONEONE; smokeMat.disableDepthWrite = true; smokeMat.depthFunction = C.ALWAYS; smokeMat.setStorageBuffer('packets', packetBuf); smokeMat.backFaceCulling = false;
+  const puffs = quads('puffs'); puffs.material = smokeMat;
+  const smoke = new BABYLON.RenderTargetTexture('smoke', rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
+  smoke.clearColor = new BABYLON.Color4(0, 0, 0, 0); smoke.renderList = [puffs]; let PUFF = .3, BEND = .12;
   // The same three passes once more, seen from the light: discs, wave sum, one phase step. Their result is the shadow picture.
   const SHRES = 1024, lightPos = new BABYLON.Vector3(-.45, .8, -.4).normalize().scale(6), lightCam = new BABYLON.FreeCamera('light', lightPos, scene);
   lightCam.setTarget(BABYLON.Vector3.Zero()); lightCam.freezeProjectionMatrix(BABYLON.Matrix.PerspectiveFovLH(.72, 1, .5, 14, engine.isNDCHalfZRange));
@@ -852,12 +999,21 @@ async function start() {
   for (const t of [visL, fieldL, stepL, fieldL2, stepL2]) { t.resize({ width: SHRES, height: SHRES }); t.activeCamera = lightCam; }
   let BIAS = .02, LFLIP = -1, LREFINE = true, SLOPE = 1, LCONFIRM = true;   // LCONFIRM: sum the waves again at the corrected light depth and keep only what passes the full test   // shadow margin; row direction of the light's picture; use the phase-corrected light depth or the discs alone
   let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2, MATCH = 0, CULL = 2, GATE = true, FACING = .004, STEEP = null;   // FACING: discs turned further from the eye than this cosine are not drawn   // CULL: cosine past which back-facing packets are skipped in the wave sum, 2 = never;   // MATCH: two-wave agreement limit in radians, 0 = off
-  const useSplat = () => P.splat && P.mode === 1, splatTargets = () => [...(P.shadow ? (LREFINE ? (LCONFIRM ? [visL, fieldL, stepL, fieldL2, stepL2] : [visL, fieldL, stepL]) : [visL]) : []), ...(ROUNDS > 1 ? [vis, field, step, field2] : [vis, field])];
+  const useSplat = () => P.splat && P.mode === 1, splatTargets = () => [...(P.shadow ? (LREFINE ? (LCONFIRM ? [visL, fieldL, stepL, fieldL2, stepL2] : [visL, fieldL, stepL]) : [visL]) : []), ...(ROUNDS > 1 ? [vis, field, step, field2] : [vis, field]), smoke];
   function setSplatUniforms(w, h) {
-    if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe]) t.resize({ width: w, height: h });
+    if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe, smoke]) t.resize({ width: w, height: h });
     const e = eye(), inv = BABYLON.Matrix.Invert(cam.getViewMatrix()).m, K = 2 * Math.PI / P.lambda;
     const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), sizeLast = new BABYLON.Vector4(1 / w, 1 / h, MATCH, 0), sizeSum = new BABYLON.Vector4(1 / w, 1 / h, CULL, GATE && model.crease > 0 ? .77 : -2), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
-    visMat.setVector4('info', info); visMat.setVector4('tune', new BABYLON.Vector4(FACING, 0, 0, 0)); visMat.setVector3('camPos', e);
+    // The see-through and dissolve sliders act on the ball in the ball scene and on the whole model otherwise.
+    const pick = model.name === 'drop' ? 1 : 0, solid = 1 - P.clear; let lo = 1e9, hi = -1e9, cr = 0, cg = 0, cb = 0, cn = 0;
+    if (P.diss > 0) for (let i = 0; i < G.n; i++) if ((G.obj ? G.obj[i] : 0) === pick) { const y = G.pos[i*3+1]; lo = Math.min(lo, y); hi = Math.max(hi, y); cr += G.col[i*3]; cg += G.col[i*3+1]; cb += G.col[i*3+2]; cn++; }
+    const diss = new BABYLON.Vector4(P.diss, lo, hi, pick), right = new BABYLON.Vector3(inv[0], inv[1], inv[2]), up = new BABYLON.Vector3(inv[4], inv[5], inv[6]);
+    for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2, smokeMat]) m.setVector4('diss', diss);
+    smokeMat.setVector4('info', info); smokeMat.setVector3('camPos', e); smokeMat.setVector3('camRight', right); smokeMat.setVector3('camUp', up); smokeMat.setVector4('size', size);
+    smokeMat.setVector4('puff', new BABYLON.Vector4(performance.now() / 1000 % 1000, PUFF, 0, 0)); smokeMat.setTexture('tTex', ROUNDS > 1 ? step : vis);
+    for (const m of [drawMat, probeMat]) { m.setVector4('glass', new BABYLON.Vector4(solid, pick, .25 + .75 * solid, BEND)); m.setTexture('smokeTex', smoke);
+      m.setVector4('smokeCol', new BABYLON.Vector4(.45 + .4 * cr / Math.max(cn, 1), .45 + .4 * cg / Math.max(cn, 1), .45 + .4 * cb / Math.max(cn, 1), P.diss > 0 ? 1 : 0)); }
+    visMat.setVector4('info', info); visMat.setVector4('tune', new BABYLON.Vector4(FACING, solid < .999 ? pick : -1, 0, 0)); visMat.setVector3('camPos', e);
     for (const [m, depth] of [[fieldMat, vis], [field2Mat, step]]) { m.setVector4('info', info); m.setVector3('camPos', e); m.setVector4('size', sizeSum); m.setVector4('wave', wave);
       m.setVector3('camRight', new BABYLON.Vector3(inv[0], inv[1], inv[2])); m.setVector3('camUp', new BABYLON.Vector3(inv[4], inv[5], inv[6])); m.setTexture('t0Tex', depth); }
     // The first guess only has to be near enough to correct; the corrected depth has to pass the real test.
@@ -867,7 +1023,7 @@ async function start() {
       m.setVector3('camPos', e); m.setVector4('size', m === stepMat ? size : sizeLast); m.setVector4('wave', wave2); m.setVector4('test', test);
       m.setTexture('tTex', depth); m.setTexture('sumA', sums.textures[0]); m.setTexture('sumB', sums.textures[1]); m.setTexture('sumC', sums.textures[2]); }
     const invL = BABYLON.Matrix.Invert(lightCam.getViewMatrix()).m, sizeL = new BABYLON.Vector4(1 / SHRES, 1 / SHRES, CULL, GATE && model.crease > 0 ? .77 : -2);
-    visMatL.setVector4('info', info); visMatL.setVector4('tune', new BABYLON.Vector4(FACING, 0, 0, 0)); visMatL.setVector3('camPos', lightPos);
+    visMatL.setVector4('info', info); visMatL.setVector4('tune', new BABYLON.Vector4(FACING, -1, 0, 0)); visMatL.setVector3('camPos', lightPos);
     fieldMatL.setVector4('info', info); fieldMatL.setVector3('camPos', lightPos); fieldMatL.setVector4('size', sizeL); fieldMatL.setVector4('wave', wave);
     fieldMatL.setVector3('camRight', new BABYLON.Vector3(invL[0], invL[1], invL[2])); fieldMatL.setVector3('camUp', new BABYLON.Vector3(invL[4], invL[5], invL[6])); fieldMatL.setTexture('t0Tex', visL);
     fieldMatL2.setVector4('info', info); fieldMatL2.setVector3('camPos', lightPos); fieldMatL2.setVector4('size', sizeL); fieldMatL2.setVector4('wave', wave); fieldMatL2.setTexture('t0Tex', stepL);
@@ -946,9 +1102,9 @@ async function start() {
   canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
   canvas.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && P.mode !== 3) { const r = canvas.getBoundingClientRect(), h = pick((e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height); if (h) strike(h.i); } down = null; });
   addEventListener('keydown', e => { if (e.code === 'Space' && !e.target.closest?.('button,summary,input,select')) { e.preventDefault(); ping(); } });
-  const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%', rough: v => v.toFixed(2), metal: v => v.toFixed(2), glow: v => v.toFixed(2), fog: v => v.toFixed(2), hard: v => Math.round(10 ** v), dens: v => v.toFixed(1) };
+  const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%', rough: v => v.toFixed(2), metal: v => v.toFixed(2), glow: v => v.toFixed(2), fog: v => v.toFixed(2), clear: v => Math.round(v * 100) + '%', diss: v => Math.round(v * 100) + '%', hard: v => Math.round(10 ** v), dens: v => v.toFixed(1) };
   for (const id in show) { const el = $(id), out = el.previousElementSibling, sync = () => { P[id] = +el.value; out.textContent = show[id](P[id]); };
-    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else rebuild(); }); }
+    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog', 'clear', 'diss'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else rebuild(); }); }
   $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.mode = +b.dataset.mode; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('path').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.splat = b.dataset.splat === '1'; for (const x of $('path').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('two').addEventListener('change', e => { P.two = e.target.checked; });
@@ -1069,7 +1225,7 @@ async function start() {
     return { whyHole, holeList, inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
   }
   let SHEPS = .01; let PROBE_FLIP = true;    // read-back rows run bottom to top
-  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set puff(v) { PUFF = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
   await setModel(BUILT_IN.figure(scene), 'figure');
 }
