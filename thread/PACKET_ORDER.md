@@ -159,3 +159,28 @@ vertex and triangle parts; all meshoptimizer rows are decoded again and checked.
   Net: 17 to 21% worse than normal meshoptimizer on the spheres, 9 to 24% better on the knot tube (a regular grid, a kind case).
 - Draco's mesh mode is 2.5 to 3.2 times smaller than any of these and orders everything itself, so the thread has nothing to add there.
 - Not tested: real models. Open idea: a triangle-list coder that predicts indices from the thread, to keep the vertex gain.
+
+## Gaussian splats (2026-12-24)
+
+`node thread/splat_compare.mjs` on two real files from Babylon.js's public assets (not kept in the repository):
+gs_Skull.splat (162,598 splats) and Halo_Believe.splat (345,217). Every row codes the same quantised 20-byte record
+(position 3 x 16 bits, log scale 3 x 12 bits, colour and rotation bytes as in the file) and is unpacked and checked.
+Bytes a splat; the .splat file itself is 32, and 30.8 when simply deflated.
+
+| | Skull | Halo |
+|---|---|---|
+| Our delta + deflate, file order | 17.58 | 17.63 |
+| Our delta + deflate, grid-curve (Morton) order | 15.35 | 15.01 |
+| Draco kd-tree | 14.81 | 14.52 |
+| Our delta + deflate, one thread (nearest in space) | 14.91 | 14.56 |
+| Our delta + deflate, one thread (nearest in space and colour) | 14.51 | 14.21 |
+| meshoptimizer + deflate, Morton / thread with colour | 15.62 / 15.09 | 15.43 / 14.89 |
+
+By field, Halo, Morton against the space-only thread: position 3.69 to 3.37, scale 4.08 to 4.03, colour 3.85 to 3.80,
+rotation 3.38 to 3.34. Letting the thread also prefer a like-coloured neighbour moves colour to 3.22 and position back to 3.67.
+
+- The gain is real but small: 3% over Morton with the plain thread, 5% with the colour-aware one, 2% over Draco's kd-tree.
+- Only position responds much to order. Scale, colour and rotation barely change between neighbouring splats, so about 11 of the
+  14 bytes are close to noise for any ordering. The earlier 37 to 40% was on smooth made-up colours; real splats are not smooth.
+- Not compared with the formats built for splats (SPZ, SOG, compressed PLY). They win by coding the attributes more coarsely
+  or as images, which is a different lever from ordering. No spherical harmonics in these files.
