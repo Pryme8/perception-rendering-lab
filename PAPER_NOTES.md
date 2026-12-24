@@ -213,3 +213,11 @@ in file order, 7.94 on the thread. So the simulated scan overstated the gain; th
 order already. Triangle meshes (made spheres and a knot tube): thread cuts meshoptimizer's vertex data 13 to 52% but
 inflates its triangle list; net 17 to 21% worse on spheres, 9 to 24% better on the knot tube; Draco mesh mode is 2.5
 to 3.2 times smaller than all. Owner allowed downloading laz-perf (npm) and autzen_trim.laz (not committed).
+
+One thread on real Gaussian splats, 2026-12-24 (thread/splat_compare.mjs, table in thread/PACKET_ORDER.md): two
+files (162,598 and 345,217 splats), same 20-byte quantised record in every order. Morton 15.0 to 15.4 bytes a splat,
+thread 14.6 to 14.9, thread that also weighs colour 14.2 to 14.5, Draco kd-tree 14.5 to 14.8. A 3 to 5% gain: only
+position responds to order; scale, colour and rotation are near noise between neighbours. Not compared with SPZ,
+SOG or compressed PLY. Summary of the compression work: thread order clearly helps unordered points with SMOOTH
+attributes (our packets, made surfaces), a little on real splats, not on scanner-ordered LiDAR, and not on meshes
+through today's index coders.
