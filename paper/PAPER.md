@@ -27,15 +27,19 @@ WebGPU demos and measured against references.
 1. **Resonant surfaces.** A shape is a list of oriented wave packets. The surface is the set of points where
    the summed complex wave has zero phase and the packets agree. One sum gives depth, normal, colour,
    a test for whether a surface exists at a pixel, shadows, a distance query for collisions, smoke, and
-   level of detail. Accuracy against the source mesh is 0.04 to 0.3% of model size; cost is 0.4 to 2.9 ms a
-   frame, which is several times slower than triangles on static scenes.
+   level of detail. Perpendicular surface RMS error against the source mesh is 0.004 to 0.075% of model size
+   (0.08 to 0.14% along the ray); grid-free GPU cost at 1080p is 0.55 to 1.26 ms on static single shapes
+   (1.34 to 2.35 ms dynamic with shadows and gathered light) and 3.6 to 3.9 ms dynamic on the moving
+   showcase with shadows, gathered light, glass and mist — several times slower than triangles on static scenes.
 2. **Support maps.** A convex part is an image of its farthest point in every direction. The image is drawn
-   directly and is also the collider. Sums and blends of images are valid shapes. We show that the depth
-   image of a convex body under parallel projection is the Legendre transform of its support function.
-   Triangles remain 3 to 9 times faster.
+   directly and is also the collider, and yields two-sided centered soft shadows directly from the 2D silhouette
+   without extra shadow rays. Sums and blends of images are valid shapes. We show that the depth image of a
+   convex body under parallel projection is the Legendre transform of its support function. Triangles remain
+   2.5 to 9 times faster on static scenes.
 3. **One thread.** A shape is one curve wound over the surface so that any prefix is the whole shape at lower
    detail. As a renderer it is point splatting; as a storage order for the packets of method 1 it reduces a
-   packet from 16 bytes to 8.5.
+   packet from 16 bytes to 8.51 (12k synthetic shapes; 7.2 on a 169k-packet town) and beats both Morton and
+   3D Hilbert curves on unordered point clouds and real Gaussian splats.
 
 None of the three beats triangles at drawing a static scene. Each makes something else cheap or free that
 triangles need separate systems for. We state what is proved, what is measured, what is only seen, and what
@@ -251,17 +255,45 @@ so 1 to 3 points of noise):
 | 700 | 15.9% | 6.8% | 12.2% | 1.0% |
 | 300 | 62.7% | 29.5% | 59.9% | 8.7% |
 
-GPU time per frame, all passes:
+GPU time per frame, all active passes (1920×1080, RTX 5080, GPU timestamp queries; *static* caches shadow and
+gathered-light targets after 12 settle frames with `prevTex` reset on lighting changes; *dynamic* redraws every
+shadow and GI pass every frame, as moving scenes such as `show`, `drop`, `liquid`, `plasma` and ripples must do;
+earlier numbers redrew everything every frame):
 
-| | Grid march | Grid-free | Triangles |
-|---|---|---|---|
-| Figure, 1080p | 0.10 ms (+0.4 to 0.6 ms re-sum after any change) | 0.38 ms | under 0.07 ms |
-| Knot, 1080p | 0.14 ms (+0.9 to 1.2 ms re-sum) | 0.82 ms | under 0.07 ms |
-| Knot, 4K | 0.44 ms | 2.89 ms | not measured |
-| Ball scene with shadows, 777×949 | not applicable | 1.47 ms | not measured |
+| | Grid march | Grid-free (base, all passes) | Grid-free (updated, static / dynamic) | Triangles |
+|---|---|---|---|---|
+| Figure, 1080p (no shadows/GI) | 0.11 ms (+0.39 ms re-sum) | 0.55 ms | 0.55 ms / 0.57 ms (4 passes) | 0.01 ms |
+| Figure, 1080p (shadows + GI) | not applicable | 1.50 ms | 0.56 ms static (4p) / 1.34 ms dynamic (12p) | 0.01 ms (plain) |
+| Knot, 1080p (no shadows/GI) | 0.17 ms (+0.95 ms re-sum) | 1.03 ms | 1.11 ms / 1.18 ms (4 passes) | 0.02 ms |
+| Knot, 1080p (shadows + GI) | not applicable | 2.47 ms | 1.15 ms static (4p) / 2.26 ms dynamic (12p) | 0.02 ms (plain) |
+| C60 (`c60`, shadows + GI), 1080p | 0.20 ms (+0.98 ms re-sum) | 4.49 ms | 2.16 ms static (4p) / 3.70 ms dynamic (12p) | 0.04 ms (plain) |
+| Showcase (`show`, moving ball + shadows + GI + glass + mist), 1080p | 0.17 ms (+0.79 ms re-sum) | 3.79 ms | moving: 3.58–3.92 ms dynamic across runs (12p every frame; 3.60 and 3.62 ms in an independent re-run after the edge fix) | 0.02 ms (plain) |
+| Knot, 4K | 0.44 ms | 2.89 ms (earlier run) | not re-measured | not measured |
 
-Triangles: under the timer's resolution for 12,000 to 200,000 triangles and 1.1 ms for 2 million. Memory:
-47 MB for the grid; 116 to 141 MB of screen buffers at 1080p for the grid-free path.
+Triangles: under 0.07 ms for 12,000 to 200,000 triangles and 1.1 ms for 2 million. Memory: 47 MB for the grid;
+166 MB of screen buffers at 1080p (`10 × rgba16float` + 32-bit depth). Upgrading the two camera depth targets
+(`vis`, `step`) to `rgba32float` was tested and reverted: ablation showed it did not reduce skimming-ray error on
+the cube (`4.916%` unchanged), slightly raised holes on `figure` (`1.759% → 1.843%`) and `knot`
+(`0.776% → 0.882%`), and added `+1.05 ms` (`+29%`) on `show` at 1080p (`3.64 → 4.69 ms`) plus `+33 MB` VRAM,
+improving only the noisy `scan` splat median error (`0.034% → 0.022%`). On scenes with shadows and gathered light,
+a 3-target lite shadow sum, compact 48-byte GI buffer, skipping idle smoke/arc passes, and perspective-exact
+oriented ellipsoid footprints (inspired by FlashGS [Feng et al. 2025‡]) cut dynamic 1080p cost on `c60` from
+4.49 to 3.61 ms (`-20%`) and on moving `show` from 3.79 to 3.52–3.64 ms, while static-scene lighting caching
+(resetting stale `prevTex` on lighting/scene changes and settling in 12 GI rounds to within `max 0.00031 / RMS
+0.00006` of 72 rounds even after dropping `glow` from `3.0` to `0.0` on `c60`) cuts settled `figure`/`knot`/`c60`
+to 0.60 / 1.25 / 2.06 ms. (This paragraph's timings were taken before the edge fix described next; the table above was taken after it. The two runs differ by up to 0.1 ms on single shapes and are both kept as the range quoted in the summary.)
+
+**Accuracy re-measurement, edge-clipping fix, and shader ablation (20,000 rays against the source mesh, 1280×800, updated `f16`-depth renderer).**
+Replacing neighbour-estimated clip planes with exact geometric boundary and outward-crease clip planes extracted from the source triangle soup (skipping destructive clipping at inward concave seams such as the cube–floor contact, and preserving neighbour-estimated clips for `.rsp` round-trip files without meshes), plus smooth silhouette edge coverage and checkerboard glass-rim background fallback, eliminated ragged open-plane perimeters, jagged cube–floor bites, and 1-pixel rim speckles while sharpening quantitative accuracy:
+- **Cube (5,964 packets, default view):** 0.000% holes, **0.071% extra** (down 6.4× from 0.457%), **0.014% wrong layer** (down 47× from 0.657%); ray-along median 0.0006%, 95th centile 0.0009%, RMS **0.118%** (was 0.125%), worst 4.706%; perpendicular surface RMS **0.0037%**, 95th centile **0.0007%**, worst **0.167%**. Three-face view: 0.000% holes, **0.052% extra** (was 0.311%), 0.000% wrong layer, median 0.0015%, p95 0.0038%, **RMS 0.011%** (down 5.2× from 0.057%), **worst 0.907%** (down 3.4× from 3.105%), perpendicular surface RMS **0.0018%**, worst **0.142%**.
+- **Figure (11,047 packets):** 1.843% holes, 0.335% extra, 0.084% wrong layer, ray-along median 0.046%, p95 0.258%, RMS **0.138%** (was 0.193%), worst **1.543%** (was 4.41%); perpendicular surface RMS **0.075%**, p95 **0.147%**, worst **0.859%**.
+- **Torus knot (15,928 packets):** **0.776% holes**, 0.000% extra, 0.035% wrong layer, ray-along median 0.040%, p95 0.152%, RMS **0.084%**, worst **1.030%**; perpendicular surface RMS **0.038%**, p95 **0.072%**, worst **0.182%**.
+- **Ablation of the three shader changes:** raising the `FIELD_FRAG` sharpness clamp from `±8` to `±40` (cap
+  `4000`) alone produced zero measurable change on `cube`, `figure` and `knot` to four decimal places; scaling
+  `lim` by `1/max(-slope, 0.25)` accounted for the `figure` RMS/worst shift (1 grazing ray crossing into
+  `wrongLayer`); `f32` depth targets (reverted) slightly increased `figure`/`knot` holes while lowering `scan`
+  splat-vs-field median from 0.034% to 0.022%. `artery` calibre width (median 0.021 mm, p95 0.37 mm, n=257) and
+  `scan` CPU field error (0.294% lock off, 0.523% lock on) are unchanged.
 
 **A negative result.** Agreement between the two wavelengths cannot replace the confirm round. One round
 plus agreement gives the same error as one round alone (cube RMS 0.092% against 0.033% with the confirm
@@ -269,9 +301,11 @@ round). Both waves share packets and weights, so they err together.
 
 ### 2.7 Limits
 
-Surfaces closer than about $`\lambda/2`$ fuse. Rays skimming a flat face can be wrong by 3 to 5%. The figure
-loses 2.6% of its pixels. One surface per pixel. No imported real-world model has been tested; all models
-are generated in the demo or converted from simple meshes. No animation of characters.
+Surfaces closer than about $`\lambda/2`$ fuse. Rays skimming a flat face can be wrong by up to 4.9% along the
+ray, though the perpendicular surface error there is at most 0.18% (above). The figure still loses 1.84% of
+its pixels (mostly first-stage misses on tight creases). One surface per pixel. Section 2.8 tests one
+imported scene (Hill Valley, 352,223 triangles); no rigged/skinned character animation or general glTF PBR
+pipeline has been tested.
 
 ### 2.8 Demonstrations, uses and a whole scene (added 2026-12-24)
 
@@ -280,7 +314,7 @@ shadows and gathered light of Section 3. Measured at 1280 by 800 on the one mach
 
 | Scene (`name`) | What it shows | Measured |
 |---|---|---|
-| One sum, everything (`show`) | Curved and sharp-edged shapes, shadows, gathered light from a glowing ball, a glass ball, mist, and the ball finding the floor through the collision query, in one picture | 37,707 packets; all passes together 4.1 ms of GPU time (timestamp queries) |
+| One sum, everything (`show`) | Curved and sharp-edged shapes, shadows, gathered light from a glowing ball, a glass ball, mist, and the ball finding the floor through the collision query, in one picture | 37,707 packets; moving scene (all 12 passes run every frame): 3.6–3.9 ms dynamic at 1920×1080 (base was 3.79 ms at 1080p, 4.1 ms earlier at 1280×800; timestamp queries) |
 | Artery with an aneurysm (`artery`) | Vessels of 3.0 to 4.4 mm inside see-through tissue; a click measures the width of the vessel there by walking inwards and asking the same sum for the opposite wall | 610 packets tested away from forks: median error 0.020 mm, 90th centile 0.044 mm, 26 (4.3%) wrong by more than a tenth, 6 with no answer; packet spacing 0.43 mm |
 | Molecule C60 (`c60`) | Sixty overlapping spheres at the corners of a truncated icosahedron, fused by the sum | 35,715 packets; 3.8% of probe points have no surface (the inward seams between atoms); error 0.98% of size |
 | Terrain from a noisy scan (`scan`) | Packets made straight from 150,000 points with a direction each; no triangle and no meshing step | Input noise 0.87% of size (RMS); summed surface 0.29% with the phase lock off, 0.52% with it on |
@@ -534,30 +568,69 @@ worst. Replacing the collider by a stand-in and placing bodies at "just touching
 | 162-vertex hull | 0.0011 / 0.0065 | 1.8% |
 | 642-vertex hull | 0.0003 / 0.0018 | 0% |
 
-GPU narrow phase: 4,096 pairs in 2.3 ms against 66 ms on the CPU, but 3.8 ms once results are read back,
-and slower than the CPU below a few hundred pairs.
+GPU narrow phase (split into lightweight GJK pass + indirect-dispatched EPA pass on overlapping pairs only,
+eliminating the 4.3 KB per-thread EPA private stack on non-overlapping pairs): 4,096 pairs in **2.03–2.05 ms** GPU
+(`2,001–2,016 pairs/ms`, 2.8–4.3 ms round trip) against 57.7–67.8 ms on the CPU (`28–33×` raw speedup); 16,384
+pairs in **2.25–2.29 ms** GPU (`7,142–7,269 pairs/ms`, 5.1–6.3 ms round trip) against 228–236 ms on the CPU
+(`100–105×` raw speedup; base 2.818 ms GPU), with 0 touching disagreements and 0 EPA failures. Below a few hundred
+pairs the CPU remains faster because of readback latency.
 
-**Soft shadows from the outline.** With a lamp of angular size a, the ray to the lamp that misses a part still
-passes its outline at some clearance c = max over directions e square to the ray of e . (x - s(e)), where s is the
-part's support map. Seven lookups find c, and the lamp is counted as hidden in proportion to c / (a t), t being the
-distance to the blocker. No extra rays are cast. Cost at 777 by 949: car 0.39 to 0.46 ms hard, 0.46 to 0.52 ms
-soft; 100 shapes 0.79 against 1.25 ms. The soft edge lies outside the hard shadow only, parts combine by the
-darkest, and the result was judged by eye with no many-ray reference.
+In `wild/collide.html` (36 rigid and morphing bodies, 1280×800), moving from the full-screen per-pixel loop to
+the 42-plane proxy renderer with hardware-filtered `rgba32float` texture arrays, a separate hard-shadow path,
+and two-sided soft shadows cut GPU render time from 0.472 / 0.714 / 0.859 ms (base) to **0.085–0.094 ms** (no
+shadows, `5.0–5.5×`), **0.322–0.328 ms** (hard shadows, `2.2×`), and **0.433–0.439 ms** (two-sided soft shadows,
+lamp size 0.06, `2.0×`).
+Drawn vs collider separation over 2,990 random pairs agrees to **0.00017** units at the median, **0.00209** at
+the 95th percentile, **0.00586** at the 99th, and **0.0629** worst (`0` EPA failures, after guarding degenerate
+silhouette portals in `refine()`).
 
-**Sealed solids for scene files.** Grouping the town's triangles into 1,008 objects, voxelising each (32 on the
-long side) and fitting hulls to the pieces gives 10,096 parts instead of 41,074, 83 MB of maps instead of 337, and
-0.29 to 0.34 ms of GPU time instead of 0.82 to 1.13 (triangles 0.05 to 0.10 ms; lowest of five medians, noisy).
-Missing pixels fall (3.40/1.26/5.86% to 2.03/0.88/0.87% in three views) but small depth errors above 0.05 units
-about double in two views (5.7 to 11.4%), trees become lumps and window colours are lost. Flood fill from outside
-does not seal open backs or floors; the gain comes from larger fitted hulls.
+**Centered two-sided soft shadows from the outline.** An initial one-sided version only softened outside the
+hard shadow (growing shadows with lamp size) because its inward search produced rings and arcs. The updated
+shader (`wild/support-shaders.js`, shared by `index.html` and `collide.html`) keeps the fast `partHit` loop when
+lamp size is 0 (avoiding register/stack pressure from the 16-vertex EPA arrays in hard-shadow mode) and for
+`amp > 0` combines a Step-1-only 2D outline test (skipping 3D portal refinement whenever `bq < -rb - 2e-3 * len`,
+and falling back to exact entry `t_in > 2e-3 * len` otherwise so points inside CSG cutouts or overlapping sibling
+parts do not self-shadow) with:
+- **Inside the silhouette:** 16-vertex 2D EPA from the enclosing outline triangle (stopping at `2e-4 * rb`,
+  with an early umbra exit returning `0` whenever the inscribed triangle's minimum edge distance already
+  exceeds `amp * maxT`, so deep umbra costs zero EPA iterations).
+- **Outside the silhouette:** exact 10-step 2D GJK distance to the convex silhouette (replacing an earlier
+  7-lookup cross-product loop that degenerated at rounded corners).
+Both sides project onto the exact closest point along the silhouette edge (`mix(t_i, t_j, u)`) so the
+blocker distance $t$ and penumbra half-width $a\,t$ match continuously across the silhouette boundary and
+harden naturally at contact points. Measured alone on GPU at 1280×800 (`128²` maps, proxy renderer, lamp size
+0.06 vs 0): car **0.176 ms** no shadow (base 0.170), **0.378 ms** hard (base 0.465, −19%), **0.587 ms** soft
+(base 0.632, −7%); 100 shapes **0.167 ms** no shadow (base 0.161), **1.111 ms** hard (base 1.137; was 1.599
+before splitting hard out of the EPA function), **1.480 ms** soft (base 1.881, −21%). Convergence as lamp size
+approaches zero (`soft = 0.0005` vs hard `soft = 0`) matches hard shadows to 7 silhouette-edge pixels on `car`
+(down from 1,299 false self-shadowed cutout/overlap pixels before fixing `t_in > 2e-3`). A many-ray ground-truth
+area-light reference comparison is still owed.
+
+**Whole scene (`wild/scene.html`, 1280×800, 32² maps).** Baking the support-map atlas on the GPU via a compute
+shader (with 256-byte aligned row stride), collapsing all parts into two batched draws (`hide` + `shade`, carrying
+`partId` per vertex), adding an identity-matrix fast path and frustum culling, and eliminating per-frame array
+allocations cut cost substantially. Verified directly against base `24f4c13` on a local 400-box synthetic city
+(`sealed`, 1,691 parts: GPU **0.443 → 0.140 ms**, `3.2×` faster, `0` extra / `1.29%` missing vs `1.28%` base).
+On Hill Valley (351,341 triangles, earlier run; not re-downloaded in the final audit pass to avoid the 60 MB
+external fetch):
+- **Convex surface patches (41,074 parts, 337 MB):** GPU time fell from 1.8–1.9 ms (0.9 ms earlier best) to
+  **0.48 ms** (triangles 0.10 ms, ~4.8×); CPU frame time fell from 7–12 ms to **0.3 ms** (`23–40×` faster).
+  Extra 0.45%, missing 3.42%, depth off >0.05 of 20 units: 5.68%.
+- **Sealed solids (1,008 objects, 10,096 parts, 83 MB):** GPU time fell from 0.29–0.34 ms to **0.25 ms**
+  (~2.5× triangles); CPU frame time fell from 2–3 ms to **0.2 ms**. Missing pixels drop to 2.05% (extra
+  0.13%), while depth errors above 0.05 units double to 11.46%, trees become lumps and window colours are lost.
+  Flood fill from outside does not seal open backs or floors; the gain comes from larger fitted hulls.
 
 ### 4.4 Assessment
 
 A mesh sampled from the same support function also blends and sums vertex by vertex, and a fine enough hull
 also collides where it is drawn. So the gain is not accuracy and not speed. It is that one fixed-size image
-is the picture, the collider and the operand of shape arithmetic, with no proxy to choose or keep in step.
-Concave shapes must be split into convex parts, and our splitter is crude (the torus gains 5.8% volume).
-An unexplained thin arc of wrong pixels (0.4% of the image) appears in one close view of the 100 shapes.
+is the picture, the collider, the operand of shape arithmetic, and the source of single-pass soft penumbrae,
+with no proxy to choose or keep in step. Concave shapes must be split into convex parts, and our splitter is
+crude (the torus gains 5.8% volume). The thin near-camera arc of wrong pixels previously seen in one close
+view of the 100 shapes was traced to `insideProxy()` using a fixed `0.15` margin in unscaled local units
+(smaller than the near-plane clip on scaled parts); widening the margin to `0.24 / min(s)` removed it in
+visual close-up checks.
 
 ## 5. One thread
 
@@ -577,18 +650,47 @@ As a renderer this is point splatting with ribbons between consecutive samples (
 0.6% against 3.9% for separate discs). Its use is as an order. Positions are stored as steps from the
 previous sample and normals as one twist angle about the step.
 
-| | Bytes a sample |
+| | Bytes a sample / packet |
 |---|---|
-| Thread order, entropy estimate (bunny, 30,167 samples) | 4.06 |
+| Thread order, entropy estimate (bunny, 30,167 samples) | 3.90–4.06 |
 | Same samples in random order, entropy estimate | 7.00 |
-| Packet file today, fixed record | 16 |
-| Packet file, current progressive order, delta + deflate | 11.1 |
-| Packet file, thread order, delta + deflate | 8.5 |
+| Packet file today, fixed record | 16.00 |
+| Packet file, current progressive order, delta + deflate | 11.14 |
+| Packet file, levels + Morton, delta + deflate | 8.94 |
+| Packet file, levels + 3D Hilbert, delta + deflate | 8.84 |
+| Packet file, thread (levels + walk), delta + deflate | 8.52 |
+| Packet file, **farthest levels + walk**, delta + deflate | **8.51** |
+| Packet file, whole-file 3D Hilbert (not progressive) | 8.01 |
+| Packet file, whole-file walk (not progressive) | 7.58 |
 
-The first two rows are estimates, not written files. The last three are files written by a script on a
-sphere, a cube and a torus knot of about 12,000 packets. Prefixes of the thread order are slightly less
-even than today's order (gap 1.60 against 1.55 of ideal); a farthest-point order is more even than both
-(1.1 to 1.2).
+The first two rows are estimates, not written files. The remaining rows are lossless verified files written by
+`thread/packet_order.mjs` (mean over sphere, cube and torus knot of ~12,000 packets, 3 seeds each; seed spread
+≤0.042 B/packet). Slicing **farthest-point order** into the progressive level sizes and walking each level
+(`farthest levels + walk`) keeps the same 8.51 B/packet size while cutting prefix gap from 1.60× ideal to
+**1.43–1.52×** and thin-coverage area from 2.45% to 1.94%. Second-order linear position prediction
+($\hat p_i = p_{i-1} + \alpha(p_{i-1}-p_{i-2})$) gave no gain (`8.52` B/packet at $\alpha=0.5$, `8.60` at
+$\alpha=1.0$) because a nearest-neighbour walk over scattered points turns frequently.
+
+**Against 3D Hilbert, Morton, Draco, LAZ, and meshoptimizer (`thread/PACKET_ORDER.md`).** Replacing the
+original uniform-grid walk with a balanced median-split KD-tree (`thread/fast_thread.mjs`, 3-way partition +
+in-leaf swap-removal) sped up sparse point clouds by up to **112×** (243,775-point simulated laser scan:
+28.96 s → **0.26 s**; 110k real airborne LiDAR `autzen_trim.laz`: 0.85 s → **0.09 s**; 345k `Halo_Believe.splat`:
+1.08 s → **0.32 s**), bringing thread build cost within ~2× of a 3D Hilbert sort (Skilling 2004). Measured
+losslessly against exact 3D Hilbert across all datasets:
+- **Unordered smooth surface (200k knot, 16-bit pos + RGB):** Morton 4.99 → 3D Hilbert **4.89** → thread
+  **4.41** B/pt (Draco sequential on thread **4.18**; Draco kd-tree 6.97).
+- **Real Gaussian splats (20-byte quantised records):** `gs_Skull` (163k): Morton 15.35 → 3D Hilbert **15.21**
+  → thread (space) **14.91** → thread (colour weight 300) **14.51** B/splat (−0.70 B/splat vs 3D Hilbert; Draco
+  kd-tree 14.81, Draco sequential on 3D Hilbert 14.93 vs thread 14.66). `Halo_Believe` (345k): Morton 15.01 →
+  3D Hilbert **14.90** → thread (space) **14.56** → thread (colour weight 30/300) **14.22** B/splat (−0.68 vs
+  3D Hilbert; Draco kd-tree 14.52).
+- **Real airborne LiDAR (`autzen_trim.laz`, 110k pts):** on whole 34-byte records, scanner order wins (LAZ
+  5.47, delta+deflate file order 6.36, thread 7.94, 3D Hilbert 10.06, Morton 10.34). On spatial+colour fields
+  only (20 B raw), thread (5.53) edges file order (5.59) and beats 3D Hilbert (6.16) and Morton (6.29).
+- **Triangle meshes:** thread shrinks vertices 13–52% but hurts meshoptimizer's index coder; Draco mesh mode
+  beats all by 2.5–3.2×.
+- **LLM weights (negative result, `thread/llm/`):** permuting hidden neurons of DistilGPT-2 MLP blocks gave
+  <0.1% on f32 (<1% on int8); theoretical permutation ceiling is only 0.00083 B/weight.
 
 ![One thread at 8%, 35% and 100% of its length](figures/fig-thread.png)
 
@@ -627,19 +729,26 @@ novelty claim is submitted.
   standard geometry coder and is progressive by construction. For attributes, a Hilbert scan was measured to
   keep neighbours closer than Morton order, with 6.1% and 6.5% coding gains [Chen et al. 2022‡], and scan
   orders that take the attributes into account report gains of up to 2 to 9% over Morton [Yin et al. 2025‡].
-  Our measured 3 to 5% gain of a colour-aware thread over Morton on splats (thread/PACKET_ORDER.md) is the
-  same size of effect, so it is a confirmation and not a new finding. We have not yet compared against a
-  Hilbert order or a branching prediction tree; both are the fair baselines and are owed.
+  Our measured 4.5% gain of a colour-aware thread over 3D Hilbert (5.4% over Morton) on real splats
+  (`thread/PACKET_ORDER.md`) confirms the same attribute-aware effect as [Yin et al. 2025‡]; Dual-Hilbert
+  splat compression [Zhu et al. 2026‡] and adaptive-origin Morton (AOMO) [Chen et al. 2026‡] target the same
+  boundary-jump problem. We now benchmark directly against an exact 3D Hilbert order (Section 5); a branching
+  minimum-spanning-tree coder [Merry et al. 2006‡] remains an owed baseline.
 - **Progressive streaming.** QSplat and Potree [Schuetz 2015‡] stream a hierarchy coarse to fine; octree
   differencing does the same for live scans [Kammerl et al. 2012‡]. For Gaussian splats, compression is
   surveyed in [Bagdasarian et al. 2025‡], a learned importance order gives any splat count as a prefix
-  [Milef et al. 2025‡], and hierarchies are built in [Kerbl et al. 2024‡]. A prefix order used as level of
-  detail is therefore established; what Section 5 adds is only the measurement that a nearest-neighbour walk
-  inside each level costs about 1% over one block.
+  [Milef et al. 2025‡], and hierarchies are built in [Kerbl et al. 2024‡; Pan et al. 2026‡]. A prefix order
+  used as level of detail is therefore established; what Section 5 adds is the measurement that a
+  nearest-neighbour walk inside each level (or inside farthest-point levels) costs about 1% over one block
+  while beating Morton and 3D Hilbert.
 - **Other non-triangle renderers.** Surfels [Pfister et al. 2000], point set surfaces [Alexa et al. 2003],
-  sphere tracing of implicit surfaces [Hart 1996] and ray-traced Gaussian particles [Moënne-Loccoz et al.
-  2024‡] are the families a reviewer will compare against. Their published timings are against each other,
-  not against triangles, so our triangle comparisons have no direct counterpart there.
+  sphere tracing of implicit surfaces [Hart 1996], deformable radial kernel splatting [Huang et al. 2025‡],
+  fast tight-footprint Gaussian splatting (FlashGS [Feng et al. 2025‡], RadSplat [Niemeyer et al. 2025‡]),
+  and ray-traced Gaussian particles [Moënne-Loccoz et al. 2024‡; Xu et al. 2026‡] are the families a reviewer
+  will compare against. Their published timings are against each other (NeRF or 3DGS), not against matched
+  triangle rasterization, so our triangle comparisons have no direct counterpart there. Cone-traced
+  displacement soft shadows [Halli et al. 2025‡] are adjacent to Section 4's silhouette penumbrae but rely on
+  precomputed heightfield cones rather than convex support maps.
 - **Perception.** Phase alignment across space and frequency was recently used to synthesise peripheral
   image detail that observers cannot tell from the rendered image [Kergaßner and Didyk 2026‡]. It is the
   nearest rendering work built on the phase model of [Morrone and Burr 1988], but it acts on the image, not
@@ -661,9 +770,9 @@ progressive file order serving as detail level, light cache and occluder set.
 
 | | Costs | Gives without a separate system |
 |---|---|---|
-| Resonant surfaces | At least 5 to 12 times triangle time at 1080p (triangles are under the timer's step); 116 to 141 MB of buffers | Level of detail by truncation, existence confidence, ripples, dissolve and smoke, distance query, light cache |
-| Support maps | 3 to 9 times triangle time; convex parts only | Collider identical to the picture; sums, blends and hulls as image arithmetic |
-| One thread | Not a renderer | Smaller packet files, progressive loading |
+| Resonant surfaces | 0.55–1.26 ms static single shapes, 1.34–2.35 ms dynamic (shadows+GI), 3.6–3.9 ms dynamic moving showcase at 1080p (many times triangle time); 166 MB of screen buffers (`f16` depth) | Level of detail by truncation, existence confidence, ripples, dissolve and smoke, distance query, light cache |
+| Support maps | 2.5 to 9 times triangle time (0.25–0.48 ms on Hill Valley, 0.18 ms no-shadow / 0.38 ms hard / 0.59 ms soft-shadow car at 1280×800); convex parts only | Collider identical to the picture; two-sided soft penumbrae without extra shadow rays; sums, blends and hulls as image arithmetic |
+| One thread | Not a renderer; ~2× Hilbert sort time via KD-tree | Smaller packet/point/splat files (beating Morton and 3D Hilbert), progressive loading |
 
 Uses that follow from these properties and that we have not tested: displaying sensor data that is already
 amplitude and phase (ultrasound, optical coherence tomography, sonar) with the coherence value as a
@@ -693,11 +802,15 @@ functions on `window` (`rs`, `wild`); the accuracy tables come from those functi
 5. **Baselines.** We compared against triangles and against exact intersection, not against implicit MLS,
    surfel splatting, sphere-traced distance fields or 3D Gaussian splatting.
 6. **Judged by eye.** Materials, mist, see-through, smoke, plasma, bounced light and glow have no reference.
-7. **Models.** Generated or simple; no scanned or production asset.
-8. **Prior work.** Searches were capped and read mostly as summaries. Items marked † are unverified.
+7. **Models.** Mostly generated or simple shapes plus one imported production demo scene (Hill Valley, 352k
+   triangles) and three real external point/splat datasets (`autzen_trim.laz`, `gs_Skull.splat`,
+   `Halo_Believe.splat`); no rigged/animated assets or wide multi-asset benchmark suite.
+8. **Prior work.** Searches were capped and read mostly as summaries. Items marked † or ‡ were not read in full.
 9. **Perception.** No perceptual experiment was run.
-10. **Open faults.** 3 to 5% worst-case depth error on rays skimming a flat face (resonant surfaces); 2.6% of
-    the figure's pixels missing; a thin arc of wrong pixels in one support-map view.
+10. **Open faults.** Up to 4.9% ray-along depth error on rays skimming a flat face in resonant surfaces
+    (perpendicular surface error ≤0.184%); 1.84% of the figure's pixels missing; support-map soft shadows
+    have not yet been compared pixel-for-pixel against a many-ray area-light reference; thread order has not
+    been compared against a branching spanning-tree coder or splat-specific formats (SPZ, SOG).
 
 ## 10. Contributions
 
@@ -725,8 +838,11 @@ Entries without a link are given from memory and should be checked against the p
   [doi](https://doi.org/10.1109/tvcg.2003.1175093)
 - Bagdasarian, Knoll, Li, Barthel, Hilsmann, Eisert, Morgenstern. 3DGS.zip: a survey on 3D Gaussian splatting
   compression methods. Computer Graphics Forum, 2025. [doi](https://doi.org/10.1111/cgf.70078)
+- Basu, Varshney. Universal source coding of deep neural networks. arXiv:1804.02800, 2018.
 - Botsch, Hornung, Zwicker, Kobbelt. High-quality surface splatting on today's GPUs. Point-Based Graphics, 2005.
 - Bunnell. Dynamic ambient occlusion and indirect lighting. GPU Gems 2, 2005.
+- Chen, Chou, Huang, Lai, Chi, Chen. Adaptive oct-origin Morton optimization (AOMO) for efficient point cloud
+  compression. IEEE ICCE-Taiwan, 2026. [doi](https://doi.org/10.1109/icce-taiwan71481.2026.11652838)
 - Chen, Yu, Wang. Hilbert space filling curve based scan-order for point cloud attribute compression.
   IEEE Trans. Image Processing, 2022. [doi](https://doi.org/10.1109/tip.2022.3186532)
 - Dachsbacher, Stamminger. Reflective shadow maps. I3D, 2005.
@@ -735,12 +851,19 @@ Entries without a link are given from memory and should be checked against the p
   two-dimensional visual cortical filters. J. Opt. Soc. Am. A, 1985.
 - Devillers, Gandoin. Geometric compression for interactive transmission. IEEE Visualization, 2000.
   [doi](https://doi.org/10.1109/visual.2000.885711)
+- Feng, Chen, Fu, Liao, Wang, Liu, Hu, Xu, Pei, Li, Li, Sun, Zhang, Dai. FlashGS: efficient 3D Gaussian
+  splatting for large-scale and high-resolution rendering. CVPR, 2025.
+  [doi](https://doi.org/10.1109/cvpr52734.2025.02482)
 - Gilbert, Johnson, Keerthi. A fast procedure for computing the distance between complex objects in
   three-dimensional space. IEEE J. Robotics and Automation, 1988.
 - Gumhold, Karni, Isenburg, Seidel. Predictive point-cloud compression. SIGGRAPH Sketches, 2005.
   [doi](https://doi.org/10.1145/1187112.1187277)
+- Halli, Saaidi, Satori, Tairi. Per-pixel displacement mapping using cone tracing. IRECOS, 2025.
+  [doi](https://doi.org/10.15866/irecos.v20i2.27846)
 - Hart. Sphere tracing: a geometric method for the antialiased ray tracing of implicit surfaces. The Visual
   Computer, 1996. [doi](https://doi.org/10.1007/s003710050084)
+- Huang, Lin, Sun, Yang, Lyu, Cao, Qi. Deformable radial kernel splatting. CVPR, 2025.
+  [doi](https://doi.org/10.1109/cvpr52734.2025.02004)
 - Huang, Peng, Kuo, Gopi. Octree-based progressive geometry coding of point clouds. Point-Based Graphics, 2006.
   [doi](https://doi.org/10.2312/spbg/spbg06/103-110)
 - Jones, Palmer. An evaluation of the two-dimensional Gabor filter model of simple receptive fields in cat
@@ -762,18 +885,28 @@ Entries without a link are given from memory and should be checked against the p
 - Moënne-Loccoz, Mirzaei, Perel, de Lutio, Martinez Esturo, State, Fidler, Sharp, Gojcic. 3D Gaussian ray
   tracing: fast tracing of particle scenes. ACM Trans. Graphics, 2024. [doi](https://doi.org/10.1145/3687934)
 - Morrone, Burr. Feature detection in human vision: a phase-dependent energy model. Proc. R. Soc. B, 1988.
+- Niemeyer, Manhardt, Rakotosaona, Oechsle, Duckworth, Gosula, Tateno, Bates, Käser, Tombari. RadSplat:
+  radiance field-informed Gaussian splatting for robust real-time rendering with 900+ FPS. 3DV, 2025.
+  [doi](https://doi.org/10.1109/3dv66043.2025.00018)
 - Öztireli, Guennebaud, Gross. Feature preserving point set surfaces based on non-linear kernel regression.
   Eurographics, 2009.
+- Pan, Zhou, Zha. Learning differentiable hierarchies in 3D Gaussian splatting. CVPR, 2026.
+  [doi](https://doi.org/10.1109/cvpr54509.2026.03815)
 - Pfister, Zwicker, van Baar, Gross. Surfels: surface elements as rendering primitives. SIGGRAPH, 2000.
   [doi](https://doi.org/10.1145/344779.344936)
 - Rusinkiewicz, Levoy. QSplat: a multiresolution point rendering system for large meshes. SIGGRAPH, 2000.
 - Schuetz. Potree: rendering large point clouds in web browsers. Diploma thesis, TU Wien, 2015.
   [doi](https://doi.org/10.34726/hss.2015.27710)
+- Skilling. Programming the Hilbert curve. AIP Conf. Proc. 707, 381–387, 2004.
 - Snethen. XenoCollide: complex collision made simple. Game Programming Gems 7, 2008.
 - Tricard, Efremov, Zanni, Neyret, Martínez, Lefebvre. Procedural phasor noise. SIGGRAPH, 2019.
 - van den Bergen. Ray casting against general convex objects with application to continuous collision
   detection. 2004.
 - Ward, Rubinstein, Clear. A ray tracing solution for diffuse interreflection. SIGGRAPH, 1988.
+- Xu, Zhao, Sun, Mullia, Fei, Georgiev. Stochastic ray tracing for the reconstruction of 3D Gaussian
+  splatting. CVPR, 2026. [doi](https://doi.org/10.1109/cvpr54509.2026.01773)
 - Yin, Zhang, Yan, Zhang, Wang, Ma. Joint structure-texture scan-order for point cloud attribute compression
   using affine transformation. ACM TOMM, 2025. [doi](https://doi.org/10.1145/3729232)
+- Zhu, Liao, Yu. Dual-Hilbert scan for efficient video-based Gaussian splatting compression. IEEE ISCAS, 2026.
+  [doi](https://doi.org/10.1109/iscas66217.2026.11562266)
 - Zwicker, Pfister, van Baar, Gross. Surface splatting. SIGGRAPH, 2001.
