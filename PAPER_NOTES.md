@@ -123,3 +123,9 @@ parts 0.31 against 0.01. Times near 0.01 ms are at the timer's resolution. Earli
 were confirmed. Meshes sampled from the same support functions blend vertex by vertex into the same Minkowski
 blend, so "morphs and sums are unique to this method" does not hold. Splitter: axis-aligned cuts, torus in 16
 parts adds 5.8% volume. One GPU only.
+
+## Bounced light (2026-12-24)
+
+Resonant surfaces: one bounce from the light passes' existing position, normal and colour (a reflective shadow map
+with no extra pass); 20 samples in the final pass, 0.015 to 0.272 ms at 777×949, by eye only, uncalibrated, no
+occlusion of the bounce. Owner wants bounced light tried in all methods: support maps and one thread not started.

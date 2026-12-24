@@ -436,6 +436,29 @@ seen edge-on; tendrils are not bent by the glass, do not light anything, and are
 GPU time at 777×949, one run, before the stem was added: arc pass 0.161 ms (was 0.028; the wide glow makes each
 packet cover nine times the area), final pass 0.162 ms, all passes 1.74 ms with 22,000 packets.
 
+## One bounce of light (2026-12-24)
+
+Self-drawn path, shadows on ("Bounced light" slider). Checked by eye only.
+
+The light's own passes already hold, for every point the light reaches, its distance (so its position), the summed
+normal and the summed colour. That is the content of a reflective shadow map (Dachsbacher and Stamminger 2005),
+and here it costs no extra pass. The final pass treats each such point as a small lamp: 20 samples on a spiral
+around the shaded point's place in the light's picture, turned by a per-pixel random angle, each weighted by how
+squarely the lamp is lit, how squarely it faces the point, how squarely the point faces it, over distance
+squared. The result is added to the surface's diffuse light.
+
+Seen on the dropping-ball scene: the underside of the ball, which had only the flat ambient term, is lit from the
+slab below it. Not confirmed by eye: the ball's colour bleeding onto the slab.
+
+What is specific to this method is only that the data was already there. The technique is standard. Limits: one
+bounce; bounced light is not blocked by anything in the way; brightness is a hand-set gain, not calibrated;
+20 samples give visible grain; one light. No reference image to compare against.
+
+GPU time at 777×949, ball scene, one run: final pass 0.015 ms without, 0.272 ms with.
+
+Owner's request (2026-12-24): try bounced light in the other two methods as well. Not started: support maps
+(its files are in use by two side agents) and one thread (no renderer of its own).
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit
