@@ -134,3 +134,7 @@ Update, same day: the per-pixel bounce is replaced by light gathered per packet 
 384 packets as discs, running average, carried to pixels by the wave sum). Sky visibility against mesh ray
 tracing: correlation 0.98 (knot) and 0.965 (figure); 0.25 to 0.30 ms. Gives occlusion and many bounces; the
 bounced part is not yet checked against a reference.
+
+Update, later the same day: the running average is gone. 1,024 gathering places (the file's first packets), 64
+fixed rays each, spread to all packets; 0.48 ms; 94% settled after one frame, 99.7% after four; glowing
+objects now light their surroundings. Sky part: correlation 0.98 (knot), 0.96 (figure).
