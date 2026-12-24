@@ -206,3 +206,10 @@ ties Draco kd-tree on positions of random surface points, 37 to 40% smaller with
 SIMULATED laser scan. As a pre-pass, thread order makes meshoptimizer's vertex codec 8 to 18% smaller and Draco's
 sequential mode the smallest on the knot. Not tested: real scans, LAZ, G-PCC, splat formats, meshes. Thread
 building is slow on sparse scans (17 s for 244k points). Owner allowed the npm download of draco3d and meshoptimizer.
+
+One thread, real scan and meshes, 2026-12-24 (tables in thread/PACKET_ORDER.md). Real airborne tile (110,000
+points): scanner order 2.97 bytes a point for positions, thread 3.09, Morton 3.56; whole records LAZ 5.47, ours 6.36
+in file order, 7.94 on the thread. So the simulated scan overstated the gain; thread order helps data with no good
+order already. Triangle meshes (made spheres and a knot tube): thread cuts meshoptimizer's vertex data 13 to 52% but
+inflates its triangle list; net 17 to 21% worse on spheres, 9 to 24% better on the knot tube; Draco mesh mode is 2.5
+to 3.2 times smaller than all. Owner allowed downloading laz-perf (npm) and autzen_trim.laz (not committed).
