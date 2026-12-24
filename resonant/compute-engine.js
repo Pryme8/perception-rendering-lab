@@ -1,0 +1,897 @@
+// Purpose-built compute-first tile-based WebGPU engine for Resonant Surfaces (zero Babylon.js, zero fullscreen MRT stack).
+// Features:
+//   1. Native GPU rigid instancing: repeating components stay instanced in VRAM as 1 canonical packet slice + (R, t, s) transforms.
+//   2. Order-independent O(M) counting-bin tile assignment (no radix sort needed: wave summation & min-depth are commutative).
+//   3. Single-pass 16x16 on-chip SRAM resolve: Round 0 (dual-layer opaque + full-res glass discs), Round 1 (wave sum + phase step),
+//      Round 2 (confirmed sum + own-face gating + GGX PBR + FP32 shadows + volumetric light-shaft mist).
+//   4. Optional compact-support polynomial envelope + range-reduced minimax sincos (fastKernel) A/B switchable against exact Gaussian.
+//   5. Pure-compute multi-bounce GI (1 workgroup/gatherer reduction + exact 8x8x8 spatial-grid spread, zero render targets).
+
+export const SHADER_BUILD = /* wgsl */`
+struct BuildParams { a: vec4f, b: vec4f, c: vec4f }; // a:(n, mask, pass, crease) b:(invR, reach2, R2, amp) c:(K, sharp, it, inn)
+struct BPt { p: vec3f, amp: f32, n: vec3f, pad: f32 };
+@group(0) @binding(0) var<uniform> bp: BuildParams;
+@group(0) @binding(1) var<storage, read> pts: array<BPt>;
+@group(0) @binding(2) var<storage, read> start: array<u32>;
+@group(0) @binding(3) var<storage, read> order: array<u32>;
+@group(0) @binding(4) var<storage, read_write> info: array<vec4f>;
+@group(0) @binding(5) var<storage, read> phIn: array<vec2f>;
+@group(0) @binding(6) var<storage, read_write> phOut: array<vec2f>;
+
+fn hslot(c: vec3i, mask: u32) -> u32 {
+  return ((u32(c.x) * 73856093u) ^ (u32(c.y) * 19349663u) ^ (u32(c.z) * 83492791u)) & mask;
+}
+fn sm(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0., 1.); return t * t * (3. - 2. * t); }
+
+@compute @workgroup_size(64)
+fn csSharp(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; let n = u32(bp.a.x); if (i >= n) { return; }
+  let mask = u32(bp.a.y); let inv = bp.b.x; let reach2 = bp.b.y; let crease = bp.a.w;
+  let me = pts[i]; let c0 = vec3i(floor(me.p * inv));
+  var fold = 0; var side = 0; var bend = 0.; var cnt = 0.;
+  var d0 = 1e9; var j0 = -1i; var d1 = 1e9; var j1 = -1i;
+  for (var dz = -1; dz <= 1; dz++) {
+    for (var dy = -1; dy <= 1; dy++) {
+      for (var dx = -1; dx <= 1; dx++) {
+        let s = hslot(c0 + vec3i(dx, dy, dz), mask);
+        let a = start[s]; let b = start[s + 1u];
+        for (var q = a; q < b; q++) {
+          let j = order[q]; if (j == i) { continue; }
+          let o = pts[j]; let dv = o.p - me.p; let d2 = dot(dv, dv);
+          if (d2 >= reach2) { continue; }
+          let c = dot(me.n, o.n);
+          if (c < .77) {
+            fold++;
+            let convex = dot(dv, me.n) <= 0. && dot(dv, o.n) >= 0.;
+            side += select(-1, 1, convex);
+            if (convex) {
+              if (d2 < d0) { d1 = d0; j1 = j0; d0 = d2; j0 = i32(j); }
+              else if (d2 < d1) { d1 = d2; j1 = i32(j); }
+            }
+          } else { bend += max(0., 1. - c); cnt += 1.; }
+        }
+      }
+    }
+  }
+  let flat = 1. - sm(.07, .24, sqrt(max(0., 2. * bend) / max(cnt, 1.)));
+  let sh = select(flat, crease * select(-1., 1., side >= 0), fold >= 2);
+  info[i] = vec4f(sh, f32(j0), f32(j1), 0.);
+}
+
+@compute @workgroup_size(64)
+fn csLock(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; let n = u32(bp.a.x); if (i >= n) { return; }
+  let mask = u32(bp.a.y); let own = bp.a.z > 1.5; let inv = bp.b.x; let R2 = bp.b.z;
+  let K = bp.c.x; let sharp = bp.c.y; let it = bp.c.z; let inn = bp.c.w;
+  let me = pts[i]; let c0 = vec3i(floor(me.p * inv));
+  var re = 0.; var im = 0.; var grown = 0.; var env = 0.;
+  for (var dz = -1; dz <= 1; dz++) {
+    for (var dy = -1; dy <= 1; dy++) {
+      for (var dx = -1; dx <= 1; dx++) {
+        let s = hslot(c0 + vec3i(dx, dy, dz), mask);
+        let a = start[s]; let b = start[s + 1u];
+        for (var q = a; q < b; q++) {
+          let j = order[q]; let o = pts[j]; let dv = me.p - o.p; let d2 = dot(dv, dv);
+          if (d2 >= R2) { continue; }
+          let dn = dot(dv, o.n); let e = o.amp * exp(-(d2 - dn * dn) * it - dn * dn * inn);
+          if (e < 1e-5) { continue; }
+          if (own && dot(me.n, o.n) < .77) { env += e; continue; }
+          let sh = info[j].x;
+          let w = select(e, e * min(exp(clamp(sharp * sh * dn, -40., 40.)), 4000.), abs(sh) > 1e-4);
+          let ph0 = select(phIn[j].x, phIn[j].y, own);
+          let ph = K * dn + ph0;
+          re += w * cos(ph); im += w * sin(ph); grown += w; env += e;
+        }
+      }
+    }
+  }
+  let k = env / max(grown, 1e-30);
+  let fix = atan2(im * k, re * k);
+  let prev = phIn[i];
+  phOut[i] = select(vec2f(prev.x - fix, prev.y), vec2f(prev.x, prev.y - fix), own);
+}
+`;
+
+const COMMON_STRUCTS = /* wgsl */`
+struct Packet {
+  p_st: vec4f,         // xyz: local pos, w: tangent sigma st
+  n_sn: vec4f,         // xyz: local normal, w: normal sigma sn
+  attr: vec4f,         // x: phase, y: amp, z: sharp, w: local objId
+  col: vec4f,          // rgb: albedo, w: pad
+  clipA: vec4f,        // exact boundary (|xyz|=2) or outward crease (|xyz|=1) clip plane A
+  clipB: vec4f,        // clip plane B
+};
+struct Instance {
+  pos_scale: vec4f,    // xyz: world translation, w: uniform scale
+  quat: vec4f,         // xyzw: unit rotation quaternion (0,0,0,1 = identity)
+  slice: vec4u,        // x: canonical pktStart, y: pktCount, z: objId, w: matId
+  tint: vec4f,         // rgb: colour multiplier, w: alpha (1=opaque, <1=glass)
+};
+struct ProjPkt {
+  p_st: vec4f,
+  n_sn: vec4f,
+  attr: vec4f,         // x: phase, y: amp, z: sharp, w: objId
+  col_mat: vec4f,      // rgb: tinted albedo, w: matId
+  clipA: vec4f,
+  clipB: vec4f,
+};
+struct CamU {
+  pos_tanX: vec4f,     // xyz: camPos, w: tanHalfFovX
+  right_tanY: vec4f,   // xyz: camRight, w: tanHalfFovY
+  up_near: vec4f,      // xyz: camUp, w: near
+  fwd_far: vec4f,      // xyz: camFwd, w: far
+  view: vec4f,         // x: w, y: h, z: tilesX, w: tilesY
+  wave: vec4f,         // x: K, y: sharpScale, z: footMul (2.6), w: discMul (1.0)
+  test: vec4f,         // x: thr (0.14), y: graze, z: agree (0.5), w: steep (0.04)
+  opt: vec4f,          // x: totalLogicalPkts, y: maxTileRefs, z: gateCos (0.77 or -2), w: shadowOn
+  lightPos: vec4f,     // xyz: lightPos, w: bias
+  lightRight: vec4f,   // xyz: lightRight, w: lightTanX
+  lightUp: vec4f,      // xyz: lightUp, w: lightTanY
+  lightFwd: vec4f,     // xyz: lightFwd, w: softLampRadius
+  mat0: vec4f,         // rough, metal, glow, edgeAA
+  mat1: vec4f,         // rough, metal, glow, pad
+  mat2: vec4f,         // rough, metal, glow, pad
+  env: vec4f,          // x: giStrength (0=flat, >0=compute GI), y: fog, z: fastKernel (0=Gaussian, 1=poly+minimax), w: mode (0=lit, 1=heatmap)
+};
+fn qrot(q: vec4f, v: vec3f) -> vec3f {
+  let t = 2. * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+}
+fn ellipsoidBounds(c: vec3f, nc: vec3f, rt: f32, rn: f32, tanX: f32, tanY: f32) -> vec4f {
+  let rt2 = rt * rt; let d2 = rn * rn - rt2;
+  let mxx = rt2 + d2 * nc.x * nc.x;
+  let myy = rt2 + d2 * nc.y * nc.y;
+  let mzz = rt2 + d2 * nc.z * nc.z;
+  let mxz = d2 * nc.x * nc.z;
+  let myz = d2 * nc.y * nc.z;
+  let az = c.z * c.z - mzz;
+  var x0 = -2.; var x1 = 2.; var y0 = -2.; var y1 = 2.;
+  if (az > 1e-5) {
+    let bx = c.x * c.z - mxz; let dx = sqrt(max(bx * bx - az * (c.x * c.x - mxx), 0.));
+    x0 = (bx - dx) / (az * tanX); x1 = (bx + dx) / (az * tanX);
+    let by = c.y * c.z - myz; let dy = sqrt(max(by * by - az * (c.y * c.y - myy), 0.));
+    y0 = (by - dy) / (az * tanY); y1 = (by + dy) / (az * tanY);
+  }
+  return vec4f(x0, x1, y0, y1);
+}
+`;
+
+export const SHADER_PROJECT = COMMON_STRUCTS + /* wgsl */`
+@group(0) @binding(0) var<uniform> u: CamU;
+@group(0) @binding(1) var<storage, read> packets: array<Packet>;
+@group(0) @binding(2) var<storage, read> instances: array<Instance>;
+@group(0) @binding(3) var<storage, read> instOfPkt: array<vec2u>;
+@group(0) @binding(4) var<storage, read_write> projPkts: array<ProjPkt>;
+@group(0) @binding(5) var<storage, read_write> projBounds: array<vec4u>;
+@group(0) @binding(6) var<storage, read_write> visCount: atomic<u32>;
+@group(0) @binding(7) var<storage, read_write> tileCounts: array<atomic<u32>>;
+@group(0) @binding(8) var<storage, read> pktGi: array<vec4f>;
+@group(0) @binding(9) var<storage, read_write> projGi: array<vec4f>; // rgb: gathered GI, w: glass alpha
+
+@compute @workgroup_size(64)
+fn csProject(@builtin(global_invocation_id) id: vec3u) {
+  let gid = id.x;
+  if (gid >= u32(u.opt.x)) { return; }
+  let pair = instOfPkt[gid];
+  let inst = instances[pair.x];
+  let pk = packets[pair.y];
+  let sc = inst.pos_scale.w;
+  let wp = qrot(inst.quat, pk.p_st.xyz) * sc + inst.pos_scale.xyz;
+  let wn = normalize(qrot(inst.quat, pk.n_sn.xyz));
+  let st = pk.p_st.w * sc;
+  let sn = pk.n_sn.w * sc;
+
+  let rel = wp - u.pos_tanX.xyz;
+  let cz = dot(rel, u.fwd_far.xyz);
+  let rMax = max(u.wave.z * st, 3. * sn);
+  if (cz + rMax <= u.up_near.w || cz - rMax >= u.fwd_far.w) { return; }
+  let cx = dot(rel, u.right_tanY.xyz);
+  let cy = dot(rel, u.up_near.xyz);
+  let nc = vec3f(dot(wn, u.right_tanY.xyz), dot(wn, u.up_near.xyz), dot(wn, u.fwd_far.xyz));
+
+  let ndc = ellipsoidBounds(vec3f(cx, cy, cz), nc, u.wave.z * st, 3. * sn, u.pos_tanX.w, u.right_tanY.w);
+  if (ndc.y < -1. || ndc.x > 1. || ndc.w < -1. || ndc.z > 1.) { return; }
+
+  let W = u.view.x; let H = u.view.y;
+  let px0 = clamp(i32(floor((ndc.x * .5 + .5) * W)), 0, i32(W) - 1);
+  let px1 = clamp(i32(floor((ndc.y * .5 + .5) * W)), 0, i32(W) - 1);
+  let py0 = clamp(i32(floor((.5 - ndc.w * .5) * H)), 0, i32(H) - 1);
+  let py1 = clamp(i32(floor((.5 - ndc.z * .5) * H)), 0, i32(H) - 1);
+  let tx0 = u32(px0 >> 4); let tx1 = u32(px1 >> 4);
+  let ty0 = u32(py0 >> 4); let ty1 = u32(py1 >> 4);
+
+  let vid = atomicAdd(&visCount, 1u);
+  var cA = vec4f(0.);
+  if (dot(pk.clipA.xyz, pk.clipA.xyz) > .25) {
+    let cn = qrot(inst.quat, pk.clipA.xyz);
+    cA = vec4f(cn, pk.clipA.w * sc + dot(cn, inst.pos_scale.xyz));
+  }
+  var cB = vec4f(0.);
+  if (dot(pk.clipB.xyz, pk.clipB.xyz) > .25) {
+    let cn = qrot(inst.quat, pk.clipB.xyz);
+    cB = vec4f(cn, pk.clipB.w * sc + dot(cn, inst.pos_scale.xyz));
+  }
+  let objId = f32(inst.slice.z) + pk.attr.w;
+  projPkts[vid] = ProjPkt(
+    vec4f(wp, st),
+    vec4f(wn, sn),
+    vec4f(pk.attr.x, pk.attr.y, pk.attr.z, objId),
+    vec4f(pk.col.rgb * inst.tint.rgb, f32(inst.slice.w)),
+    cA, cB
+  );
+  projGi[vid] = vec4f(pktGi[gid].rgb, inst.tint.w);
+  projBounds[vid] = vec4u(tx0, tx1, ty0, ty1);
+
+  let tilesX = u32(u.view.z);
+  for (var ty = ty0; ty <= ty1; ty++) {
+    let row = ty * tilesX;
+    for (var tx = tx0; tx <= tx1; tx++) {
+      atomicAdd(&tileCounts[row + tx], 1u);
+    }
+  }
+}
+`;
+
+export const SHADER_SCAN = COMMON_STRUCTS + /* wgsl */`
+@group(0) @binding(0) var<uniform> uScan: CamU;
+@group(0) @binding(1) var<storage, read> scCounts: array<u32>;
+@group(0) @binding(2) var<storage, read_write> tileOffsets: array<u32>;
+@group(0) @binding(3) var<storage, read_write> tileCursors: array<u32>;
+@group(0) @binding(4) var<storage, read_write> statsBuf: array<u32>;
+var<workgroup> shScan: array<u32, 256>;
+
+@compute @workgroup_size(256)
+fn csScan(@builtin(local_invocation_id) lid: vec3u) {
+  let tid = lid.x;
+  let nTiles = u32(uScan.view.z) * u32(uScan.view.w);
+  let per = (nTiles + 255u) / 256u;
+  let lo = tid * per; let hi = min(lo + per, nTiles);
+  var sum = 0u;
+  for (var i = lo; i < hi; i++) { sum += scCounts[i]; }
+  shScan[tid] = sum;
+  workgroupBarrier();
+  for (var off = 1u; off < 256u; off <<= 1u) {
+    var val = 0u;
+    if (tid >= off) { val = shScan[tid - off]; }
+    workgroupBarrier();
+    shScan[tid] += val;
+    workgroupBarrier();
+  }
+  let base = select(0u, shScan[tid - 1u], tid > 0u);
+  var acc = base;
+  for (var i = lo; i < hi; i++) {
+    tileOffsets[i] = acc;
+    tileCursors[i] = acc;
+    acc += scCounts[i];
+  }
+  if (tid == 255u) {
+    tileOffsets[nTiles] = shScan[255];
+    statsBuf[1] = shScan[255];
+  }
+}
+`;
+
+export const SHADER_BIN = COMMON_STRUCTS + /* wgsl */`
+@group(0) @binding(0) var<uniform> uBin: CamU;
+@group(0) @binding(1) var<storage, read> binVisCount: u32;
+@group(0) @binding(2) var<storage, read> binBounds: array<vec4u>;
+@group(0) @binding(3) var<storage, read_write> binCursors: array<atomic<u32>>;
+@group(0) @binding(4) var<storage, read_write> tilePkts: array<u32>;
+
+@compute @workgroup_size(64)
+fn csBin(@builtin(global_invocation_id) id: vec3u) {
+  let vid = id.x;
+  if (vid >= binVisCount) { return; }
+  let b = binBounds[vid];
+  let tilesX = u32(uBin.view.z);
+  let maxRefs = u32(uBin.opt.y);
+  for (var ty = b.z; ty <= b.w; ty++) {
+    let row = ty * tilesX;
+    for (var tx = b.x; tx <= b.y; tx++) {
+      let slot = atomicAdd(&binCursors[row + tx], 1u);
+      if (slot < maxRefs) { tilePkts[slot] = vid; }
+    }
+  }
+}
+`;
+
+// Pure-compute multi-bounce GI: 1 workgroup of 64 threads per gatherer (1 ray/thread + shared-mem reduction -> zero GI render targets!)
+export const SHADER_GI_GATHER = /* wgsl */`
+struct GiU {
+  info: vec4f,         // x: NK, y: M (occluder discs), z: discRadius, w: skyBright
+  info2: vec4f,        // x: shadowOn, y: resetPrev, z: invReach2, w: logicalCount
+  lightPos: vec4f,     // xyz: lightPos, w: bias
+  lightRight: vec4f,   // xyz: lightRight, w: lightTanX
+  lightUp: vec4f,      // xyz: lightUp, w: lightTanY
+  lightFwd: vec4f,     // xyz: lightFwd, w: pad
+  gridMin: vec4f,      // xyz: grid min, w: cell size
+  gridInfo: vec4f,     // x: invCell, y: G (8), z: useGrid, w: pad
+};
+struct GiPt { p_st: vec4f, n_obj: vec4f, col_glow: vec4f };
+@group(0) @binding(0) var<uniform> gu: GiU;
+@group(0) @binding(1) var<storage, read> giPts: array<GiPt>;
+@group(0) @binding(2) var<storage, read> giPrev: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> giNext: array<vec4f>;
+@group(0) @binding(4) var shadowTex: texture_2d<f32>;
+
+var<workgroup> shSum: array<vec3f, 64>;
+
+fn skyCol(d: vec3f) -> vec3f {
+  return mix(vec3f(.04, .045, .06), vec3f(.35, .45, .65), smoothstep(-.3, .7, d.y));
+}
+fn rnd(a: f32) -> f32 { return fract(sin(a) * 43758.5453); }
+
+fn fromLamp(p: vec3f, n: vec3f) -> f32 {
+  let rel = p - gu.lightPos.xyz;
+  let L = normalize(-rel);
+  var lit = 1.;
+  if (gu.info2.x > .5) {
+    let lz = dot(rel, gu.lightFwd.xyz);
+    if (lz > .1) {
+      let nx = dot(rel, gu.lightRight.xyz) / (lz * gu.lightRight.w);
+      let ny = dot(rel, gu.lightUp.xyz) / (lz * gu.lightUp.w);
+      if (abs(nx) < .99 && abs(ny) < .99) {
+        let uv = vec2f(nx * .5 + .5, .5 - ny * .5);
+        let shRes = f32(textureDimensions(shadowTex).x);
+        let tc = clamp(vec2i(floor(uv * shRes)), vec2i(0), vec2i(i32(shRes) - 1));
+        lit = f32(textureLoad(shadowTex, tc, 0).x >= length(rel) - 2.5 * gu.lightPos.w);
+      }
+    }
+  }
+  return 1.15 * max(dot(n, L), 0.) * lit;
+}
+
+@compute @workgroup_size(64)
+fn csGiGather(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+  let i = wid.x;
+  let r = lid.x;
+  let NK = u32(gu.info.x);
+  if (i >= NK) { return; }
+  let k = giPts[i];
+  let kn = k.n_obj.xyz; let kp = k.p_st.xyz;
+  let a = select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(kn.x) > .9);
+  let ex = normalize(cross(kn, a)); let ey = cross(kn, ex);
+  let o = kp + kn * (.5 * k.p_st.w);
+  let M = u32(gu.info.y); let R2 = gu.info.z * gu.info.z;
+  let turn = 6.28318 * rnd(f32(i) * 12.9898);
+  let u = (f32(r) + .5) / 64.; let phi = turn + f32(r) * 2.39996; let sn = sqrt(u);
+  let dir = normalize((ex * cos(phi) + ey * sin(phi)) * sn + kn * sqrt(1. - u));
+
+  var best = 1e9; var hit = -1i; var back = false;
+  for (var j = 0u; j < M; j++) {
+    let e = giPts[j]; let en = e.n_obj.xyz; let ep = e.p_st.xyz;
+    let dn = dot(dir, en);
+    if (abs(dn) < 1e-4) { continue; }
+    let own = ep - kp;
+    if (dot(en, kn) > .3 && dot(own, own) < 6.25 * R2) { continue; }
+    let rel = o - ep; let behind = dot(rel, en);
+    if (dn > 0. && behind * behind < .0625 * dot(rel, rel)) { continue; }
+    let t = dot(ep - o, en) / dn;
+    if (t <= 1e-3 || t >= best) { continue; }
+    let q = o + dir * t - ep;
+    if (dot(q, q) > R2) { continue; }
+    best = t; hit = i32(j); back = dn > 0.;
+  }
+  var contrib = vec3f(0.);
+  if (hit < 0) { contrib = skyCol(dir) * gu.info.w; }
+  else if (!back) {
+    let e = giPts[u32(hit)];
+    let got = select(giPrev[u32(hit)].rgb, vec3f(0.), gu.info2.y > .5);
+    contrib = e.col_glow.rgb * (vec3f(fromLamp(e.p_st.xyz, e.n_obj.xyz) + e.col_glow.w) + got);
+  }
+  shSum[r] = contrib;
+  workgroupBarrier();
+  for (var stride = 32u; stride > 0u; stride >>= 1u) {
+    if (r < stride) { shSum[r] += shSum[r + stride]; }
+    workgroupBarrier();
+  }
+  if (r == 0u) { giNext[i] = vec4f(shSum[0] / 64., 1.); }
+}
+`;
+
+export const SHADER_GI_SPREAD = COMMON_STRUCTS + /* wgsl */`
+struct GiU {
+  info: vec4f,         // x: NK, y: M, z: discRadius, w: skyBright
+  info2: vec4f,        // x: shadowOn, y: resetPrev, z: invReach2, w: logicalCount
+  lightPos: vec4f, lightRight: vec4f, lightUp: vec4f, lightFwd: vec4f,
+  gridMin: vec4f,      // xyz: grid min, w: cell size
+  gridInfo: vec4f,     // x: invCell, y: G (8), z: useGrid, w: pad
+};
+struct GiPt { p_st: vec4f, n_obj: vec4f, col_glow: vec4f };
+@group(0) @binding(0) var<uniform> gu: GiU;
+@group(0) @binding(1) var<storage, read> packets: array<Packet>;
+@group(0) @binding(2) var<storage, read> instances: array<Instance>;
+@group(0) @binding(3) var<storage, read> instOfPkt: array<vec2u>;
+@group(0) @binding(4) var<storage, read> giPts: array<GiPt>;
+@group(0) @binding(5) var<storage, read> giVals: array<vec4f>;
+@group(0) @binding(6) var<storage, read> giCells: array<vec2u>;
+@group(0) @binding(7) var<storage, read> giIdx: array<u32>;
+@group(0) @binding(8) var<storage, read_write> pktGi: array<vec4f>;
+
+@compute @workgroup_size(64)
+fn csGiSpread(@builtin(global_invocation_id) id: vec3u) {
+  let gid = id.x;
+  if (gid >= u32(gu.info2.w)) { return; }
+  let pair = instOfPkt[gid];
+  let inst = instances[pair.x];
+  let pk = packets[pair.y];
+  let wp = qrot(inst.quat, pk.p_st.xyz) * inst.pos_scale.w + inst.pos_scale.xyz;
+  let wn = normalize(qrot(inst.quat, pk.n_sn.xyz));
+  let invR2 = gu.info2.z;
+  var sum = vec3f(0.); var ws = 0.;
+  if (gu.gridInfo.z > .5) {
+    let G = i32(gu.gridInfo.y); let inv = gu.gridInfo.x; let lo = gu.gridMin.xyz;
+    let rMax = sqrt(9.5 / max(invR2, 1e-6)) + 1e-3 * gu.gridMin.w;
+    let c0 = vec3i(floor((wp - vec3f(rMax) - lo) * inv));
+    let c1 = vec3i(floor((wp + vec3f(rMax) - lo) * inv));
+    if (!(c1.x < 0 || c1.y < 0 || c1.z < 0 || c0.x >= G || c0.y >= G || c0.z >= G)) {
+      let a = max(c0, vec3i(0)); let b = min(c1, vec3i(G - 1));
+      for (var cz = a.z; cz <= b.z; cz++) {
+        for (var cy = a.y; cy <= b.y; cy++) {
+          let row = (cz * G + cy) * G;
+          for (var cx = a.x; cx <= b.x; cx++) {
+            let cell = giCells[u32(row + cx)]; let end = cell.x + cell.y;
+            for (var t = cell.x; t < end; t++) {
+              let j = giIdx[t];
+              let e = giPts[j]; let f = max(dot(e.n_obj.xyz, wn), 0.);
+              if (f <= 0.) { continue; }
+              let d = e.p_st.xyz - wp; let dd = dot(d, d) * invR2;
+              if (dd > 9.5) { continue; }
+              let w = exp(-dd) * f * f * f * f;
+              if (w < 1e-4) { continue; }
+              sum += w * giVals[j].rgb; ws += w;
+            }
+          }
+        }
+      }
+    }
+  } else {
+    let NK = u32(gu.info.x);
+    for (var j = 0u; j < NK; j++) {
+      let e = giPts[j]; let f = max(dot(e.n_obj.xyz, wn), 0.);
+      if (f <= 0.) { continue; }
+      let d = e.p_st.xyz - wp; let dd = dot(d, d) * invR2;
+      if (dd > 9.5) { continue; }
+      let w = exp(-dd) * f * f * f * f;
+      if (w < 1e-4) { continue; }
+      sum += w * giVals[j].rgb; ws += w;
+    }
+  }
+  pktGi[gid] = vec4f(sum / max(ws, 1e-6), 1.);
+}
+`;
+
+export const SHADER_RESOLVE = kind => COMMON_STRUCTS + /* wgsl */`
+@group(0) @binding(0) var<uniform> uR: CamU;
+@group(0) @binding(1) var<storage, read> rPkts: array<ProjPkt>;
+@group(0) @binding(2) var<storage, read> rOffsets: array<u32>;
+@group(0) @binding(3) var<storage, read> rTilePkts: array<u32>;
+${kind === 'draw' ? '@group(0) @binding(4) var outTex: texture_storage_2d<rgba8unorm, write>;\n@group(0) @binding(5) var shadowTex: texture_2d<f32>;\n@group(0) @binding(6) var<storage, read> rProjGi: array<vec4f>;'
+  : kind === 'shadow' ? '@group(0) @binding(4) var outShadow: texture_storage_2d<r32float, write>;'
+  : '@group(0) @binding(4) var<storage, read_write> probeOut: array<vec4f>;'}
+
+const BATCH = 64u;
+var<workgroup> shPkts: array<ProjPkt, 64>;
+${kind === 'draw' ? 'var<workgroup> shGi: array<vec4f, 64>;\nvar<workgroup> shAnyGlass: atomic<u32>;\nvar<workgroup> shGlassU: u32;' : ''}
+var<workgroup> shAnyHit: atomic<u32>;
+var<workgroup> shTStart: u32;
+var<workgroup> shTEnd: u32;
+var<workgroup> shHitU: u32;
+
+fn fastSinCos(ph: f32) -> vec2f {
+  let x = ph - round(ph * 0.15915494) * 6.2831853;
+  let flip = abs(x) > 1.5707963;
+  let t = select(x, select(3.14159265 - x, -3.14159265 - x, x < 0.), flip);
+  let t2 = t * t;
+  let s = t * (1. + t2 * (-0.16666657 + t2 * (0.0083330 - 0.0001981 * t2)));
+  var c = 1. + t2 * (-0.4999999 + t2 * (0.0416666 - 0.0013888 * t2));
+  if (flip) { c = -c; }
+  return vec2f(s, c);
+}
+
+fn clipReject(q: vec3f, cA: vec4f, cB: vec4f, rad: f32) -> vec2f {
+  let slack = .015 * rad;
+  var pushed = 0.;
+  let la = length(cA.xyz);
+  if (la > .5) {
+    let sd = (dot(cA.xyz, q) - cA.w) / la;
+    let sa = select(slack, 0., la > 1.5);
+    if (sd > sa) { return vec2f(1., 0.); }
+    if (la <= 1.5 && sd > 0.) { pushed = 1.; }
+  }
+  let lb = length(cB.xyz);
+  if (lb > .5) {
+    let sd = (dot(cB.xyz, q) - cB.w) / lb;
+    let sb = select(slack, 0., lb > 1.5);
+    if (sd > sb) { return vec2f(1., 0.); }
+    if (lb <= 1.5 && sd > 0.) { pushed = 1.; }
+  }
+  return vec2f(0., pushed);
+}
+
+fn evalSumAt(
+  p: vec3f, obj0: f32, n0: vec3f,
+  tStart: u32, tCount: u32, cachedInShared: bool, lid: u32,
+  computeColor: bool
+) -> array<vec4f, 4> {
+  var re = 0.; var im = 0.; var grown = 0.; var env = 0.;
+  var nSum = vec3f(0.); var cSum = vec3f(0.); var gSum = vec3f(0.);
+  let K = uR.wave.x; let shScale = uR.wave.y; let gateCos = uR.opt.z;
+  let maxRefs = u32(uR.opt.y);
+  let valid = obj0 > -.5;
+  let fastK = uR.env.z > .5;
+
+  for (var base = 0u; base < tCount; base += BATCH) {
+    let cnt = min(BATCH, tCount - base);
+    if (!cachedInShared) {
+      if (lid < cnt) {
+        let slot = min(tStart + base + lid, maxRefs - 1u);
+        let vid = rTilePkts[slot];
+        shPkts[lid] = rPkts[vid];
+        ${kind === 'draw' ? 'shGi[lid] = rProjGi[vid];' : ''}
+      }
+      workgroupBarrier();
+    }
+    if (valid) {
+      for (var k = 0u; k < cnt; k++) {
+        let pk = shPkts[k];
+        if (abs(pk.attr.w - obj0) > .5) { continue; }
+        let q = p - pk.p_st.xyz;
+        let st = pk.p_st.w;
+        let sn = pk.n_sn.w;
+        let d2 = dot(q, q);
+        if (d2 > max(7.5 * st * st, 9.5 * sn * sn)) { continue; }
+        let dn = dot(q, pk.n_sn.xyz);
+        var a = 0.;
+        if (fastK) {
+          let u = (d2 - dn * dn) / (6.76 * st * st) + (dn * dn) / (9.0 * sn * sn);
+          if (u >= 1.) { continue; }
+          let qq = 1. - u;
+          a = pk.attr.y * qq * qq * qq;
+        } else {
+          let it = .5 / (st * st); let inn = .5 / (sn * sn);
+          let arg = -(d2 - dn * dn) * it - dn * dn * inn;
+          if (arg < -11.5) { continue; }
+          a = pk.attr.y * exp(arg);
+        }
+        if (a < 1e-5) { continue; }
+        if (gateCos > -1. && dot(pk.n_sn.xyz, n0) < gateCos) { env += a; continue; }
+        let w = select(a, a * min(exp(clamp(shScale * pk.attr.z * dn, -40., 40.)), 4000.), abs(pk.attr.z) > 1e-4);
+        let ph = K * dn + pk.attr.x;
+        if (fastK) {
+          let sc = fastSinCos(ph);
+          re += w * sc.y; im += w * sc.x;
+        } else {
+          re += w * cos(ph); im += w * sin(ph);
+        }
+        grown += w; env += a;
+        nSum += w * pk.n_sn.xyz;
+        if (computeColor) {
+          cSum += w * pk.col_mat.rgb;
+          ${kind === 'draw' ? 'gSum += w * shGi[k].rgb;' : ''}
+        }
+      }
+    }
+    if (!cachedInShared) { workgroupBarrier(); }
+  }
+  return array<vec4f, 4>(vec4f(re, im, grown, env), vec4f(nSum, 0.), vec4f(cSum, 0.), vec4f(gSum, 0.));
+}
+${kind === 'draw' ? `
+fn skyCol(d: vec3f) -> vec3f {
+  return mix(vec3f(.04, .045, .06), vec3f(.35, .45, .65), smoothstep(-.3, .7, d.y));
+}
+fn shadowTap(uv: vec2f, d: f32, shRes: f32) -> f32 {
+  let tc = clamp(vec2i(floor(uv * shRes)), vec2i(0), vec2i(i32(shRes) - 1));
+  return f32(textureLoad(shadowTex, tc, 0).x < d);
+}
+fn shadowHardAt(p: vec3f, facing: f32) -> f32 {
+  if (uR.opt.w < .5) { return 0.; }
+  let rel = p - uR.lightPos.xyz; let lz = dot(rel, uR.lightFwd.xyz);
+  if (lz <= .1) { return 0.; }
+  let ndcX = dot(rel, uR.lightRight.xyz) / (lz * uR.lightRight.w);
+  let ndcY = dot(rel, uR.lightUp.xyz) / (lz * uR.lightUp.w);
+  if (abs(ndcX) > .99 || abs(ndcY) > .99) { return 0.; }
+  let uv = vec2f(ndcX * .5 + .5, .5 - ndcY * .5);
+  let shRes = f32(textureDimensions(shadowTex).x); let invRes = 1. / shRes;
+  let d = length(rel) - uR.lightPos.w * min(1. / max(facing, 1e-3), 1.5);
+  let q = uv * shRes - .5; let f = fract(q); let b = (floor(q) + .5) * invRes;
+  let a0 = shadowTap(b, d, shRes); let a1 = shadowTap(b + vec2f(invRes, 0.), d, shRes);
+  let a2 = shadowTap(b + vec2f(0., invRes), d, shRes); let a3 = shadowTap(b + vec2f(invRes, invRes), d, shRes);
+  return mix(mix(a0, a1, f.x), mix(a2, a3, f.x), f.y);
+}
+fn sampleShadow(p: vec3f, facing: f32, px: vec2f) -> f32 {
+  if (uR.opt.w < .5) { return 0.; }
+  let lamp = uR.lightFwd.w;
+  if (lamp <= 0.) { return shadowHardAt(p, facing); }
+  let rel = p - uR.lightPos.xyz; let lz = dot(rel, uR.lightFwd.xyz);
+  if (lz <= .1) { return 0.; }
+  let ndcX = dot(rel, uR.lightRight.xyz) / (lz * uR.lightRight.w);
+  let ndcY = dot(rel, uR.lightUp.xyz) / (lz * uR.lightUp.w);
+  if (abs(ndcX) > .99 || abs(ndcY) > .99) { return 0.; }
+  let uv = vec2f(ndcX * .5 + .5, .5 - ndcY * .5);
+  let shRes = f32(textureDimensions(shadowTex).x); let invRes = 1. / shRes;
+  let far = length(rel); let d = far - uR.lightPos.w * min(1. / max(facing, 1e-3), 1.5);
+  let turn = 6.28318 * fract(52.9829189 * fract(dot(px, vec2f(.06711056, .00583715))));
+  let search = lamp / (2. * uR.lightRight.w * far) * .6 + invRes;
+  var sum = 0.; var cnt = 0.;
+  for (var i = 0; i < 12; i++) {
+    let a = turn + f32(i) * 2.39996;
+    let q = uv + search * sqrt((f32(i) + .5) / 12.) * vec2f(cos(a), sin(a));
+    let tc = clamp(vec2i(floor(q * shRes)), vec2i(0), vec2i(i32(shRes) - 1));
+    let b = textureLoad(shadowTex, tc, 0).x;
+    if (b < d) { sum += b; cnt += 1.; }
+  }
+  if (cnt < .5) { return 0.; }
+  let block = sum / cnt;
+  let width = max(lamp * (far - block) / max(block, 1e-3) / (2. * uR.lightRight.w * far), invRes);
+  if (cnt >= 11.5 && width <= 1.5 * invRes) { return 1.; }
+  var sh = 0.;
+  for (var i = 0; i < 16; i++) {
+    let a = turn + f32(i) * 2.39996;
+    sh += shadowTap(uv + width * sqrt((f32(i) + .5) / 16.) * vec2f(cos(a), sin(a)), d, shRes);
+  }
+  return sh / 16.;
+}
+struct Lit { d: vec3f, s: vec3f };
+fn shadeSurface(p: vec3f, nIn: vec3f, baseCol: vec3f, giCol: vec3f, matId: f32, rd: vec3f, px: vec2f) -> Lit {
+  var n = nIn; if (dot(n, rd) > 0.) { n = -n; }
+  let L = normalize(uR.lightPos.xyz - p);
+  let lit = 1. - sampleShadow(p, dot(n, L), px);
+  let M = select(select(uR.mat0, uR.mat1, matId > .5), uR.mat2, matId > 1.5);
+  let rough = clamp(M.x, .06, 1.); let metal = M.y; let glow = M.z;
+  let V = -rd; let Hh = normalize(L + V);
+  let nl = max(dot(n, L), 0.); let nv = max(dot(n, V), 1e-3); let nh = max(dot(n, Hh), 0.); let vh = max(dot(V, Hh), 0.);
+  let a2 = rough * rough * rough * rough; let dd = nh * nh * (a2 - 1.) + 1.; let kk = rough * rough * .5;
+  let F0 = mix(vec3f(.04), baseCol, metal);
+  let spec = min(a2 / (3.14159 * dd * dd) / ((nl * (1. - kk) + kk) * (nv * (1. - kk) + kk) * 4. + 1e-4), 12.) * (F0 + (1. - F0) * pow(1. - vh, 5.));
+  let mirror = skyCol(reflect(rd, n)) * (F0 + (max(vec3f(1. - rough), F0) - F0) * pow(1. - nv, 5.)) * (1. - .7 * rough);
+  let around = select(vec3f(.16 + .14 * max(n.y, 0.)), giCol * uR.env.x, uR.env.x > 0.);
+  return Lit(baseCol * (1. - metal) * (vec3f(lit * 1.15 * nl) + around) + baseCol * glow, lit * nl * spec + mirror);
+}
+fn addFog(colour: vec3f, ro: vec3f, rd: vec3f, tEnd: f32, drawn: bool, px: vec2f) -> vec3f {
+  let fog = uR.env.y;
+  if (fog <= 0.) { return colour; }
+  let h = 1.5; let ia = (-h - ro) / rd; let ib = (h - ro) / rd;
+  let lo = min(ia, ib); let hi = max(ia, ib);
+  let tIn = max(max(lo.x, lo.y), max(lo.z, 0.));
+  let tFar = min(min(hi.x, hi.y), hi.z);
+  let tLim = select(tFar, min(tEnd, tFar), drawn);
+  if (tLim <= tIn) { return colour; }
+  let dt = (tLim - tIn) / 20.;
+  let jit = fract(52.9829189 * fract(dot(px, vec2f(.06711056, .00583715))));
+  var clear = 1.; var glow = 0.;
+  for (var i = 0; i < 20; i++) {
+    let q = ro + rd * (tIn + (f32(i) + jit) * dt);
+    let dens = fog * smoothstep(h, .55 * h, length(q));
+    glow += clear * dens * dt * (.12 + 1. - shadowHardAt(q, 1.));
+    clear *= exp(-dens * dt);
+  }
+  return colour * clear + vec3f(.42, .39, .34) * glow;
+}` : ''}
+
+@compute @workgroup_size(16, 16)
+fn csMain(
+  @builtin(workgroup_id) wid: vec3u,
+  @builtin(local_invocation_id) lid2: vec3u
+) {
+  let lid = lid2.y * 16u + lid2.x;
+  let px = wid.xy * 16u + lid2.xy;
+  let W = u32(uR.view.x); let H = u32(uR.view.y);
+  let inBounds = px.x < W && px.y < H;
+
+  if (lid == 0u) {
+    let tileId = wid.y * u32(uR.view.z) + wid.x;
+    shTStart = rOffsets[tileId];
+    shTEnd = min(rOffsets[tileId + 1u], u32(uR.opt.y));
+    atomicStore(&shAnyHit, 0u);
+    ${kind === 'draw' ? 'atomicStore(&shAnyGlass, 0u);' : ''}
+  }
+  let tStart = workgroupUniformLoad(&shTStart);
+  let tEnd = workgroupUniformLoad(&shTEnd);
+  let tCount = select(0u, tEnd - tStart, tEnd > tStart);
+
+  ${kind === 'draw' ? `
+  if (uR.env.w > .5 && uR.env.w < 1.5) {
+    if (inBounds) {
+      let heat = clamp(f32(tCount) / 128., 0., 1.);
+      let c = mix(vec3f(.03, .05, .12), mix(vec3f(.1, .7, .4), vec3f(1., .25, .1), clamp(heat * 2. - 1., 0., 1.)), min(heat * 2., 1.));
+      textureStore(outTex, vec2i(px), vec4f(c, 1.));
+    }
+    return;
+  }
+  let bg = vec3f(.012, .012, .016);` : ''}
+  let ro = uR.pos_tanX.xyz;
+  let uv = (vec2f(px) + .5) / uR.view.xy;
+  let ndc = vec2f(uv.x * 2. - 1., 1. - uv.y * 2.);
+  let rd = normalize(uR.fwd_far.xyz + ndc.x * uR.pos_tanX.w * uR.right_tanY.xyz + ndc.y * uR.right_tanY.w * uR.up_near.xyz);
+
+  if (tCount == 0u) {
+    if (inBounds) {
+      ${kind === 'draw' ? `let c0 = addFog(bg, ro, rd, 50., false, vec2f(px));
+      let dither = fract(52.9829189 * fract(dot(vec2f(px), vec2f(.06711056, .00583715)))) - .5;
+      textureStore(outTex, vec2i(px), vec4f(clamp(pow(1. - exp(-max(c0, vec3f(0.))), vec3f(1. / 2.2)) + dither / 255., vec3f(0.), vec3f(1.)), 1.));`
+      : kind === 'shadow' ? 'textureStore(outShadow, vec2i(px), vec4f(6e4, 0., 0., 0.));'
+      : 'probeOut[px.y * W + px.x] = vec4f(0., 0., 0., -1.);'}
+    }
+    return;
+  }
+
+  let cachedInShared = tCount <= BATCH;
+  var t0 = 1e9; var obj0 = -1.; var n0 = vec3f(0., 1., 0.); var mat0 = 0.;
+  ${kind === 'draw' ? 'var tGl = 1e9; var objGl = -1.; var nGl = vec3f(0., 1., 0.); var matGl = 0.; var alphaGl = 1.;' : ''}
+  let discMul = uR.wave.w;
+  let visFace = ${kind === 'shadow' ? '.004' : 'max(.004, .35 * uR.test.y)'};
+  let maxRefs = u32(uR.opt.y);
+
+  for (var base = 0u; base < tCount; base += BATCH) {
+    let cnt = min(BATCH, tCount - base);
+    if (lid < cnt) {
+      let slot = min(tStart + base + lid, maxRefs - 1u);
+      let vid = rTilePkts[slot];
+      shPkts[lid] = rPkts[vid];
+      ${kind === 'draw' ? 'shGi[lid] = rProjGi[vid];' : ''}
+    }
+    workgroupBarrier();
+    if (inBounds) {
+      for (var k = 0u; k < cnt; k++) {
+        let pk = shPkts[k];
+        let dn = dot(rd, pk.n_sn.xyz);
+        if (dn >= -visFace) { continue; }
+        let discC = pk.p_st.xyz - pk.n_sn.xyz * (pk.attr.x / uR.wave.x);
+        let t = dot(discC - ro, pk.n_sn.xyz) / dn;
+        if (t <= uR.up_near.w) { continue; }
+        ${kind === 'draw' ? 'let isGlass = shGi[k].w < .999;\n        if (isGlass && t >= tGl) { continue; }\n        if (!isGlass && t >= t0) { continue; }' : 'if (t >= t0) { continue; }'}
+        let q = ro + rd * t;
+        let dv = q - discC;
+        let nearEdge = select(select(1., 1.4, pk.attr.z < -.5), 1.6, dot(pk.clipA.xyz, pk.clipA.xyz) > .5);
+        let r = discMul * pk.p_st.w * nearEdge;
+        if (dot(dv, dv) > r * r) { continue; }
+        let cr = clipReject(q, pk.clipA, pk.clipB, r);
+        if (cr.x > .5) { continue; }
+        let tAdj = t + select(0., .06 * r, cr.y > .5);
+        ${kind === 'draw' ? `if (isGlass) { if (tAdj < tGl) { tGl = tAdj; objGl = pk.attr.w; nGl = pk.n_sn.xyz; matGl = pk.col_mat.w; alphaGl = shGi[k].w; } }
+        else { if (tAdj < t0) { t0 = tAdj; obj0 = pk.attr.w; n0 = pk.n_sn.xyz; mat0 = pk.col_mat.w; } }`
+        : 'if (tAdj < t0) { t0 = tAdj; obj0 = pk.attr.w; n0 = pk.n_sn.xyz; mat0 = pk.col_mat.w; }'}
+      }
+    }
+    if (!cachedInShared) { workgroupBarrier(); }
+  }
+  if (inBounds && obj0 > -.5) { atomicStore(&shAnyHit, 1u); }
+  ${kind === 'draw' ? 'if (inBounds && objGl > -.5 && tGl < t0) { atomicStore(&shAnyGlass, 1u); }' : ''}
+  workgroupBarrier();
+  if (lid == 0u) {
+    shHitU = atomicLoad(&shAnyHit);
+    ${kind === 'draw' ? 'shGlassU = atomicLoad(&shAnyGlass);' : ''}
+  }
+  let anyOp = workgroupUniformLoad(&shHitU) > 0u;
+  ${kind === 'draw' ? 'let anyGl = workgroupUniformLoad(&shGlassU) > 0u;' : 'let anyGl = false;'}
+  if (!anyOp && !anyGl) {
+    if (inBounds) {
+      ${kind === 'draw' ? `let c0 = addFog(bg, ro, rd, 50., false, vec2f(px));
+      let dither = fract(52.9829189 * fract(dot(vec2f(px), vec2f(.06711056, .00583715)))) - .5;
+      textureStore(outTex, vec2i(px), vec4f(clamp(pow(1. - exp(-max(c0, vec3f(0.))), vec3f(1. / 2.2)) + dither / 255., vec3f(0.), vec3f(1.)), 1.));`
+      : kind === 'shadow' ? 'textureStore(outShadow, vec2i(px), vec4f(6e4, 0., 0., 0.));'
+      : 'probeOut[px.y * W + px.x] = vec4f(0., 0., 0., -1.);'}
+    }
+    return;
+  }
+
+  let K = uR.wave.x;
+  var colOut = ${kind === 'draw' ? 'bg' : 'vec3f(0.)'};
+  var tHit = 50.; var drawn = false;
+
+  // -------- OPAQUE LAYER (full resolution, even behind glass!)
+  if (anyOp) {
+    let s1 = evalSumAt(ro + rd * t0, obj0, n0, tStart, tCount, cachedInShared, lid, false);
+    var t1 = t0; var ok1 = false;
+    if (inBounds && obj0 > -.5) {
+      let A = s1[0]; let B = s1[1].xyz;
+      let norm = A.w / max(A.z, 1e-20);
+      let len1 = length(A.xy); let str1 = len1 * norm; let th1 = atan2(A.y, A.x);
+      let n1 = normalize(B + vec3f(1e-12));
+      ok1 = str1 >= .5 * uR.test.x && dot(rd, n1) <= -${kind === 'shadow' ? '.25' : '.5'} * uR.test.y;
+      let slope = min(dot(rd, B) / max(len1, 1e-20), -uR.test.w);
+      let lim = 3.14159 / K / max(-slope, .25);
+      t1 = t0 - clamp((th1 / K) / slope, -lim, lim);
+    }
+    let obj1 = select(-1., obj0, ok1);
+    let s2 = evalSumAt(ro + rd * t1, obj1, n0, tStart, tCount, cachedInShared, lid, ${kind === 'draw' ? 'true' : 'false'});
+    if (inBounds && ok1) {
+      let A2 = s2[0]; let B2 = s2[1].xyz;
+      let norm2 = A2.w / max(A2.z, 1e-20);
+      let len2 = length(A2.xy); let str2 = len2 * norm2; let th2 = atan2(A2.y, A2.x);
+      let n2 = normalize(B2 + vec3f(1e-12));
+      let ok = str2 >= uR.test.x && abs(th2) <= uR.test.z && dot(rd, n2) <= -${kind === 'shadow' ? '.25 * ' : ''}uR.test.y;
+      let slope2 = min(dot(rd, B2) / max(len2, 1e-20), -uR.test.w);
+      let lim2 = 3.14159 / K / max(-slope2, .25);
+      let t = t1 - clamp((th2 / K) / slope2, -lim2, lim2);
+      ${kind === 'shadow' ? 'if (ok) { tHit = t; drawn = true; }'
+      : kind === 'probe' ? 'if (ok) { probeOut[px.y * W + px.x] = vec4f(ro + rd * t, 1.); return; }'
+      : `let cStr = smoothstep(.6 * uR.test.x, 1.2 * uR.test.x, str2);
+      let cGrz = smoothstep(.45 * uR.test.y, 1.5 * uR.test.y, -dot(rd, n2));
+      let cPh = 1. - smoothstep(.65 * uR.test.z, 1.15 * uR.test.z, abs(th2));
+      let cov = select(f32(ok), select(0., cStr * cGrz * cPh, dot(B2, B2) > 1e-12), uR.mat0.w > .5);
+      if (cov > .01) {
+        let baseCol = s2[2].xyz / max(A2.z, 1e-20);
+        let giCol = s2[3].xyz / max(A2.z, 1e-20);
+        let lit = shadeSurface(ro + rd * t, n2, baseCol, giCol, mat0, rd, vec2f(px));
+        colOut = mix(bg, lit.d + lit.s, cov); tHit = t; drawn = true;
+      }`}
+    }
+  }
+  ${kind === 'shadow' ? 'if (inBounds) { textureStore(outShadow, vec2i(px), vec4f(select(6e4, tHit, drawn), 0., 0., 0.)); } return;'
+  : kind === 'probe' ? 'if (inBounds) { probeOut[px.y * W + px.x] = vec4f(t0, 0., 0., -1.); } return;' : `
+  // -------- FULL-RESOLUTION GLASS LAYER (only executes on tiles containing glass — ZERO checkerboard!)
+  if (anyGl) {
+    let hasGl = inBounds && objGl > -.5 && tGl < tHit;
+    let sg1 = evalSumAt(ro + rd * tGl, select(-1., objGl, hasGl), nGl, tStart, tCount, cachedInShared, lid, false);
+    var tGl1 = tGl; var okG1 = false;
+    if (hasGl) {
+      let A = sg1[0]; let B = sg1[1].xyz;
+      let norm = A.w / max(A.z, 1e-20);
+      let len1 = length(A.xy); let str1 = len1 * norm; let th1 = atan2(A.y, A.x);
+      let n1 = normalize(B + vec3f(1e-12));
+      okG1 = str1 >= .5 * uR.test.x && dot(rd, n1) <= -.5 * uR.test.y;
+      let slope = min(dot(rd, B) / max(len1, 1e-20), -uR.test.w);
+      let lim = 3.14159 / K / max(-slope, .25);
+      tGl1 = tGl - clamp((th1 / K) / slope, -lim, lim);
+    }
+    let sg2 = evalSumAt(ro + rd * tGl1, select(-1., objGl, okG1), nGl, tStart, tCount, cachedInShared, lid, true);
+    if (okG1) {
+      let A2 = sg2[0]; let B2 = sg2[1].xyz;
+      let norm2 = A2.w / max(A2.z, 1e-20);
+      let len2 = length(A2.xy); let str2 = len2 * norm2; let th2 = atan2(A2.y, A2.x);
+      var gn = normalize(B2 + vec3f(1e-12));
+      let ok = str2 >= uR.test.x && abs(th2) <= uR.test.z && dot(rd, gn) <= -uR.test.y;
+      let cStr = smoothstep(.6 * uR.test.x, 1.2 * uR.test.x, str2);
+      let cGrz = smoothstep(.45 * uR.test.y, 1.5 * uR.test.y, -dot(rd, gn));
+      let cPh = 1. - smoothstep(.65 * uR.test.z, 1.15 * uR.test.z, abs(th2));
+      let gCov = select(f32(ok), select(0., cStr * cGrz * cPh, dot(B2, B2) > 1e-12), uR.mat0.w > .5);
+      if (gCov > .01) {
+        let slope2 = min(dot(rd, B2) / max(len2, 1e-20), -uR.test.w);
+        let lim2 = 3.14159 / K / max(-slope2, .25);
+        let tg = tGl1 - clamp((th2 / K) / slope2, -lim2, lim2);
+        let gp = ro + rd * tg;
+        let gBase = sg2[2].xyz / max(A2.z, 1e-20);
+        let gGi = sg2[3].xyz / max(A2.z, 1e-20);
+        let front = shadeSurface(gp, gn, gBase, gGi, matGl, rd, vec2f(px));
+        if (dot(gn, rd) > 0.) { gn = -gn; }
+        let fres = .04 + .96 * pow(1. - max(dot(gn, -rd), 0.), 5.);
+        let glassCol = front.d * alphaGl + front.s + colOut * (1. - alphaGl) * (1. - fres) * mix(vec3f(1.), gBase, .45);
+        colOut = mix(colOut, glassCol, gCov);
+        tHit = min(tHit, tg); drawn = true;
+      }
+    }
+  }
+  if (!inBounds) { return; }
+  colOut = addFog(colOut, ro, rd, tHit, drawn, vec2f(px));
+  let dither = fract(52.9829189 * fract(dot(vec2f(px), vec2f(.06711056, .00583715)))) - .5;
+  let outRgb = pow(1. - exp(-max(colOut, vec3f(0.))), vec3f(1. / 2.2)) + dither / 255.;
+  textureStore(outTex, vec2i(px), vec4f(clamp(outRgb, vec3f(0.), vec3f(1.)), 1.));`}
+}
+`;
+
+export const SHADER_BLIT = /* wgsl */`
+@group(0) @binding(0) var src: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.);
+}
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  return textureLoad(src, vec2i(p.xy), 0);
+}
+`;
+
+export const SHADER_TRI = /* wgsl */`
+struct TriU { mvp: mat4x4f, lightPos: vec4f, camPos: vec4f };
+@group(0) @binding(0) var<uniform> u: TriU;
+struct VOut { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) n: vec3f, @location(2) col: vec3f };
+@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) c: vec3f) -> VOut {
+  var o: VOut; o.pos = u.mvp * vec4f(p, 1.); o.wp = p; o.n = n; o.col = c; return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let n = normalize(v.n); let L = normalize(u.lightPos.xyz - v.wp); let V = normalize(u.camPos.xyz - v.wp);
+  let nl = max(dot(n, L), 0.); let spec = pow(max(dot(n, normalize(L + V)), 0.), 32.) * .25;
+  let col = v.col * (1.15 * nl + .18 + .12 * max(n.y, 0.)) + vec3f(spec * nl);
+  return vec4f(pow(1. - exp(-max(col, vec3f(0.))), vec3f(1. / 2.2)), 1.);
+}
+`;

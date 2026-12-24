@@ -670,8 +670,11 @@ struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, shar
 struct GiPt { p: vec3f, st: f32, n: vec3f, pad: f32, col: vec3f, w: f32 };
 var<storage,read> packets : array<Packet>;
 var<storage,read> giPts : array<GiPt>;
+var<storage,read> giCells : array<vec2u>;
+var<storage,read> giIdx : array<u32>;
 uniform spread: vec4f;     // packets in use, places that gather, width of their picture, 1 / (reach squared)
-uniform spread2: vec4f;    // width of this picture
+uniform spread2: vec4f;    // width of this picture, grid invCell, grid dim G, useGrid (1 or 0)
+uniform spread3: vec4f;    // grid min xyz, cell size
 var gotTex: texture_2d<f32>;
 var gotTexSampler: sampler;
 @fragment
@@ -680,15 +683,44 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   if (i >= uniforms.spread.x) { fragmentOutputs.color = vec4f(0.); return fragmentOutputs; }
   let k = packets[u32(i)]; let K = u32(uniforms.spread.y); let W = uniforms.spread.z;
   var sum = vec3f(0.); var ws = 0.;
-  for (var j = 0u; j < K; j++) {
-    let e = giPts[j]; let f = max(dot(e.n, k.n), 0.);
-    if (f <= 0.) { continue; }
-    let d = e.p - k.p; let dd = dot(d, d) * uniforms.spread.w;
-    if (dd > 9.5) { continue; }
-    let w = exp(-dd) * f * f * f * f;
-    if (w < 1e-4) { continue; }
-    let row = floor(f32(j) / W);
-    sum += w * textureSampleLevel(gotTex, gotTexSampler, (vec2f(f32(j) - row * W, row) + .5) / W, 0.).rgb; ws += w;
+  if (uniforms.spread2.w > .5) {
+    let G = i32(uniforms.spread2.z); let inv = uniforms.spread2.y; let lo = uniforms.spread3.xyz;
+    let rMax = sqrt(9.5 / max(uniforms.spread.w, 1e-6)) + 1e-3 * uniforms.spread3.w;
+    let c0 = vec3i(floor((k.p - vec3f(rMax) - lo) * inv));
+    let c1 = vec3i(floor((k.p + vec3f(rMax) - lo) * inv));
+    if (!(c1.x < 0 || c1.y < 0 || c1.z < 0 || c0.x >= G || c0.y >= G || c0.z >= G)) {
+      let a = max(c0, vec3i(0)); let b = min(c1, vec3i(G - 1));
+      for (var cz = a.z; cz <= b.z; cz++) {
+        for (var cy = a.y; cy <= b.y; cy++) {
+          let row = (cz * G + cy) * G;
+          for (var cx = a.x; cx <= b.x; cx++) {
+            let cell = giCells[u32(row + cx)]; let end = cell.x + cell.y;
+            for (var t = cell.x; t < end; t++) {
+              let j = giIdx[t];
+              let e = giPts[j]; let f = max(dot(e.n, k.n), 0.);
+              if (f <= 0.) { continue; }
+              let d = e.p - k.p; let dd = dot(d, d) * uniforms.spread.w;
+              if (dd > 9.5) { continue; }
+              let w = exp(-dd) * f * f * f * f;
+              if (w < 1e-4) { continue; }
+              let rowJ = floor(f32(j) / W);
+              sum += w * textureSampleLevel(gotTex, gotTexSampler, (vec2f(f32(j) - rowJ * W, rowJ) + .5) / W, 0.).rgb; ws += w;
+            }
+          }
+        }
+      }
+    }
+  } else {
+    for (var j = 0u; j < K; j++) {
+      let e = giPts[j]; let f = max(dot(e.n, k.n), 0.);
+      if (f <= 0.) { continue; }
+      let d = e.p - k.p; let dd = dot(d, d) * uniforms.spread.w;
+      if (dd > 9.5) { continue; }
+      let w = exp(-dd) * f * f * f * f;
+      if (w < 1e-4) { continue; }
+      let rowJ = floor(f32(j) / W);
+      sum += w * textureSampleLevel(gotTex, gotTexSampler, (vec2f(f32(j) - rowJ * W, rowJ) + .5) / W, 0.).rgb; ws += w;
+    }
   }
   fragmentOutputs.color = vec4f(sum / max(ws, 1e-6), 1.);
 }`;
@@ -976,19 +1008,50 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
       }
     }
   } else {
-    // See-through. The see-through object holds every other pixel and what lies behind it holds the rest, so this
+    // See-through. First check the 5-pixel cross in tTex: non-glass pixels (~90% of the frame) skip the 5x resolve() loop completely.
+    let selfIsGlass = abs(first.y - gid) < .5;
+    var anyGlass = selfIsGlass;
+    if (!anyGlass) {
+      for (var i = 1; i < 5; i++) {
+        let f2 = textureSampleLevel(tTex, tTexSampler, uv + OFFS[i] * uniforms.size.xy, 0.);
+        if (abs(f2.y - gid) < .5) { anyGlass = true; }
+      }
+    }
+    if (!anyGlass) {
+      if (h.cov >= .999) {
+        let l = shade(h, rd, px); colour = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; drawn = true;
+      } else if (h.cov > .01 || (uniforms.size.w > .5 && first.y > -.5)) {
+        var bg = vec3f(0.); var bgT = 0.; var bgZ = 0.; var bc = 0.;
+        for (var i = 1; i < 5; i++) {
+          let o = OFFS[i]; let r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro);
+          let k = resolve(uv + o * uniforms.size.xy, ro, r);
+          let behind = abs(k.first.y - first.y) > .5 || (t0 < 1e3 && k.t > t + .04);
+          if (k.ok && behind) { let l = shade(k, r, px + o); bg += l.d + l.s; bgT += k.t; let kc = uniforms.viewProjection * vec4f(k.p, 1.); bgZ += kc.z / kc.w; bc += 1.; }
+        }
+        var fgCol = vec3f(0.); var fgZ = .99999;
+        if (h.cov > .01) { let l = shade(h, rd, px); fgCol = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); fgZ = clip.z / clip.w; }
+        if (bc > .5) {
+          colour = mix(bg / bc, fgCol, h.cov); tEnd = mix(bgT / bc, t, h.cov); depth = select(bgZ / bc, fgZ, h.cov > .5); drawn = true; covOut = 1.;
+        } else if (h.cov > .01) {
+          colour = fgCol; tEnd = t; depth = fgZ; drawn = true; covOut = h.cov;
+        }
+      }
+    } else {
+    // The see-through object holds every other pixel and what lies behind it holds the rest, so this
     // pixel and its four neighbours between them carry both layers. Smooth coverage avoids rim dropouts and stair-steps.
     var taps: array<Hit, 5>; var rays: array<vec3f, 5>;
     var gp = vec3f(0.); var gn = vec3f(0.); var gb = vec3f(0.); var gg = vec3f(0.); var gc = 0.; var gNeigh = 0.;
-    for (var i = 0; i < 5; i++) {
+    taps[0] = h; rays[0] = rd;
+    if (h.cov > .01 && selfIsGlass) {
+      let w = h.cov; gp += w * h.p; gn += w * select(h.n, -h.n, dot(h.n, rd) > 0.); gb += w * h.base; gg += w * h.gi; gc += w;
+    }
+    for (var i = 1; i < 5; i++) {
       let o = OFFS[i]; let r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro);
       let k = resolve(uv + o * uniforms.size.xy, ro, r); taps[i] = k; rays[i] = r;
       if (k.cov > .01 && abs(k.first.y - gid) < .5) {
-        let w = k.cov; gp += w * k.p; gn += w * select(k.n, -k.n, dot(k.n, r) > 0.); gb += w * k.base; gg += w * k.gi; gc += w;
-        if (i > 0) { gNeigh += w; }
+        let w = k.cov; gp += w * k.p; gn += w * select(k.n, -k.n, dot(k.n, r) > 0.); gb += w * k.base; gg += w * k.gi; gc += w; gNeigh += w;
       }
     }
-    let selfIsGlass = abs(first.y - gid) < .5;
     let selfFront = h.cov > .01 && selfIsGlass;
     let gCov = select(select(0., select(f32(gc >= 1.5), clamp(gNeigh * .25, 0., 1.), uniforms.size.w > .5), gc > .01), h.cov, selfFront);
     if (gCov <= .01) {
@@ -1030,10 +1093,12 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
       if (u32(abs(off.x) + abs(off.y)) % 2u == 1u) { off.x += 1.; }
       let moved = dot(off, off) > .5;
       var uBack = vec3f(0.); var uBc = 0.; var uBt = 0.;
-      for (var i = 0; i < 5; i++) {
-        let k = taps[i]; let r = rays[i];
-        if (k.first.x < 1e3 && abs(k.first.y - gid) < .5) { continue; }
-        if (k.cov > .01) { let l = shade(k, r, px + OFFS[i]); let w = k.cov; uBack += w * (l.d + l.s); uBt += w * k.t; uBc += w; }
+      if (!moved || (gCov < .999 && selfIsGlass)) {
+        for (var i = 0; i < 5; i++) {
+          let k = taps[i]; let r = rays[i];
+          if (k.first.x < 1e3 && abs(k.first.y - gid) < .5) { continue; }
+          if (k.cov > .01) { let l = shade(k, r, px + OFFS[i]); let w = k.cov; uBack += w * (l.d + l.s); uBt += w * k.t; uBc += w; }
+        }
       }
       var rBack = uBack; var rBc = uBc;
       if (moved) {
@@ -1063,6 +1128,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
         colour = glassCol; covOut = 1.; tEnd = ft;
       }
       let clip = uniforms.viewProjection * vec4f(fp, 1.); depth = clip.z / clip.w; drawn = true;
+    }
     }
   }
   if (fog <= 0. && drawn && covOut < .999) { colour *= covOut; covOut = 1.; }
@@ -2020,8 +2086,34 @@ async function start() {
   const puffs = quads('puffs'); puffs.material = smokeMat;
   const smoke = new BABYLON.RenderTargetTexture('smoke', rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
   smoke.clearColor = new BABYLON.Color4(0, 0, 0, 0); smoke.renderList = [puffs]; let PUFF = .3, BEND = .12, HAZE = 5;
-  // Gathered light: one texel a packet, using a compact 48-byte copy of the first GI packets for L2 cache residency.
-  const GI_MAX = 2048, giBuf = new BABYLON.StorageBuffer(engine, GI_MAX * 48), giData = new Float32Array(GI_MAX * 12);
+  // Gathered light: one texel a packet, using a compact 48-byte copy of the first GI packets plus an 8x8x8 spatial grid for exact SPREAD_FRAG lookup.
+  const GI_MAX = 2048, GI_G = 8, GI_CELLS = GI_G ** 3;
+  const giBuf = new BABYLON.StorageBuffer(engine, GI_MAX * 48), giData = new Float32Array(GI_MAX * 12);
+  const giCellBuf = new BABYLON.StorageBuffer(engine, GI_CELLS * 8), giIdxBuf = new BABYLON.StorageBuffer(engine, GI_MAX * 4);
+  const giCellArr = new Uint32Array(GI_CELLS * 2), giCntArr = new Uint32Array(GI_CELLS), giIdxArr = new Uint32Array(GI_MAX);
+  let giGridMin = [0, 0, 0], giGridSpan = 1, giGridNk = -1, GI_GRID = true;
+  function buildGiGrid(nk) {
+    giGridNk = nk; giCntArr.fill(0);
+    if (nk <= 0) { giCellArr.fill(0); giCellBuf.update(giCellArr); return; }
+    let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+    for (let i = 0; i < nk; i++) { const o = i * 12, x = giData[o], y = giData[o+1], z = giData[o+2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    const span = Math.max(x1 - x0, y1 - y0, z1 - z0, 1e-4), inv = GI_G / span;
+    giGridMin = [x0, y0, z0]; giGridSpan = span;
+    for (let i = 0; i < nk; i++) { const o = i * 12;
+      const cx = Math.max(0, Math.min(GI_G - 1, Math.floor((giData[o] - x0) * inv)));
+      const cy = Math.max(0, Math.min(GI_G - 1, Math.floor((giData[o+1] - y0) * inv)));
+      const cz = Math.max(0, Math.min(GI_G - 1, Math.floor((giData[o+2] - z0) * inv)));
+      giCntArr[(cz * GI_G + cy) * GI_G + cx]++; }
+    let tot = 0;
+    for (let c = 0; c < GI_CELLS; c++) { giCellArr[c * 2] = tot; giCellArr[c * 2 + 1] = giCntArr[c]; tot += giCntArr[c]; giCntArr[c] = giCellArr[c * 2]; }
+    for (let i = 0; i < nk; i++) { const o = i * 12;
+      const cx = Math.max(0, Math.min(GI_G - 1, Math.floor((giData[o] - x0) * inv)));
+      const cy = Math.max(0, Math.min(GI_G - 1, Math.floor((giData[o+1] - y0) * inv)));
+      const cz = Math.max(0, Math.min(GI_G - 1, Math.floor((giData[o+2] - z0) * inv)));
+      giIdxArr[giCntArr[(cz * GI_G + cy) * GI_G + cx]++] = i; }
+    giCellBuf.update(giCellArr); giIdxBuf.update(giIdxArr, 0, nk * 4);
+  }
   const GIW = Math.ceil(Math.sqrt(MAXN)), flat = new BABYLON.Mesh('flat', scene), fv = new BABYLON.VertexData();
   fv.positions = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]; fv.indices = [0, 1, 2, 0, 2, 3]; fv.applyToMesh(flat); flat.isPickable = false; flat.alwaysSelectAsActiveMesh = true; scene.removeMesh(flat);
   const flat2 = flat.clone('flat2'); scene.removeMesh(flat2);
@@ -2029,7 +2121,7 @@ async function start() {
     for (const [k, b] of bufs) m.setStorageBuffer(k, b); m.backFaceCulling = false; m.disableDepthWrite = true; m.depthFunction = C.ALWAYS; return m; };
   const gath = pass('gather', 'rsGather', ['gather', 'gather2', 'glows', 'lightVP', 'lightPos', 'shadow'], ['prevTex', 'lightTex'], [['giPts', giBuf]]);
   const gsumMat = pass('gatherSum', 'rsSum', ['sum'], ['raysTex']);
-  const spreadMat = pass('spread', 'rsSpread', ['spread', 'spread2'], ['gotTex'], [['packets', packetBuf], ['giPts', giBuf]]);
+  const spreadMat = pass('spread', 'rsSpread', ['spread', 'spread2', 'spread3'], ['gotTex'], [['packets', packetBuf], ['giPts', giBuf], ['giCells', giCellBuf], ['giIdx', giIdxBuf]]);
   const flat3 = flat.clone('flat3'); scene.removeMesh(flat3); flat.material = gath; flat2.material = gsumMat; flat3.material = spreadMat;
   const giTarget = (name, mesh, size) => { const t = new BABYLON.RenderTargetTexture(name, size, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
     t.clearColor = new BABYLON.Color4(0, 0, 0, 0); t.renderList = [mesh]; return t; };
@@ -2124,7 +2216,11 @@ async function start() {
     gath.setVector4('shadow', new BABYLON.Vector4(P.shadow ? 1 : 0, LFLIP, 1 / SHRES, SLOPE)); gath.setTexture('lightTex', LREFINE ? (LCONFIRM ? stepL2 : stepL) : visL); gath.setTexture('prevTex', giA);
     gath.setVector4('gather', new BABYLON.Vector4(NK, Math.min(GI_M, G.n, GI_MAX), Rc, GATH_W)); gath.setVector4('gather2', new BABYLON.Vector4(64, GI_SKY, GI_BOUNCE, giReset ? 1 : 0)); gath.setVector4('glows', new BABYLON.Vector4(...mats, 0));
     gsumMat.setTexture('raysTex', giR); gsumMat.setVector4('sum', new BABYLON.Vector4(GATH_W, 0, 0, 0));
-    spreadMat.setTexture('gotTex', giA); spreadMat.setVector4('spread', new BABYLON.Vector4(G.n, NK, GATH_W, 1 / (sK * sK))); spreadMat.setVector4('spread2', new BABYLON.Vector4(GIW, 0, 0, 0));
+    if (NK !== giGridNk) buildGiGrid(NK);
+    const useGiGrid = GI_GRID && NK > 64 && Math.sqrt(9.5) * sK < .45 * giGridSpan;
+    spreadMat.setTexture('gotTex', giA); spreadMat.setVector4('spread', new BABYLON.Vector4(G.n, NK, GATH_W, 1 / (sK * sK)));
+    spreadMat.setVector4('spread2', new BABYLON.Vector4(GIW, GI_G / giGridSpan, GI_G, useGiGrid ? 1 : 0));
+    spreadMat.setVector4('spread3', new BABYLON.Vector4(giGridMin[0], giGridMin[1], giGridMin[2], giGridSpan / GI_G));
     for (const m of [fieldMat, field2Mat]) { m.setTexture('giTex', giS); m.setVector4('gi', new BABYLON.Vector4(GIW, P.gi > 0 && m === (ROUNDS > 1 ? field2Mat : fieldMat) ? 1 : 0, 0, 0)); m.setTexture('atlas', atlas ?? noAtlas);
       m.setVector4('tex', new BABYLON.Vector4(atlas && P.uvtex && m === (ROUNDS > 1 ? field2Mat : fieldMat) ? 1 : 0, ATLAS * 2 * Math.tan(cam.fov / 2) / h, 0, 0)); }
     for (const m of [drawMat, probeMat]) { m.setVector4('gi', new BABYLON.Vector4(P.gi, 0, 0, 0)); m.setVector4('soft', new BABYLON.Vector4(P.soft, 2 * Math.tan(.36), 0, 0)); }
@@ -2156,6 +2252,7 @@ async function start() {
       giData[o+4] = pdata[i*STRIDE+4]; giData[o+5] = pdata[i*STRIDE+5]; giData[o+6] = pdata[i*STRIDE+6]; giData[o+7] = g.obj ? g.obj[i] : 0;
       giData[o+8] = g.col[j]; giData[o+9] = g.col[j+1]; giData[o+10] = g.col[j+2]; giData[o+11] = 0; }
     giBuf.update(giData, 0, ng * 48);
+    buildGiGrid(Math.min(GI_K, g.n, GATH_W * GATH_W));
     ubo.updateFloat4('half', HALF, HALF, HALF, g.n); ubo.updateFloat4('wave', 2 * Math.PI / P.lambda, P.sharp, VOX, CD); ubo.update();
     touchLighting(false);
   }
@@ -2471,7 +2568,7 @@ async function start() {
     return { whyHole, holeList, inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100, surfRms: Math.sqrt(ssq / both) / FIT * 100, surfP95: serrs[Math.floor(serrs.length * .95)] / FIT * 100, surfWorst: sworst / FIT * 100 };
   }
   let SHEPS = .01; let PROBE_FLIP = true;    // read-back rows run bottom to top
-  window.rs = { measureSplat, marchCPU, vis, field, step, field2, get probe() { return ensureProbe(); }, set foot(v) { FOOT = v; touchLighting(); }, set disc(v) { DISC = v; touchLighting(); }, set graze(v) { GRAZE = v; touchLighting(); }, set agree(v) { AGREE = v; touchLighting(); }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; touchLighting(); }, set gate(v) { GATE = v; touchLighting(); }, set facing(v) { FACING = v; touchLighting(); }, set edgeAA(v) { EDGE_AA = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, set giTune(v) { [GI_M, GI_DISC, GI_K, GI_SKY, GI_BOUNCE, GI_REACH] = v; touchLighting(); }, giS, meshRay, GIW, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO, STRANDS, GLOW] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; touchLighting(); }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; touchLighting(); }, set slope(v) { SLOPE = v; touchLighting(); }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; touchLighting(); }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes, touchLighting, set forceAll(v) { forceAllPasses = v; },
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, get probe() { return ensureProbe(); }, set foot(v) { FOOT = v; touchLighting(); }, set disc(v) { DISC = v; touchLighting(); }, set graze(v) { GRAZE = v; touchLighting(); }, set agree(v) { AGREE = v; touchLighting(); }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; touchLighting(); }, set gate(v) { GATE = v; touchLighting(); }, set facing(v) { FACING = v; touchLighting(); }, set edgeAA(v) { EDGE_AA = v; }, set giGrid(v) { GI_GRID = v; touchLighting(false); }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, set giTune(v) { [GI_M, GI_DISC, GI_K, GI_SKY, GI_BOUNCE, GI_REACH] = v; touchLighting(); }, giS, meshRay, GIW, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO, STRANDS, GLOW] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; touchLighting(); }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; touchLighting(); }, set slope(v) { SLOPE = v; touchLighting(); }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; touchLighting(); }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes, touchLighting, set forceAll(v) { forceAllPasses = v; },
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; }, calibre, choose, rebuild, set gpuBuild(v) { GPU_BUILD = v; }, get gpuBuild() { return GPU_BUILD; }, get fluid() { return fluid; }, FLUID, pack, unpack, quantise, threadOrder, set lock(v) { model.lock = v; rebuild(); } };
   const first = new URLSearchParams(location.search).get('scene');
   if (first && BUILT_IN[first]) { await setModel(BUILT_IN.figure(scene), 'figure'); await choose(first); } else await setModel(BUILT_IN.figure(scene), 'figure');
