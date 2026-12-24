@@ -118,3 +118,44 @@ What it does not support:
 - Making the thread is slow as written: 0.3 s for 200,000 surface points but 17 s for the 243,775-point scan (nearest-unvisited search
   that crawls where the scan is sparse). Decoding costs nothing extra.
 - One run each, one seed each. The Draco kd-tree round trip was checked on positions; our packing is checked on every run.
+
+## A real scan and LAZ (2026-12-24)
+
+Same script, with `thread/external/autzen_trim.laz` present (110,000 points, airborne, LAS 1.2 format 3, 1 cm grid, 603,353
+bytes, fetched from the laz-perf project's test data; not kept in the repository). The npm LAZ package only decodes, so LAZ's
+figure is the file's own point data, and ours packs the identical 34-byte records (every field, unpacked again to check).
+
+| Bytes a point | positions (raw 12) | + intensity + RGB (raw 20) | whole record (raw 34) |
+|---|---|---|---|
+| LAZ, the file itself | | | 5.47 |
+| Our delta + deflate, file (scanner) order | 2.97 | 5.59 | 6.36 |
+| Our delta + deflate, one thread | 3.09 | 5.53 | 7.94 |
+| Our delta + deflate, grid-curve order | 3.56 | 6.29 | 10.34 |
+| Draco kd-tree, 17 bits | 3.19 | | |
+| meshoptimizer + deflate, one thread / file order | 3.23 / 3.24 | | |
+
+The simulated scan flattered the thread. On this real tile the scanner's own order is already as good as the thread for
+positions (2.97 against 3.09), and LAZ beats our generic packing on whole records by 14% in file order and 31% with the thread,
+because time stamps, return numbers and source ids follow the scanner, not space. The thread still beats the grid-curve order
+(3.09 against 3.56). One tile. The claim that survives: thread order helps data that has no good order already.
+
+## Triangle meshes (2026-12-24)
+
+`node thread/mesh_compare.mjs`. Made meshes (bumpy sphere, knot tube; very regular, no UV seams, no hard edges), 14-bit
+positions, byte normals, 32-bit indices. Bytes a vertex for the whole mesh after meshoptimizer's codecs and deflate, with the
+vertex and triangle parts; all meshoptimizer rows are decoded again and checked.
+
+| | Sphere 163,842 v: total (vertices + triangles) | Knot tube 76,800 v |
+|---|---|---|
+| No ordering | 14.95 (7.87 + 7.09) | 12.85 (7.82 + 5.02) |
+| meshoptimizer as normally used | 4.42 (4.11 + 0.31) | 3.05 (2.97 + 0.08) |
+| Vertices on one thread, triangles in meshoptimizer order | 5.16 (3.08 + 2.09) | 2.79 (1.43 + 1.36) |
+| Vertices on one thread, triangles sorted along it | 5.40 (3.08 + 2.32) | 2.31 (1.43 + 0.88) |
+| Triangles on one thread, vertices by first use | 4.77 (3.59 + 1.18) | 3.32 (2.45 + 0.88) |
+| Draco mesh mode | 1.37 | 1.21 |
+
+- The thread makes the vertex data 25% smaller on the sphere (13% on the 40,962-vertex one) and 52% smaller on the knot tube.
+- It makes the triangle list several times larger, because meshoptimizer's index codec expects vertices in order of first use.
+  Net: 17 to 21% worse than normal meshoptimizer on the spheres, 9 to 24% better on the knot tube (a regular grid, a kind case).
+- Draco's mesh mode is 2.5 to 3.2 times smaller than any of these and orders everything itself, so the thread has nothing to add there.
+- Not tested: real models. Open idea: a triangle-list coder that predicts indices from the thread, to keep the vertex gain.
