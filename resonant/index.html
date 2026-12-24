@@ -257,6 +257,7 @@ varying vC: vec4f;
 varying vN: vec3f;
 varying vA: vec4f;
 varying vB: vec4f;
+varying vId: f32;
 @vertex
 fn main(input: VertexInputs) -> FragmentInputs {
   let k = packets[u32(vertexInputs.position.z)];
@@ -266,7 +267,7 @@ fn main(input: VertexInputs) -> FragmentInputs {
   let wp = c + R * (vertexInputs.position.x * ex + vertexInputs.position.y * ey);
   var clip = uniforms.viewProjection * vec4f(wp, 1.);
   if (vertexInputs.position.z >= uniforms.info.x) { clip = vec4f(2., 2., 2., 1.); }
-  vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(c, R); vertexOutputs.vN = k.n; vertexOutputs.vA = k.clipA; vertexOutputs.vB = k.clipB;
+  vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(c, R); vertexOutputs.vN = k.n; vertexOutputs.vA = k.clipA; vertexOutputs.vB = k.clipB; vertexOutputs.vId = k.pad;
   vertexOutputs.position = clip;
 }`;
 const VIS_FRAG = /* wgsl */`
@@ -275,6 +276,7 @@ varying vC: vec4f;
 varying vN: vec3f;
 varying vA: vec4f;
 varying vB: vec4f;
+varying vId: f32;
 uniform camPos: vec3f;
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
@@ -282,7 +284,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   if (dot(fragmentInputs.vN, v) > -.02 * t || distance(fragmentInputs.vPos, fragmentInputs.vC.xyz) > fragmentInputs.vC.w) { discard; }
   let slack = .1 * fragmentInputs.vC.w;   // past the face round the corner: this part of the disc would hang over the edge
   if (dot(fragmentInputs.vPos, fragmentInputs.vA.xyz) - fragmentInputs.vA.w > slack || dot(fragmentInputs.vPos, fragmentInputs.vB.xyz) - fragmentInputs.vB.w > slack) { discard; }
-  fragmentOutputs.color = vec4f(t, 0., 0., 1.);
+  fragmentOutputs.color = vec4f(t, fragmentInputs.vId, 0., 1.);   // depth, and which object this disc belongs to
 }`;
 const FIELD_VERT = /* wgsl */`
 attribute position: vec3f;
@@ -296,6 +298,7 @@ varying vC: vec4f;
 varying vN: vec4f;
 varying vQ: vec4f;
 varying vCol: vec3f;
+varying vId: f32;
 @vertex
 fn main(input: VertexInputs) -> FragmentInputs {
   let k = packets[u32(vertexInputs.position.z)];
@@ -305,7 +308,7 @@ fn main(input: VertexInputs) -> FragmentInputs {
   let away = k.p - uniforms.camPos;
   if (vertexInputs.position.z >= uniforms.info.x || dot(k.n, away) > uniforms.size.z * length(away)) { clip = vec4f(2., 2., 2., 1.); }
   vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(k.p, k.st); vertexOutputs.vN = vec4f(k.n, k.sn);
-  vertexOutputs.vQ = vec4f(k.phase, k.amp, k.sharp, k.mat); vertexOutputs.vCol = k.col;
+  vertexOutputs.vQ = vec4f(k.phase, k.amp, k.sharp, k.mat); vertexOutputs.vCol = k.col; vertexOutputs.vId = k.pad;
   vertexOutputs.position = clip;
 }`;
 const FIELD_FRAG = /* wgsl */`
@@ -314,6 +317,7 @@ varying vC: vec4f;
 varying vN: vec4f;
 varying vQ: vec4f;
 varying vCol: vec3f;
+varying vId: f32;
 uniform camPos: vec3f;
 uniform wave: vec4f;       // K, sharpness, second wave's K as a fraction of the first
 uniform size: vec4f;       // 1 / width, 1 / height, back-facing limit
@@ -321,13 +325,13 @@ var t0Tex: texture_2d<f32>;
 var t0TexSampler: sampler;
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
-  let t0 = textureSampleLevel(t0Tex, t0TexSampler, fragmentInputs.position.xy * uniforms.size.xy, 0.).x;
+  let first = textureSampleLevel(t0Tex, t0TexSampler, fragmentInputs.position.xy * uniforms.size.xy, 0.); let t0 = first.x;
   let rd = normalize(fragmentInputs.vPos - uniforms.camPos);
   let r = uniforms.camPos + rd * t0 - fragmentInputs.vC.xyz; let n = fragmentInputs.vN.xyz;
   let dn = dot(r, n); let dt2 = max(dot(r, r) - dn * dn, 0.);
   let st = fragmentInputs.vC.w; let sn = fragmentInputs.vN.w;
   let a = fragmentInputs.vQ.y * exp(-.5 * (dt2 / (st * st) + dn * dn / (sn * sn)));
-  if (t0 > 1e3 || a < 1e-4) { discard; }
+  if (t0 > 1e3 || a < 1e-4 || abs(first.y - fragmentInputs.vId) > .5) { discard; }   // separate objects do not add into each other's surface
   let g = a * exp(clamp(uniforms.wave.y * fragmentInputs.vQ.z * dn, -8., 8.));
   let ph = uniforms.wave.x * dn + fragmentInputs.vQ.x;
   let ph2 = uniforms.wave.z * ph;                              // same packet, same displacement, longer wave
@@ -373,14 +377,14 @@ fn shadowAt(p: vec3f, facing: f32) -> f32 {   // facing: how squarely the surfac
   if (abs(ndc.x) > .99 || abs(ndc.y) > .99) { return 0.; }
   let d = distance(p, uniforms.lightPos.xyz) - uniforms.lightPos.w * min(1. / max(facing, 1e-3), uniforms.shadow.w); let s = uniforms.shadow.z;   // light skimming a surface needs a wider margin
   let q = uv / s - .5; let f = fract(q); let b = (floor(q) + .5) * s;
-  let a = f32(textureSampleLevel(lightTex, lightTexSampler, b, 0.).x < d); let a1 = f32(textureSampleLevel(lightTex, lightTexSampler, b + vec2f(s, 0.), 0.).x < d);
-  let a2 = f32(textureSampleLevel(lightTex, lightTexSampler, b + vec2f(0., s), 0.).x < d); let a3 = f32(textureSampleLevel(lightTex, lightTexSampler, b + vec2f(s, s), 0.).x < d);
+  let a = f32(dot(textureSampleLevel(lightTex, lightTexSampler, b, 0.).xz, vec2f(1.)) < d); let a1 = f32(dot(textureSampleLevel(lightTex, lightTexSampler, b + vec2f(s, 0.), 0.).xz, vec2f(1.)) < d);
+  let a2 = f32(dot(textureSampleLevel(lightTex, lightTexSampler, b + vec2f(0., s), 0.).xz, vec2f(1.)) < d); let a3 = f32(dot(textureSampleLevel(lightTex, lightTexSampler, b + vec2f(s, s), 0.).xz, vec2f(1.)) < d);
   return mix(mix(a, a1, f.x), mix(a2, a3, f.x), f.y);
 }`}
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
   let uv = fragmentInputs.position.xy * uniforms.size.xy;
-  let t0 = textureSampleLevel(tTex, tTexSampler, uv, 0.).x;
+  let first = textureSampleLevel(tTex, tTexSampler, uv, 0.); let t0 = first.x;
   let A = textureSampleLevel(sumA, sumASampler, uv, 0.);
   let B = textureSampleLevel(sumB, sumBSampler, uv, 0.);
   let Cc = textureSampleLevel(sumC, sumCSampler, uv, 0.);
@@ -407,7 +411,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let slope = min(dot(rd, B.xyz) / max(len, 1e-20), -.04);
   let t = t0 - clamp(e / slope, -lim, lim);
   let p = ro + rd * t;
-  ${kind === 'step' ? 'fragmentOutputs.color = vec4f(select(6e4, t, ok), 0., 0., 1.);' : kind === 'probe' ? 'if (!ok) { fragmentOutputs.color = vec4f(t0, s1, th1, -1. - f32(dot(rd, n) > -uniforms.test.y)); } else {\n  fragmentOutputs.color = vec4f(p, 1. + shadowAt(p, dot(select(n, -n, dot(n, rd) > 0.), normalize(uniforms.lightPos.xyz - p)))); }' : `
+  ${kind === 'step' ? 'let whole = floor(t * 32.) / 32.;   // half floats hold about three digits: keep the remainder separately when asked (size.w)\n  fragmentOutputs.color = vec4f(select(6e4, select(t, whole, uniforms.size.w > .5), ok), first.y, select(0., t - whole, uniforms.size.w > .5), 1.);' : kind === 'probe' ? 'if (!ok) { fragmentOutputs.color = vec4f(t0, s1, th1, -1. - f32(dot(rd, n) > -uniforms.test.y)); } else {\n  fragmentOutputs.color = vec4f(p, 1. + shadowAt(p, dot(select(n, -n, dot(n, rd) > 0.), normalize(uniforms.lightPos.xyz - p)))); }' : `
   if (!ok) { discard; }
   let base = Cc.rgb / max(A.z, 1e-20); let m = uniforms.wave.w;
   if (dot(n, rd) > 0.) { n = -n; }
@@ -627,7 +631,7 @@ function stepDrop(dt) {
     const c = [0, 0, 0]; for (const i of idx) for (let k = 0; k < 3; k++) c[k] += g.pos[i*3+k] / idx.length;
     let R = 0; const rest = new Float32Array(idx.length * 6);
     idx.forEach((i, q) => { for (let k = 0; k < 3; k++) { rest[q*6+k] = g.pos[i*3+k] - c[k]; rest[q*6+3+k] = g.nor[i*3+k]; } R += Math.hypot(rest[q*6], rest[q*6+1], rest[q*6+2]) / idx.length; });
-    const own = new Uint8Array(g.n); for (const i of idx) own[i] = 1;
+    const own = new Uint8Array(g.n); for (const i of idx) own[i] = 1; g.obj = own;   // object 1 is the ball: its waves and the slab's are summed apart
     drop = { g, own, idx, rest, R, x: c[0], z: c[2], y0: c[1], y: c[1], vy: 0, s: 1, ground: null, still: 0, minS: 1, peak: 0, bounced: false, log: [] };
   }
   const d = drop, m = P.dens * 4.18879 * d.R ** 3, k = 10 ** P.hard, damp = .3 * Math.sqrt(k * m), sub = 1 / 1000;
@@ -769,7 +773,7 @@ async function start() {
   const resolveMat = kind => new BABYLON.ShaderMaterial(kind, scene, { vertex: 'resonant', fragment: 'rs' + kind }, { attributes: ['position'],
     uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex'], ...WGSL });
   const stepMat = resolveMat('Step'), drawMat = resolveMat('Draw'), probeMat = resolveMat('Probe');
-  const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, format: C.TEXTUREFORMAT_R, samplingMode: NEAR, generateDepthBuffer: depth });
+  const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: depth });
     t.clearColor = new BABYLON.Color4(6e4, 0, 0, 0); t.renderList = [mesh]; return t; };
   const sumTarget = (name, mesh) => { const t = new BABYLON.MultiRenderTarget(name, rtSize, 3, scene, { generateMipMaps: false, generateDepthBuffer: false, types: [HF, HF, HF], samplingModes: [NEAR, NEAR, NEAR] });
     t.clearColor = new BABYLON.Color4(0, 0, 0, 0); t.renderList = [mesh]; return t; };
@@ -808,7 +812,7 @@ async function start() {
     fieldMatL.setVector3('camRight', new BABYLON.Vector3(invL[0], invL[1], invL[2])); fieldMatL.setVector3('camUp', new BABYLON.Vector3(invL[4], invL[5], invL[6])); fieldMatL.setTexture('t0Tex', visL);
     fieldMatL2.setVector4('info', info); fieldMatL2.setVector3('camPos', lightPos); fieldMatL2.setVector4('size', sizeL); fieldMatL2.setVector4('wave', wave); fieldMatL2.setTexture('t0Tex', stepL);
     fieldMatL2.setVector3('camRight', new BABYLON.Vector3(invL[0], invL[1], invL[2])); fieldMatL2.setVector3('camUp', new BABYLON.Vector3(invL[4], invL[5], invL[6]));
-    stepMatL2.setVector3('camPos', lightPos); stepMatL2.setVector4('size', new BABYLON.Vector4(1 / SHRES, 1 / SHRES, 0, 0)); stepMatL2.setVector4('wave', wave2); stepMatL2.setVector4('test', new BABYLON.Vector4(THR, .25 * GRAZE, AGREE, AGREE));
+    stepMatL2.setVector3('camPos', lightPos); stepMatL2.setVector4('size', new BABYLON.Vector4(1 / SHRES, 1 / SHRES, 0, 1)); stepMatL2.setVector4('wave', wave2); stepMatL2.setVector4('test', new BABYLON.Vector4(THR, .25 * GRAZE, AGREE, AGREE));
     stepMatL2.setTexture('tTex', stepL); stepMatL2.setTexture('sumA', fieldL2.textures[0]); stepMatL2.setTexture('sumB', fieldL2.textures[1]); stepMatL2.setTexture('sumC', fieldL2.textures[2]);
     stepMatL.setVector3('camPos', lightPos); stepMatL.setVector4('size', new BABYLON.Vector4(1 / SHRES, 1 / SHRES, 0, 0)); stepMatL.setVector4('wave', wave2); stepMatL.setVector4('test', loose);
     stepMatL.setTexture('tTex', visL); stepMatL.setTexture('sumA', fieldL.textures[0]); stepMatL.setTexture('sumB', fieldL.textures[1]); stepMatL.setTexture('sumC', fieldL.textures[2]);
@@ -826,7 +830,7 @@ async function start() {
       pdata[k] = g.pos[j]; pdata[k+1] = g.pos[j+1]; pdata[k+2] = g.pos[j+2]; pdata[k+3] = g.st;
       pdata[k+4] = g.nor[j]; pdata[k+5] = g.nor[j+1]; pdata[k+6] = g.nor[j+2]; pdata[k+7] = g.sn;
       pdata[k+8] = g.eff[i]; pdata[k+9] = g.amp; pdata[k+10] = g.sharp[i]; pdata[k+11] = model.mat;
-      pdata[k+12] = g.col[j]; pdata[k+13] = g.col[j+1]; pdata[k+14] = g.col[j+2]; for (let q = 0; q < 8; q++) pdata[k+16+q] = CLIP ? g.clip[i*8+q] : 0; }
+      pdata[k+12] = g.col[j]; pdata[k+13] = g.col[j+1]; pdata[k+14] = g.col[j+2]; pdata[k+15] = g.obj ? g.obj[i] : 0; for (let q = 0; q < 8; q++) pdata[k+16+q] = CLIP ? g.clip[i*8+q] : 0; }
     packetBuf.update(pdata, 0, g.n * STRIDE * 4);
     ubo.updateFloat4('half', HALF, HALF, HALF, g.n); ubo.updateFloat4('wave', 2 * Math.PI / P.lambda, P.sharp, VOX, CD); ubo.update();
   }
