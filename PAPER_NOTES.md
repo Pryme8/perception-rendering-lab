@@ -54,6 +54,14 @@ Second render path, packets drawing themselves (built 2026-12-23; details and ta
 - No grid, but 141 MB of screen buffers at 1080p; one surface per pixel.
 - Derivation to write: the phase-step formula and its error term; why a test at the first guess admits edge overhang.
 
+Two wavelengths (built 2026-12-23, self-drawn path only; table in `resonant/CONCEPT.md`):
+- Each packet adds a wave 2.5 times longer with the same shell; the long wave picks the short wave's fringe, and answers alone where the short wave has broken up.
+- Against the source mesh: no change at 1,500 packets and above. Missing pixels at 700 packets: knot 15.9% to 6.8%, figure 12.2% to 1.0%.
+  At 300: knot 62.7% to 29.5%, figure 59.9% to 8.7%. One stretched wave is worse (knot 53% at 700) because its thicker shell fuses surfaces.
+- Cost: more extra pixels at outlines (figure 4.9% to 8.0% at 700); no measurable GPU time.
+- Samples are small (290 to 660 surface rays); repeat with more rays before publishing.
+- First end-to-end accuracy against the mesh, self-drawn path at full detail: median 0.04 to 0.05% of model size, RMS 0.09% (knot), 0.16 to 0.31% (figure).
+
 Known limits: surfaces closer than about half a wavelength fuse; coarse detail levels need a longer wavelength; fixed grid bounds scene size;
 a pit where an inward corner meets an outward one; glTF import untested.
 
@@ -83,4 +91,4 @@ Convex parts only. No renderer built this way found in 13 searches (summaries on
 - Re-run every number on a clean machine with nothing else using the GPU.
 - Compare against real baselines, not only triangles: implicit MLS, surfel splatting, SDF sphere tracing.
 - Full-paper read of each prior-art item; novelty claims limited to what survives that.
-- Ideas still to test: two wavelengths (coarse plus fine); echo view and a second surface layer in the self-drawn path.
+- Ideas still to test: two-wave agreement in place of the confirm round; echo view and a second surface layer in the self-drawn path.
