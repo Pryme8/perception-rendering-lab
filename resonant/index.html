@@ -76,10 +76,15 @@
     <label class="s">Ball hardness (Dropping ball)<output></output><input type="range" id="hard" min="1.6" max="3.8" step="0.05" value="2.5"></label>
     <label class="s">Ball density (Dropping ball)<output></output><input type="range" id="dens" min="0.5" max="8" step="0.1" value="2"></label>
     <div class="row">
-      <label class="file">Open file<input type="file" id="file" accept=".rsp,.rsz,.glb,.gltf,.obj,.stl"></label>
+      <label class="file">Open file<input type="file" id="file" accept=".rsp,.rsz,.rss,.glb,.gltf,.obj,.stl"></label>
       <button id="save">Save packets</button>
     </div>
     <div class="row" style="grid-template-columns:1fr"><button id="savez">Save packed (thread order, smaller)</button></div>
+    <div class="row">
+      <label class="s" style="margin:0">Link speed<select id="rate"><option value="31250">250 kbit/s</option><option value="125000" selected>1 Mbit/s</option><option value="625000">5 Mbit/s</option><option value="0">No limit</option></select></label>
+      <button id="stream">Stream this model</button>
+    </div>
+    <div class="row" style="grid-template-columns:1fr"><button id="saves">Save stream file (.rss)</button></div>
     <div class="row" style="grid-template-columns:1fr"><button id="bench">Compare with triangles</button></div>
     <div id="stats"></div>
     <div id="cmp"></div>
@@ -1172,6 +1177,63 @@ async function unpack(buf) {
   return { pts, mat: dv.getFloat32(12, true), crease: dv.getFloat32(16, true) };
 }
 
+// ---------------------------------------------------------------- streamed packet file
+// The packed file again, cut so it can be drawn while it is still arriving. Each level of detail is its own piece:
+// its packets in thread order, differences starting from zero, deflated on its own. A reader that has the header and
+// the first j pieces has a complete, coarser model. Header: magic, packet count, area, material, crease, piece count,
+// then for each piece the packet count so far and its length in bytes.
+async function packStream(pts, k, m) {
+  const q = quantise(pts, k), { order, cuts } = threadOrder(pts, k), pieces = []; let a = 0;
+  for (const b of cuts) { const n = b - a, planes = new Uint8Array(n * 13); let off = 0;
+    for (let f = 0; f < 8; f++) { const span = WIDE[f] === 2 ? 65536 : 256; let last = 0;
+      for (let i = 0; i < n; i++) { const v = q[order[a + i] * 8 + f]; let d = (v - last + span) % span; if (d >= span / 2) d -= span; last = v; const zz = d < 0 ? -2 * d - 1 : 2 * d;
+        planes[off + i] = zz & 255; if (WIDE[f] === 2) planes[off + n + i] = zz >> 8; }
+      off += n * WIDE[f]; }
+    pieces.push(await pipe(planes, new CompressionStream('deflate-raw'))); a = b; }
+  const head = new DataView(new ArrayBuffer(24 + cuts.length * 8));
+  head.setUint32(0, 0x31535352, true); head.setUint32(4, k, true); head.setFloat32(8, pts.area, true); head.setFloat32(12, m.mat, true); head.setFloat32(16, m.crease, true); head.setUint32(20, cuts.length, true);
+  cuts.forEach((c, i) => { head.setUint32(24 + i * 8, c, true); head.setUint32(28 + i * 8, pieces[i].length, true); });
+  const file = new Uint8Array(head.byteLength + pieces.reduce((t, x) => t + x.length, 0)); file.set(new Uint8Array(head.buffer)); let at = head.byteLength;
+  for (const x of pieces) { file.set(x, at); at += x.length; }
+  return file;
+}
+// Hands out the bytes of a file at a fixed rate, the way a slow link would. bytesPerSecond 0: all at once.
+function slowly(bytes, bytesPerSecond) {
+  let at = 0; const t0 = performance.now();
+  return new ReadableStream({ async pull(c) {
+    if (at >= bytes.length) { c.close(); return; }
+    if (!bytesPerSecond) { c.enqueue(bytes); at = bytes.length; return; }
+    await new Promise(r => setTimeout(r, 40));
+    const upTo = Math.min(bytes.length, Math.floor((performance.now() - t0) / 1000 * bytesPerSecond));
+    if (upTo > at) { c.enqueue(bytes.subarray(at, upTo)); at = upTo; } } });
+}
+// Reads a streamed packet file from any byte stream. onHead({pts, mat, crease, cuts, total}) is called once the header is in;
+// onLevel(j, cut, bytesSoFar) each time another piece has arrived and its packets have been written into pts.
+async function readStream(stream, onHead, onLevel, onBytes) {
+  const reader = stream.getReader(); let buf = new Uint8Array(1 << 16), have = 0, head = null, next = 0, at = 0;
+  const need = async n => { while (have < n) { const { value, done } = await reader.read(); if (done) throw new Error('The stream ended early');
+    if (have + value.length > buf.length) { const g = new Uint8Array(Math.max(buf.length * 2, have + value.length)); g.set(buf.subarray(0, have)); buf = g; }
+    buf.set(value, have); have += value.length; onBytes?.(have); } };
+  await need(24); let dv = new DataView(buf.buffer); if (dv.getUint32(0, true) !== 0x31535352) throw new Error('Not a streamed packet file');
+  const n = dv.getUint32(4, true), nc = dv.getUint32(20, true); await need(24 + nc * 8); dv = new DataView(buf.buffer);
+  const cuts = [], sizes = []; for (let i = 0; i < nc; i++) { cuts.push(dv.getUint32(24 + i * 8, true)); sizes.push(dv.getUint32(28 + i * 8, true)); }
+  const pts = { n, area: dv.getFloat32(8, true), pos: new Float32Array(n * 3), nor: new Float32Array(n * 3), col: new Float32Array(n * 3), levels: cuts };
+  head = { pts, mat: dv.getFloat32(12, true), crease: dv.getFloat32(16, true), cuts, sizes, total: 24 + nc * 8 + sizes.reduce((a, b) => a + b, 0) }; onHead(head); at = 24 + nc * 8;
+  for (let j = 0; j < nc; j++) {
+    await need(at + sizes[j]); const a = next, m = cuts[j] - a, planes = await pipe(buf.slice(at, at + sizes[j]), new DecompressionStream('deflate-raw')), q = new Uint16Array(m * 8); let off = 0;
+    for (let f = 0; f < 8; f++) { const span = WIDE[f] === 2 ? 65536 : 256; let last = 0;
+      for (let i = 0; i < m; i++) { const zz = planes[off + i] | (WIDE[f] === 2 ? planes[off + m + i] << 8 : 0), d = zz & 1 ? -(zz + 1) / 2 : zz / 2; last = ((last + d) % span + span) % span; q[i * 8 + f] = last; }
+      off += m * WIDE[f]; }
+    for (let i = 0; i < m; i++) { const o = i * 8, t = a + i;
+      for (let d = 0; d < 3; d++) { pts.pos[t*3+d] = (q[o + d] / 65535 * 2 - 1) * HALF; pts.col[t*3+d] = (q[o + 5 + d] / 255) ** 2; }
+      let u = (q[o + 3] << 16 >> 16) / 32767, v = (q[o + 4] << 16 >> 16) / 32767, z = 1 - Math.abs(u) - Math.abs(v);
+      if (z < 0) { const w = u; u = (1 - Math.abs(v)) * Math.sign(w || 1); v = (1 - Math.abs(w)) * Math.sign(v || 1); }
+      const l = Math.hypot(u, v, z); pts.nor.set([u / l, v / l, z / l], t * 3); }
+    at += sizes[j]; next = cuts[j]; await onLevel(j, cuts[j], at);
+  }
+  return head;
+}
+
 // ---------------------------------------------------------------- building the packets for one level of detail
 let model = null, G = null, awake = false, CLIP = true, OWN_FACE = false, FOLLOW = true, GPU_BUILD = !new URLSearchParams(location.search).has('cpu');
 // The links that carry ripples between neighbouring packets, made the first time something strikes the surface.
@@ -1781,14 +1843,14 @@ async function start() {
       model.pts = pts = all; model.obj = new Uint8Array(n0 + m).fill(1, n0);
       model.fluid = { n: m, start, reach: 2 * d, rad: .5 * d, wall: L.wall * sc, wallZ: L.wallZ * sc, floor: toField(L.floor, 1) };
     }
-    drop = null; fluid = null; model.lock = def.lock; GI_M = def.giM ?? 384;
+    drop = null; fluid = null; model.lock = def.lock; model.def = def; GI_M = def.giM ?? 384;
     triMesh?.dispose(); triMesh = null;
     if (soup) {
       triMesh = new BABYLON.Mesh('triangles', scene); const vd = new BABYLON.VertexData(), nv = soup.nT * 3, rgba = new Float32Array(nv * 4);
       for (let i = 0; i < nv; i++) rgba.set([soup.col[i*3] ** .4545, soup.col[i*3+1] ** .4545, soup.col[i*3+2] ** .4545, 1], i * 4);
       vd.positions = soup.pos; vd.normals = soup.nor; vd.colors = rgba; vd.indices = Uint32Array.from({ length: nv }, (_, i) => i); vd.applyToMesh(triMesh); triMesh.material = triMat;
     }
-    const c = $('count'); c.max = pts.n; c.value = P.count = pts.n; c.previousElementSibling.textContent = pts.n;
+    const c = $('count'); c.max = pts.n; c.value = P.count = def.count ?? pts.n; c.previousElementSibling.textContent = P.count;
     const l = $('lambda'); l.value = P.lambda = def.lambda ?? .2; l.previousElementSibling.textContent = P.lambda.toFixed(2);
     GRAZE = def.graze ?? .08;   // flat-faced models can be drawn at shallower angles than curved ones
     const is = name === 'drop' || name === 'plasma' || !!def.preset;   // these scenes need the path with no grid; leaving it puts things back
@@ -1836,8 +1898,36 @@ async function start() {
   $('model').addEventListener('change', e => choose(e.target.value));
   $('save').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([encode(model.pts, G.n, model)])); a.download = model.name + '.rsp'; a.click(); URL.revokeObjectURL(a.href); });
   $('savez').addEventListener('click', async () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([await pack(model.pts, G.n, model)])); a.download = model.name + '.rsz'; a.click(); URL.revokeObjectURL(a.href); });
+  // ---- streaming: draw a model while its file is still arriving. The link is simulated (bytes handed out at a fixed rate)
+  // unless the address has ?stream=<url of a .rss file>, which is read straight from the network as it comes.
+  let streaming = 0;
+  async function playStream(source, name, total0) {
+    const me = ++streaming, base = model?.name === name ? model.def : null, t0 = performance.now(), log = window.__stream = { name, levels: [], bytes: 0 }; let head = null, shown = -1, ready = -1, busy = false, got = 0;
+    const say = extra => { $('stats').textContent = `Streaming ${name}: ${(got / 1024).toFixed(0)} of ${((head?.total ?? total0 ?? 0) / 1024).toFixed(0)} KB after ${((performance.now() - t0) / 1000).toFixed(1)} s\n` +
+      (shown >= 0 ? `Level ${shown + 1} of ${head.cuts.length} on screen: ${head.cuts[shown].toLocaleString()} of ${head.pts.n.toLocaleString()} packets` : 'Waiting for the first level') + (extra ? '\n' + extra : ''); };
+    const show = async () => {   // draw the newest level that has arrived; skip ones that were overtaken while drawing
+      if (busy) return; busy = true;
+      while (shown < ready && me === streaming) { const j = ready, tA = performance.now();
+        if (shown < 0) await setModel({ ...(base ?? {}), meshes: undefined, liquid: undefined, objOf: undefined, dispose: undefined,   // the scene's own drawing settings, the file's packets
+          pts: head.pts, mat: head.mat, crease: head.crease, fine: head.pts.n > 60000, count: head.cuts[j], cam: keepCam(), pan: cam.panningSensibility > 0, near: cam.lowerRadiusLimit }, name);
+        else { const c = $('count'); c.value = P.count = head.cuts[j]; c.previousElementSibling.textContent = P.count; await rebuild(); }
+        shown = j; log.levels[j].shown = performance.now() - t0; log.levels[j].draw = performance.now() - tA; say(); }
+      busy = false; };
+    try {
+      await readStream(source, h => { head = h; log.total = h.total; log.n = h.pts.n; }, async (j, cut, bytes) => { if (me !== streaming) throw new Error('stopped');
+        log.levels[j] = { packets: cut, bytes, arrived: performance.now() - t0 }; ready = j; show(); }, b => { got = log.bytes = b; if (me === streaming) say(); });
+      while ((busy || shown < ready) && me === streaming) { await new Promise(r => setTimeout(r, 30)); if (!busy) show(); }
+      if (me === streaming) { log.done = performance.now() - t0; const f = log.levels[0];
+        say(`First picture after ${(f.shown / 1000).toFixed(2)} s and ${(f.bytes / 1024).toFixed(0)} KB (${(100 * f.bytes / head.total).toFixed(1)}% of the file); all of it after ${(log.done / 1000).toFixed(1)} s`); }
+    } catch (e) { if (e.message !== 'stopped') { console.error(e); $('stats').textContent = 'Streaming failed: ' + e.message; } }
+  }
+  const keepCam = () => model ? [cam.alpha, cam.beta, cam.radius] : undefined;
+  $('stream').addEventListener('click', async () => { $('stats').textContent = 'Packing…'; await new Promise(r => setTimeout(r, 30));
+    const bytes = await packStream(model.pts, model.pts.n, model); window.__streamFile = bytes; playStream(slowly(bytes, +$('rate').value), model.name, bytes.length); });
+  $('saves').addEventListener('click', async () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([await packStream(model.pts, G.n, model)])); a.download = model.name + '.rss'; a.click(); URL.revokeObjectURL(a.href); });
   async function openFile(file) {
     try {
+      if (/\.rss$/i.test(file.name)) { playStream(slowly(new Uint8Array(await file.arrayBuffer()), +$('rate').value), file.name.replace(/\.rss$/i, ''), file.size); return; }
       if (/\.rsz$/i.test(file.name)) { const d = await unpack(await file.arrayBuffer()); await setModel({ ...d, fine: d.pts.n > 60000 }, file.name.replace(/\.rsz$/i, '')); return; }
       if (/\.rsp$/i.test(file.name)) { const d = decode(await file.arrayBuffer()); await setModel(d, file.name.replace(/\.rsp$/i, '')); return; }
       const res = await BABYLON.SceneLoader.ImportMeshAsync('', '', file, scene), meshes = res.meshes.filter(m => m.getTotalVertices?.() > 0);
@@ -1958,6 +2048,8 @@ async function start() {
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; }, calibre, choose, rebuild, set gpuBuild(v) { GPU_BUILD = v; }, get gpuBuild() { return GPU_BUILD; }, get fluid() { return fluid; }, FLUID, pack, unpack, quantise, threadOrder, set lock(v) { model.lock = v; rebuild(); } };
   const first = new URLSearchParams(location.search).get('scene');
   if (first && BUILT_IN[first]) { await setModel(BUILT_IN.figure(scene), 'figure'); await choose(first); } else await setModel(BUILT_IN.figure(scene), 'figure');
+  const su = new URLSearchParams(location.search).get('stream');   // a .rss file read from the network as it arrives
+  if (su) { const r = await fetch(su); if (r.ok) playStream(r.body, su.split('/').pop().replace(/\.rss$/i, ''), +r.headers.get('content-length')); else $('stats').textContent = 'Could not fetch ' + su; }
 }
 start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
 </script>

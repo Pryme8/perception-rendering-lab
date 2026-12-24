@@ -595,3 +595,31 @@ every packet's own point, drops cut-out texels and can crop.
 Slower than triangles for ordinary static scenes. Its case is behaviour that triangles need extra systems
 for: seamless fusion, ripples anywhere, dissolving, detail from one slider, and one field that could also
 drive sound and touch (not built).
+
+## Streaming a packet file (2026-12-24)
+
+"Stream this model" packs the current model into a streamed file (.rss) and plays it back through a simulated link at
+the chosen speed, drawing each level of detail as soon as its bytes are in. The file is the packed file cut into one
+piece per level: packets in thread order inside the level, differences starting from zero, each piece deflated on its
+own, so the header plus the first j pieces is a complete coarser model. "Save stream file" writes it; opening a .rss
+plays it; `?stream=<url>` reads one from the network as it arrives (that path was not run).
+
+Hill Valley, 168,909 packets, 1 Mbit/s (125,000 bytes a second), one run:
+
+| Level | Packets | File so far | On screen after |
+|---|---|---|---|
+| 1 | 798 | 8 KB (0.7%) | 0.8 s |
+| 4 | 6,677 | 60 KB | 0.9 s |
+| 5 | 13,271 | 113 KB | 1.1 s |
+| 6 | 26,113 | 210 KB | 2.2 s |
+| 7 | 50,337 | 383 KB | 3.4 s |
+| 8 | 94,367 | 692 KB | 5.8 s |
+| 9 | 168,909 | 1,191 KB | 9.9 s |
+
+- The whole file is 1,219,330 bytes, 7.22 bytes a packet. The one-block packed file measured earlier was 7.17 on a
+  nearly identical set (168,831 packets), so cutting it into levels costs about 1%. Not measured on the same set.
+- Levels 2 and 3 arrived while level 1 was still being set up and were skipped. Each later level took 0.1 to 0.4 s to
+  build and show after its last byte.
+- Limits: the link is simulated by a timer, not a network. The streamed town has one flat colour per packet, because packet
+  files carry no texture coordinates, so it is softer than the town built from the model file. Every level rebuilds
+  all packets so far; nothing is reused between levels. The first level is a blur, not a usable town.
