@@ -199,3 +199,10 @@ parts, 83 MB, split 24.3 s): town 41,074 to 10,096 parts, 337 to 83 MB, GPU .82/
 3.40/1.26/5.86 to 2.03/.88/.87 %, depth off > .05 units 5.7/4.8/13.6 to 11.4/11.6/13.2 %. Flood fill does not seal
 open shells. Not checked: grouping object by object, colour error, cube and torus through the new path.
 Framing agreed with the owner: all three methods are very early; present further gains as likely, not shown.
+
+One thread against existing codecs, 2026-12-24 (thread/codec_compare.mjs, table in thread/PACKET_ORDER.md): same
+quantised points to every codec, exact return. Thread order + delta + deflate: 8 to 16% smaller than Morton order;
+ties Draco kd-tree on positions of random surface points, 37 to 40% smaller with RGB, 18 to 20% smaller on a
+SIMULATED laser scan. As a pre-pass, thread order makes meshoptimizer's vertex codec 8 to 18% smaller and Draco's
+sequential mode the smallest on the knot. Not tested: real scans, LAZ, G-PCC, splat formats, meshes. Thread
+building is slow on sparse scans (17 s for 244k points). Owner allowed the npm download of draco3d and meshoptimizer.
