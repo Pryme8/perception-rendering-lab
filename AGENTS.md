@@ -48,6 +48,6 @@ the closest prior work with links, what failed, and what is unverified.
 
 | Method | State | Next |
 |---|---|---|
-| Resonant surfaces | Babylon.js port, model converter, packet file, triangle comparison, second render path (packets draw themselves), two wavelengths done | Trim the self-drawn path's buffers and overdraw; prior-art search on complex surface splatting and two-wavelength unwrapping; showcase scene |
+| Resonant surfaces | Babylon.js port, model converter, packet file, triangle comparison, second render path (packets draw themselves), two wavelengths, first trims and soft outlines done | Outline coverage from the disc pass; real model import; shadows and reflections from extra wave sums; prior-art search on complex surface splatting and two-wavelength unwrapping; showcase scene |
 | One thread | Demo and write-up done; verdict: a storage order, not a renderer | Try as the packet file order for resonant surfaces |
 | Support maps | Demo and write-up done; convex parts only | Orchestrator to verify the numbers; compare with triangles |

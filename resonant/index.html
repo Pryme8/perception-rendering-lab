@@ -280,6 +280,8 @@ attribute position: vec3f;
 ${PACKETS}
 uniform camRight: vec3f;
 uniform camUp: vec3f;
+uniform camPos: vec3f;
+uniform size: vec4f;       // z: packets facing away from the eye by more than this (cosine) are skipped
 varying vPos: vec3f;
 varying vC: vec4f;
 varying vN: vec4f;
@@ -291,7 +293,8 @@ fn main(input: VertexInputs) -> FragmentInputs {
   let R = uniforms.info.w * k.st * 1.2;
   let wp = k.p + R * (vertexInputs.position.x * uniforms.camRight + vertexInputs.position.y * uniforms.camUp);
   var clip = uniforms.viewProjection * vec4f(wp, 1.);
-  if (vertexInputs.position.z >= uniforms.info.x) { clip = vec4f(2., 2., 2., 1.); }
+  let away = k.p - uniforms.camPos;
+  if (vertexInputs.position.z >= uniforms.info.x || dot(k.n, away) > uniforms.size.z * length(away)) { clip = vec4f(2., 2., 2., 1.); }
   vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(k.p, k.st); vertexOutputs.vN = vec4f(k.n, k.sn);
   vertexOutputs.vQ = vec4f(k.phase, k.amp, k.sharp, k.mat); vertexOutputs.vCol = k.col;
   vertexOutputs.position = clip;
@@ -304,7 +307,7 @@ varying vQ: vec4f;
 varying vCol: vec3f;
 uniform camPos: vec3f;
 uniform wave: vec4f;       // K, sharpness, second wave's K as a fraction of the first
-uniform size: vec4f;       // 1 / width, 1 / height
+uniform size: vec4f;       // 1 / width, 1 / height, back-facing limit
 var t0Tex: texture_2d<f32>;
 var t0TexSampler: sampler;
 @fragment
@@ -346,6 +349,17 @@ fn finish(c: vec3f, px: vec2f) -> vec4f {
   let n = fract(52.9829189 * fract(dot(px, vec2f(.06711056, .00583715)))) - .5;
   return vec4f(pow(1. - exp(-max(c, vec3f(0.))), vec3f(1. / 2.2)) + n / 255., 1.);
 }
+// How comfortably a pixel passes the surface test: positive inside, negative outside, -9 where no packet reached.
+// Read at a pixel and at its neighbours, it places the outline between pixel centres, which gives soft edges
+// from data the passes have already written.
+fn marginAt(uv: vec2f, rd: vec3f) -> f32 {
+  if (textureSampleLevel(tTex, tTexSampler, uv, 0.).x > 1e3) { return -9.; }
+  let A = textureSampleLevel(sumA, sumASampler, uv, 0.); let B = textureSampleLevel(sumB, sumBSampler, uv, 0.); let Cc = textureSampleLevel(sumC, sumCSampler, uv, 0.);
+  let norm = A.w / max(A.z, 1e-20); let w2 = vec2f(B.w, Cc.w);
+  var m = min(length(A.xy) * norm - uniforms.test.x, (uniforms.test.z - abs(atan2(A.y, A.x))) * .3);
+  if (uniforms.wave.z > .5) { m = max(m, min(length(w2) * norm - uniforms.test.x, (uniforms.test.w - abs(atan2(w2.y, w2.x))) * .3)); }
+  return min(m, -dot(rd, normalize(B.xyz + vec3f(1e-12))) - uniforms.test.y);
+}
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
   let uv = fragmentInputs.position.xy * uniforms.size.xy;
@@ -377,13 +391,23 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let t = t0 - clamp(e / slope, -lim, lim);
   let p = ro + rd * t;
   ${kind === 'step' ? 'fragmentOutputs.color = vec4f(select(6e4, t, ok), 0., 0., 1.);' : kind === 'probe' ? 'if (!ok) { discard; }\n  fragmentOutputs.color = vec4f(p, 1.);' : `
-  if (!ok) { discard; }
+  var cover = 1.;
+  if (uniforms.size.w > .5) {
+    var m0 = marginAt(uv, rd); if (ok) { m0 = max(m0, 1e-5); } else { m0 = min(m0, -1e-5); cover = 0.; }
+    for (var i = 0; i < 4; i++) {
+      let off = vec2f(select(-1., 1., i == 1) * f32(i < 2), select(-1., 1., i == 3) * f32(i >= 2));
+      let mn = marginAt(uv + off * uniforms.size.xy, rd);
+      if (ok && mn < 0. && mn > -8.) { cover = min(cover, m0 / (m0 - mn) + .5); }       // outline lies this far towards that neighbour
+      if (!ok && m0 > -8. && mn > 0.) { cover = max(cover, .5 - m0 / (m0 - mn)); }
+    }
+    if (cover <= .01) { discard; }
+  } else if (!ok) { discard; }
   let base = Cc.rgb / max(A.z, 1e-20); let m = uniforms.wave.w;
   if (dot(n, rd) > 0.) { n = -n; }
   let L = normalize(vec3f(-.45, .8, -.4)); let hv = normalize(L - rd);
   let colour = base * (.16 + 1.15 * max(dot(n, L), 0.) + .14 * max(n.y, 0.)) + vec3f(.25) * pow(max(dot(n, hv), 0.), 40.) * (1. - m);
   let clip = uniforms.viewProjection * vec4f(p, 1.);
-  fragmentOutputs.color = finish(colour, fragmentInputs.position.xy);
+  fragmentOutputs.color = vec4f(finish(colour, fragmentInputs.position.xy).rgb, clamp(cover, 0., 1.));
   fragmentOutputs.fragDepth = clip.z / clip.w;`}
 }`;
 
@@ -677,9 +701,10 @@ async function start() {
   const fieldMat = sumMat('field'), field2Mat = sumMat('field2');
   for (const m of [visMat, fieldMat, field2Mat]) { m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; }
   const resolveMat = kind => new BABYLON.ShaderMaterial(kind, scene, { vertex: 'resonant', fragment: 'rs' + kind }, { attributes: ['position'],
-    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test'], samplers: ['tTex', 'sumA', 'sumB', 'sumC'], ...WGSL });
+    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test'], samplers: ['tTex', 'sumA', 'sumB', 'sumC'], needAlphaBlending: kind === 'Draw', ...WGSL });
   const stepMat = resolveMat('Step'), drawMat = resolveMat('Draw'), probeMat = resolveMat('Probe');
-  const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: depth });
+  drawMat.alphaMode = C.ALPHA_COMBINE; drawMat.forceDepthWrite = true;
+  const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, format: C.TEXTUREFORMAT_R, samplingMode: NEAR, generateDepthBuffer: depth });
     t.clearColor = new BABYLON.Color4(6e4, 0, 0, 0); t.renderList = [mesh]; return t; };
   const sumTarget = (name, mesh) => { const t = new BABYLON.MultiRenderTarget(name, rtSize, 3, scene, { generateMipMaps: false, generateDepthBuffer: false, types: [HF, HF, HF], samplingModes: [NEAR, NEAR, NEAR] });
     t.clearColor = new BABYLON.Color4(0, 0, 0, 0); t.renderList = [mesh]; return t; };
@@ -688,14 +713,14 @@ async function start() {
   const vis = depthTarget('firstDepth', discs, true), field = sumTarget('waveSum', prints), step = depthTarget('correctedDepth', stepBox, false), field2 = sumTarget('waveSum2', prints2);
   const probe = new BABYLON.RenderTargetTexture('probe', rtSize, scene, { generateMipMaps: false, type: C.TEXTURETYPE_FLOAT, samplingMode: NEAR, generateDepthBuffer: false });
   probe.clearColor = new BABYLON.Color4(0, 0, 0, 0); probe.renderList = [probeBox];
-  let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2, MATCH = 0;   // MATCH: two-wave agreement limit in radians, 0 = off
+  let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2, MATCH = 0, CULL = 2, SOFT = 1;   // SOFT: soft outlines on or off. CULL: cosine past which back-facing packets are skipped in the wave sum, 2 = never;   // MATCH: two-wave agreement limit in radians, 0 = off
   const useSplat = () => P.splat && P.mode === 1, splatTargets = () => ROUNDS > 1 ? [vis, field, step, field2] : [vis, field];
   function setSplatUniforms(w, h) {
     if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe]) t.resize({ width: w, height: h });
     const e = eye(), inv = BABYLON.Matrix.Invert(cam.getViewMatrix()).m, K = 2 * Math.PI / P.lambda;
-    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), sizeLast = new BABYLON.Vector4(1 / w, 1 / h, MATCH, 0), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
+    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), sizeLast = new BABYLON.Vector4(1 / w, 1 / h, MATCH, SOFT), sizeSum = new BABYLON.Vector4(1 / w, 1 / h, CULL, 0), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
     visMat.setVector4('info', info); visMat.setVector3('camPos', e);
-    for (const [m, depth] of [[fieldMat, vis], [field2Mat, step]]) { m.setVector4('info', info); m.setVector3('camPos', e); m.setVector4('size', size); m.setVector4('wave', wave);
+    for (const [m, depth] of [[fieldMat, vis], [field2Mat, step]]) { m.setVector4('info', info); m.setVector3('camPos', e); m.setVector4('size', sizeSum); m.setVector4('wave', wave);
       m.setVector3('camRight', new BABYLON.Vector3(inv[0], inv[1], inv[2])); m.setVector3('camUp', new BABYLON.Vector3(inv[4], inv[5], inv[6])); m.setTexture('t0Tex', depth); }
     // The first guess only has to be near enough to correct; the corrected depth has to pass the real test.
     const loose = new BABYLON.Vector4(.5 * THR, .5 * GRAZE, 3.2, 3.2), strict = new BABYLON.Vector4(THR, GRAZE, ROUNDS > 1 ? AGREE : 1, ROUNDS > 1 ? AGREE : 1);
@@ -877,7 +902,7 @@ async function start() {
     return { rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
   }
   let PROBE_FLIP = true;    // read-back rows run bottom to top
-  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set soft(v) { SOFT = v; }, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
   await setModel(BUILT_IN.figure(scene), 'figure');
 }
