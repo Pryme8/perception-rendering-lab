@@ -28,6 +28,11 @@
     <option value="box">A box around each part</option>
     <option value="h1">Mesh hull, 42 vertices</option>
     <option value="h2">Mesh hull, 162 vertices</option></select></label>
+  <label class="check"><input type="checkbox" id="gpuPhys">Physics on GPU (zero readback)</label>
+  <label>Bodies<select id="bodyCount">
+    <option value="36" selected>36</option>
+    <option value="128">128</option>
+    <option value="256">256</option></select></label>
   <label class="check"><input type="checkbox" id="run" checked>Run</label>
   <label class="check"><input type="checkbox" id="shadows" checked>Shadows</label>
   <label>Lamp size (0 = hard shadows) <input type="range" id="soft" min="0" max="0.2" step="0.005" value="0.06"></label>
@@ -37,6 +42,8 @@
 <div id="error" role="alert"></div>
 <script type="module">
 import { icosphere, polytope } from './mesh.js';
+import { buildShadowTiles } from './support-shaders.js';
+import { SHADER_PHYS_PREP, SHADER_PHYS_BROAD, SHADER_PHYS_INDIRECT, SHADER_PHYS_GJK, SHADER_PHYS_EPA, SHADER_PHYS_SOLVE } from './gpu-physics.js';
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
 
@@ -219,10 +226,15 @@ function epa(A, B, s) {
 const HALF = 2.6, G = 9.8, DT = 1/120;
 const WALLS = [{ n: [0,1,0], d: 0 }, { n: [1,0,0], d: -HALF }, { n: [-1,0,0], d: -HALF }, { n: [0,0,1], d: -HALF }, { n: [0,0,-1], d: -HALF }];
 const ORDER = ['box','morph','roundBox','ell','can','breathe','tetra','cone','morph2','octa','coin','roundTetra'];
-let world, simTime = 0;
-function reset(n = 36, sd = 7) {
+let world, simTime = 0, onResetGpu = null;
+function reset(n = +($('bodyCount')?.value || 36), sd = 7) {
   seed = sd; simTime = 0; world = []; cache = new Map();
-  for (let i = 0; i < n; i++) world.push(makeBody(ORDER[i % 12], [(i % 3 - 1)*1.35 + (rnd()-.5)*.3, .9 + Math.floor(i/9)*1.05 + rnd()*.2, (Math.floor(i/3) % 3 - 1)*1.35 + (rnd()-.5)*.3], rndQuat()));
+  if (n <= 36) {
+    for (let i = 0; i < n; i++) world.push(makeBody(ORDER[i % 12], [(i % 3 - 1)*1.35 + (rnd()-.5)*.3, .9 + Math.floor(i/9)*1.05 + rnd()*.2, (Math.floor(i/3) % 3 - 1)*1.35 + (rnd()-.5)*.3], rndQuat()));
+  } else {
+    for (let i = 0; i < n; i++) world.push(makeBody(ORDER[i % 12], [(i % 5 - 2)*.92 + (rnd()-.5)*.14, .75 + Math.floor(i/25)*.95 + rnd()*.12, (Math.floor(i/5) % 5 - 2)*.92 + (rnd()-.5)*.14], rndQuat()));
+  }
+  onResetGpu?.();
 }
 // Contacts are kept from step to step: up to four points per pair, each remembered in both bodies' own frames, with the
 // impulses it needed last time (warm starting). Pairs within MARGIN but not touching get a speculative contact.
@@ -317,14 +329,15 @@ function step() {
 }
 
 // ============================================================ drawing (polish-free refine + 42-plane proxy + 2-sided soft shadows)
-const WGSL_COMMON = useTex => /* wgsl */`
-struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, sun: vec4f };
+const WGSL_COMMON = (useTex, tileShadow = false) => /* wgsl */`
+struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, sun: vec4f${tileShadow ? ', shU: vec4f, shV: vec4f, shInfo: vec4f' : ''} };
 // m0..m2: rows of the world-to-local rotation, w = centre. a: bound radius, map A, map B. w: weight A, weight B.
 struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, w: vec4f, col: vec4f };
 struct Hit { t: f32, n: vec3f, ok: bool };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> parts: array<Part>;
 ${useTex ? '@group(0) @binding(2) var maps: texture_2d_array<f32>;\n@group(0) @binding(3) var smp: sampler;' : '@group(0) @binding(2) var<storage, read> maps: array<vec4f>;'}
+${tileShadow ? '@group(0) @binding(6) var<storage, read> shGrid: array<vec2u>;\n@group(0) @binding(7) var<storage, read> shList: array<u32>;' : ''}
 const S = ${S};
 fn octEnc(n: vec3f) -> vec2f {
   var p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
@@ -495,6 +508,28 @@ fn shadowPart(pi: i32, o: vec3f, dw: vec3f, amp: f32) -> f32 {
 }
 fn sunlight(p: vec3f, l: vec3f, own: i32) -> f32 {
   let np = i32(u.view.z); let amp = u.fwd.w;
+  ${tileShadow ? `if (u.shInfo.w > .5) {
+    let G = i32(u.shInfo.z);
+    let tx = i32(floor((dot(p, u.shU.xyz) - u.shU.w) * u.shInfo.x));
+    let ty = i32(floor((dot(p, u.shV.xyz) - u.shV.w) * u.shInfo.y));
+    if (tx < 0 || ty < 0 || tx >= G || ty >= G) { return 1.; }
+    let tile = shGrid[u32(ty * G + tx)]; let end = tile.x + tile.y;
+    if (amp <= 0.) {
+      for (var t = tile.x; t < end; t++) {
+        let i = i32(shList[t]); if (i == own) { continue; }
+        let h = partHit(i, p, l);
+        if (h.ok && h.t > 2e-3) { return 0.; }
+      }
+      return 1.;
+    }
+    var vis = 1.;
+    for (var t = tile.x; t < end; t++) {
+      let i = i32(shList[t]); if (i == own) { continue; }
+      vis = min(vis, shadowPart(i, p, l, amp));
+      if (vis <= 0.) { return 0.; }
+    }
+    return vis;
+  }` : ''}
   if (amp <= 0.) {
     for (var i = 0; i < np; i++) {
       if (i == own) { continue; }
@@ -512,8 +547,8 @@ fn sunlight(p: vec3f, l: vec3f, own: i32) -> f32 {
   return vis;
 }
 `;
-const WGSL = WGSL_COMMON(false);
-const PROXY_DRAW = useTex => WGSL_COMMON(useTex) + /* wgsl */`
+const WGSL = WGSL_COMMON(false, false);
+const PROXY_DRAW = (useTex, allowShadows = true) => WGSL_COMMON(useTex, allowShadows) + /* wgsl */`
 fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(d.y * 1.4 + .15, 0., 1.)); }
 fn proj(p: vec3f) -> vec4f {
   let r = p - u.pos.xyz; let z = dot(r, u.fwd.xyz);
@@ -533,7 +568,7 @@ struct Out { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 };
   if (!h.ok || h.t <= 1e-3) { discard; return o; }
   let p = ro + h.t * rd; let z = dot(p - ro, u.fwd.xyz); o.depth = (z - .1) * 100. / 99.9 / z;
   let L = normalize(u.sun.xyz); var sun = max(dot(h.n, L), 0.);
-  if (u.view.w > .5 && sun > 0.) { sun *= sunlight(p + h.n * 4e-3, L, pi); }
+  ${allowShadows ? 'if (u.view.w > .5 && sun > 0.) { sun *= sunlight(p + h.n * 4e-3, L, pi); }' : ''}
   let gloss = .35; let spec = pow(max(dot(h.n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
   let col = parts[pi].col.rgb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * h.n.y) * vec3f(.5, .58, .7)) + sun * spec;
   let d = fract(52.9829189 * fract(dot(v.clip.xy, vec2f(.06711056, .00583715)))) - .5;
@@ -550,7 +585,7 @@ struct Out { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 };
     var alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch);
     if (max(abs(p.x), abs(p.z)) > u.sun.w) { alb *= .55; }
     let L = normalize(u.sun.xyz); var sun = max(dot(n, L), 0.);
-    if (u.view.w > .5 && sun > 0.) { sun *= sunlight(p + n * 4e-3, L, -1); }
+    ${allowShadows ? 'if (u.view.w > .5 && sun > 0.) { sun *= sunlight(p + n * 4e-3, L, -1); }' : ''}
     let gloss = .05; let spec = pow(max(dot(n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
     col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
   }
@@ -727,22 +762,112 @@ async function start() {
   device = await adapter.requestDevice({ requiredFeatures: [...(stamps ? ['timestamp-query'] : []), ...(filterable ? ['float32-filterable'] : [])] });
   device.addEventListener('uncapturederror', e => console.error(e.error.message));
   const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
-  const mod = device.createShaderModule({ code: PROXY_DRAW(filterable) });
-  const bgl = device.createBindGroupLayout({ entries: [
+  const mod = device.createShaderModule({ code: PROXY_DRAW(filterable, true) });
+  const modNoSh = device.createShaderModule({ code: PROXY_DRAW(filterable, false) });
+  const baseBglEntries = [
     { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
     { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
     ...(filterable ? [{ binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } }, { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} }]
-      : [{ binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }]) ] });
-  const pl = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+      : [{ binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }])];
+  const bgl = device.createBindGroupLayout({ entries: [...baseBglEntries,
+    { binding: 6, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+    { binding: 7, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }] });
+  const bglNoSh = device.createBindGroupLayout({ entries: baseBglEntries });
+  const pl = device.createPipelineLayout({ bindGroupLayouts: [bgl] }), plNoSh = device.createPipelineLayout({ bindGroupLayouts: [bglNoSh] });
   const depthCfg = (compare, write) => ({ format: 'depth32float', depthCompare: compare, depthWriteEnabled: write });
   const pbuf = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }];
   const drawOut = await device.createRenderPipelineAsync({ layout: pl, vertex: { module: mod, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: mod, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'back' }, depthStencil: depthCfg('less', true) });
   const drawIn = await device.createRenderPipelineAsync({ layout: pl, vertex: { module: mod, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: mod, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'front' }, depthStencil: depthCfg('less', true) });
   const drawBack = await device.createRenderPipelineAsync({ layout: pl, vertex: { module: mod, entryPoint: 'vsBack' }, fragment: { module: mod, entryPoint: 'fsBack', targets: [{ format }] }, primitive: { cullMode: 'none' }, depthStencil: depthCfg('less-equal', false) });
+  const drawOutNoSh = await device.createRenderPipelineAsync({ layout: plNoSh, vertex: { module: modNoSh, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: modNoSh, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'back' }, depthStencil: depthCfg('less', true) });
+  const drawInNoSh = await device.createRenderPipelineAsync({ layout: plNoSh, vertex: { module: modNoSh, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: modNoSh, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'front' }, depthStencil: depthCfg('less', true) });
+  const drawBackNoSh = await device.createRenderPipelineAsync({ layout: plNoSh, vertex: { module: modNoSh, entryPoint: 'vsBack' }, fragment: { module: modNoSh, entryPoint: 'fsBack', targets: [{ format }] }, primitive: { cullMode: 'none' }, depthStencil: depthCfg('less-equal', false) });
   const meas = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: MEASURE }) } });
   const buf = (size, usage) => device.createBuffer({ size, usage });
   const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
-  const ubo = buf(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), pbo = buf(96*64, ST), mbo = buf(maps.byteLength, ST);
+  const SH_G = 32, MAX_BODIES = 512, MAX_PAIRS = 16384, MAX_CONTACTS = 16384;
+  const ubo = buf(144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), pbo = buf(96 * MAX_BODIES, ST | GPUBufferUsage.COPY_SRC), mbo = buf(maps.byteLength, ST);
+  const shGridBuf = buf(SH_G * SH_G * 8, ST), shListBuf = buf(SH_G * SH_G * 64 * 4, ST);
+  // GPU-resident rigid-body physics pipelines & buffers (zero CPU readback per frame)
+  const physPrepPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_PREP(S) }), entryPoint: 'csPrep' } });
+  const physBroadPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_BROAD(S) }), entryPoint: 'csBroad' } });
+  const physIndPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_INDIRECT }), entryPoint: 'csPrepInd' } });
+  const physGjkPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_GJK(S) }), entryPoint: 'csPhysGjk' } });
+  const physEpaPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_EPA(S) }), entryPoint: 'csPhysEpa' } });
+  const physSolveMod = device.createShaderModule({ code: SHADER_PHYS_SOLVE(S) });
+  const physSolvePipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csSolveContacts' } });
+  const physApplyPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csSolveApply' } });
+  const physIntPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csIntegrate' } });
+  const physUbo0 = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), physUbo1 = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const physBodies = buf(MAX_BODIES * 112, ST | GPUBufferUsage.COPY_SRC);
+  const physPairs = buf(MAX_PAIRS * 8, GPUBufferUsage.STORAGE);
+  const physJobs = buf(MAX_PAIRS * 144, GPUBufferUsage.STORAGE);
+  const physContacts = buf(MAX_CONTACTS * 48, GPUBufferUsage.STORAGE);
+  const physCnts = buf(16, ST | GPUBufferUsage.COPY_SRC);
+  const physInd = buf(36, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT);
+  const physAcc = buf(MAX_BODIES * 40, ST);
+  const mkBg = (pipe, arr) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: arr.map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
+  const bgPhysPrep = [mkBg(physPrepPipe, [[0, physUbo0], [1, physBodies], [2, pbo], [3, physCnts]]), mkBg(physPrepPipe, [[0, physUbo1], [1, physBodies], [2, pbo], [3, physCnts]])];
+  const bgPhysBroad = mkBg(physBroadPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physPairs], [4, physContacts], [5, physCnts]]);
+  const bgPhysInd = mkBg(physIndPipe, [[0, physCnts], [1, physInd]]);
+  const bgPhysGjk = mkBg(physGjkPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physPairs], [4, physJobs], [5, physContacts], [6, physCnts]]);
+  const bgPhysEpa = mkBg(physEpaPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physJobs], [4, physContacts], [5, physCnts]]);
+  const bgPhysSolve = mkBg(physSolvePipe, [[0, physUbo0], [1, physBodies], [2, physContacts], [3, physCnts], [4, physAcc]]);
+  const bgPhysApply = mkBg(physApplyPipe, [[0, physUbo0], [1, physBodies], [4, physAcc]]);
+  const bgPhysInt = mkBg(physIntPipe, [[0, physUbo0], [1, physBodies], [5, pbo]]);
+  let gpuSimTime = 0, gpuBodyCount = 0;
+  function syncBodiesToGpu() {
+    if (!world || !world.length) return;
+    gpuBodyCount = Math.min(world.length, MAX_BODIES); gpuSimTime = simTime;
+    const d = new Float32Array(gpuBodyCount * 28);
+    world.slice(0, gpuBodyCount).forEach((b, i) => {
+      const mm = b.kind === 'morph' ? 1 : b.kind === 'morph2' ? 2 : b.kind === 'breathe' ? 3 : 0;
+      const k = KINDS[b.kind], wa0 = k[2] ?? 1, wb0 = k[3] ?? 0;
+      d.set([
+        b.pos[0], b.pos[1], b.pos[2], b.r,
+        b.q[0], b.q[1], b.q[2], b.q[3],
+        b.v[0], b.v[1], b.v[2], b.im,
+        b.w[0], b.w[1], b.w[2], b.iI,
+        b.a, b.b, mm, b.phase,
+        wa0, wb0, bound[b.a], bound[b.b],
+        b.col[0], b.col[1], b.col[2], 0
+      ], i * 28);
+    });
+    device.queue.writeBuffer(physBodies, 0, d);
+    device.queue.writeBuffer(pbo, 0, packParts(world.slice(0, gpuBodyCount)));
+    device.queue.writeBuffer(physAcc, 0, new Uint32Array(gpuBodyCount * 10));
+  }
+  onResetGpu = syncBodiesToGpu;
+  function encodeGpuPhysSubsteps(enc, substeps = 2, stampFirst = false, stampLast = false) {
+    const n = gpuBodyCount, wgN = Math.ceil(n / 64);
+    for (let s = 0; s < substeps; s++) {
+      gpuSimTime += DT;
+      const uBuf = s === 0 ? physUbo0 : physUbo1;
+      device.queue.writeBuffer(uBuf, 0, new Float32Array([DT, gpuSimTime, HALF, n, MAX_PAIRS, MAX_CONTACTS, G, MU]));
+      const p1 = enc.beginComputePass(stampFirst && s === 0 ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } } : {});
+      p1.setPipeline(physPrepPipe); p1.setBindGroup(0, bgPhysPrep[s === 0 ? 0 : 1]); p1.dispatchWorkgroups(wgN);
+      p1.setPipeline(physBroadPipe); p1.setBindGroup(0, bgPhysBroad); p1.dispatchWorkgroups(wgN);
+      p1.setPipeline(physIndPipe); p1.setBindGroup(0, bgPhysInd); p1.dispatchWorkgroups(1);
+      p1.end();
+      const p2 = enc.beginComputePass();
+      p2.setPipeline(physGjkPipe); p2.setBindGroup(0, bgPhysGjk); p2.dispatchWorkgroupsIndirect(physInd, 0);
+      p2.setPipeline(physIndPipe); p2.setBindGroup(0, bgPhysInd); p2.dispatchWorkgroups(1);
+      p2.end();
+      const p3 = enc.beginComputePass();
+      p3.setPipeline(physEpaPipe); p3.setBindGroup(0, bgPhysEpa); p3.dispatchWorkgroupsIndirect(physInd, 12);
+      p3.setPipeline(physIndPipe); p3.setBindGroup(0, bgPhysInd); p3.dispatchWorkgroups(1);
+      p3.end();
+      const p4 = enc.beginComputePass(stampLast && s === substeps - 1 ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: 1 } } : {});
+      for (let it = 0; it < 6; it++) {
+        p4.setPipeline(physSolvePipe); p4.setBindGroup(0, bgPhysSolve); p4.dispatchWorkgroupsIndirect(physInd, 24);
+        p4.setPipeline(physApplyPipe); p4.setBindGroup(0, bgPhysApply); p4.dispatchWorkgroups(wgN);
+      }
+      p4.setPipeline(physIntPipe); p4.setBindGroup(0, bgPhysInt); p4.dispatchWorkgroups(wgN);
+      p4.end();
+    }
+  }
+  const opts = { shTiles: true };
+  let shCache = null, shUniform = [1, 0, 0, 0, 0, 1, 0, 0, 1, 1, SH_G, 0];
   device.queue.writeBuffer(mbo, 0, maps);
   let mtex = null;
   if (filterable) {
@@ -750,14 +875,25 @@ async function start() {
     device.queue.writeTexture({ texture: mtex }, maps, { bytesPerRow: S * 16, rowsPerImage: S }, [S, S, NAMES.length]);
   }
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const drawBind = device.createBindGroup({ layout: bgl, entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } },
-    ...(filterable ? [{ binding: 2, resource: mtex.createView({ dimension: '2d-array' }) }, { binding: 3, resource: smp }] : [{ binding: 2, resource: { buffer: mbo } }])] });
+  const baseBindEntries = [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } },
+    ...(filterable ? [{ binding: 2, resource: mtex.createView({ dimension: '2d-array' }) }, { binding: 3, resource: smp }] : [{ binding: 2, resource: { buffer: mbo } }])];
+  const drawBind = device.createBindGroup({ layout: bgl, entries: [...baseBindEntries, { binding: 6, resource: { buffer: shGridBuf } }, { binding: 7, resource: { buffer: shListBuf } }] });
+  const drawBindNoSh = device.createBindGroup({ layout: bglNoSh, entries: baseBindEntries });
   // 42-plane proxies: cached per static kind, updated in place for morphing bodies.
   const outer = icosphere(1).V;
   const baseReach = NAMES.map((_, l) => outer.map(n => { const o = [0, 0, 0]; sample(l, n[0], n[1], n[2], 1, o); return dot(o, n); }));
-  const staticProxies = new Map(), dynProxies = new Map();
-  function proxyFor(b, bi) {
+  const staticProxies = new Map(), dynProxies = new Map(), gpuMaxProxies = new Map();
+  function proxyFor(b, bi, gpuOwned = false) {
     if (!changing(b) && staticProxies.has(b.kind)) return staticProxies.get(b.kind);
+    if (gpuOwned && changing(b)) {
+      if (gpuMaxProxies.has(b.kind)) return gpuMaxProxies.get(b.kind);
+      const maxWb = b.kind === 'morph' ? .47 : b.kind === 'morph2' ? 1 : .27;
+      const hs = outer.map((_, k) => b.kind === 'breathe' ? baseReach[b.a][k] + maxWb * baseReach[b.b][k] + 2e-3 : Math.max(baseReach[b.a][k], maxWb * baseReach[b.b][k]) + 2e-3);
+      const maxR = b.kind === 'breathe' ? bound[b.a] + maxWb * bound[b.b] : Math.max(bound[b.a], maxWb * bound[b.b]);
+      const verts = polytope(outer, hs, maxR * 2);
+      const v = buf(verts.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST); device.queue.writeBuffer(v, 0, verts);
+      const rec = { v, n: verts.length / 3, hs }; gpuMaxProxies.set(b.kind, rec); return rec;
+    }
     const hs = outer.map((_, k) => b.wa * baseReach[b.a][k] + b.wb * baseReach[b.b][k] + 2e-4);
     const verts = polytope(outer, hs, b.r * 2);
     if (!changing(b)) { const v = buf(verts.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST); device.queue.writeBuffer(v, 0, verts); const rec = { v, n: verts.length / 3, hs }; staticProxies.set(b.kind, rec); return rec; }
@@ -768,30 +904,130 @@ async function start() {
   let pdepth = null;
   const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 2 });
   const qres = buf(16, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC), qread = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-  function frame(timed = false, repeat = 1) {
-    const w = Math.max(1, Math.round(innerWidth*Math.min(devicePixelRatio, 1.5))), h = Math.max(1, Math.round(innerHeight*Math.min(devicePixelRatio, 1.5)));
+  function frame(timed = false, repeat = 1, gpuSubsteps = 0, fixedSize = null) {
+    const w = fixedSize ? fixedSize[0] : Math.max(1, Math.round(innerWidth*Math.min(devicePixelRatio, 1.5)));
+    const h = fixedSize ? fixedSize[1] : Math.max(1, Math.round(innerHeight*Math.min(devicePixelRatio, 1.5)));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     if (!pdepth || pdepth.width !== w || pdepth.height !== h) { pdepth?.destroy(); pdepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); }
     const aspect = w/h, tan = .36, cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw)*cp, Math.sin(cam.pitch), Math.cos(cam.yaw)*cp];
     const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7, 0], mul(back, dist));
-    device.queue.writeBuffer(pbo, 0, packParts(world));
-    device.queue.writeBuffer(ubo, 0, new Float32Array([...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), +$('soft').value,
-      w, h, world.length, $('shadows').checked ? 1 : 0, .45, .8, .35, HALF]));
-    const proxies = world.map((b, bi) => proxyFor(b, bi));
+    const shOn = $('shadows').checked, softVal = +$('soft').value, gpuOn = $('gpuPhys').checked;
+    const useTiles = !gpuOn && opts.shTiles !== false;
+    if (shOn && useTiles) {
+      shCache = buildShadowTiles(world, [.45, .8, .35], softVal, b => b.pos, b => b.r, () => false, SH_G, shCache);
+      shUniform = shCache.uniform;
+      device.queue.writeBuffer(shGridBuf, 0, shCache.grid);
+      if (shCache.total > 0) device.queue.writeBuffer(shListBuf, 0, shCache.list, 0, shCache.total);
+    }
+    if (!gpuOn) device.queue.writeBuffer(pbo, 0, packParts(world));
+    device.queue.writeBuffer(ubo, 0, new Float32Array([...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), softVal,
+      w, h, world.length, shOn ? 1 : 0, .45, .8, .35, HALF, ...shUniform.slice(0, 11), useTiles ? shUniform[11] : 0]));
+    const proxies = world.map((b, bi) => proxyFor(b, bi, gpuOn));
     const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView(), dview = pdepth.createView();
+    if (gpuOn && gpuSubsteps > 0) encodeGpuPhysSubsteps(enc, gpuSubsteps, timed && repeat === 0, timed && repeat === 0);
+    const pOut = shOn ? drawOut : drawOutNoSh, pIn = shOn ? drawIn : drawInNoSh, pBack = shOn ? drawBack : drawBackNoSh;
     for (let r = 0; r < repeat; r++) {
-      const stamp = timed && (r === 0 || r === repeat-1) ? { timestampWrites: { querySet: qs, ...(r === 0 ? { beginningOfPassWriteIndex: 0 } : {}), ...(r === repeat-1 ? { endOfPassWriteIndex: 1 } : {}) } } : {};
+      const startStamp = timed && r === 0 && gpuSubsteps === 0;
+      const endStamp = timed && r === repeat - 1;
+      const stamp = (startStamp || endStamp) ? { timestampWrites: { querySet: qs, ...(startStamp ? { beginningOfPassWriteIndex: 0 } : {}), ...(endStamp ? { endOfPassWriteIndex: 1 } : {}) } } : {};
       const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...stamp });
-      p.setBindGroup(0, drawBind);
+      p.setBindGroup(0, shOn ? drawBind : drawBindNoSh);
       for (let bi = 0; bi < world.length; bi++) {
-        const b = world[bi], x = proxies[bi], q = sub(pos, b.pos);
-        const near = len(q) < b.r * 2 + .24 && outer.every((n, k) => { const R = b.R; const lx = R[0]*q[0]+R[3]*q[1]+R[6]*q[2], ly = R[1]*q[0]+R[4]*q[1]+R[7]*q[2], lz = R[2]*q[0]+R[5]*q[1]+R[8]*q[2]; return lx*n[0]+ly*n[1]+lz*n[2] <= x.hs[k] + .24; });
-        p.setPipeline(near ? drawIn : drawOut); p.setVertexBuffer(0, x.v); p.draw(x.n, 1, 0, bi);
+        const b = world[bi], x = proxies[bi];
+        let near = false;
+        if (!gpuOn) {
+          const q = sub(pos, b.pos);
+          near = len(q) < b.r * 2 + .24 && outer.every((n, k) => { const R = b.R; const lx = R[0]*q[0]+R[3]*q[1]+R[6]*q[2], ly = R[1]*q[0]+R[4]*q[1]+R[7]*q[2], lz = R[2]*q[0]+R[5]*q[1]+R[8]*q[2]; return lx*n[0]+ly*n[1]+lz*n[2] <= x.hs[k] + .24; });
+        } else { near = dist < 4.5; }
+        p.setPipeline(near ? pIn : pOut); p.setVertexBuffer(0, x.v); p.draw(x.n, 1, 0, bi);
       }
-      p.setPipeline(drawBack); p.draw(3); p.end();
+      p.setPipeline(pBack); p.draw(3); p.end();
     }
     if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
     device.queue.submit([enc.finish()]);
+  }
+  async function gpuWorldBench(nBodies = 256, warmSteps = 80, nFrames = 25, w = 1280, h = 800) {
+    if (!stamps) return null;
+    const prevGpu = $('gpuPhys').checked, prevRun = $('run').checked, prevCnt = $('bodyCount').value;
+    const prevSh = $('shadows').checked, prevSoft = $('soft').value;
+    $('run').checked = false; $('gpuPhys').checked = true;
+    reset(nBodies, 7);
+    // Warm up simulation purely on GPU (0 readback)
+    for (let s = 0; s < warmSteps; s++) {
+      const enc = device.createCommandEncoder();
+      encodeGpuPhysSubsteps(enc, 2, false, false);
+      device.queue.submit([enc.finish()]);
+    }
+    await device.queue.onSubmittedWorkDone();
+    const timePhys = async () => {
+      const v = [];
+      for (let i = 0; i < nFrames + 3; i++) {
+        const enc = device.createCommandEncoder();
+        encodeGpuPhysSubsteps(enc, 2, true, true);
+        enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16);
+        device.queue.submit([enc.finish()]);
+        await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap();
+        if (i >= 3) v.push(Number(q[1] - q[0]) / 1e6);
+      }
+      v.sort((a, b) => a - b); return +v[v.length >> 1].toFixed(3);
+    };
+    const timeRend = async (sh, soft, substeps = 0) => {
+      $('shadows').checked = sh; $('soft').value = String(soft);
+      const v = [];
+      for (let i = 0; i < nFrames + 3; i++) {
+        frame(true, 1, substeps, [w, h]);
+        await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap();
+        if (i >= 3) v.push(Number(q[1] - q[0]) / 1e6);
+      }
+      v.sort((a, b) => a - b); return +v[v.length >> 1].toFixed(3);
+    };
+    const phys2SubMs = await timePhys();
+    const renderOffMs = await timeRend(false, 0, 0);
+    const renderHardMs = await timeRend(true, 0, 0);
+    const renderSoftMs = await timeRend(true, 0.06, 0);
+    // Combined: 2 GPU physics substeps + soft render in one encoder (0 CPU readback)
+    const combinedSoftMs = await (async () => {
+      $('shadows').checked = true; $('soft').value = '0.06';
+      const v = [];
+      for (let i = 0; i < nFrames + 3; i++) {
+        const enc = device.createCommandEncoder();
+        encodeGpuPhysSubsteps(enc, 2, true, false);
+        const view = ctx.getCurrentTexture().createView(), dview = pdepth.createView();
+        const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, timestampWrites: { querySet: qs, endOfPassWriteIndex: 1 } });
+        const proxies = world.map((b, bi) => proxyFor(b, bi, true));
+        p.setBindGroup(0, drawBind);
+        for (let bi = 0; bi < world.length; bi++) { p.setPipeline(drawOut); p.setVertexBuffer(0, proxies[bi].v); p.draw(proxies[bi].n, 1, 0, bi); }
+        p.setPipeline(drawBack); p.draw(3); p.end();
+        enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16);
+        device.queue.submit([enc.finish()]);
+        await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap();
+        if (i >= 3) v.push(Number(q[1] - q[0]) / 1e6);
+      }
+      v.sort((a, b) => a - b); return +v[v.length >> 1].toFixed(3);
+    })();
+    // One-time diagnostic readback to verify physical sanity (finite, inside arena, settled)
+    const diagCnt = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const diagBod = buf(nBodies * 112, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const dEnc = device.createCommandEncoder();
+    dEnc.copyBufferToBuffer(physCnts, 0, diagCnt, 0, 16);
+    dEnc.copyBufferToBuffer(physBodies, 0, diagBod, 0, nBodies * 112);
+    device.queue.submit([dEnc.finish()]);
+    await diagCnt.mapAsync(GPUMapMode.READ); const cntArr = new Uint32Array(diagCnt.getMappedRange().slice(0)); diagCnt.unmap();
+    await diagBod.mapAsync(GPUMapMode.READ); const bodArr = new Float32Array(diagBod.getMappedRange().slice(0)); diagBod.unmap();
+    diagCnt.destroy(); diagBod.destroy();
+    let minY = 1e9, maxY = -1e9, nanCnt = 0, oobCnt = 0;
+    for (let i = 0; i < nBodies; i++) {
+      const x = bodArr[i*28], y = bodArr[i*28+1], z = bodArr[i*28+2];
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) { nanCnt++; continue; }
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (Math.abs(x) > HALF + .1 || Math.abs(z) > HALF + .1 || y < -.05) oobCnt++;
+    }
+    // Render one clean final frame for screenshot inspection if requested
+    frame(false, 1, 0, [w, h]);
+    $('shadows').checked = prevSh; $('soft').value = prevSoft;
+    $('gpuPhys').checked = prevGpu; $('run').checked = prevRun; $('bodyCount').value = prevCnt;
+    return { bodies: nBodies, w, h, phys2SubMs, renderOffMs, renderHardMs, renderSoftMs, combinedSoftMs,
+      pairs: cntArr[0], epaJobs: cntArr[1], contacts: cntArr[2], minY: +minY.toFixed(3), maxY: +maxY.toFixed(3), nanCnt, oobCnt };
   }
   async function gpuTime(n = 25, repeat = 10) {
     if (!stamps) return null; const v = [];
@@ -992,6 +1228,8 @@ async function start() {
 
   // ========================================================== app
   $('proxy').addEventListener('change', e => { mode = e.target.value; reset(); });
+  $('bodyCount').addEventListener('change', () => reset());
+  $('gpuPhys').addEventListener('change', () => { if ($('gpuPhys').checked) syncBodiesToGpu(); });
   $('drop').addEventListener('click', () => reset());
   let drag;
   canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; });
@@ -1002,13 +1240,20 @@ async function start() {
   reset(); let last = performance.now(), acc = 0, avg = 16, statAt = 0, physMs = 0, nc = 0, busy = false;
   function loop(ms) {
     requestAnimationFrame(loop); const dt = Math.min(ms-last, 50); last = ms; avg += (dt-avg)*.05; if (busy) return;
-    if ($('run').checked) { acc += dt/1000; const t = performance.now(); let k = 0; while (acc >= DT && k < 4) { nc = step().length; acc -= DT; k++; } if (k === 4) acc = 0; if (k) physMs += (performance.now()-t - physMs)*.05; }
-    frame();
-    if (ms > statAt) { statAt = ms+500; $('stats').textContent = `${Math.round(1000/avg)} frames per second\n${world.length} bodies, ${nc} contacts\ncollision and response ${physMs.toFixed(1)} ms a frame (runs on the CPU)\nOrange bodies change shape while they move.`; }
+    const gpuOn = $('gpuPhys').checked;
+    let gpuSteps = 0;
+    if ($('run').checked) {
+      if (gpuOn) { gpuSteps = 2; }
+      else { acc += dt/1000; const t = performance.now(); let k = 0; while (acc >= DT && k < 4) { nc = step().length; acc -= DT; k++; } if (k === 4) acc = 0; if (k) physMs += (performance.now()-t - physMs)*.05; }
+    }
+    frame(false, 1, gpuSteps);
+    if (ms > statAt) { statAt = ms+500; $('stats').textContent = gpuOn
+      ? `${Math.round(1000/avg)} frames per second\n${world.length} bodies (100% GPU physics, 0 readback)\nOrange bodies morph live on GPU.`
+      : `${Math.round(1000/avg)} frames per second\n${world.length} bodies, ${nc} contacts\ncollision and response ${physMs.toFixed(1)} ms a frame (runs on the CPU)\nOrange bodies change shape while they move.`; }
   }
   const quiet = f => async (...a) => { busy = true; try { return await f(...a); } finally { busy = false; } };
-  window.col = { gpuNarrow: quiet(gpuNarrow), diagnose: quiet(diagnose), agreement: quiet(agreement), proxies: quiet(async (...a) => proxies(...a)), scene: quiet(scene), pairCost: quiet(async (...a) => pairCost(...a)),
-    frameCost: quiet(async (...a) => frameCost(...a)), rebuildCost: quiet(async () => rebuildCost()), gpuTime: quiet(gpuTime), reset, step, counters, stamps,
+  window.col = { gpuNarrow: quiet(gpuNarrow), gpuWorldBench: quiet(gpuWorldBench), diagnose: quiet(diagnose), agreement: quiet(agreement), proxies: quiet(async (...a) => proxies(...a)), scene: quiet(scene), pairCost: quiet(async (...a) => pairCost(...a)),
+    frameCost: quiet(async (...a) => frameCost(...a)), rebuildCost: quiet(async () => rebuildCost()), gpuTime: quiet(gpuTime), reset, step, counters, stamps, opts,
     run: n => { for (let i = 0; i < n; i++) step(); }, get world() { return world; }, adapter };
   requestAnimationFrame(loop);
   if (new URLSearchParams(location.search).get('bench') === '1') {

@@ -1,6 +1,69 @@
-// Shared support-map WGSL used by wild/index.html and wild/scene.html.
-export const WGSL = (filterable, count = false) => /* wgsl */`
-struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, opt: vec4f, sun: vec4f, dbg: vec4f };
+// Shared support-map WGSL and light-space 2D shadow-tile binner used by wild/index.html, wild/scene.html, and wild/collide.html.
+export function buildShadowTiles(parts, sunDir, amp, getCenter, getRadius, isCutter, G = 32, cache = null) {
+  const sl = Math.hypot(sunDir[0], sunDir[1], sunDir[2]) || 1;
+  const lx = sunDir[0] / sl, ly = sunDir[1] / sl, lz = sunDir[2] / sl;
+  const ax = Math.abs(lx) > 0.7 ? 0 : 1, ay = Math.abs(lx) > 0.7 ? 1 : 0;
+  let ux = ly * 0 - lz * ay, uy = lz * ax - lx * 0, uz = lx * ay - ly * ax;
+  const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+  const vx = ly * uz - lz * uy, vy = lz * ux - lx * uz, vz = lx * uy - ly * ux;
+  const np = parts.length, invLy = 1 / Math.max(ly, 0.05);
+  const cu = cache?.cu?.length >= np ? cache.cu : new Float32Array(np);
+  const cv = cache?.cv?.length >= np ? cache.cv : new Float32Array(np);
+  const cr = cache?.cr?.length >= np ? cache.cr : new Float32Array(np);
+  const active = cache?.active?.length >= np ? cache.active : new Uint8Array(np);
+  let uMin = 1e9, uMax = -1e9, vMin = 1e9, vMax = -1e9, yMin = 0, nAct = 0;
+  for (let i = 0; i < np; i++) {
+    const p = parts[i];
+    if (isCutter(p)) { active[i] = 0; continue; }
+    active[i] = 1; nAct++;
+    const c = getCenter(p), rw = getRadius(p);
+    if (c[1] - rw < yMin) yMin = c[1] - rw;
+  }
+  for (let i = 0; i < np; i++) {
+    if (!active[i]) continue;
+    const p = parts[i], c = getCenter(p), rw = getRadius(p);
+    const maxT = Math.max(0, (c[1] + rw - yMin) * invLy) + rw;
+    const r = rw + amp * maxT * 1.08 + 0.02;
+    const u = c[0] * ux + c[1] * uy + c[2] * uz, v = c[0] * vx + c[1] * vy + c[2] * vz;
+    cu[i] = u; cv[i] = v; cr[i] = r;
+    if (u - r < uMin) uMin = u - r; if (u + r > uMax) uMax = u + r;
+    if (v - r < vMin) vMin = v - r; if (v + r > vMax) vMax = v + r;
+  }
+  const nCells = G * G;
+  const counts = cache?.counts?.length === nCells ? cache.counts : new Uint32Array(nCells);
+  const grid = cache?.grid?.length === nCells * 2 ? cache.grid : new Uint32Array(nCells * 2);
+  counts.fill(0);
+  if (nAct === 0) {
+    grid.fill(0);
+    const list = cache?.list ?? new Uint32Array(4);
+    return { grid, list, total: 0, uniform: [ux, uy, uz, 0, vx, vy, vz, 0, 1, 1, G, 0], cu, cv, cr, active, counts };
+  }
+  const invU = G / Math.max(uMax - uMin, 1e-3), invV = G / Math.max(vMax - vMin, 1e-3);
+  for (let i = 0; i < np; i++) {
+    if (!active[i]) continue;
+    const x0 = Math.max(0, Math.min(G - 1, Math.floor((cu[i] - cr[i] - uMin) * invU)));
+    const x1 = Math.max(0, Math.min(G - 1, Math.floor((cu[i] + cr[i] - uMin) * invU)));
+    const y0 = Math.max(0, Math.min(G - 1, Math.floor((cv[i] - cr[i] - vMin) * invV)));
+    const y1 = Math.max(0, Math.min(G - 1, Math.floor((cv[i] + cr[i] - vMin) * invV)));
+    for (let y = y0; y <= y1; y++) { const row = y * G; for (let x = x0; x <= x1; x++) counts[row + x]++; }
+  }
+  let total = 0;
+  for (let t = 0; t < nCells; t++) { grid[t * 2] = total; grid[t * 2 + 1] = counts[t]; total += counts[t]; counts[t] = grid[t * 2]; }
+  const cap = Math.max(total, 4);
+  const list = cache?.list?.length >= cap ? cache.list : new Uint32Array(Math.max(cap, 4096));
+  for (let i = 0; i < np; i++) {
+    if (!active[i]) continue;
+    const x0 = Math.max(0, Math.min(G - 1, Math.floor((cu[i] - cr[i] - uMin) * invU)));
+    const x1 = Math.max(0, Math.min(G - 1, Math.floor((cu[i] + cr[i] - uMin) * invU)));
+    const y0 = Math.max(0, Math.min(G - 1, Math.floor((cv[i] - cr[i] - vMin) * invV)));
+    const y1 = Math.max(0, Math.min(G - 1, Math.floor((cv[i] + cr[i] - vMin) * invV)));
+    for (let y = y0; y <= y1; y++) { const row = y * G; for (let x = x0; x <= x1; x++) list[counts[row + x]++] = i; }
+  }
+  return { grid, list, total, uniform: [ux, uy, uz, uMin, vx, vy, vz, vMin, invU, invV, G, 1], cu, cv, cr, active, counts };
+}
+
+export const WGSL = (filterable, count = false, tileShadow = false) => /* wgsl */`
+struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, opt: vec4f, sun: vec4f, dbg: vec4f${tileShadow ? ', shU: vec4f, shV: vec4f, shInfo: vec4f' : ''} };
 // m0..m2: rows of the world-to-local matrix, w = centre. a: bound radius, map A, map B, blend. k: kind, cutter 1, cutter 2, exact type.
 struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, col: vec4f, k: vec4f, dims: vec4f, mid: vec4f };
 struct Hit { t: f32, n: vec3f, ok: bool };
@@ -9,6 +72,7 @@ var<private> nSup: u32; var<private> nBall: u32; var<private> nHit: u32; var<pri
 @group(0) @binding(1) var<storage, read> parts: array<Part>;
 @group(0) @binding(2) var maps: texture_2d_array<f32>;
 ${filterable ? '@group(0) @binding(3) var smp: sampler;' : ''}
+${tileShadow ? '@group(0) @binding(6) var<storage, read> shGrid: array<vec2u>;\n@group(0) @binding(7) var<storage, read> shList: array<u32>;' : ''}
 
 fn octEnc(n: vec3f) -> vec2f {
   var p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
@@ -302,6 +366,28 @@ fn shadowPart(pi: i32, o: vec3f, dw: vec3f, amp: f32, useExact: bool) -> f32 {
 }
 fn sunlight(p: vec3f, l: vec3f, useExact: bool, own: i32) -> f32 {
   let np = i32(u.view.z); let amp = select(u.sun.w, 0., useExact);
+  ${tileShadow ? `if (u.shInfo.w > .5) {
+    let G = i32(u.shInfo.z);
+    let cu = i32(floor((dot(p, u.shU.xyz) - u.shU.w) * u.shInfo.x));
+    let cv = i32(floor((dot(p, u.shV.xyz) - u.shV.w) * u.shInfo.y));
+    if (cu < 0 || cu >= G || cv < 0 || cv >= G) { return 1.; }
+    let cell = shGrid[u32(cv * G + cu)];
+    if (amp <= 0.) {
+      for (var k = 0u; k < cell.y; k++) {
+        let i = i32(shList[cell.x + k]); if (i == own) { continue; }
+        let h = partHit(i, p, l, false, useExact);
+        if (h.ok && h.t > 2e-3) { return 0.; }
+      }
+      return 1.;
+    }
+    var vis = 1.;
+    for (var k = 0u; k < cell.y; k++) {
+      let i = i32(shList[cell.x + k]); if (i == own) { continue; }
+      vis = min(vis, shadowPart(i, p, l, amp, useExact));
+      if (vis <= 0.) { return 0.; }
+    }
+    return vis;
+  }` : ''}
   if (amp <= 0.) {
     for (var i = 0; i < np; i++) {
       if (parts[i].k.x > .5 || i == own) { continue; }
@@ -337,7 +423,7 @@ fn lit(p: vec3f, n: vec3f, alb: vec3f, gloss: f32, rd: vec3f, sun: f32) -> vec3f
   return mix(col, sky(rd), 1. - exp(-max(length(p - u.pos.xyz) - 14., 0.) * .05));
 }
 `;
-export const PROXY = profile => SHADE + /* wgsl */`
+export const PROXY = (profile, allowShadows = true) => SHADE + /* wgsl */`
 @group(0) @binding(4) var hidden: texture_depth_2d;
 ${profile ? '@group(0) @binding(5) var<storage, read_write> tot: array<atomic<u32>, 8>;' : ''}
 fn proj(p: vec3f) -> vec4f {
@@ -367,7 +453,7 @@ fn shadePart(v: V, cull: bool) -> Out {
   let p = ro + h.t * rd; let z = dot(p - ro, u.fwd.xyz); o.depth = (z - .1) * 100. / 99.9 / z;
   if (u.opt.x == 1.) { o.col = tone(h.n * .5 + .5, v.clip.xy); return o; }
   let L = normalize(u.sun.xyz); var sun = max(dot(h.n, L), 0.);
-  if (u.opt.y > .5 && sun > 0.) { sun *= sunlight(p + h.n * 4e-3, L, false, i32(h.id)); }
+  ${allowShadows ? 'if (u.opt.y > .5 && sun > 0.) { sun *= sunlight(p + h.n * 4e-3, L, false, i32(h.id)); }' : ''}
   o.col = tone(lit(p, h.n, h.col.rgb, h.col.a, rd, sun), v.clip.xy); return o;
 }
 @fragment fn fsProxy(v: V) -> Out { return shadePart(v, true); }
@@ -378,7 +464,7 @@ fn shadePart(v: V, cull: bool) -> Out {
   let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
   let ro = u.pos.xyz; let rd = camRay(uv); var col = sky(rd);
   if (rd.y < -1e-5) { let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.); var sun = max(dot(n, normalize(u.sun.xyz)), 0.);
-    if (u.opt.y > .5) { sun *= sunlight(p + n * 4e-3, normalize(u.sun.xyz), false, -1); }
+    ${allowShadows ? 'if (u.opt.y > .5) { sun *= sunlight(p + n * 4e-3, normalize(u.sun.xyz), false, -1); }' : ''}
     col = select(lit(p, n, groundAlb(p), .1, rd, sun), n * .5 + .5, u.opt.x == 1.); }
   return tone(col, frag.xy);
 }`;

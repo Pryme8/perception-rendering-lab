@@ -382,4 +382,35 @@ Other settings tried: splitting threshold 1% instead of 5% (32, flood) gave 10,2
   - `car`: no shadow `0.170 → 0.176 ms`, hard `0.465 → 0.378 ms` (−19%), soft (`0.06`) `0.632 → 0.587 ms` (−7%), triangles `0.013 ms`.
   - `bench` (100 shapes): no shadow `0.161 → 0.167 ms`, hard `1.137 → 1.111 ms` (was `1.599 ms` before splitting), soft (`0.06`) `1.881 → 1.480 ms` (−21%), triangles `0.023 ms`.
 - **Scene loader (`wild/scene.html`):** Added compute-shader GPU atlas bake (`BAKE_ATLAS`, with 256-byte aligned row stride verified at `S = 32` and non-power-of-two `S = 48`), single-draw batched `hide` and `shade` passes (`partId` per vertex), identity-matrix fast path, and frustum culling. Verified against base `24f4c13` on a local 400-box synthetic city (`1280×800`, `32²` maps): `sealed` (1,691 parts) GPU `0.443 → 0.140 ms` (`3.2×` faster, triangles `0.016 ms`), missing `1.28% → 1.29%`, depth off `0.24% → 0.26%`; `patch` (400 parts) `0.101 → 0.102 ms`. Hill Valley was not re-downloaded in this pass (earlier run: patches 0.48 ms GPU / 0.3 ms CPU; sealed 0.25 ms GPU / 0.2 ms CPU).
-- **Still owed:** Pixel-for-pixel comparison of two-sided soft penumbrae against a many-ray area-light reference.
+
+## Light-space 2D tile shadow binning, shadowless pipelines, and 64-ray area-light reference (2026-12-24)
+
+- **Light-space `32×32` tile shadow binning (`buildShadowTiles` in `wild/support-shaders.js`):** Projects each occluder into the orthographic light plane with a conservatively inflated radius `rw + amp * maxT * 1.08 + 0.02` so every pixel's `sunlight()` checks only parts whose penumbra cone can reach it. Verified **0 pixel difference** (`maxD = 0`, `diffPx = 0 / 1,024,000`) against the full `O(N)` loop on `car` and `bench` (hard and soft).
+- **Specialized shadowless proxy pipelines (`allowShadows = false`):** Strips `sunlight()` and the 16-vertex EPA arrays from the compiled shader when shadows are unchecked.
+- **Measured alone on RTX 5080 (1280×800, 128² maps, proxy renderer, untiled → tiled):**
+  - `car`: off `0.168 ms`, hard `0.419 → 0.337 ms` (**1.24×**), soft (`0.06`) `0.639 → 0.468 ms` (**1.37×**), triangles `0.013 ms`.
+  - `bench` (100 shapes): off `0.160 ms`, hard `1.178 → 0.270 ms` (**4.36×**), soft (`0.06`) `1.581 → 0.394 ms` (**4.01×**), triangles `0.023 ms`.
+  - `torus` (16 parts): off `0.089 ms`, hard `0.380 → 0.237 ms` (**1.60×**), soft (`0.06`) `0.592 → 0.376 ms` (**1.57×**).
+  - `morph` (1 part): off `0.027 ms`, hard `0.100 → 0.117 ms`, soft `0.168 → 0.167 ms`.
+- **64-ray Vogel-disc area-light ground truth (`wild.shadowAccuracy`, 256×256, 64 rays/px):**
+
+| Scene (lamp `amp`) | Surface px / Penumbra px | All-px MAE / RMSE | Correlation $r$ | Penumbra MAE / RMSE | Penumbra Bias / P95 |
+|---|---:|---:|---:|---:|---:|
+| Car (`0.06`) | 62,754 / 389 | 0.0002 / 0.0029 | 0.9998 | 0.0314 / 0.0374 | +0.0020 / 0.0668 |
+| Car (`0.12`) | 62,754 / 759 | 0.0004 / 0.0044 | 0.9995 | 0.0312 / 0.0397 | +0.0029 / 0.0722 |
+| Test 3 shapes (`0.06`) | 62,071 / 1,073 | 0.0005 / 0.0047 | 0.9997 | 0.0292 / 0.0359 | −0.0060 / 0.0599 |
+| 100 shapes (`0.06`) | 61,941 / 3,082 | 0.0015 / 0.0085 | 0.9995 | 0.0305 / 0.0382 | −0.0092 / 0.0680 |
+| Morph (`0.06`) | 62,976 / 471 | 0.0002 / 0.0032 | 0.9997 | 0.0297 / 0.0366 | −0.0023 / 0.0622 |
+
+## Non-triangle baseline: analytic SDF sphere tracing (`wild/sdf-baseline.html`, 2026-12-24)
+
+Measured alone on RTX 5080 (`Hart 1996` sphere tracing, 96 primary steps, 48-step hard / IQ $k=16$ soft shadows, unaccelerated linear primitive scan without a BVH) on the same scenes and resolutions:
+
+| Scene (resolution) | Analytic SDF off / hard / soft | Support Maps (tiled) or Resonant Compute | Ratio |
+|---|---:|---:|---:|
+| `test` 3 shapes (1280×800) | 0.520 / 0.945 / 0.939 ms | Support Maps: ~0.09 / ~0.18 / ~0.28 ms | ~3–6× faster |
+| `car` 19 parts + 4 CSG cuts (1280×800) | 3.561 / 6.292 / 6.236 ms | Support Maps: **0.168 / 0.337 / 0.468 ms** | **21× / 19× / 13×** |
+| `bench` 100 shapes (1280×800) | 14.896 / 26.280 / 26.400 ms | Support Maps: **0.160 / 0.270 / 0.394 ms** | **93× / 97× / 67×** |
+| `c60` 60 spheres (1920×1080) | 11.943 / 18.564 / 19.048 ms | Resonant Compute (sh+GI): **0.889 / 1.780 ms** | **10–21×** |
+
+*Note:* The SDF baseline uses a plain linear loop over primitives (no BVH or rasterized bounding proxy), while Support Maps use 42-plane proxies + `32×32` light-space tiles; a BVH-accelerated SDF renderer would close much of this gap.

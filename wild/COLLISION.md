@@ -126,6 +126,8 @@ Draw time, GPU timestamp queries, median of 25 samples of 10 passes each, 36 bod
 | At the drop | 0.77 ms | 0.40 ms |
 | Settled | 0.69 ms | 0.38 ms |
 
+After porting the 42-plane proxy renderer, hardware-filtered `rgba32float` texture arrays, specialized shadowless proxy pipelines, and `32×32` light-space tile shadow binning (`buildShadowTiles` from `support-shaders.js`), GPU render time at 1280×800 (RTX 5080, 36 bodies after 60 steps) dropped to **0.081 ms** (no shadows), **0.288 ms** (hard shadows, vs `0.422 ms` untiled), and **0.446 ms** (two-sided soft shadows, lamp size 0.06, vs `0.635 ms` untiled), with **0 pixel difference** between tiled and untiled shadows and drawn-vs-collider median agreement `0.00018`.
+
 No triangle renderer was timed for this scene.
 
 ### 3. Shapes that change
@@ -174,3 +176,17 @@ Measured alone on RTX 5080 at 1280×800 against base commit `24f4c13` (`paper/vi
   - 4,096 pairs: `2.03–2.05 ms` GPU (`2,001–2,016 pairs/ms`, round trip `2.8–3.8 ms`, CPU `57.4–57.7 ms`; base `2.228 ms` GPU).
   - 16,384 pairs: `2.25–2.29 ms` GPU (`7,142–7,269 pairs/ms`, round trip `5.1–6.3 ms`, CPU `227.6–236.2 ms`; base `2.818 ms` GPU, `+23–25%` faster).
   - Agreement vs CPU (4,096 pairs): `0` touching disagreements, `0` EPA failures, separation difference median `0`, p95 `0.00002`, normal angle median `0.00987°` (identical to base).
+
+## Full GPU-resident rigid-body physics (`wild/gpu-physics.js`, 2026-12-24)
+
+Closes the earlier "nothing downstream of it runs on the GPU" limitation. Checking **"Physics on GPU (zero readback)"** in `wild/collide.html` runs the entire physics step (`csPrep` → `csBroad` with 5 arena walls + sphere pairs → `csPrepInd` → `csPhysGjk` → indirect `csPhysEpa` → 6 iterations of fixed-point `i32` atomic relaxed-Jacobi `csSolveContacts` + `csSolveApply` → `csIntegrate`) directly into the renderer's shared `parts` (`pbo`) storage buffer with **zero CPU readback per frame** (morphing shapes update their weights live on GPU inside conservative static 42-plane proxies).
+
+Measured alone on RTX 5080 at `1280×800` via `col.gpuWorldBench(n, 90, 25, 1280, 800)` (2 substeps/frame, `0` NaN, `0` out-of-bounds across all runs):
+
+| Bodies | GPU physics (2 substeps) | Render off | Render hard (untiled) | Render soft 0.06 (untiled) | Combined GPU (phys + soft) | Pairs / EPA / contacts |
+|---:|---:|---:|---:|---:|---:|---:|
+| 36 | **0.820 ms** | 0.088 ms | 0.355 ms | 0.525 ms | **1.552 ms** | 68 / 38 / 187 |
+| 128 | **1.875 ms** | 0.233 ms | 1.741 ms | 2.475 ms | **4.621 ms** | 787 / 416 / 917 |
+| 256 | **2.360 ms** | 0.433 ms | 5.411 ms | 7.543 ms | **10.144 ms** | 2,958 / 1,553 / 2,571 |
+
+Limits: GPU-resident shadow binning is not yet moved onto the GPU, so shadows in GPU-physics mode fall back to the untiled `O(N)` loop (`7.54 ms` at 256 bodies vs `0.433 ms` render without shadows); broad phase is currently $O(N^2)$ bounding spheres per body thread (`2.36 ms` total physics at 256 bodies) and would need a uniform grid / LBVH for thousands of bodies.
