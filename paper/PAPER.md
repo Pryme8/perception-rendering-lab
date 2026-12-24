@@ -355,6 +355,25 @@ light's picture is the one already drawn for hard shadows, so nothing new is ren
 are sharp where a thing touches the ground and widen with distance, by eye; not compared with a ray-traced area
 light. `figures/res-city-soft.png`.
 
+**The build on the graphics card (added 2026-12-25).** Everything in the build that sums over a packet's
+neighbours now runs as compute passes: the sharpness of each packet, the faces round a corner that cut its disc,
+and the phase lock (two rounds for the plain sum and two for the sum that keeps each face to itself, each round
+reading all phases from one buffer and writing to another). The CPU only sorts packets into a hashed grid. The
+results agree with the CPU build: sharpness to 2 parts in a million, the same cutting faces for every packet, and
+locked phases within 0.0005 radians at the 99th centile (worst 0.05) on the cube, figure, knot and showcase.
+
+| Build (neighbour sums) | Packets | CPU | Graphics card |
+|---|---|---|---|
+| Figure | 11,047 | 417 ms | 24 ms |
+| Knot | 15,928 | 1,005 ms | 47 ms |
+| Showcase | 37,707 | 3,165 ms | 77 ms |
+| Hill Valley (no lock) | 345,451 | 22.3 s | 0.24 s |
+
+Wall-clock times in the page, one run each. Choosing the packets is still on the CPU but now uses plain arrays
+(12.7 s to 3.5 s for the same 345,451 packets). Loading the town at that size is now about 11 s after the
+download, of which 6 s is reading the scene's meshes and textures; the "32 s" in the table above was measured
+before this change, at 168,831 packets.
+
 ## 3. Light gathered by the packets
 
 Direct light and shadows are per pixel. Everything else (sky, bounces, light from glowing objects) is

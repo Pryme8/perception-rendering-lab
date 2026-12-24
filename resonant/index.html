@@ -102,6 +102,63 @@ const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 
 // ---------------------------------------------------------------- shaders
 // Sums the packets near each voxel into a complex field, plus blended colour and material.
+// The packet build on the graphics card. The CPU only sorts packets into a hashed grid; every sum over a packet's
+// neighbours (how sharply the surface turns there, which faces lie round a corner, and the phase lock) runs here.
+const BUILD_HEAD = /* wgsl */`
+struct BP { a: vec4f, b: vec4f, c: vec4f };   // a: packets, hash mask, which phase to lock, crease.  b: 1 / cell, reach squared, sum radius squared, amplitude.  c: K, sharpness, 1 / 2st^2, 1 / 2sn^2
+struct Pt { p: vec4f, n: vec4f };
+@group(0) @binding(0) var<uniform> bp: BP;
+@group(0) @binding(1) var<storage, read> pts: array<Pt>;
+@group(0) @binding(2) var<storage, read> start: array<u32>;
+@group(0) @binding(3) var<storage, read> order: array<u32>;
+fn key(c: vec3i) -> u32 { let u = bitcast<vec3u>(c); return ((u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u)) & u32(bp.a.y); }
+`;
+// Every packet in the 27 cells round p. Two cells can share a slot in the hashed grid; a slot is visited once.
+const NEARBY = body => `{ var seen: array<u32, 27>; var ns = 0; let c0 = vec3i(floor(p * bp.b.x));
+  for (var cc = 0; cc < 27; cc++) { let kk = key(c0 + vec3i(cc % 3, (cc / 3) % 3, cc / 9) - 1);
+    var dup = false; for (var q = 0; q < ns; q++) { if (seen[q] == kk) { dup = true; } }
+    if (dup) { continue; } seen[ns] = kk; ns++;
+    for (var q = start[kk]; q < start[kk + 1u]; q++) { let j = order[q]; let nj = pts[j].n.xyz; let d = pts[j].p.xyz - p; let d2 = dot(d, d);
+      ${body}
+    } } }`;
+const BUILD_SHARP = BUILD_HEAD + /* wgsl */`
+@group(0) @binding(4) var<storage, read_write> info: array<vec4f>;   // sharpness, the packet whose face lies round the corner, a second one
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= u32(bp.a.x)) { return; }
+  let p = pts[i].p.xyz; let n = pts[i].n.xyz; let none = 0xffffffffu;
+  var fold = 0.; var side = 0.; var bend = 0.; var cnt = 0.; var best = 1e30; var bj = none;
+  ${NEARBY(`if (j == i || d2 >= bp.b.y) { continue; }
+      let c = dot(n, nj);
+      if (c < .77) { fold += 1.; let outw = dot(d, n) > 0.; side += select(1., -1., outw); if (!outw && (d2 < best || (d2 == best && j < bj))) { best = d2; bj = j; } }
+      else { bend += 1. - c; cnt += 1.; }`)}
+  var sharp = 1. - smoothstep(.07, .24, sqrt(max(0., 2. * bend) / max(cnt, 1.)));
+  var a = -1.; var b = -1.;
+  if (fold >= 2.) { sharp = bp.a.w * select(-1., 1., side >= 0.);
+    if (bp.a.w > 0. && bj != none) { a = f32(bj); let nb = pts[bj].n.xyz; var best2 = 1e30; var b2 = none;
+      ${NEARBY(`if (j == i || j == bj || d2 >= bp.b.y || dot(n, nj) >= .77 || dot(d, n) > 0. || dot(nb, nj) > .77) { continue; }
+      if (d2 < best2 || (d2 == best2 && j < b2)) { best2 = d2; b2 = j; }`)}
+      if (b2 != none) { b = f32(b2); } } }
+  info[i] = vec4f(sharp, a, b, 0.);
+}`;
+const BUILD_LOCK = BUILD_HEAD + /* wgsl */`
+@group(0) @binding(4) var<storage, read> info: array<vec4f>;
+@group(0) @binding(5) var<storage, read> phIn: array<vec2f>;        // phase for the plain sum, phase for the sum that keeps each face to itself
+@group(0) @binding(6) var<storage, read_write> phOut: array<vec2f>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= u32(bp.a.x)) { return; }
+  let p = pts[i].p.xyz; let n = pts[i].n.xyz; let own = bp.a.z > 1.5;
+  var re = 0.; var im = 0.;
+  ${NEARBY(`if (d2 >= bp.b.z) { continue; }
+      let dn = -dot(d, nj); let a = bp.b.w * exp(-(d2 - dn * dn) * bp.c.z - dn * dn * bp.c.w);
+      if (a < 1e-5 || (own && dot(n, nj) < .77)) { continue; }
+      let w = a * exp(clamp(bp.c.y * info[j].x * dn, -40., 40.)); let ph = bp.c.x * dn + select(phIn[j].x, phIn[j].y, own);
+      re += w * cos(ph); im += w * sin(ph);`)}
+  var fix = 0.; if (abs(re) + abs(im) > 1e-30) { fix = atan2(im, re); }
+  var o = phIn[i]; if (own) { o.y -= fix; } else { o.x -= fix; }
+  phOut[i] = o;
+}`;
 const BAKE = /* wgsl */`
 struct Params { half: vec4f, wave: vec4f };   // wave = K, sharpness, voxel size, cells per axis
 struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f, tu: vec4f, tv: vec4f, tx: vec4f };
@@ -1006,14 +1063,19 @@ function scatter(s, M, rnd, inside) {
 // Picks N evenly spaced points, coarse spacing first, so any prefix of the result is an even, coarser set.
 function progressive(c, N) {
   const order = [], levels = [], taken = new Uint8Array(c.n), rFinal = Math.sqrt(.5 * c.area / N), L = 9;
-  const out = new Float32Array(c.n * 3);
+  const out = new Float32Array(c.n * 3), next = new Int32Array(N + 1); let SLOT = 1024; while (SLOT < 2 * N) SLOT *= 2;
   for (let l = 0; l < L && order.length < N; l++) {
-    const r = rFinal * 2 ** ((L - 1 - l) / 2), grid = hashGrid(out, order.length, r);
+    // Chosen points sit in a hashed grid of plain arrays (a chain per slot); two cells sharing a slot only costs a distance test.
+    const r = rFinal * 2 ** ((L - 1 - l) / 2), inv = 1 / r, r2 = r * r, head = new Int32Array(SLOT).fill(-1);
+    const slot = (x, y, z) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & (SLOT - 1);
+    const put = k => { const q = slot(Math.floor(out[k*3] * inv), Math.floor(out[k*3+1] * inv), Math.floor(out[k*3+2] * inv)); next[k] = head[q]; head[q] = k; };
+    for (let k = 0; k < order.length; k++) put(k);
     for (let i = 0; i < c.n && order.length < N; i++) {
-      if (taken[i]) continue; let clash = false;
-      grid.near(c.pos[i*3], c.pos[i*3+1], c.pos[i*3+2], r * r, () => { clash = true; });
+      if (taken[i]) continue; const x = c.pos[i*3], y = c.pos[i*3+1], z = c.pos[i*3+2], cx = Math.floor(x * inv), cy = Math.floor(y * inv), cz = Math.floor(z * inv); let clash = false;
+      for (let dz = -1; dz <= 1 && !clash; dz++) for (let dy = -1; dy <= 1 && !clash; dy++) for (let dx = -1; dx <= 1 && !clash; dx++)
+        for (let j = head[slot(cx + dx, cy + dy, cz + dz)]; j >= 0; j = next[j]) if ((out[j*3] - x) ** 2 + (out[j*3+1] - y) ** 2 + (out[j*3+2] - z) ** 2 < r2) { clash = true; break; }
       if (clash) continue;
-      out.set(c.pos.subarray(i * 3, i * 3 + 3), order.length * 3); grid.add(order.length); taken[i] = 1; order.push(i);
+      out.set(c.pos.subarray(i * 3, i * 3 + 3), order.length * 3); put(order.length); taken[i] = 1; order.push(i);
     }
     levels.push(order.length);
   }
@@ -1111,7 +1173,11 @@ async function unpack(buf) {
 }
 
 // ---------------------------------------------------------------- building the packets for one level of detail
-let model = null, G = null, awake = false, CLIP = true, OWN_FACE = false, FOLLOW = true;
+let model = null, G = null, awake = false, CLIP = true, OWN_FACE = false, FOLLOW = true, GPU_BUILD = !new URLSearchParams(location.search).has('cpu');
+// The links that carry ripples between neighbouring packets, made the first time something strikes the surface.
+function links(g) { const h = g.h, grid = hashGrid(g.pos, g.n, 1.9 * h), A = [], B = [], W = []; let mean = 0;
+  for (let i = 0; i < g.n; i++) grid.near(g.pos[i*3], g.pos[i*3+1], g.pos[i*3+2], (1.9 * h) ** 2, (j, d2) => { if (j > i) { const w = Math.exp(-d2 / (2 * h * h)); A.push(i); B.push(j); W.push(w); mean += 2 * w * d2 / g.n; } });
+  g.a = Uint32Array.from(A); g.b = Uint32Array.from(B); g.w = Float32Array.from(W, w => w * 4 / mean); }
 function build() {
   const pts = model.pts, n = Math.min(P.count, pts.n), h = Math.sqrt(pts.area / n), K = 2 * Math.PI / P.lambda;
   const g = G = { n, pos: pts.pos, nor: pts.nor, col: pts.col, h, st: 1.1 * h, sn: model.fine ? P.lambda / 4 : Math.max(P.lambda / 4, 1.3 * VOX), amp: 1 / (2 * Math.PI * 1.21),
@@ -1120,15 +1186,14 @@ function build() {
   if (pts.uvf) { g.uvf = pts.uvf; g.tex = pts.tex; g.tint = pts.tint; }
   if (n > 60000) { const r = Math.max(3.4 * g.st, 3 * g.sn); g.fineGrid = hashGrid(g.pos, n, r); g.fineR2 = r * r; }
   // Per-packet sharpness: full on flat faces and folds, zero where the surface curves, negative on inward folds.
-  const reach = 2.6 * h, grid = hashGrid(g.pos, n, reach), A = [], B = [], W = []; let mean = 0;
-  for (let i = 0; i < n; i++) {
+  const reach = 2.6 * h, grid = GPU_BUILD ? null : hashGrid(g.pos, n, reach);
+  for (let i = 0; i < n && !GPU_BUILD; i++) {
     const x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2], nx = g.nor[i*3], ny = g.nor[i*3+1], nz = g.nor[i*3+2];
     let fold = 0, side = 0, bend = 0, cnt = 0; const over = [];   // over: neighbours across an outward fold
     grid.near(x, y, z, reach * reach, (j, d2) => {
       if (j === i) return;
       const c = nx * g.nor[j*3] + ny * g.nor[j*3+1] + nz * g.nor[j*3+2];
       if (c < .77) { fold++; const out = (g.pos[j*3] - x) * nx + (g.pos[j*3+1] - y) * ny + (g.pos[j*3+2] - z) * nz > 0; side += out ? -1 : 1; if (!out) over.push([d2, j]); } else { bend += 1 - c; cnt++; }
-      if (j > i && d2 < (1.9 * h) ** 2) { const w = Math.exp(-d2 / (2 * h * h)); A.push(i); B.push(j); W.push(w); mean += 2 * w * d2 / n; }
     });
     const flat = 1 - smooth(.07, .24, Math.sqrt(Math.max(0, 2 * bend) / Math.max(cnt, 1)));   // identical normals can round to a dot product a hair over 1
     g.sharp[i] = fold >= 2 ? model.crease * (side >= 0 ? 1 : -1) : flat;
@@ -1138,7 +1203,6 @@ function build() {
       for (const [, j] of over) { const J = j * 3; if (first >= 0 && g.nor[first*3] * g.nor[J] + g.nor[first*3+1] * g.nor[J+1] + g.nor[first*3+2] * g.nor[J+2] > .77) continue;
         g.clip.set([g.nor[J], g.nor[J+1], g.nor[J+2], g.nor[J] * g.pos[J] + g.nor[J+1] * g.pos[J+1] + g.nor[J+2] * g.pos[J+2]], i * 8 + used * 4); g.clipOf[i*2+used] = j; first = j; if (++used === 2) break; } }
   }
-  g.a = Uint32Array.from(A); g.b = Uint32Array.from(B); g.w = Float32Array.from(W, w => w * 4 / mean);   // links that carry ripples
   // Coarse cells: which packets can reach each one, and how far the empty ones are from anything.
   const R = 3 * Math.max(g.st, g.sn), cnt = new Uint32Array(CD ** 3), cl = v => Math.max(0, Math.min(CD - 1, Math.floor((v + HALF) / CELL)));
   const each = fn => { for (let i = 0; i < n; i++) { const x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2];
@@ -1156,14 +1220,14 @@ function build() {
         const q = X + CD * (Y + CD * Z); if (!cnt[q] && !cells[q*4+2]) { cells[q*4+2] = d; next.push(q); } } }
     frontier = next; }
   // Phase lock: nudge each packet so the summed phase, not just its own, is zero at its centre.
-  for (let pass = 0; pass < (model.lock === false ? 0 : 2); pass++) {   // lock off: the surface is the packets' weighted average, which smooths noisy points
+  for (let pass = 0; pass < (model.lock === false || GPU_BUILD ? 0 : 2); pass++) {   // lock off: the surface is the packets' weighted average, which smooths noisy points
     g.eff.set(g.phase); const fix = new Float32Array(n);
     for (let i = 0; i < n; i++) { const f = psi(g.pos[i*3], g.pos[i*3+1], g.pos[i*3+2]); fix[i] = Math.atan2(f[1], f[0]); }
     for (let i = 0; i < n; i++) g.phase[i] -= fix[i];
   }
   // The same lock again for the sum that keeps each face to itself (used when packets draw themselves).
   g.phaseOwn = new Float32Array(n);
-  if (model.crease > 0) for (let pass = 0; pass < 2; pass++) {
+  if (model.crease > 0 && !GPU_BUILD) for (let pass = 0; pass < 2; pass++) {
     g.eff.set(g.phaseOwn); const fix = new Float32Array(n);
     for (let i = 0; i < n; i++) { const f = psi(g.pos[i*3], g.pos[i*3+1], g.pos[i*3+2], [g.nor[i*3], g.nor[i*3+1], g.nor[i*3+2]]); fix[i] = Math.atan2(f[1], f[0]); }
     for (let i = 0; i < n; i++) g.phaseOwn[i] -= fix[i];
@@ -1300,7 +1364,7 @@ function measure() {
 }
 
 function stepWaves(dt) {
-  const g = G, m = model.mat, c2 = (1.7 - .8 * m) ** 2, damp = .7 + 2.5 * m, spring = 5 + 7 * m, { u, v, acc, a, b, w } = g; let energy = 0;
+  const g = G, m = model.mat, c2 = (1.7 - .8 * m) ** 2, damp = .7 + 2.5 * m, spring = 5 + 7 * m, { u, v, acc, a, b, w } = g.a ? g : (links(g), g); let energy = 0;
   acc.fill(0);
   for (let e = 0; e < a.length; e++) { const f = w[e] * (u[b[e]] - u[a[e]]); acc[a[e]] += f; acc[b[e]] -= f; }
   const k = Math.exp(-damp * dt);
@@ -1646,11 +1710,50 @@ async function start() {
     packetBuf.update(pdata, 0, g.n * STRIDE * 4);
     ubo.updateFloat4('half', HALF, HALF, HALF, g.n); ubo.updateFloat4('wave', 2 * Math.PI / P.lambda, P.sharp, VOX, CD); ubo.update();
   }
+  // Buffers and passes for the build on the card.
+  const SLOTS = 1 << 20, bPts = new BABYLON.StorageBuffer(engine, MAXN * 32), bStart = new BABYLON.StorageBuffer(engine, (SLOTS + 1) * 4), bOrder = new BABYLON.StorageBuffer(engine, MAXN * 4),
+    bInfo = new BABYLON.StorageBuffer(engine, MAXN * 16, C.BUFFER_CREATIONFLAG_READWRITE), bPhA = new BABYLON.StorageBuffer(engine, MAXN * 8, C.BUFFER_CREATIONFLAG_READWRITE), bPhB = new BABYLON.StorageBuffer(engine, MAXN * 8, C.BUFFER_CREATIONFLAG_READWRITE);
+  const bUbo = [0, 1, 2].map(k => { const u = new BABYLON.UniformBuffer(engine, undefined, undefined, 'bp' + k); u.addUniform('a', 4); u.addUniform('b', 4); u.addUniform('c', 4); return u; });
+  const bShader = (name, src, u, bufs) => { const map = { bp: { group: 0, binding: 0 }, pts: { group: 0, binding: 1 }, start: { group: 0, binding: 2 }, order: { group: 0, binding: 3 } }; Object.keys(bufs).forEach((k, q) => { map[k] = { group: 0, binding: 4 + q }; });
+    const cs = new BABYLON.ComputeShader(name, engine, { computeSource: src }, { bindingsMapping: map }); cs.setUniformBuffer('bp', u); cs.setStorageBuffer('pts', bPts); cs.setStorageBuffer('start', bStart); cs.setStorageBuffer('order', bOrder);
+    for (const [k, b] of Object.entries(bufs)) cs.setStorageBuffer(k, b); return cs; };
+  const csSharp = bShader('buildSharp', BUILD_SHARP, bUbo[0], { info: bInfo });
+  const csLock = [1, 2].map(k => [bShader('lockAB' + k, BUILD_LOCK, bUbo[k], { info: bInfo, phIn: bPhA, phOut: bPhB }), bShader('lockBA' + k, BUILD_LOCK, bUbo[k], { info: bInfo, phIn: bPhB, phOut: bPhA })]);
+  async function gpuBuild(g) {
+    const T = [performance.now()], n = g.n, R = n > 60000 ? Math.max(3.4 * g.st, 3 * g.sn) : 4.4 * Math.max(g.st, g.sn), inv = Math.fround(1 / R), reach = 2.6 * g.h;
+    let M = 1024; while (M < 2 * n && M < SLOTS) M *= 2; const mask = M - 1;
+    // Sort packets by the slot of the cell they sit in (a counting sort), with the same arithmetic the shader uses.
+    const keys = new Uint32Array(n), start = new Uint32Array(M + 1), order = new Uint32Array(n), pd = new Float32Array(n * 8);
+    for (let i = 0; i < n; i++) { const j = i * 3, f = v => Math.floor(Math.fround(g.pos[j + v] * inv));
+      keys[i] = ((Math.imul(f(0), 73856093) ^ Math.imul(f(1), 19349663) ^ Math.imul(f(2), 83492791)) >>> 0) & mask; start[keys[i] + 1]++;
+      pd.set(g.pos.subarray(j, j + 3), i * 8); pd.set(g.nor.subarray(j, j + 3), i * 8 + 4); }
+    for (let k = 0; k < M; k++) start[k + 1] += start[k];
+    const at = start.slice(0, M); for (let i = 0; i < n; i++) order[at[keys[i]]++] = i;
+    bPts.update(pd, 0, pd.byteLength); bStart.update(start, 0, start.byteLength); bOrder.update(order, 0, order.byteLength); bPhA.update(new Float32Array(n * 2), 0, n * 8);
+    const K = 2 * Math.PI / P.lambda;
+    bUbo.forEach((u, k) => { u.updateFloat4('a', n, mask, k, model.crease); u.updateFloat4('b', inv, reach * reach, R * R, g.amp); u.updateFloat4('c', K, P.sharp, 1 / (2 * g.st * g.st), 1 / (2 * g.sn * g.sn)); u.update(); });
+    T.push(performance.now());
+    const groups = Math.ceil(n / 64); await csSharp.dispatchWhenReady(groups);
+    // The lock: two rounds for the plain sum, then two for the sum that keeps each face to itself. Each round reads
+    // every packet's phase from one buffer and writes the corrected one to the other.
+    if (model.lock !== false) for (const cs of csLock[0]) await cs.dispatchWhenReady(groups);
+    if (model.crease > 0) for (const cs of csLock[1]) await cs.dispatchWhenReady(groups);
+    const [iu, pu] = await Promise.all([bInfo.read(0, n * 16), bPhA.read(0, n * 8)]); T.push(performance.now());
+    if (G !== g) return;
+    const info = new Float32Array(iu.buffer, iu.byteOffset, n * 4), ph = new Float32Array(pu.buffer, pu.byteOffset, n * 2);
+    for (let i = 0; i < n; i++) { g.sharp[i] = info[i*4]; g.phase[i] = ph[i*2]; g.phaseOwn[i] = model.crease > 0 ? ph[i*2+1] : ph[i*2];
+      for (let q = 0; q < 2; q++) { const j = info[i*4+1+q]; if (j >= 0) { const J = j * 3; g.clipOf[i*2+q] = j;
+        g.clip.set([g.nor[J], g.nor[J+1], g.nor[J+2], g.nor[J] * g.pos[J] + g.nor[J+1] * g.pos[J+1] + g.nor[J+2] * g.pos[J+2]], i * 8 + q * 4); } } }
+    refreshPhase(); T.push(performance.now()); window.__gpuBuild = { sort: T[1] - T[0], card: T[2] - T[1], unpack: T[3] - T[2] };
+  }
   let bakeReady = false;
   async function runBake() { uploadPackets(); if (bakeReady) bake.dispatch(DIM / 4, DIM / 4, DIM / 4); else { await bake.dispatchWhenReady(DIM / 4, DIM / 4, DIM / 4); bakeReady = true; } }
   function rebuild() {
-    const t = performance.now(); build(); buildMs = performance.now() - t;
+    const t = performance.now(); build(); buildMs = performance.now() - t; window.__cpuBuild = buildMs;
     cellBuf.update(G.cells); listBuf.update(G.lists, 0, G.lists.byteLength); dirty = true; metricAt = performance.now() + 150;
+    if (!GPU_BUILD) return;
+    // The sums over neighbours come back from the card a moment later; until then the packets have no lock.
+    return gpuBuild(G).then(() => { buildMs = performance.now() - t; dirty = true; metricAt = performance.now() + 150; }, e => { console.error('Build on the card failed; using the CPU', e); GPU_BUILD = false; rebuild(); });
   }
 
   async function setModel(def, name) {
@@ -1698,7 +1801,7 @@ async function start() {
     cam.lowerRadiusLimit = def.near ?? 2.2; cam.panningSensibility = def.pan ? 900 : 0; if (!def.pan) cam.target.set(0, 0, 0);
     if (def.cam) { cam.alpha = def.cam[0]; cam.beta = def.cam[1]; cam.radius = def.cam[2]; }
     $('hint').textContent = def.note ?? 'Click the surface to strike it. Drag to orbit, scroll to zoom, Space to ping.';
-    rebuild(); applyMode(); $('cmp').innerHTML = ''; $('model').value = BUILT_IN[name] ? name : 'file';
+    await rebuild(); applyMode(); $('cmp').innerHTML = ''; $('model').value = BUILT_IN[name] ? name : 'file';
   }
   function applyMode() { const tri = P.mode === 3 && triMesh; box.setEnabled(!tri); triMesh?.setEnabled(!!tri);
     box.material = useSplat() ? drawMat : mat; scene.customRenderTargets = useSplat() ? splatTargets() : []; dirty = true; }
@@ -1852,7 +1955,7 @@ async function start() {
   }
   let SHEPS = .01; let PROBE_FLIP = true;    // read-back rows run bottom to top
   window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, set giTune(v) { [GI_M, GI_DISC, GI_K, GI_SKY, GI_BOUNCE, GI_REACH] = v; }, giS, meshRay, GIW, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO, STRANDS, GLOW] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
-    get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; }, calibre, choose, get fluid() { return fluid; }, FLUID, pack, unpack, quantise, threadOrder, set lock(v) { model.lock = v; rebuild(); } };
+    get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; }, calibre, choose, rebuild, set gpuBuild(v) { GPU_BUILD = v; }, get gpuBuild() { return GPU_BUILD; }, get fluid() { return fluid; }, FLUID, pack, unpack, quantise, threadOrder, set lock(v) { model.lock = v; rebuild(); } };
   const first = new URLSearchParams(location.search).get('scene');
   if (first && BUILT_IN[first]) { await setModel(BUILT_IN.figure(scene), 'figure'); await choose(first); } else await setModel(BUILT_IN.figure(scene), 'figure');
 }
