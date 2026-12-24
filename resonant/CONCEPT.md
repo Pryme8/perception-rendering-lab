@@ -349,6 +349,41 @@ GPU time at 777×949, ball scene, shadows on, one run: final pass 0.022 ms plain
 0.8; smoke pass 0.004 ms idle, 0.035 ms at dissolve 0.45, 0.124 ms at 0.8. The cube's accuracy with both off is
 unchanged by this work (three-face view, 20,000 rays: 0.000% missing, 0.13% extra, RMS 0.0015%).
 
+## Smoke from the same wave sum (2026-12-24)
+
+The single-sum version of the dissolve, now the default ("Smoke from the same wave sum"; untick for the separate
+puffs above). Checked by eye on the dropping-ball scene; no accuracy number.
+
+- A freed packet stays in the first-depth and wave-sum passes with its phase and normal unchanged. It drifts,
+  widens, weakens, and its disc turns to the eye.
+- The surface test is unchanged. The quantity it tests is strength that agrees in phase, |sum of a e^(i phase)|
+  scaled to 1 on a full surface. Total strength without phase, the sum of a, is carried alongside it.
+- A pixel that passes the test is a surface, as before. A pixel that fails it but has strength is haze: it hides
+  1 - exp(-5 x total strength) of what is behind. So packets still close and in step show as solid; packets
+  that have moved apart, or a packet on its own (strength 0.13, below the 0.3 limit), show as haze.
+- Freed packets are numbered as a separate object and hold every other pixel, so what lies behind is resolved in
+  the neighbouring pixels (the see-through mechanism).
+- For a freed packet the weight depends on how close the ray passes to it, not on the depth being tested, so
+  everything loose along the ray adds up. With the surface weight instead, each puff showed as a hard-edged disc
+  (tried first, rejected).
+
+What this does and does not show: one sum and one threshold decide between surface and haze, and a freed packet
+passes continuously from one to the other. Two special cases remain for freed packets (the ray-distance weight and
+the separate object number), so it is not yet the identical formula for both states. Small dark chips appear in
+the smoke where a few freed packets still agree; that is the rule working, but it looks like debris.
+
+Limits: see-through is switched off while this is active (both use the spare pixels); haze casts no shadow;
+loose packets hidden behind another object still add haze along the ray; depth for lighting the haze is the
+nearest loose disc.
+
+GPU time at 777×949, ball scene, shadows on, all passes plus final, one run: no dissolve 1.47 ms; single sum at
+30% 1.64 ms, at 60% 2.60 ms; separate puffs at 60% 1.50 ms. The single sum costs more because widened freed
+packets cover many pixels in both wave-sum rounds. Cube accuracy with dissolve off is unchanged (three-face
+view, 20,000 rays: 0.000% missing, 0.13% extra, RMS 0.0015%).
+
+Untested ideas noted from the owner: plasma and lightning as glowing packets whose phases wander (hard core where
+they agree, halo where they do not); one bounce of light by treating each lit packet as a small light.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit
