@@ -152,3 +152,16 @@ for both jobs, not accuracy. GPU narrow phase (same GJK and EPA in a compute sha
 against 66 ms on the CPU, but 3.8 ms with readback, and slower than the CPU at 64 pairs.
 
 Technical report written 2026-12-24: paper/PAPER.md (11 propositions with proofs, tables from these notes, five figures). Gathered light: still-scene change between frames measured as 0 on the knot; back-facing edge-on discs no longer block (knot 0.982, figure 0.962).
+
+## Showcase, uses, whole scene (2026-12-24, night)
+
+New scenes in resonant/ (`?scene=show|artery|c60|scan|liquid|city`), numbers in paper/PAPER.md section 2.8.
+Headlines: showcase 4.1 ms all passes at 1280 by 800; vessel width from the wave sum, median error 0.020 mm on
+3.0 to 4.4 mm vessels (4.3% of clicks off by more than a tenth); noisy scan 0.87% in, 0.29% out with the phase
+lock off (0.52% on); Hill Valley 352,223 triangles to 168,831 packets, 6.3 ms against 0.11 ms for triangles,
+5.8% holes; packed in thread order 7.2 bytes a packet against 16 (11.0 for progressive order with the same codec).
+Bug found: NaN sharpness on exactly flat faces (dot product rounding above 1). Cube and figure numbers taken
+before the fix should be re-measured. Phase lock hurts the city and noisy data; it is now off for both.
+Liquid: particle solver drives packets; first test only, about 20 frames a second, flow not validated.
+Not built yet (owner asked): texture lookup through per-packet UVs instead of one colour a packet; soft shadows
+with a penumbra; moving the packet build to the GPU; support maps loading scene files (side agent working).

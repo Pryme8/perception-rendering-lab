@@ -564,7 +564,22 @@ See PAPER_NOTES.md at the repository root for the full list. Headlines:
   200,000 triangles and 1.1 ms at 2 million.
 - Packet file 16 bytes a packet; round trip changes nothing measurable.
 
+## Showcase, uses and a whole scene (2026-12-24)
+
+Scenes `show`, `artery`, `c60`, `scan`, `liquid` and `city` (open with `?scene=<name>`; `&max=400000` raises the
+packet limit from 40,000). Results and figures are in paper/PAPER.md section 2.8. In short: one scene shows every
+by-product at once at 4.1 ms; vessel width is read from the collision query to 0.02 mm at the median; points from
+a noisy scan become a surface with a third of the noise when the phase lock is off; a particle fluid can drive
+the packets; Hill Valley (352,223 triangles) converts to 168,831 packets and draws at 6.3 ms against 0.11 ms for
+its triangles with 5.8% of the surface missing; its packet file packs to 7.2 bytes a packet in thread order
+(`.rsz`). The converter now reads sub-materials, reads each texture once at about 256 across, looks colour up at
+every packet's own point, drops cut-out texels and can crop.
+
 ## Where it breaks
+
+- A packet in the city is 0.4 m across: thin parts and fine texture are lost. Colour is one value a packet.
+- The one-time build is on the CPU: about 32 s for the city at 168,831 packets.
+- The liquid's flow is not validated, and its solver runs on the CPU.
 
 - Surfaces closer than about half a wavelength fuse.
 - Coarse detail levels tear unless the wavelength grows with packet size.

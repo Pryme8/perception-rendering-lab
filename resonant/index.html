@@ -42,7 +42,7 @@
   <summary>Resonant surfaces</summary>
   <div class="body">
     <select id="model" aria-label="Model">
-      <option value="figure">Figure</option><option value="knot">Torus knot</option><option value="cube">Cube</option><option value="drop">Dropping ball</option><option value="plasma">Plasma ball</option><option value="file" hidden>Opened file</option>
+      <option value="figure">Figure</option><option value="knot">Torus knot</option><option value="cube">Cube</option><option value="drop">Dropping ball</option><option value="plasma">Plasma ball</option><option value="show">One sum, everything</option><option value="artery">Artery with an aneurysm (measure by clicking)</option><option value="c60">Molecule: C60</option><option value="scan">Terrain from a noisy scan</option><option value="liquid">Liquid: a dam breaking (first test)</option><option value="city">City: Hill Valley (60 MB, from babylonjs.com)</option><option value="file" hidden>Opened file</option>
     </select>
     <div class="seg" id="modes">
       <button data-mode="1" aria-pressed="true">Lit</button>
@@ -74,9 +74,10 @@
     <label class="s">Ball hardness (Dropping ball)<output></output><input type="range" id="hard" min="1.6" max="3.8" step="0.05" value="2.5"></label>
     <label class="s">Ball density (Dropping ball)<output></output><input type="range" id="dens" min="0.5" max="8" step="0.1" value="2"></label>
     <div class="row">
-      <label class="file">Open file<input type="file" id="file" accept=".rsp,.glb,.gltf,.obj,.stl"></label>
+      <label class="file">Open file<input type="file" id="file" accept=".rsp,.rsz,.glb,.gltf,.obj,.stl"></label>
       <button id="save">Save packets</button>
     </div>
+    <div class="row" style="grid-template-columns:1fr"><button id="savez">Save packed (thread order, smaller)</button></div>
     <div class="row" style="grid-template-columns:1fr"><button id="bench">Compare with triangles</button></div>
     <div id="stats"></div>
     <div id="cmp"></div>
@@ -90,7 +91,7 @@
 <script type="module">
 // ---------------------------------------------------------------- constants
 const HALF = 1.5, DIM = 160, CD = DIM / 8, VOX = 2 * HALF / DIM, CELL = VOX * 8;   // field volume and its coarse cells
-const THR = .3, PING_SPEED = 3, MAXN = 40000, STRIDE = 24, MAXLIST = 5e6, FIT = 1.15;
+const THR = .3, PING_SPEED = 3, MAXN = Math.max(40000, Math.min(400000, +new URLSearchParams(location.search).get('max') || 0)), STRIDE = 24, MAXLIST = 5e6, FIT = 1.15;
 const $ = id => document.getElementById(id);
 const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false, shadow: false, hard: 2.5, dens: 2, rough: .45, metal: 0, glow: 0, fog: 0, clear: 0, diss: 0, single: true, gi: 0 };
 const RATIO = 2.5;   // the second wave is this many times longer
@@ -874,29 +875,44 @@ function hashGrid(pos, n, cell) {
     } } };
 }
 
+// One texel of a picture read by the converter, as linear colour and its alpha.
+function texel(tex, u, v) { u = u * tex.us + tex.uo; v = v * tex.vs + tex.vo; u -= Math.floor(u); v -= Math.floor(v);
+  const o = 4 * (Math.min(tex.w - 1, Math.floor(u * tex.w)) + tex.w * Math.min(tex.h - 1, Math.floor(v * tex.h))), lin = c => (c / 255) ** 2.2;
+  return [lin(tex.px[o]), lin(tex.px[o+1]), lin(tex.px[o+2]), tex.px[o+3] / 255]; }
 // Flattens Babylon meshes into one triangle list in world space, with a colour per corner.
-async function soupFromMeshes(meshes) {
-  const pos = [], nor = [], col = [];
+async function soupFromMeshes(meshes, crop = null) {
+  const pos = [], nor = [], col = [], plain = [], uvs = [], texOf = [], texs = [], seen = new Map();
+  // A texture is read once, at a size near 256 across: a packet is far larger than a texel of the full picture.
+  const read = async t => { if (seen.has(t)) return seen.get(t); let id = -1;
+    try { const s = t.getSize(), lv = t.noMipmap ? 0 : Math.max(0, Math.round(Math.log2(Math.max(s.width, s.height) / 256))), px = await t.readPixels(0, lv);
+      if (px) { id = texs.length; texs.push({ px, w: Math.max(1, s.width >> lv), h: Math.max(1, s.height >> lv), us: t.uScale ?? 1, vs: t.vScale ?? 1, uo: t.uOffset ?? 0, vo: t.vOffset ?? 0, cut: !!t.hasAlpha }); } } catch (e) { console.warn('texture not readable', e); }
+    seen.set(t, id); return id; };
   for (const m of meshes) {
     const p = m.getVerticesData('position'), idx = m.getIndices(); if (!p || !idx || !idx.length) continue;
     const nn = m.getVerticesData('normal'), cc = m.getVerticesData('color'), uv = m.getVerticesData('uv');
-    const cs = cc ? cc.length / (p.length / 3) : 0, w = m.computeWorldMatrix(true).m, mt = m.material;
-    const base = mt?.albedoColor ?? mt?.diffuseColor ?? { r: 1, g: 1, b: 1 };
-    let tex = null; const t = mt?.albedoTexture ?? mt?.diffuseTexture;
-    if (t && uv) try { const s = t.getSize(), px = await t.readPixels(); if (px) tex = { px, w: s.width, h: s.height }; } catch (e) { console.warn('texture not readable', e); }
-    for (const i of idx) {
+    const cs = cc ? cc.length / (p.length / 3) : 0, w = m.computeWorldMatrix(true).m, subs = (m.sourceMesh ?? m).subMeshes;
+    for (const sm of subs?.length ? subs : [null]) {
+    const mt = (sm ? sm.getMaterial() : null) ?? m.material, i0 = sm ? sm.indexStart : 0, i1 = sm ? Math.min(idx.length, i0 + sm.indexCount) : idx.length;
+    const t = mt?.albedoTexture ?? mt?.diffuseTexture ?? mt?.emissiveTexture; let base = mt?.albedoColor ?? mt?.diffuseColor ?? { r: 1, g: 1, b: 1 };
+    // Scenes with their lighting baked in keep the surface colour black and put the picture in the glow instead.
+    if (Math.max(base.r, base.g, base.b) < .02) { const e = mt?.emissiveColor; base = e && Math.max(e.r, e.g, e.b) > .02 ? e : t ? { r: 1, g: 1, b: 1 } : base; }
+    const ti = t && uv ? await read(t) : -1, tex = ti >= 0 ? texs[ti] : null;
+    for (let q = i0; q < i1; q++) { const i = idx[q];
+      if (crop && q % 3 === 0) { const a = idx[q] * 3, b = idx[q+1] * 3, c = idx[q+2] * 3, gx = (p[a] + p[b] + p[c]) / 3, gy = (p[a+1] + p[b+1] + p[c+1]) / 3, gz = (p[a+2] + p[b+2] + p[c+2]) / 3;
+        if (!crop(gx*w[0] + gy*w[4] + gz*w[8] + w[12], gx*w[1] + gy*w[5] + gz*w[9] + w[13], gx*w[2] + gy*w[6] + gz*w[10] + w[14])) { q += 2; continue; } }
+      if (q % 3 === 0) texOf.push(ti);
       const x = p[i*3], y = p[i*3+1], z = p[i*3+2];
       pos.push(x*w[0] + y*w[4] + z*w[8] + w[12], x*w[1] + y*w[5] + z*w[9] + w[13], x*w[2] + y*w[6] + z*w[10] + w[14]);
       if (nn) { const a = nn[i*3], b = nn[i*3+1], c = nn[i*3+2]; nor.push(a*w[0] + b*w[4] + c*w[8], a*w[1] + b*w[5] + c*w[9], a*w[2] + b*w[6] + c*w[10]); } else nor.push(0, 0, 0);
       let r = base.r, g = base.g, b = base.b;
       if (cc) { r *= cc[i*cs]; g *= cc[i*cs+1]; b *= cc[i*cs+2]; }
-      if (tex) { const u = uv[i*2] - Math.floor(uv[i*2]), v = uv[i*2+1] - Math.floor(uv[i*2+1]);
-        const o = 4 * (Math.min(tex.w - 1, Math.floor(u * tex.w)) + tex.w * Math.min(tex.h - 1, Math.floor(v * tex.h))), lin = c => (c / 255) ** 2.2;
-        r *= lin(tex.px[o]); g *= lin(tex.px[o+1]); b *= lin(tex.px[o+2]); }
+      plain.push(r, g, b); uvs.push(uv ? uv[i*2] : 0, uv ? uv[i*2+1] : 0);
+      if (tex) { const c = texel(tex, uv[i*2], uv[i*2+1]); r *= c[0]; g *= c[1]; b *= c[2]; }
       col.push(r, g, b);
     }
+    }
   }
-  const s = { pos: new Float32Array(pos), nor: new Float32Array(nor), col: new Float32Array(col), nT: pos.length / 9 };
+  const s = { pos: new Float32Array(pos), nor: new Float32Array(nor), col: new Float32Array(col), plain: new Float32Array(plain), uv: new Float32Array(uvs), texOf: Int16Array.from(texOf), texs, nT: pos.length / 9 };
   // Centre it and scale it to fit the field volume.
   const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
   for (let i = 0; i < s.pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], s.pos[i]); hi[i % 3] = Math.max(hi[i % 3], s.pos[i]); }
@@ -925,6 +941,10 @@ function scatter(s, M, rnd, inside) {
     const r1 = Math.sqrt(rnd()), r2 = rnd(), w = [1 - r1, r1 * (1 - r2), r1 * r2], o = lo * 9, v = [0,0,0], m = [0,0,0], k = [0,0,0];
     for (let j = 0; j < 3; j++) for (let d = 0; d < 3; d++) { v[d] += w[j] * s.pos[o + j*3 + d]; m[d] += w[j] * s.nor[o + j*3 + d]; k[d] += w[j] * s.col[o + j*3 + d]; }
     if (inside && inside(v[0] / s.scale + s.centre[0], v[1] / s.scale + s.centre[1], v[2] / s.scale + s.centre[2])) continue;
+    // Where the triangle has a picture, the colour comes from the picture at this very point, and cut-out parts of it leave no packet.
+    const tx = s.texOf ? s.texOf[lo] : -1; if (tx >= 0) { let u = 0, vv = 0; k[0] = k[1] = k[2] = 0;
+      for (let j = 0; j < 3; j++) { u += w[j] * s.uv[lo*6 + j*2]; vv += w[j] * s.uv[lo*6 + j*2 + 1]; for (let d = 0; d < 3; d++) k[d] += w[j] * s.plain[o + j*3 + d]; }
+      const c = texel(s.texs[tx], u, vv); if (s.texs[tx].cut && c[3] < .4) continue; k[0] *= c[0]; k[1] *= c[1]; k[2] *= c[2]; }
     const l = Math.hypot(...m) || 1; pos.set(v, n * 3); nor.set(m.map(x => x / l), n * 3); col.set(k, n * 3); n++;
   }
   return { n, pos, nor, col, area: s.area * n / M };
@@ -932,7 +952,7 @@ function scatter(s, M, rnd, inside) {
 
 // Picks N evenly spaced points, coarse spacing first, so any prefix of the result is an even, coarser set.
 function progressive(c, N) {
-  const order = [], taken = new Uint8Array(c.n), rFinal = Math.sqrt(.5 * c.area / N), L = 9;
+  const order = [], levels = [], taken = new Uint8Array(c.n), rFinal = Math.sqrt(.5 * c.area / N), L = 9;
   const out = new Float32Array(c.n * 3);
   for (let l = 0; l < L && order.length < N; l++) {
     const r = rFinal * 2 ** ((L - 1 - l) / 2), grid = hashGrid(out, order.length, r);
@@ -942,9 +962,10 @@ function progressive(c, N) {
       if (clash) continue;
       out.set(c.pos.subarray(i * 3, i * 3 + 3), order.length * 3); grid.add(order.length); taken[i] = 1; order.push(i);
     }
+    levels.push(order.length);
   }
   const n = order.length, pick = a => { const o = new Float32Array(n * 3); order.forEach((i, k) => o.set(a.subarray(i * 3, i * 3 + 3), k * 3)); return o; };
-  return { n, pos: out.slice(0, n * 3), nor: pick(c.nor), col: pick(c.col), area: c.area };
+  return { n, pos: out.slice(0, n * 3), nor: pick(c.nor), col: pick(c.col), area: c.area, levels };
 }
 
 // ---------------------------------------------------------------- packet file: 16 bytes per packet
@@ -972,12 +993,77 @@ function decode(buf) {
   return { pts, mat: dv.getFloat32(12, true), crease: dv.getFloat32(16, true) };
 }
 
+// ---------------------------------------------------------------- packed packet file
+// The same numbers as the 16-byte file, stored smaller. Inside each level of detail the packets are put in the order
+// of one thread: a walk that always goes to the nearest packet not yet visited. Neighbours along the thread are alike,
+// so each packet is written as its difference from the one before, and the differences are deflated. Levels stay in
+// order, so the start of the file is still a coarser model.
+function quantise(pts, k) {
+  const q = new Uint16Array(k * 8);
+  for (let i = 0; i < k; i++) { const o = i * 8;
+    for (let d = 0; d < 3; d++) { q[o + d] = Math.round((pts.pos[i*3+d] / HALF * .5 + .5) * 65535); q[o + 5 + d] = Math.round(Math.min(1, Math.sqrt(pts.col[i*3+d])) * 255); }
+    const x = pts.nor[i*3], y = pts.nor[i*3+1], z = pts.nor[i*3+2], l = Math.abs(x) + Math.abs(y) + Math.abs(z); let u = x / l, v = y / l;
+    if (z < 0) { const a = u; u = (1 - Math.abs(v)) * Math.sign(a || 1); v = (1 - Math.abs(a)) * Math.sign(v || 1); }
+    q[o + 3] = Math.round(u * 32767) & 65535; q[o + 4] = Math.round(v * 32767) & 65535; }
+  return q;
+}
+function threadOrder(pts, k) {
+  const out = [], done = new Uint8Array(k), cuts = (pts.levels ?? [k]).map(c => Math.min(c, k)).filter((c, i, a) => c > (a[i-1] ?? 0)); if (cuts.at(-1) !== k) cuts.push(k);
+  let a = 0, cur = -1;
+  for (const b of cuts) {
+    const cell = 2 * Math.sqrt(pts.area / b), inv = 1 / cell, map = new Map(), key = (x, y, z) => x + 4096 * (y + 4096 * z), cc = (i, d) => Math.floor((pts.pos[i*3+d] + 2) * inv);
+    for (let i = a; i < b; i++) { const kk = key(cc(i, 0), cc(i, 1), cc(i, 2)), l = map.get(kk); l ? l.push(i) : map.set(kk, [i]); }
+    const spare = [...map.keys()].sort((p, q) => p - q).flatMap(kk => map.get(kk).slice()); let sp = 0, left = b - a;
+    if (cur < 0) cur = a;
+    while (left > 0) {
+      let best = -1, bd = 1e30; const cx = cc(cur, 0), cy = cc(cur, 1), cz = cc(cur, 2);
+      for (let r = 1; r <= 2 && best < 0; r++) for (let dz = -r; dz <= r; dz++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const l = map.get(key(cx + dx, cy + dy, cz + dz)); if (!l) continue;
+        for (let q = l.length - 1; q >= 0; q--) { const j = l[q]; if (done[j]) { l[q] = l[l.length - 1]; l.pop(); continue; }
+          const d = (pts.pos[j*3] - pts.pos[cur*3]) ** 2 + (pts.pos[j*3+1] - pts.pos[cur*3+1]) ** 2 + (pts.pos[j*3+2] - pts.pos[cur*3+2]) ** 2; if (d < bd) { bd = d; best = j; } } }
+      if (best < 0) { while (done[spare[sp]]) sp++; best = spare[sp]; }   // nothing left nearby: the thread jumps
+      done[best] = 1; out.push(best); cur = best; left--;
+    }
+    a = b;
+  }
+  return { order: out, cuts };
+}
+const pipe = async (bytes, s) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(s)).arrayBuffer());
+const WIDE = [2, 2, 2, 2, 2, 1, 1, 1];
+async function pack(pts, k, m) {
+  const q = quantise(pts, k), { order, cuts } = threadOrder(pts, k), planes = new Uint8Array(k * 13), prev = new Uint16Array(8); let off = 0;
+  for (let f = 0; f < 8; f++) { const span = WIDE[f] === 2 ? 65536 : 256; let last = 0;
+    for (let i = 0; i < k; i++) { const v = q[order[i] * 8 + f]; let d = (v - last + span) % span; if (d >= span / 2) d -= span; last = v; const zz = d < 0 ? -2 * d - 1 : 2 * d;
+      planes[off + i] = zz & 255; if (WIDE[f] === 2) planes[off + k + i] = zz >> 8; }
+    off += k * WIDE[f]; }
+  const body = await pipe(planes, new CompressionStream('deflate-raw')), head = new DataView(new ArrayBuffer(24 + cuts.length * 4));
+  head.setUint32(0, 0x315a5352, true); head.setUint32(4, k, true); head.setFloat32(8, pts.area, true); head.setFloat32(12, m.mat, true); head.setFloat32(16, m.crease, true); head.setUint32(20, cuts.length, true);
+  cuts.forEach((c, i) => head.setUint32(24 + i * 4, c, true));
+  const file = new Uint8Array(head.byteLength + body.length); file.set(new Uint8Array(head.buffer)); file.set(body, head.byteLength); return file;
+}
+async function unpack(buf) {
+  const dv = new DataView(buf); if (dv.getUint32(0, true) !== 0x315a5352) throw new Error('Not a packed packet file');
+  const n = dv.getUint32(4, true), nc = dv.getUint32(20, true), levels = Array.from({ length: nc }, (_, i) => dv.getUint32(24 + i * 4, true));
+  const planes = await pipe(new Uint8Array(buf, 24 + nc * 4), new DecompressionStream('deflate-raw')), q = new Uint16Array(n * 8); let off = 0;
+  for (let f = 0; f < 8; f++) { const span = WIDE[f] === 2 ? 65536 : 256; let last = 0;
+    for (let i = 0; i < n; i++) { const zz = planes[off + i] | (WIDE[f] === 2 ? planes[off + n + i] << 8 : 0), d = zz & 1 ? -(zz + 1) / 2 : zz / 2; last = ((last + d) % span + span) % span; q[i * 8 + f] = last; }
+    off += n * WIDE[f]; }
+  const pts = { n, area: dv.getFloat32(8, true), pos: new Float32Array(n * 3), nor: new Float32Array(n * 3), col: new Float32Array(n * 3), levels };
+  for (let i = 0; i < n; i++) { const o = i * 8;
+    for (let d = 0; d < 3; d++) { pts.pos[i*3+d] = (q[o + d] / 65535 * 2 - 1) * HALF; pts.col[i*3+d] = (q[o + 5 + d] / 255) ** 2; }
+    let u = (q[o + 3] << 16 >> 16) / 32767, v = (q[o + 4] << 16 >> 16) / 32767, z = 1 - Math.abs(u) - Math.abs(v);
+    if (z < 0) { const a = u; u = (1 - Math.abs(v)) * Math.sign(a || 1); v = (1 - Math.abs(a)) * Math.sign(v || 1); }
+    const l = Math.hypot(u, v, z); pts.nor.set([u / l, v / l, z / l], i * 3); }
+  return { pts, mat: dv.getFloat32(12, true), crease: dv.getFloat32(16, true) };
+}
+
 // ---------------------------------------------------------------- building the packets for one level of detail
 let model = null, G = null, awake = false, CLIP = true, OWN_FACE = false, FOLLOW = true;
 function build() {
   const pts = model.pts, n = Math.min(P.count, pts.n), h = Math.sqrt(pts.area / n), K = 2 * Math.PI / P.lambda;
-  const g = G = { n, pos: pts.pos, nor: pts.nor, col: pts.col, h, st: 1.1 * h, sn: Math.max(P.lambda / 4, 1.3 * VOX), amp: 1 / (2 * Math.PI * 1.21),
+  const g = G = { n, pos: pts.pos, nor: pts.nor, col: pts.col, h, st: 1.1 * h, sn: model.fine ? P.lambda / 4 : Math.max(P.lambda / 4, 1.3 * VOX), amp: 1 / (2 * Math.PI * 1.21),
     sharp: new Float32Array(n), clip: new Float32Array(n * 8), clipOf: new Int32Array(n * 2).fill(-1), phase: new Float32Array(n), eff: new Float32Array(n), u: new Float32Array(n), v: new Float32Array(n), acc: new Float32Array(n) };
+  if (model.obj) g.obj = model.obj;
+  if (n > 60000) { const r = Math.max(3.4 * g.st, 3 * g.sn); g.fineGrid = hashGrid(g.pos, n, r); g.fineR2 = r * r; }
   // Per-packet sharpness: full on flat faces and folds, zero where the surface curves, negative on inward folds.
   const reach = 2.6 * h, grid = hashGrid(g.pos, n, reach), A = [], B = [], W = []; let mean = 0;
   for (let i = 0; i < n; i++) {
@@ -989,7 +1075,7 @@ function build() {
       if (c < .77) { fold++; const out = (g.pos[j*3] - x) * nx + (g.pos[j*3+1] - y) * ny + (g.pos[j*3+2] - z) * nz > 0; side += out ? -1 : 1; if (!out) over.push([d2, j]); } else { bend += 1 - c; cnt++; }
       if (j > i && d2 < (1.9 * h) ** 2) { const w = Math.exp(-d2 / (2 * h * h)); A.push(i); B.push(j); W.push(w); mean += 2 * w * d2 / n; }
     });
-    const flat = 1 - smooth(.07, .24, Math.sqrt(2 * bend / Math.max(cnt, 1)));
+    const flat = 1 - smooth(.07, .24, Math.sqrt(Math.max(0, 2 * bend) / Math.max(cnt, 1)));   // identical normals can round to a dot product a hair over 1
     g.sharp[i] = fold >= 2 ? model.crease * (side >= 0 ? 1 : -1) : flat;
     // Next to an outward fold, remember the plane of the face round the corner (two at a box corner). The packet's
     // disc is cut off there when packets draw themselves, so it cannot hang past the edge and hide that face.
@@ -1015,7 +1101,7 @@ function build() {
         const q = X + CD * (Y + CD * Z); if (!cnt[q] && !cells[q*4+2]) { cells[q*4+2] = d; next.push(q); } } }
     frontier = next; }
   // Phase lock: nudge each packet so the summed phase, not just its own, is zero at its centre.
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < (model.lock === false ? 0 : 2); pass++) {   // lock off: the surface is the packets' weighted average, which smooths noisy points
     g.eff.set(g.phase); const fix = new Float32Array(n);
     for (let i = 0; i < n; i++) { const f = psi(g.pos[i*3], g.pos[i*3+1], g.pos[i*3+2]); fix[i] = Math.atan2(f[1], f[0]); }
     for (let i = 0; i < n; i++) g.phase[i] -= fix[i];
@@ -1038,16 +1124,19 @@ function refreshPhase() {
 }
 // The same sum the GPU does, on the CPU, for locking phases and for measuring.
 function psi(x, y, z, face = null) {   // face: a normal; packets facing more than about 40 degrees away from it are left out
-  const g = G, K = 2 * Math.PI / P.lambda, cl = v => Math.floor((v + HALF) / CELL), cx = cl(x), cy = cl(y), cz = cl(z);
-  if (cx < 0 || cy < 0 || cz < 0 || cx >= CD || cy >= CD || cz >= CD) return [0, 0];
-  const c = 4 * (cx + CD * (cy + CD * cz)), i0 = g.cells[c], i1 = i0 + g.cells[c+1], it = 1 / (2 * g.st * g.st), inn = 1 / (2 * g.sn * g.sn);
+  const g = G, K = 2 * Math.PI / P.lambda, it = 1 / (2 * g.st * g.st), inn = 1 / (2 * g.sn * g.sn);
   let re = 0, im = 0, grown = 0, env = 0;
-  for (let q = i0; q < i1; q++) { const i = g.lists[q], j = i * 3, dx = x - g.pos[j], dy = y - g.pos[j+1], dz = z - g.pos[j+2];
+  const add = i => { const j = i * 3, dx = x - g.pos[j], dy = y - g.pos[j+1], dz = z - g.pos[j+2];
     const dn = dx * g.nor[j] + dy * g.nor[j+1] + dz * g.nor[j+2], a = g.amp * Math.exp(-(dx*dx + dy*dy + dz*dz - dn*dn) * it - dn * dn * inn);
-    if (a < 1e-5) continue;
-    if (face && face[0] * g.nor[j] + face[1] * g.nor[j+1] + face[2] * g.nor[j+2] < .77) { env += a; continue; }
+    if (a < 1e-5) return;
+    if (face && face[0] * g.nor[j] + face[1] * g.nor[j+1] + face[2] * g.nor[j+2] < .77) { env += a; return; }
     const w = a * Math.exp(Math.max(-40, Math.min(40, P.sharp * g.sharp[i] * dn))), ph = K * dn + g.eff[i];
-    re += w * Math.cos(ph); im += w * Math.sin(ph); grown += w; env += a; }
+    re += w * Math.cos(ph); im += w * Math.sin(ph); grown += w; env += a; };
+  // Large scenes: only the packets near enough to matter, found through a fine hash. Otherwise the coarse cell's list.
+  if (g.fineGrid) g.fineGrid.near(x, y, z, g.fineR2, add);
+  else { const cl = v => Math.floor((v + HALF) / CELL), cx = cl(x), cy = cl(y), cz = cl(z);
+    if (cx < 0 || cy < 0 || cz < 0 || cx >= CD || cy >= CD || cz >= CD) return [0, 0];
+    const c = 4 * (cx + CD * (cy + CD * cz)), i0 = g.cells[c], i1 = i0 + g.cells[c+1]; for (let q = i0; q < i1; q++) add(g.lists[q]); }
   const k = env / Math.max(grown, 1e-30); return [re * k, im * k];
 }
 // A collision query from the same sum: how far a point is outside the surface (negative inside) and which way is out.
@@ -1065,6 +1154,50 @@ function contact(x, y, z, skip = null) {   // skip: packets to leave out, so a b
   const strength = Math.hypot(re, im) * env / Math.max(grown, 1e-30); if (strength < THR) return null;
   const l = Math.hypot(nx, ny, nz) || 1; return { d: Math.atan2(im, re) / K, n: [nx / l, ny / l, nz / l], strength };
 }
+// A liquid: particles pushed about by a small fluid solver, each one at the liquid's skin carrying a packet. The wave sum
+// joins the packets into one surface, so drops merge and split with nothing to re-mesh. The solver is the double-density
+// method of Clavet, Beaudoin and Poulin (2005). The liquid meets the floor and the rock by asking contact(), like the ball.
+let fluid = null, FLUID = { k: 40, kNear: 120, rest: 2.6, gravity: 5, skin: .08, steps: 2 };
+function stepFluid(dt) {
+  const g = G, F = model.fluid, m = F.n, i0 = model.pts.n - m; if (g.n < model.pts.n) return;
+  if (!fluid || fluid.g !== g) { fluid = { g, x: Float32Array.from(F.start), v: new Float32Array(m * 3), xp: new Float32Array(m * 3), own: new Uint8Array(g.n), cx: new Float32Array(m * 3), w: new Float32Array(m), t: 0 }; fluid.own.fill(1, i0); }
+  const f = fluid, { x, v, xp, cx, w } = f, H = F.reach, inv = 1 / H, sub = Math.min(dt, 1 / 50) / FLUID.steps, key = (a, b, c) => a + 512 * (b + 512 * c);
+  for (let st = 0; st < FLUID.steps; st++) {
+    for (let i = 0; i < m; i++) { v[i*3+1] -= FLUID.gravity * sub; for (let d = 0; d < 3; d++) { xp[i*3+d] = x[i*3+d]; x[i*3+d] += v[i*3+d] * sub; } }
+    const map = new Map(); for (let i = 0; i < m; i++) { const kk = key(Math.floor((x[i*3] + 4) * inv), Math.floor((x[i*3+1] + 4) * inv), Math.floor((x[i*3+2] + 4) * inv)), l = map.get(kk); l ? l.push(i) : map.set(kk, [i]); }
+    const nb = [], nq = [];
+    for (let i = 0; i < m; i++) { const X = x[i*3], Y = x[i*3+1], Z = x[i*3+2], a = Math.floor((X + 4) * inv), b = Math.floor((Y + 4) * inv), c = Math.floor((Z + 4) * inv);
+      let rho = 0, near = 0, sx = 0, sy = 0, sz = 0, sw = 0; nb.length = 0; nq.length = 0;
+      for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const l = map.get(key(a + dx, b + dy, c + dz)); if (!l) continue;
+        for (const j of l) { if (j === i) continue; const rx = x[j*3] - X, ry = x[j*3+1] - Y, rz = x[j*3+2] - Z, r2 = rx*rx + ry*ry + rz*rz; if (r2 >= H * H || r2 < 1e-12) continue;
+          const q = 1 - Math.sqrt(r2) * inv; rho += q * q; near += q * q * q; nb.push(j); nq.push(q); sx -= rx * q; sy -= ry * q; sz -= rz * q; sw += q; } }
+      cx[i*3] = sx; cx[i*3+1] = sy; cx[i*3+2] = sz; w[i] = sw;
+      const P = FLUID.k * (rho - FLUID.rest), PN = FLUID.kNear * near; let mx = 0, my = 0, mz = 0;
+      for (let e = 0; e < nb.length; e++) { const j = nb[e], q = nq[e], rx = x[j*3] - X, ry = x[j*3+1] - Y, rz = x[j*3+2] - Z, r = (1 - q) * H, D = sub * sub * (P * q + PN * q * q) * .5 / r;
+        x[j*3] += D * rx; x[j*3+1] += D * ry; x[j*3+2] += D * rz; mx -= D * rx; my -= D * ry; mz -= D * rz; }
+      x[i*3] += mx; x[i*3+1] += my; x[i*3+2] += mz; }
+    for (let i = 0; i < m; i++) { const j = i * 3;
+      const c = contact(x[j], x[j+1], x[j+2], f.own); if (c && c.d < F.rad) { const p = F.rad - c.d; x[j] += c.n[0] * p; x[j+1] += c.n[1] * p; x[j+2] += c.n[2] * p; }
+      x[j] = Math.max(-F.wall, Math.min(F.wall, x[j])); x[j+2] = Math.max(-F.wallZ, Math.min(F.wallZ, x[j+2]));   // the tank's sides are plain limits, not packets
+      x[j+1] = Math.max(F.floor, x[j+1]);                                             // a safety net under the floor's waves
+      for (let d = 0; d < 3; d++) v[j+d] = (x[j+d] - xp[j+d]) / sub; }
+  }
+  // Packets: only particles at the skin show. Their direction is away from the middle of their neighbours.
+  for (let i = 0; i < m; i++) { const j = i * 3, o = (i0 + i) * 3, l = Math.hypot(cx[j], cx[j+1], cx[j+2]), out = w[i] < 1e-6 ? 1 : l / (w[i] * H);
+    if (out > FLUID.skin || w[i] < 2) { const nx = l > 1e-9 ? cx[j] / l : 0, ny = l > 1e-9 ? cx[j+1] / l : 1, nz = l > 1e-9 ? cx[j+2] / l : 0;
+      g.pos[o] = x[j] + nx * F.rad; g.pos[o+1] = x[j+1] + ny * F.rad; g.pos[o+2] = x[j+2] + nz * F.rad; g.nor[o] = nx; g.nor[o+1] = ny; g.nor[o+2] = nz; }
+    else { g.pos[o] = 0; g.pos[o+1] = 40; g.pos[o+2] = 0; } }
+  f.t += dt;
+}
+// How wide a tube is at packet i: walk inwards from its wall and ask the same sum where the opposite wall is.
+function calibre(i) {
+  const g = G, x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2], nx = g.nor[i*3], ny = g.nor[i*3+1], nz = g.nor[i*3+2];
+  const near = contact(x, y, z), d0 = near ? near.d : 0;
+  for (let t = 2.5 * g.sn; t < 1.2; t += .5 * g.sn) { const c = contact(x - nx * t, y - ny * t, z - nz * t);
+    if (!c) continue; const cs = -(c.n[0] * nx + c.n[1] * ny + c.n[2] * nz); if (cs < .5 || c.d > 0) continue;
+    return t - c.d / cs + d0; }
+  return null;
+}
 // A ball dropped on a slab. The slab's wave field is the collider: the ball finds the ground by asking contact().
 // The ball is one soft body with a single squash amount; hardness is its spring stiffness, density sets its mass.
 let drop = null;
@@ -1072,11 +1205,11 @@ function stepDrop(dt) {
   const g = G;
   if (!drop || drop.g !== g) {     // find the ball: every packet above the middle of the scene
     let lo = 1e9, hi = -1e9; for (let i = 0; i < g.n; i++) { lo = Math.min(lo, g.pos[i*3+1]); hi = Math.max(hi, g.pos[i*3+1]); }
-    const idx = []; for (let i = 0; i < g.n; i++) if (g.pos[i*3+1] > (lo + hi) / 2) idx.push(i);
+    const idx = []; for (let i = 0; i < g.n; i++) if (model.obj ? model.obj[i] === 1 : g.pos[i*3+1] > (lo + hi) / 2) idx.push(i);
     const c = [0, 0, 0]; for (const i of idx) for (let k = 0; k < 3; k++) c[k] += g.pos[i*3+k] / idx.length;
     let R = 0; const rest = new Float32Array(idx.length * 6);
     idx.forEach((i, q) => { for (let k = 0; k < 3; k++) { rest[q*6+k] = g.pos[i*3+k] - c[k]; rest[q*6+3+k] = g.nor[i*3+k]; } R += Math.hypot(rest[q*6], rest[q*6+1], rest[q*6+2]) / idx.length; });
-    const own = new Uint8Array(g.n); for (const i of idx) own[i] = 1; g.obj = own;   // object 1 is the ball: its waves and the slab's are summed apart
+    const own = new Uint8Array(g.n); for (const i of idx) own[i] = 1; if (!model.obj) g.obj = own;   // object 1 is the ball: its waves and the slab's are summed apart
     drop = { g, own, idx, rest, R, x: c[0], z: c[2], y0: c[1], y: c[1], vy: 0, s: 1, ground: null, still: 0, minS: 1, peak: 0, bounced: false, log: [] };
   }
   const d = drop, m = P.dens * 4.18879 * d.R ** 3, k = 10 ** P.hard, damp = .3 * Math.sqrt(k * m), sub = 1 / 1000;
@@ -1132,6 +1265,19 @@ function paint(mesh, fn) {
   for (let i = 0; i < p.length / 3; i++) c.set([...fn(p[i*3], p[i*3+1], p[i*3+2], q[i*3], q[i*3+1], q[i*3+2]), 1], i * 4);
   mesh.setVerticesData('color', c, false, 4); return mesh;
 }
+// Round-ended tubes: [from, to, radius, colour]. Returns their meshes and the signed distance to each.
+function tubes(scene, list) {
+  const parts = list.map(([a, b, r, col]) => { const d = b.map((v, i) => v - a[i]), len = Math.hypot(...d);
+    const m = len < 1e-4 ? BABYLON.MeshBuilder.CreateSphere('p', { diameter: 2 * r, segments: 24 }, scene)
+      : BABYLON.MeshBuilder.CreateCapsule('p', { radius: r, height: len + 2 * r, tessellation: 24, capSubdivisions: 8 }, scene);
+    m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+    if (len >= 1e-4) { m.rotationQuaternion = new BABYLON.Quaternion(); BABYLON.Quaternion.FromUnitVectorsToRef(BABYLON.Vector3.Up(), new BABYLON.Vector3(d[0] / len, d[1] / len, d[2] / len), m.rotationQuaternion); }
+    return paint(m, () => col); });
+  const sd = (k, x, y, z) => { const [a, b, r] = list[k], ab = b.map((v, i) => v - a[i]), l2 = ab[0]**2 + ab[1]**2 + ab[2]**2;
+    const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * ab[0] + (y - a[1]) * ab[1] + (z - a[2]) * ab[2]) / l2)) : 0;
+    return Math.hypot(x - a[0] - ab[0] * t, y - a[1] - ab[1] * t, z - a[2] - ab[2] * t) - r; };
+  return { parts, sd, buried: (x, y, z, margin) => list.some((_, k) => sd(k, x, y, z) < -margin) };
+}
 const BUILT_IN = {
   figure(scene) {
     const skin = [.8, .5, .34], top = [.08, .42, .47], legs = [.07, .1, .32], shoe = [.04, .04, .05], parts = [], caps = [];
@@ -1173,6 +1319,99 @@ const BUILT_IN = {
     const stem = BABYLON.MeshBuilder.CreateCylinder('stem', { height: .72, diameter: .11, tessellation: 32 }, scene); stem.position.y = -.5;
     const hidden = (x, y, z) => Math.hypot(x, y, z) < .21 || (Math.hypot(x, z) < .05 && y < -.1 && y > -.85);   // inside the electrode or the stem
     return { inside: hidden, meshes: [paint(shell, () => [.75, .8, .95]), paint(wall, () => [.035, .04, .07]), paint(core, () => [.8, .55, 1]), paint(stem, () => [.16, .14, .2])], mat: .3, crease: 1, target: 22000, lambda: .13, graze: .02 };   // crease 1: the two walls of the glass face opposite ways, so each is settled by its own packets
+  },
+  // Everything the wave sum gives, in one picture: curved and sharp-edged shapes from the same packets, their shadows,
+  // light gathered from the sky and from a glowing ball, a glass ball, mist, and the ball finding the floor by asking
+  // the sum where it is. Nothing here is a triangle, a shadow volume, a light probe or a collision mesh.
+  show(scene) {
+    const B = BABYLON.MeshBuilder, th = .5, cs = Math.cos(th), sn = Math.sin(th);
+    const floor = B.CreateGround('floor', { width: 2.6, height: 2.6, subdivisions: 52 }, scene); floor.position.y = -.8;
+    const cube = B.CreateBox('cube', { size: .5 }, scene); cube.position.set(-.72, -.57, .25); cube.rotation.y = th;
+    const knot = B.CreateTorusKnot('knot', { radius: .22, tube: .075, radialSegments: 160, tubularSegments: 24, p: 2, q: 3 }, scene); knot.position.set(.72, -.42, .2);
+    const glass = B.CreateSphere('glass', { diameter: .5, segments: 32 }, scene); glass.position.set(.05, -.55, .78);
+    const ball = B.CreateSphere('ball', { diameter: .46, segments: 32 }, scene); ball.position.set(0, .55, -.25);
+    const inCube = (x, y, z) => { const dx = x + .72, dz = z - .25, lx = dx * cs - dz * sn, lz = dx * sn + dz * cs; return Math.abs(lx) < .246 && Math.abs(lz) < .246 && y < -.332; };
+    return { meshes: [paint(floor, (x, y, z) => (Math.floor(x * 2.5 + 50) + Math.floor(z * 2.5 + 50)) % 2 ? [.55, .56, .6] : [.3, .31, .36]),
+        paint(cube, (x, y, z, nx, ny) => Math.abs(ny) > .5 ? [.85, .55, .25] : Math.abs(nx) > .5 ? [.7, .22, .18] : [.2, .42, .7]),
+        paint(knot, (x, y, z) => hsv((Math.atan2(z, x) / (2 * Math.PI) + 1) % 1, .7, .85)), paint(glass, () => [.75, .88, .95]), paint(ball, () => [1, .55, .2])],
+      inside: (x, y, z) => y < -.802 || inCube(x, y, z),
+      objOf: (x, y, z) => Math.hypot(x, y - .55, z + .25) < .26 ? 1 : Math.hypot(x - .05, y + .55, z - .78) < .27 ? 4 : 0,
+      mat: .3, crease: 1, target: 38000, lambda: .1, graze: .02, fine: true, ball: true, glassId: 4, mats: { A: [.8, 0, 0], C: [.08, 0, 0] },
+      preset: { shadow: true, gi: 1, glow: 1.4, fog: .1, clear: .72, rough: .3 }, cam: [-Math.PI / 2 - .5, 1.12, 3.3],
+      note: 'One sum of waves gives the surfaces, shadows, bounced light, glass, mist and the bounce. Click to send a ripple.' };
+  },
+  // A branching artery with a bulge at the fork, inside see-through tissue. Sizes are in millimetres. Clicking a vessel
+  // measures its width there from the wave sum alone, the same query the bouncing ball uses to find the floor.
+  artery(scene) {
+    const red = [.62, .07, .06], list = [
+      [[0, -20, 0], [0, -2, 0], 2.2, red], [[0, -2, 0], [-9, 10, 2], 1.7, red], [[-9, 10, 2], [-13, 19, 0], 1.5, red],
+      [[0, -2, 0], [8, 9, -2], 1.7, red], [[8, 9, -2], [15, 16, 1], 1.5, red], [[8, 9, -2], [6, 19, -5], 1.5, red],
+      [[-1.5, 1.5, -3.6], [-1.5, 1.5, -3.6], 4.2, [.95, .5, .12]]];
+    const t = tubes(scene, list), tissue = BABYLON.MeshBuilder.CreateSphere('tissue', { diameterX: 54, diameterY: 52, diameterZ: 24, segments: 48 }, scene);
+    const shell = (x, y, z) => (x / 27) ** 2 + (y / 26) ** 2 + (z / 12) ** 2;
+    const truth = (x, y, z) => { let best = 0; for (let k = 1; k < list.length; k++) if (Math.abs(t.sd(k, x, y, z)) < Math.abs(t.sd(best, x, y, z))) best = k;
+      const clear = list.every((_, k) => k === best || t.sd(k, x, y, z) > 2.5 * list[best][2]);   // far enough from every other part for the width to be the tube's own
+      return best === 6 ? { dome: true } : { width: 2 * list[best][2], clear }; };
+    return { meshes: [...t.parts, paint(tissue, () => [.9, .62, .56])], inside: (x, y, z) => shell(x, y, z) < .8 && t.buried(x, y, z, .25),
+      objOf: (x, y, z) => shell(x, y, z) > .8 ? 4 : 0, mat: .6, crease: 0, target: 38000, lambda: .08, fine: true, glassId: 4, mats: { A: [.32, 0, 0], C: [.55, 0, 0] },
+      preset: { shadow: true, clear: .82 }, cam: [-Math.PI / 2 - .25, 1.45, 3.6],
+      measure: { truth, say: (w, p) => { const tr = truth(...p); return tr.dome ? `Across the bulge here: ${w.toFixed(1)} mm (its dome was built 8.4 mm across).` : `Width here: ${w.toFixed(2)} mm. The vessel was built ${tr.width.toFixed(1)} mm wide${tr.clear ? '' : ' (near a fork, so the two need not agree)'}.`; } },
+      note: 'Click a vessel to measure its width from the wave sum. The bulge at the fork is the aneurysm.' };
+  },
+  // Buckminsterfullerene, C60: sixty atoms at the corners of a truncated icosahedron, drawn as overlapping spheres.
+  c60(scene) {
+    const phi = (1 + Math.sqrt(5)) / 2, at = [], R = 1.15;
+    for (const b of [[0, 1, 3 * phi], [1, 2 + phi, 2 * phi], [phi, 2, 2 * phi + 1]]) for (let rot = 0; rot < 3; rot++) for (let s = 0; s < 8; s++) {
+      const v = [0, 1, 2].map(k => b[(k + rot) % 3] * (s >> k & 1 ? -1 : 1));
+      if (!at.some(a => Math.hypot(a[0] - v[0], a[1] - v[1], a[2] - v[2]) < 1e-6)) at.push(v); }
+    const meshes = at.map(a => { const m = BABYLON.MeshBuilder.CreateSphere('atom', { diameter: 2 * R, segments: 18 }, scene); m.position.set(...a);
+      return paint(m, () => hsv(.52 + .08 * a[1] / 5, .55, .8)); });
+    return { meshes, atoms: at.length, inside: (x, y, z) => at.some(a => (x - a[0]) ** 2 + (y - a[1]) ** 2 + (z - a[2]) ** 2 < (R - .03) ** 2),
+      mat: .1, crease: 0, target: 38000, lambda: .13, graze: .02, preset: { shadow: true, gi: 1.2, rough: .3 }, cam: [-Math.PI / 2 - .4, 1.2, 4.2],
+      note: 'C60: sixty carbon atoms as overlapping spheres. The dark seams and hollows are light the packets found blocked.' };
+  },
+  // A block of liquid let go beside a rock. About two thousand particles; the ones at the skin carry the packets.
+  liquid(scene) {
+    const B = BABYLON.MeshBuilder, floor = B.CreateGround('floor', { width: 2.3, height: 2.3, subdivisions: 46 }, scene); floor.position.y = -.8;
+    const rock = B.CreateSphere('rock', { diameter: .64, segments: 24 }, scene); rock.position.set(.3, -.66, .05);
+    const inRock = (x, y, z) => Math.hypot(x - .3, y + .66, z - .05) < .31;
+    return { meshes: [paint(floor, (x, y, z) => (Math.floor(x * 2 + 50) + Math.floor(z * 2 + 50)) % 2 ? [.6, .58, .52] : [.36, .35, .33]), paint(rock, () => [.45, .4, .36])],
+      inside: (x, y, z) => y < -.802 || (y < -.79 && inRock(x, y, z)), mat: .5, crease: 0, target: 1500, lambda: .16, fine: true, lock: false, mats: { A: [.85, 0, 0], B: [.1, 0, 0] },
+      liquid: { from: [-1.05, -.74, -.5], to: [-.5, .4, .5], d: .075, wall: 1.1, wallZ: .52, floor: -.83, colour: [.12, .4, .75] },
+      preset: { shadow: true, gi: .8, rough: .1 }, cam: [-Math.PI / 2 - .35, 1.2, 3.4],
+      note: 'A particle fluid moves the packets; the wave sum makes them one surface. The sides of the tank are not drawn. A first test, not a validated fluid simulation. Click to let the dam go again.' };
+  },
+  // A crater as a laser scanner might return it: points with a direction each, and measurement noise on both. The
+  // packets are made straight from the points. No triangle ever exists, and there is no meshing step.
+  scan() {
+    const q = new URLSearchParams(location.search), noise = q.has('noise') ? +q.get('noise') : 1, sigma = .01 * noise, tilt = .1 * noise, target = 30000, M = target * 5;
+    const hgt = (x, z) => { const r = Math.hypot(x, z); return .28 * Math.exp(-(((r - .55) / .16) ** 2)) - .22 * Math.exp(-((r / .38) ** 2)) + .06 * Math.sin(3 * x + 1) * Math.cos(2.6 * z) + .03 * Math.sin(7 * x) * Math.sin(6.3 * z + 2); };
+    const at = (x, z) => { const e = 1e-3, gx = (hgt(x + e, z) - hgt(x - e, z)) / (2 * e), gz = (hgt(x, z + e) - hgt(x, z - e)) / (2 * e), l = Math.hypot(gx, 1, gz); return [x, hgt(x, z) - .05, z, -gx / l, 1 / l, -gz / l, l]; };
+    const rnd = seeded(31), gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+    const cloud = (n, noisy) => { const c = { n, pos: new Float32Array(n * 3), nor: new Float32Array(n * 3), col: new Float32Array(n * 3), area: 0 }; let stretch = 0;
+      for (let i = 0; i < n; i++) { const p = at(rnd() * 2.2 - 1.1, rnd() * 2.2 - 1.1), d = noisy ? sigma * gauss() : 0; stretch += p[6];
+        let nx = p[3] + (noisy ? tilt * gauss() : 0), ny = p[4] + (noisy ? tilt * gauss() : 0), nz = p[5] + (noisy ? tilt * gauss() : 0); const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+        c.pos.set([p[0] + p[3] * d, p[1] + p[4] * d, p[2] + p[5] * d], i * 3); c.nor.set([nx, ny, nz], i * 3);
+        const h = p[1] + .05, line = Math.abs((h * 20 + 100) % 1 - .5) > .44 ? .55 : 1;   // a contour line every 0.05
+        const t = Math.max(0, Math.min(1, (h + .2) / .5)), ramp = [[.1, .3, .5], [.2, .5, .25], [.65, .6, .3], [.5, .33, .2], [.9, .9, .9]], k = Math.min(3, Math.floor(t * 4)), f = t * 4 - k;
+        c.col.set(ramp[k].map((v, d) => (v + (ramp[k+1][d] - v) * f) * line), i * 3); }
+      c.area = 4.84 * stretch / n; return c; };
+    return { pts: progressive(cloud(M, true), target), probe: cloud(500, false), mat: .7, crease: 0, lambda: .2, lock: q.get('lock') === '1', preset: { shadow: true, gi: 1, rough: .85, two: true }, cam: [-Math.PI / 2 - .5, 1.05, 4.2],
+      note: `A crater from ${M.toLocaleString()} scanned points with noise of ${(sigma / FIT * 100).toFixed(2)}% of its size. Packets are made straight from the points: no triangles.` };
+  },
+  // A whole game-style scene as a baseline: the Hill Valley town square that Babylon.js uses as a demo, fetched from
+  // babylonjs.com when chosen (60 MB; it is not stored with this demo). Every mesh is flattened into one triangle list
+  // and turned into packets, textures included.
+  async city(scene) {
+    $('stats').textContent = 'Fetching Hill Valley from babylonjs.com (60 MB)…';
+    const res = await BABYLON.SceneLoader.ImportMeshAsync('', 'https://www.babylonjs.com/Scenes/hillvalley/', 'HillValley.babylon', scene);
+    await scene.whenReadyAsync(); $('stats').textContent = 'Turning the town into packets…'; await new Promise(r => setTimeout(r, 30));
+    const meshes = res.meshes.filter(m => m.getTotalVertices?.() > 0 && m.isEnabled() && !/sky/i.test(m.name) && !/sky/i.test(m.material?.name ?? ''));
+    const q = new URLSearchParams(location.search), crop = (q.get('crop') ?? '-85,-2,-45,60,30,45').split(',').map(Number);   // the town itself: the file also holds a sky dome a kilometre across
+    return { meshes, crop: crop ? (x, y, z) => x > crop[0] && x < crop[3] && y > crop[1] && y < crop[4] && z > crop[2] && z < crop[5] : null,
+      dispose: () => { for (const m of res.meshes) m.dispose(); for (const t of res.transformNodes ?? []) t.dispose(); },
+      mat: .3, crease: 1, target: MAXN, over: 4, lambda: +(q.get('lambda') ?? .03), fine: true, lock: false, graze: .02, giM: 2048, preset: { shadow: true, gi: 1, rough: .7 }, cam: [-Math.PI / 2 - .5, 1.0, 2.4], near: .3, pan: true,
+      note: 'Hill Valley, from Babylon.js, converted to packets. Use Compare with triangles for the cost.' };
   },
   cube(scene) {
     const m = BABYLON.MeshBuilder.CreateBox('b', { size: 1.5 }, scene);
@@ -1281,7 +1520,7 @@ async function start() {
     const e = eye(), inv = BABYLON.Matrix.Invert(cam.getViewMatrix()).m, K = 2 * Math.PI / P.lambda;
     const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), sizeLast = new BABYLON.Vector4(1 / w, 1 / h, MATCH, 0), sizeSum = new BABYLON.Vector4(1 / w, 1 / h, CULL, GATE && model.crease > 0 ? .77 : -2), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
     // The see-through and dissolve sliders act on the ball in the ball scene and on the whole model otherwise.
-    const pick = model.name === 'drop' ? 1 : 0, one = P.single && P.diss > 0, solid = one ? 1 : 1 - P.clear, now = performance.now() / 1000 % 1000; let lo = 1e9, hi = -1e9, cr = 0, cg = 0, cb = 0, cn = 0;
+    const pick = model.glassId ?? (model.name === 'drop' ? 1 : 0), one = P.single && P.diss > 0, solid = one ? 1 : 1 - P.clear, now = performance.now() / 1000 % 1000; let lo = 1e9, hi = -1e9, cr = 0, cg = 0, cb = 0, cn = 0;
     if (P.diss > 0) for (let i = 0; i < G.n; i++) if ((G.obj ? G.obj[i] : 0) === pick) { const y = G.pos[i*3+1]; lo = Math.min(lo, y); hi = Math.max(hi, y); cr += G.col[i*3]; cg += G.col[i*3+1]; cb += G.col[i*3+2]; cn++; }
     const diss = new BABYLON.Vector4(P.diss, lo, hi, pick), right = new BABYLON.Vector3(inv[0], inv[1], inv[2]), up = new BABYLON.Vector3(inv[4], inv[5], inv[6]);
     for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2, smokeMat]) { m.setVector4('diss', diss); m.setVector4('loose', new BABYLON.Vector4(one && m !== visMatL && m !== fieldMatL && m !== fieldMatL2 ? 1 : 0, now, 0, 0)); }
@@ -1312,13 +1551,15 @@ async function start() {
     stepMatL2.setTexture('tTex', stepL); stepMatL2.setTexture('sumA', fieldL2.textures[0]); stepMatL2.setTexture('sumB', fieldL2.textures[1]); stepMatL2.setTexture('sumC', fieldL2.textures[2]);
     stepMatL.setVector3('camPos', lightPos); stepMatL.setVector4('size', new BABYLON.Vector4(1 / SHRES, 1 / SHRES, 0, 0)); stepMatL.setVector4('wave', wave2); stepMatL.setVector4('test', loose);
     stepMatL.setTexture('tTex', visL); stepMatL.setTexture('sumA', fieldL.textures[0]); stepMatL.setTexture('sumB', fieldL.textures[1]); stepMatL.setTexture('sumC', fieldL.textures[2]);
-    for (const m of [stepMat, drawMat, probeMat, stepMatL, stepMatL2]) m.setVector4('tune', new BABYLON.Vector4(STEEP ?? Math.min(.04, .5 * GRAZE), HALF, m === drawMat ? P.fog : 0, m === stepMat && P.single && P.diss > 0 ? (model.name === 'drop' ? 9 : 8) : -1));
+    for (const m of [stepMat, drawMat, probeMat, stepMatL, stepMatL2]) m.setVector4('tune', new BABYLON.Vector4(STEEP ?? Math.min(.04, .5 * GRAZE), HALF, m === drawMat ? P.fog : 0, m === stepMat && P.single && P.diss > 0 ? pick + 8 : -1));
     // The sliders set the ball in the ball scene and the whole model otherwise; the slab stays matt.
     const chosen = new BABYLON.Vector4(P.rough, P.metal, P.glow, 0), matt = new BABYLON.Vector4(.9, 0, 0, 0);
-    for (const m of [drawMat, probeMat]) { m.setVector4('matA', model.name === 'drop' ? matt : chosen); m.setVector4('matB', plasma ? new BABYLON.Vector4(.35, .6, 1.6, 0) : chosen); m.setVector4('matC', new BABYLON.Vector4(.3, 0, 0, 0)); }
+    const mm = model.mats ?? {}, mv = (v, d) => v ? new BABYLON.Vector4(...v, 0) : d;
+    const mA = mv(mm.A, model.name === 'drop' ? matt : chosen), mB = mv(mm.B, plasma ? new BABYLON.Vector4(.35, .6, 1.6, 0) : chosen), mC = mv(mm.C, new BABYLON.Vector4(.3, 0, 0, 0));
+    for (const m of [drawMat, probeMat]) { m.setVector4('matA', mA); m.setVector4('matB', mB); m.setVector4('matC', mC); }
     const lightVP = lightCam.getViewMatrix().multiply(lightCam.getProjectionMatrix());
     const Rc = GI_DISC * G.h * Math.sqrt(G.n / Math.min(GI_M, G.n)), NK = Math.min(GI_K, G.n, GATH_W * GATH_W), sK = GI_REACH * G.h * Math.sqrt(G.n / NK);
-    const mats = [model.name === 'drop' ? 0 : P.glow, plasma ? 1.6 : P.glow, 0];
+    const mats = [mA.z, mB.z, mC.z];
     gath.setMatrix('lightVP', lightVP); gath.setVector4('lightPos', new BABYLON.Vector4(lightPos.x, lightPos.y, lightPos.z, 2.5 * BIAS));
     gath.setVector4('shadow', new BABYLON.Vector4(P.shadow ? 1 : 0, LFLIP, 1 / SHRES, SLOPE)); gath.setTexture('lightTex', LREFINE ? (LCONFIRM ? stepL2 : stepL) : visL); gath.setTexture('prevTex', giA);
     gath.setVector4('gather', new BABYLON.Vector4(NK, Math.min(GI_M, G.n), Rc, GATH_W)); gath.setVector4('gather2', new BABYLON.Vector4(64, GI_SKY, GI_BOUNCE, 0)); gath.setVector4('glows', new BABYLON.Vector4(...mats, 0));
@@ -1353,15 +1594,27 @@ async function start() {
   }
 
   async function setModel(def, name) {
-    let pts, soup = null; const wasName = model?.name, was = wasName === 'drop' || wasName === 'plasma';
+    let pts, soup = null; const wasName = model?.name, was = wasName === 'drop' || wasName === 'plasma' || !!model?.preset, wasPreset = model?.preset;
     if (def.pts) pts = def.pts;
     else {
-      soup = await soupFromMeshes(def.meshes); def.meshes.forEach(m => m.dispose());
+      const T = [performance.now()]; soup = await soupFromMeshes(def.meshes, def.crop); def.meshes.forEach(m => m.dispose()); def.dispose?.(); T.push(performance.now()); window.__times = T;
       if (!soup.nT) throw new Error('No triangles found in that file');
       const target = Math.min(def.target ?? 16000, MAXN);
-      pts = progressive(scatter(soup, target * 6, seeded(11), def.inside), target);
+      const cand = scatter(soup, target * (def.over ?? 6), seeded(11), def.inside); window.__times.push(performance.now()); pts = progressive(cand, target); window.__times.push(performance.now());
     }
-    model = { name, pts, soup, mat: def.mat ?? .3, crease: def.crease ?? 1, probe: soup ? scatter(soup, 500, seeded(99), def.inside) : null };
+    model = { name, pts, soup, mat: def.mat ?? .3, crease: def.crease ?? 1, probe: def.probe ?? (soup ? scatter(soup, 500, seeded(99), def.inside) : null),
+      preset: def.preset, mats: def.mats, glassId: def.glassId, ball: name === 'drop' || !!def.ball, fine: !!def.fine, measure: def.measure, note: def.note, toSource: soup ? (x, y, z) => [x / soup.scale + soup.centre[0], y / soup.scale + soup.centre[1], z / soup.scale + soup.centre[2]] : (x, y, z) => [x, y, z], scale: soup ? soup.scale : 1 };
+    if (def.objOf && soup) { model.obj = new Uint8Array(pts.n); for (let i = 0; i < pts.n; i++) model.obj[i] = def.objOf(...model.toSource(pts.pos[i*3], pts.pos[i*3+1], pts.pos[i*3+2])); }
+    if (def.liquid && soup) {   // the liquid's packets go after the scene's own, as object 1
+      const L = def.liquid, sc = soup.scale, d = L.d * sc, start = [], toField = (v, k) => (v - soup.centre[k]) * sc;
+      for (let x = L.from[0]; x <= L.to[0]; x += L.d) for (let y = L.from[1]; y <= L.to[1]; y += L.d) for (let z = L.from[2]; z <= L.to[2]; z += L.d) start.push(toField(x, 0) + .01 * d * Math.sin(91 * y), toField(y, 1), toField(z, 2) + .01 * d * Math.sin(57 * x));
+      const m = start.length / 3, n0 = pts.n, grow = a => { const o = new Float32Array((n0 + m) * 3); o.set(a.subarray(0, n0 * 3)); return o; };
+      const all = { n: n0 + m, area: pts.area / n0 * (n0 + m), pos: grow(pts.pos), nor: grow(pts.nor), col: grow(pts.col), levels: [...(pts.levels ?? []), n0 + m] };
+      for (let i = 0; i < m; i++) { all.pos.set(start.slice(i * 3, i * 3 + 3), (n0 + i) * 3); all.nor.set([0, 1, 0], (n0 + i) * 3); all.col.set(L.colour, (n0 + i) * 3); }
+      model.pts = pts = all; model.obj = new Uint8Array(n0 + m).fill(1, n0);
+      model.fluid = { n: m, start, reach: 2 * d, rad: .5 * d, wall: L.wall * sc, wallZ: L.wallZ * sc, floor: toField(L.floor, 1) };
+    }
+    drop = null; fluid = null; model.lock = def.lock; GI_M = def.giM ?? 384;
     triMesh?.dispose(); triMesh = null;
     if (soup) {
       triMesh = new BABYLON.Mesh('triangles', scene); const vd = new BABYLON.VertexData(), nv = soup.nT * 3, rgba = new Float32Array(nv * 4);
@@ -1371,11 +1624,16 @@ async function start() {
     const c = $('count'); c.max = pts.n; c.value = P.count = pts.n; c.previousElementSibling.textContent = pts.n;
     const l = $('lambda'); l.value = P.lambda = def.lambda ?? .2; l.previousElementSibling.textContent = P.lambda.toFixed(2);
     GRAZE = def.graze ?? .08;   // flat-faced models can be drawn at shallower angles than curved ones
-    const is = name === 'drop' || name === 'plasma';   // these scenes need the path with no grid; leaving it puts things back
+    const is = name === 'drop' || name === 'plasma' || !!def.preset;   // these scenes need the path with no grid; leaving it puts things back
     if (was !== is) { P.splat = P.shadow = is; $('shadow').checked = is; for (const x of $('path').children) x.setAttribute('aria-pressed', (x.dataset.splat === '1') === is); }   // moving packets need the path with no grid to re-sum
     if (is) { P.shadow = name === 'drop'; $('shadow').checked = P.shadow; }
     const slide = (id, v) => { const el = $(id); el.value = v; el.dispatchEvent(new Event('input')); };
     if ((name === 'plasma') !== (wasName === 'plasma')) { slide('clear', name === 'plasma' ? .93 : 0); slide('rough', name === 'plasma' ? .12 : .45); slide('diss', 0); }
+    if (wasPreset) for (const [id, v] of Object.entries({ gi: 0, glow: 0, fog: 0, clear: 0, rough: .45, metal: 0, diss: 0 })) if (id in wasPreset) slide(id, v);
+    if (def.preset) { for (const [id, v] of Object.entries(def.preset)) if (id !== 'shadow' && id !== 'two') slide(id, v); P.shadow = !!def.preset.shadow; $('shadow').checked = P.shadow; P.two = !!def.preset.two; $('two').checked = P.two; }
+    cam.lowerRadiusLimit = def.near ?? 2.2; cam.panningSensibility = def.pan ? 900 : 0; if (!def.pan) cam.target.set(0, 0, 0);
+    if (def.cam) { cam.alpha = def.cam[0]; cam.beta = def.cam[1]; cam.radius = def.cam[2]; }
+    $('hint').textContent = def.note ?? 'Click the surface to strike it. Drag to orbit, scroll to zoom, Space to ping.';
     rebuild(); applyMode(); $('cmp').innerHTML = ''; $('model').value = BUILT_IN[name] ? name : 'file';
   }
   function applyMode() { const tri = P.mode === 3 && triMesh; box.setEnabled(!tri); triMesh?.setEnabled(!!tri);
@@ -1387,16 +1645,18 @@ async function start() {
   function pick(x, y) {
     const r = scene.createPickingRay(x, y, BABYLON.Matrix.Identity(), cam), o = r.origin, d = r.direction, g = G; let best = null;
     for (let i = 0; i < g.n; i++) { const j = i * 3, rx = g.pos[j] - o.x, ry = g.pos[j+1] - o.y, rz = g.pos[j+2] - o.z, t = rx * d.x + ry * d.y + rz * d.z;
+      if (model.measure && g.obj && g.obj[i] === model.glassId) continue;
       if (g.nor[j] * d.x + g.nor[j+1] * d.y + g.nor[j+2] * d.z < 0 && rx*rx + ry*ry + rz*rz - t * t < (1.3 * g.st) ** 2 && (!best || t < best.t)) best = { t, i }; }
     return best;
   }
   let down = null;
   canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
-  canvas.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && P.mode !== 3) { const r = canvas.getBoundingClientRect(), h = pick((e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height); if (h) strike(h.i); } down = null; });
+  canvas.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && P.mode !== 3) { const r = canvas.getBoundingClientRect(), h = pick((e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height); if (model.fluid) fluid = null; else if (h) { if (model.measure) { const m = calibre(h.i); $('hint').textContent = m === null ? 'No opposite wall found there. Click a vessel.' : model.measure.say(m / model.scale, model.toSource(G.pos[h.i*3], G.pos[h.i*3+1], G.pos[h.i*3+2])); strike(h.i, .5); } else strike(h.i); } } down = null; });
   addEventListener('keydown', e => { if (e.code === 'Space' && !e.target.closest?.('button,summary,input,select')) { e.preventDefault(); ping(); } });
   const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%', rough: v => v.toFixed(2), metal: v => v.toFixed(2), glow: v => v.toFixed(2), fog: v => v.toFixed(2), gi: v => v.toFixed(2), clear: v => Math.round(v * 100) + '%', diss: v => Math.round(v * 100) + '%', hard: v => Math.round(10 ** v), dens: v => v.toFixed(1) };
   for (const id in show) { const el = $(id), out = el.previousElementSibling, sync = () => { P[id] = +el.value; out.textContent = show[id](P[id]); };
-    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog', 'clear', 'diss', 'gi'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else rebuild(); }); }
+    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog', 'clear', 'diss', 'gi'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else if (model.pts.n <= 60000) rebuild(); });
+    el.addEventListener('change', () => { if (model && model.pts.n > 60000 && ['count', 'lambda', 'sharp'].includes(id)) { $('stats').textContent = 'Rebuilding…'; setTimeout(rebuild, 30); } }); }
   $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.mode = +b.dataset.mode; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('path').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.splat = b.dataset.splat === '1'; for (const x of $('path').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('two').addEventListener('change', e => { P.two = e.target.checked; });
@@ -1404,10 +1664,13 @@ async function start() {
   $('single').addEventListener('change', e => { P.single = e.target.checked; });
   $('gi').addEventListener('input', () => applyMode());
   $('ping').addEventListener('click', ping);
-  $('model').addEventListener('change', e => setModel(BUILT_IN[e.target.value](scene), e.target.value));
+  const choose = async name => { try { $('stats').textContent = 'Building ' + name + '…'; await new Promise(r => setTimeout(r, 30)); await setModel(await BUILT_IN[name](scene), name); } catch (e) { console.error(e); $('stats').textContent = 'Could not build that scene: ' + e.message; } };
+  $('model').addEventListener('change', e => choose(e.target.value));
   $('save').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([encode(model.pts, G.n, model)])); a.download = model.name + '.rsp'; a.click(); URL.revokeObjectURL(a.href); });
+  $('savez').addEventListener('click', async () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([await pack(model.pts, G.n, model)])); a.download = model.name + '.rsz'; a.click(); URL.revokeObjectURL(a.href); });
   async function openFile(file) {
     try {
+      if (/\.rsz$/i.test(file.name)) { const d = await unpack(await file.arrayBuffer()); await setModel({ ...d, fine: d.pts.n > 60000 }, file.name.replace(/\.rsz$/i, '')); return; }
       if (/\.rsp$/i.test(file.name)) { const d = decode(await file.arrayBuffer()); await setModel(d, file.name.replace(/\.rsp$/i, '')); return; }
       const res = await BABYLON.SceneLoader.ImportMeshAsync('', '', file, scene), meshes = res.meshes.filter(m => m.getTotalVertices?.() > 0);
       await setModel({ meshes, mat: .3, crease: 1, target: 16000 }, file.name.replace(/\.[^.]+$/, ''));
@@ -1435,7 +1698,8 @@ async function start() {
     const ms = performance.now(), dt = Math.min((ms - last) / 1000, .05); avg += (Math.min(ms - last, 200) - avg) * .05; last = ms; now += dt;
     if ($('auto').checked && now - lastPing > 5) ping();
     if (OWN_FACE !== (useSplat() && GATE)) { OWN_FACE = useSplat() && GATE; dirty = true; }
-    if (model.name === 'drop' && useSplat()) { stepDrop(dt); dirty = true; }
+    if (model.ball && useSplat()) { stepDrop(dt); dirty = true; }
+    if (model.fluid && useSplat()) { stepFluid(dt); dirty = true; }
     if (model.name === 'plasma' && !G.obj) {   // the electrode and its stem are object 1 and the glass's inside wall object 4, so the outside can be see-through on its own
       G.obj = new Uint8Array(G.n); for (let i = 0; i < G.n; i++) { const r = Math.hypot(G.pos[i*3], G.pos[i*3+1], G.pos[i*3+2]); G.obj[i] = r < .89 * FIT ? 1 : r < .96 * FIT ? 4 : 0; }
       dirty = true; }
@@ -1523,8 +1787,9 @@ async function start() {
   }
   let SHEPS = .01; let PROBE_FLIP = true;    // read-back rows run bottom to top
   window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, set giTune(v) { [GI_M, GI_DISC, GI_K, GI_SKY, GI_BOUNCE, GI_REACH] = v; }, giS, meshRay, GIW, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO, STRANDS, GLOW] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
-    get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
-  await setModel(BUILT_IN.figure(scene), 'figure');
+    get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; }, calibre, choose, get fluid() { return fluid; }, FLUID, pack, unpack, quantise, threadOrder, set lock(v) { model.lock = v; rebuild(); } };
+  const first = new URLSearchParams(location.search).get('scene');
+  if (first && BUILT_IN[first]) { await setModel(BUILT_IN.figure(scene), 'figure'); await choose(first); } else await setModel(BUILT_IN.figure(scene), 'figure');
 }
 start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
 </script>
