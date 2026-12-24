@@ -96,10 +96,12 @@ Convex parts only. No renderer built this way found in 13 searches (summaries on
 
 ## Production gaps (owner asked 2026-12-24 to start closing them)
 
-Done so far, resonant self-drawn path: optional back-facing skip (0.34 to 0.21 ms figure, costs accuracy on the cube), single-channel depth buffers (141 to 116 MB at 1080p), soft outlines from the surface-test margin (softens about half the cube's outline, 7 to 15% of curved outlines, about 40% with wider discs). Tables in resonant/CONCEPT.md.
+Added 2026-12-24 (tables in resonant/CONCEPT.md): edge discs cut at outward folds (cube wrong-layer pixels 0.55 to 0.20%, RMS 0.139 to 0.044%); shadows from light-view passes with a confirm round (cube 0.3% wrongly shadowed, knot 1.7% wrongly lit); collision query from the wave sum (knot 0.04 to 0.06% distance error, valid only within about 0.4 wavelengths); dropping-ball scene with hardness and density (one-number squash). Soft outlines were tried and removed at the owner's request.
+
+Earlier, resonant self-drawn path: optional back-facing skip (0.34 to 0.21 ms figure, costs accuracy on the cube), single-channel depth buffers (141 to 116 MB at 1080p), soft outlines from the surface-test margin (since removed). Tables in resonant/CONCEPT.md.
 
 Open, in rough order of value:
 - Resonant: real model import (glTF untested); many objects with their own transforms; outline coverage from the disc pass; memory still 116 MB at 1080p; cost 2 to 6 times the grid path.
-- Materials and light (all untested ideas): shadows from a wave sum taken from the light; reflections from a sum along the mirrored ray; translucency from partial strength; per-packet roughness and emission in the file.
+- Materials and light: shadows done (above). Untested ideas: reflections from a sum along the mirrored ray; translucency from partial strength; per-packet roughness and emission in the file.
 - One thread: use as the packet file order (expected about 4 bytes a sample against 16).
 - Support maps: automatic split into convex parts; a spatial index; comparison with triangles; orchestrator check of the agent's numbers.

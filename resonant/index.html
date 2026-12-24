@@ -82,7 +82,7 @@
 <script type="module">
 // ---------------------------------------------------------------- constants
 const HALF = 1.5, DIM = 160, CD = DIM / 8, VOX = 2 * HALF / DIM, CELL = VOX * 8;   // field volume and its coarse cells
-const THR = .3, PING_SPEED = 3, MAXN = 40000, STRIDE = 16, MAXLIST = 5e6, FIT = 1.15;
+const THR = .3, PING_SPEED = 3, MAXN = 40000, STRIDE = 24, MAXLIST = 5e6, FIT = 1.15;
 const $ = id => document.getElementById(id);
 const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false, shadow: false, hard: 2.5, dens: 2 };
 const RATIO = 2.5;   // the second wave is this many times longer
@@ -93,7 +93,7 @@ const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 // Sums the packets near each voxel into a complex field, plus blended colour and material.
 const BAKE = /* wgsl */`
 struct Params { half: vec4f, wave: vec4f };   // wave = K, sharpness, voxel size, cells per axis
-struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32 };
+struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f };
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> packets: array<Packet>;
 @group(0) @binding(2) var<storage, read> cells: array<vec4u>;     // list offset, list length, distance to nearest occupied cell
@@ -244,7 +244,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
 // Pass 3: the summed wave's phase says how far that depth is from the true surface; one step puts it there.
 // Passes 2 and 3 then run once more at the corrected depth, which confirms the surface is really there.
 const PACKETS = /* wgsl */`
-struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32 };
+struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f };
 var<storage,read> packets : array<Packet>;
 uniform viewProjection: mat4x4f;
 uniform info: vec4f;       // packets in use, K, disc radius and footprint radius in units of the packet's width
@@ -255,6 +255,8 @@ ${PACKETS}
 varying vPos: vec3f;
 varying vC: vec4f;
 varying vN: vec3f;
+varying vA: vec4f;
+varying vB: vec4f;
 @vertex
 fn main(input: VertexInputs) -> FragmentInputs {
   let k = packets[u32(vertexInputs.position.z)];
@@ -264,18 +266,22 @@ fn main(input: VertexInputs) -> FragmentInputs {
   let wp = c + R * (vertexInputs.position.x * ex + vertexInputs.position.y * ey);
   var clip = uniforms.viewProjection * vec4f(wp, 1.);
   if (vertexInputs.position.z >= uniforms.info.x) { clip = vec4f(2., 2., 2., 1.); }
-  vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(c, R); vertexOutputs.vN = k.n;
+  vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(c, R); vertexOutputs.vN = k.n; vertexOutputs.vA = k.clipA; vertexOutputs.vB = k.clipB;
   vertexOutputs.position = clip;
 }`;
 const VIS_FRAG = /* wgsl */`
 varying vPos: vec3f;
 varying vC: vec4f;
 varying vN: vec3f;
+varying vA: vec4f;
+varying vB: vec4f;
 uniform camPos: vec3f;
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
   let v = fragmentInputs.vPos - uniforms.camPos; let t = length(v);
   if (dot(fragmentInputs.vN, v) > -.02 * t || distance(fragmentInputs.vPos, fragmentInputs.vC.xyz) > fragmentInputs.vC.w) { discard; }
+  let slack = .1 * fragmentInputs.vC.w;   // past the face round the corner: this part of the disc would hang over the edge
+  if (dot(fragmentInputs.vPos, fragmentInputs.vA.xyz) - fragmentInputs.vA.w > slack || dot(fragmentInputs.vPos, fragmentInputs.vB.xyz) - fragmentInputs.vB.w > slack) { discard; }
   fragmentOutputs.color = vec4f(t, 0., 0., 1.);
 }`;
 const FIELD_VERT = /* wgsl */`
@@ -401,7 +407,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let slope = min(dot(rd, B.xyz) / max(len, 1e-20), -.04);
   let t = t0 - clamp(e / slope, -lim, lim);
   let p = ro + rd * t;
-  ${kind === 'step' ? 'fragmentOutputs.color = vec4f(select(6e4, t, ok), 0., 0., 1.);' : kind === 'probe' ? 'if (!ok) { discard; }\n  fragmentOutputs.color = vec4f(p, 1. + shadowAt(p, dot(select(n, -n, dot(n, rd) > 0.), normalize(uniforms.lightPos.xyz - p))));' : `
+  ${kind === 'step' ? 'fragmentOutputs.color = vec4f(select(6e4, t, ok), 0., 0., 1.);' : kind === 'probe' ? 'if (!ok) { fragmentOutputs.color = vec4f(t0, s1, th1, -1. - f32(dot(rd, n) > -uniforms.test.y)); } else {\n  fragmentOutputs.color = vec4f(p, 1. + shadowAt(p, dot(select(n, -n, dot(n, rd) > 0.), normalize(uniforms.lightPos.xyz - p)))); }' : `
   if (!ok) { discard; }
   let base = Cc.rgb / max(A.z, 1e-20); let m = uniforms.wave.w;
   if (dot(n, rd) > 0.) { n = -n; }
@@ -527,24 +533,29 @@ function decode(buf) {
 }
 
 // ---------------------------------------------------------------- building the packets for one level of detail
-let model = null, G = null, awake = false;
+let model = null, G = null, awake = false, CLIP = true;
 function build() {
   const pts = model.pts, n = Math.min(P.count, pts.n), h = Math.sqrt(pts.area / n), K = 2 * Math.PI / P.lambda;
   const g = G = { n, pos: pts.pos, nor: pts.nor, col: pts.col, h, st: 1.1 * h, sn: Math.max(P.lambda / 4, 1.3 * VOX), amp: 1 / (2 * Math.PI * 1.21),
-    sharp: new Float32Array(n), phase: new Float32Array(n), eff: new Float32Array(n), u: new Float32Array(n), v: new Float32Array(n), acc: new Float32Array(n) };
+    sharp: new Float32Array(n), clip: new Float32Array(n * 8), phase: new Float32Array(n), eff: new Float32Array(n), u: new Float32Array(n), v: new Float32Array(n), acc: new Float32Array(n) };
   // Per-packet sharpness: full on flat faces and folds, zero where the surface curves, negative on inward folds.
   const reach = 2.6 * h, grid = hashGrid(g.pos, n, reach), A = [], B = [], W = []; let mean = 0;
   for (let i = 0; i < n; i++) {
     const x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2], nx = g.nor[i*3], ny = g.nor[i*3+1], nz = g.nor[i*3+2];
-    let fold = 0, side = 0, bend = 0, cnt = 0;
+    let fold = 0, side = 0, bend = 0, cnt = 0; const over = [];   // over: neighbours across an outward fold
     grid.near(x, y, z, reach * reach, (j, d2) => {
       if (j === i) return;
       const c = nx * g.nor[j*3] + ny * g.nor[j*3+1] + nz * g.nor[j*3+2];
-      if (c < .77) { fold++; side += (g.pos[j*3] - x) * nx + (g.pos[j*3+1] - y) * ny + (g.pos[j*3+2] - z) * nz > 0 ? -1 : 1; } else { bend += 1 - c; cnt++; }
+      if (c < .77) { fold++; const out = (g.pos[j*3] - x) * nx + (g.pos[j*3+1] - y) * ny + (g.pos[j*3+2] - z) * nz > 0; side += out ? -1 : 1; if (!out) over.push([d2, j]); } else { bend += 1 - c; cnt++; }
       if (j > i && d2 < (1.9 * h) ** 2) { const w = Math.exp(-d2 / (2 * h * h)); A.push(i); B.push(j); W.push(w); mean += 2 * w * d2 / n; }
     });
     const flat = 1 - smooth(.07, .24, Math.sqrt(2 * bend / Math.max(cnt, 1)));
     g.sharp[i] = fold >= 2 ? model.crease * (side >= 0 ? 1 : -1) : flat;
+    // Next to an outward fold, remember the plane of the face round the corner (two at a box corner). The packet's
+    // disc is cut off there when packets draw themselves, so it cannot hang past the edge and hide that face.
+    if (fold >= 2 && model.crease > 0 && over.length) { over.sort((a, b) => a[0] - b[0]); let first = -1, used = 0;
+      for (const [, j] of over) { const J = j * 3; if (first >= 0 && g.nor[first*3] * g.nor[J] + g.nor[first*3+1] * g.nor[J+1] + g.nor[first*3+2] * g.nor[J+2] > .77) continue;
+        g.clip.set([g.nor[J], g.nor[J+1], g.nor[J+2], g.nor[J] * g.pos[J] + g.nor[J+1] * g.pos[J+1] + g.nor[J+2] * g.pos[J+2]], i * 8 + used * 4); first = j; if (++used === 2) break; } }
   }
   g.a = Uint32Array.from(A); g.b = Uint32Array.from(B); g.w = Float32Array.from(W, w => w * 4 / mean);   // links that carry ripples
   // Coarse cells: which packets can reach each one, and how far the empty ones are from anything.
@@ -815,7 +826,7 @@ async function start() {
       pdata[k] = g.pos[j]; pdata[k+1] = g.pos[j+1]; pdata[k+2] = g.pos[j+2]; pdata[k+3] = g.st;
       pdata[k+4] = g.nor[j]; pdata[k+5] = g.nor[j+1]; pdata[k+6] = g.nor[j+2]; pdata[k+7] = g.sn;
       pdata[k+8] = g.eff[i]; pdata[k+9] = g.amp; pdata[k+10] = g.sharp[i]; pdata[k+11] = model.mat;
-      pdata[k+12] = g.col[j]; pdata[k+13] = g.col[j+1]; pdata[k+14] = g.col[j+2]; }
+      pdata[k+12] = g.col[j]; pdata[k+13] = g.col[j+1]; pdata[k+14] = g.col[j+2]; for (let q = 0; q < 8; q++) pdata[k+16+q] = CLIP ? g.clip[i*8+q] : 0; }
     packetBuf.update(pdata, 0, g.n * STRIDE * 4);
     ubo.updateFloat4('half', HALF, HALF, HALF, g.n); ubo.updateFloat4('wave', 2 * Math.PI / P.lambda, P.sharp, VOX, CD); ubo.update();
   }
@@ -827,7 +838,7 @@ async function start() {
   }
 
   async function setModel(def, name) {
-    let pts, soup = null;
+    let pts, soup = null; const was = model?.name === 'drop';
     if (def.pts) pts = def.pts;
     else {
       soup = await soupFromMeshes(def.meshes); def.meshes.forEach(m => m.dispose());
@@ -844,7 +855,8 @@ async function start() {
     }
     const c = $('count'); c.max = pts.n; c.value = P.count = pts.n; c.previousElementSibling.textContent = pts.n;
     const l = $('lambda'); l.value = P.lambda = def.lambda ?? .2; l.previousElementSibling.textContent = P.lambda.toFixed(2);
-    if (name === 'drop') { P.splat = true; P.shadow = true; $('shadow').checked = true; for (const x of $('path').children) x.setAttribute('aria-pressed', x.dataset.splat === '1'); }   // moving packets need the path with no grid to re-sum
+    const is = name === 'drop';   // the ball scene needs the path with no grid; leaving it puts things back
+    if (was !== is) { P.splat = P.shadow = is; $('shadow').checked = is; for (const x of $('path').children) x.setAttribute('aria-pressed', (x.dataset.splat === '1') === is); }   // moving packets need the path with no grid to re-sum
     rebuild(); applyMode(); $('cmp').innerHTML = ''; $('model').value = BUILT_IN[name] ? name : 'file';
   }
   function applyMode() { const tri = P.mode === 3 && triMesh; box.setEnabled(!tri); triMesh?.setEnabled(!!tri);
@@ -971,7 +983,7 @@ async function start() {
     const keep = [P.mode, P.splat]; P.mode = 1; P.splat = true; applyMode(); scene.customRenderTargets = [...splatTargets(), probe];
     for (let i = 0; i < 3; i++) await new Promise(done => scene.onAfterRenderObservable.addOnce(done));
     const px = await probe.readPixels(), { width: w, height: h } = probe.getSize(); [P.mode, P.splat] = keep; applyMode();
-    const rnd = seeded(5), I = BABYLON.Matrix.Identity(); let both = 0, holes = 0, extra = 0, sq = 0, worst = 0, off = 0, inShade = 0, falseLit = 0, falseShade = 0; const errs = [];
+    const rnd = seeded(5), I = BABYLON.Matrix.Identity(); let both = 0, holes = 0, extra = 0, sq = 0, worst = 0, off = 0, inShade = 0, falseLit = 0, falseShade = 0; const errs = [], whyHole = {};
     for (let s = 0; s < rays; s++) { const x = Math.floor(rnd() * w), y = Math.floor(rnd() * h), ray = scene.createPickingRay(x + .5, y + .5, I, cam), o = ray.origin, d = ray.direction;
       const ref = reference(o, d), q = 4 * (x + w * (PROBE_FLIP ? h - 1 - y : y)), hit = px[q + 3] > .5;
       if (ref !== null && hit) { const e = Math.hypot(px[q] - o.x - d.x * ref, px[q+1] - o.y - d.y * ref, px[q+2] - o.z - d.z * ref);
@@ -980,12 +992,12 @@ async function start() {
             const sx = o.x + d.x * ref, sy = o.y + d.y * ref, sz = o.z + d.z * ref, lx = lightPos.x - sx, ly = lightPos.y - sy, lz = lightPos.z - sz, ll = Math.hypot(lx, ly, lz), ld = { x: lx / ll, y: ly / ll, z: lz / ll };
             const truth = meshRay({ x: sx + ld.x * SHEPS, y: sy + ld.y * SHEPS, z: sz + ld.z * SHEPS }, ld) !== null, drawn = px[q + 3] - 1;
             if (truth) inShade++; if (truth && drawn < .5) falseLit++; if (!truth && drawn >= .5) falseShade++; } } }
-      else if (ref !== null) holes++; else if (hit) extra++; }
+      else if (ref !== null) { holes++; const a = px[q + 3], why = a > -.5 ? 'noData' : px[q] > 1e3 ? 'firstStageFailed' : px[q] < ref - .03 ? 'inFront' : px[q] > ref + .03 ? 'behind' : a < -1.5 ? 'grazing' : px[q + 1] < THR ? 'weak' : 'phase'; whyHole[why] = (whyHole[why] || 0) + 1; } else if (hit) extra++; }
     const on = both + off + holes; errs.sort((a, b) => a - b);
-    return { inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
+    return { whyHole, inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
   }
   let SHEPS = .01; let PROBE_FLIP = true;    // read-back rows run bottom to top
-  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set clip(v) { CLIP = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
   await setModel(BUILT_IN.figure(scene), 'figure');
 }
