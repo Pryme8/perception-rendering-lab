@@ -221,3 +221,9 @@ position responds to order; scale, colour and rotation are near noise between ne
 SOG or compressed PLY. Summary of the compression work: thread order clearly helps unordered points with SMOOTH
 attributes (our packets, made surfaces), a little on real splats, not on scanner-ordered LiDAR, and not on meshes
 through today's index coders.
+
+Streaming, 2026-12-24 (resonant, "Stream this model"; table in resonant/CONCEPT.md): packed file cut into one
+deflate piece per level, thread order inside each. Hill Valley 168,909 packets, 1,219,330 bytes (7.22 a packet,
+about 1% over the one-block file). Simulated 1 Mbit/s link: first picture after 0.8 s and 8 KB (0.7% of the file),
+half the packets after 5.8 s, all after 9.9 s. Simulated link only; ?stream=<url> path not run; flat colour per
+packet (no UVs in the file); each level rebuilds everything.
