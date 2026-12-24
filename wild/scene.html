@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Support maps: real scenes</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; height:100vh; overflow:hidden; background:#0c0d10; color:#e9e6df; font:13px/1.4 "Segoe UI",system-ui,sans-serif; }
+  canvas#c { position:fixed; inset:0; width:100%; height:100%; object-fit:contain; touch-action:none; cursor:grab; }
+  #panel { position:fixed; left:12px; top:12px; width:290px; max-height:calc(100% - 48px); overflow:auto; background:#14151ae8; border:1px solid #ffffff24; border-radius:8px; padding:12px; display:grid; gap:9px; }
+  select,button,input { font:inherit; color:inherit; background:#22242b; border:1px solid #ffffff24; border-radius:6px; padding:5px 8px; min-width:0; }
+  button { cursor:pointer; } label { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  #stats { white-space:pre-line; color:#b5b0a6; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1280" height="800"></canvas>
+<div id="panel">
+  <b>Support maps: real scenes</b>
+  <label>Model file<input type="file" id="file" accept=".glb,.gltf,.obj,.babylon"></label>
+  <button id="town">Load Hill Valley (60 MB from babylonjs.com)</button>
+  <label>Draw with<select id="renderer"><option value="proxy">Support maps</option><option value="tri">Triangles (source mesh)</option></select></label>
+  <label>Parts<select id="method"><option value="patch">Convex surface patches</option><option value="piece">One hull per connected piece</option></select></label>
+  <label>Map size<select id="size"><option selected>32</option><option>64</option></select></label>
+  <button id="measure" disabled>Measure speed and error</button>
+  <div id="stats">Pick a file or load the town. Each part gets one flat colour (sampled from its texture); no textures, shadows, transparency or animation.</div>
+</div>
+<script src="../node_modules/babylonjs/babylon.js"></script>
+<script src="../node_modules/babylonjs-loaders/babylonjs.loaders.min.js"></script>
+<script type="module">
+import { icosphere, staticMesh, polytope } from './mesh.js';
+import { WGSL, SHADE, PROXY } from './support-shaders.js';
+const $ = id => document.getElementById(id), canvas = $('c');
+const status = s => { $('stats').textContent = s; };
+const tick = () => new Promise(r => setTimeout(r));
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]], dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+const TOWN = { url: 'https://www.babylonjs.com/Scenes/hillvalley/', file: 'HillValley.babylon', box: [[-85, -2, -45], [60, 30, 45]] };
+
+// ------------------------------------------------------------ 1. load with Babylon, flatten to triangle "units" (one per submesh)
+let engine;
+async function loadUnits(root, file, box) {
+  engine ??= new BABYLON.Engine(document.createElement('canvas'), false);
+  const bscene = new BABYLON.Scene(engine);
+  status('Loading…');
+  const res = await BABYLON.SceneLoader.ImportMeshAsync('', root, file, bscene, e => { if (e.loaded) status(`Loading… ${(e.loaded / 1e6).toFixed(0)} MB`); });
+  status('Waiting for textures…');
+  const textures = bscene.textures.slice(), t0 = performance.now();
+  while (textures.some(t => !t.isReady() && !t.loadingError) && performance.now() - t0 < 60000) await new Promise(r => setTimeout(r, 200));
+  const pixels = new Map(), lin = v => (v / 255) ** 2.2;
+  async function texOf(t) {
+    if (!t) return null;
+    if (!pixels.has(t)) { let p = null; try { if (t.isReady()) { const d = await t.readPixels(); if (d) p = { d: new Uint8Array(d.buffer, d.byteOffset, d.byteLength), ...t.getSize(), u: t.uScale ?? 1, v: t.vScale ?? 1, uo: t.uOffset ?? 0, vo: t.vOffset ?? 0 }; } } catch {} pixels.set(t, p); }
+    return pixels.get(t);
+  }
+  const units = [], skipped = { hidden: 0, huge: 0, untextured: 0, transparent: 0 };
+  let total = 0;
+  for (const m of res.meshes) {
+    const src = m.sourceMesh ?? m, pos = src.getVerticesData?.('position'), ind = src.getIndices?.();
+    if (!pos || !ind?.length) continue;
+    if (!m.isEnabled() || !m.isVisible || (m.material ?? src.material)?.alpha === 0) { skipped.hidden++; continue; }
+    const world = m.computeWorldMatrix(true), nor = src.getVerticesData('normal'), uv = src.getVerticesData('uv');
+    const ext = m.getBoundingInfo().boundingBox.extendSizeWorld; if (box && Math.max(ext.x, ext.y, ext.z) > 250) { skipped.huge++; continue; }
+    const P = [], N = [], v = new BABYLON.Vector3(), o = new BABYLON.Vector3();
+    for (let i = 0; i < pos.length; i += 3) {      // z is negated: Babylon is left-handed, the renderer right-handed
+      BABYLON.Vector3.TransformCoordinatesFromFloatsToRef(pos[i], pos[i+1], pos[i+2], world, o); P.push([o.x, o.y, -o.z]);
+      if (nor) { BABYLON.Vector3.TransformNormalFromFloatsToRef(nor[i], nor[i+1], nor[i+2], world, v); N.push([v.x, v.y, -v.z]); }
+    }
+    for (const sm of src.subMeshes) {
+      let mat = m.material ?? src.material; if (mat?.subMaterials) mat = mat.subMaterials[sm.materialIndex];
+      const map = mat?.diffuseTexture ?? mat?.albedoTexture ?? mat?.emissiveTexture;
+      if (mat && (mat.alpha < .5 || (mat.opacityTexture && !map))) { skipped.transparent++; continue; }   // glass, overhead wires: drawn opaque they become slabs
+      const tex = await texOf(map);
+      let base = mat?.albedoColor ? mat.albedoColor.asArray() : mat?.diffuseColor ? mat.diffuseColor.asArray() : [.6, .6, .6];
+      if (tex && Math.max(...base) < .01) base = [1, 1, 1];             // black diffuse + texture: baked lighting, treat as white x texture
+      if (!tex) skipped.untextured++;
+      const tris = [];
+      for (let k = sm.indexStart; k < sm.indexStart + sm.indexCount; k += 3) {
+        const ix = [ind[k], ind[k+1], ind[k+2]], p = ix.map(i => P[i]);
+        const c = [0, 1, 2].map(j => (p[0][j] + p[1][j] + p[2][j]) / 3);
+        if (box && c.some((x, j) => { const y = j === 2 ? -x : x; return y < box[0][j] || y > box[1][j]; })) continue;
+        total++;
+        let n = cross(sub(p[1], p[0]), sub(p[2], p[0])); const l = Math.hypot(...n); if (l < 1e-10) continue;
+        n = [n[0]/l, n[1]/l, n[2]/l];
+        let oriented = false;
+        if (nor) { const s = ix.reduce((a, i) => a + dot(N[i], n), 0); if (s < 0) n = n.map(x => -x); oriented = s !== 0; }
+        let col = base;
+        if (tex && uv) { const acc = [0, 0, 0];      // average of the texture at four points of the triangle
+          for (const w of [[1/3,1/3,1/3], [.6,.2,.2], [.2,.6,.2], [.2,.2,.6]]) {
+            let tu = 0, tv = 0; ix.forEach((i, j) => { tu += w[j] * uv[2*i]; tv += w[j] * uv[2*i+1]; }); tu = tu * tex.u + tex.uo; tv = tv * tex.v + tex.vo;
+            const x = Math.min(tex.width - 1, Math.floor((tu - Math.floor(tu)) * tex.width)), y = Math.min(tex.height - 1, Math.floor((tv - Math.floor(tv)) * tex.height)), a = (y * tex.width + x) * 4;
+            for (let j = 0; j < 3; j++) acc[j] += lin(tex.d[a + j]) / 4; }
+          col = acc.map((x, j) => x * base[j]);
+        } else col = base.map(x => x * (tex ? .6 : 1));
+        tris.push({ p, n, col, area: l / 2, oriented });
+      }
+      if (tris.length) units.push({ tris, mesh: m.name });
+    }
+  }
+  bscene.dispose();
+  if (!units.length) throw new Error('No triangles found (inside the crop box, if one was used).');
+  // fit: 20 units across, centred, lowest point just above the ground
+  const lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30];
+  for (const u of units) for (const t of u.tris) for (const p of t.p) for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], p[j]); hi[j] = Math.max(hi[j], p[j]); }
+  const s = 20 / Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), off = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2];
+  for (const u of units) for (const t of u.tris) { t.p = t.p.map(p => [(p[0] - off[0]) * s, (p[1] - off[1]) * s + .02, (p[2] - off[2]) * s]); t.area *= s * s; }
+  return { units, total, skipped, height: (hi[1] - lo[1]) * s, scale: s, box };
+}
+
+// ------------------------------------------------------------ 2. convex parts
+// The town is mostly open shells with no inside, so the voxel splitter (split.js) has nothing to fill. Instead the surface is
+// cut into patches that lie on the boundary of their own convex hull: grow from a triangle across shared edges while every
+// patch vertex stays behind (or on) every patch face, and each flat side stays about as large as its convex outline.
+const TOL = .003;
+function hullArea(pts) {                 // 2D convex hull area (monotone chain)
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0]-o[0]) * (b[1]-o[1]) - (a[1]-o[1]) * (b[0]-o[0]);
+  const half = L => { const h = []; for (const p of L) { while (h.length > 1 && cr(h[h.length-2], h[h.length-1], p) <= 0) h.pop(); h.push(p); } h.pop(); return h; };
+  const h = half(pts).concat(half(pts.slice().reverse()));
+  let a = 0; for (let i = 0; i < h.length; i++) { const p = h[i], q = h[(i+1) % h.length]; a += p[0]*q[1] - q[0]*p[1]; }
+  return a / 2;
+}
+function partsOf(unit, method) {
+  const ids = new Map(), V = [], T = unit.tris, edges = new Map();
+  const id = p => { const k = p.map(x => Math.round(x / 1e-3)).join(); let i = ids.get(k); if (i === undefined) { ids.set(k, i = V.length); V.push(p); } return i; };
+  for (const t of T) { t.i = t.p.map(id); t.d = dot(t.n, V[t.i[0]]); t.used = false;
+    for (let k = 0; k < 3; k++) { const a = t.i[k], b = t.i[(k+1) % 3], key = a < b ? a + ',' + b : b + ',' + a; (edges.get(key) ?? edges.set(key, []).get(key)).push(t); } }
+  const near = t => [0, 1, 2].flatMap(k => { const a = t.i[k], b = t.i[(k+1) % 3]; return edges.get(a < b ? a + ',' + b : b + ',' + a); });
+  const out = [];
+  for (const seed of T.slice().sort((a, b) => b.area - a.area)) {
+    if (seed.used) continue;
+    seed.used = true;
+    const faces = [seed], verts = new Set(seed.i); let flat = true;
+    const fits = t => {
+      if (verts.size > 96 || faces.length > 160) return false;
+      const fresh = t.i.filter(i => !verts.has(i));
+      const side = (f, i) => dot(f.n, V[i]) - f.d;
+      let bent = false;
+      const bad = s => { if (Math.abs(s) <= TOL) return false; bent = true; return s > 0 && seed.oriented; };
+      let ahead = false, behind = false;
+      for (const f of faces) for (const i of fresh) { const s = side(f, i); if (bad(s)) return false; ahead ||= s > TOL; behind ||= s < -TOL; }
+      for (const i of verts) { const s = side(t, i); if (bad(s)) return false; ahead ||= s > TOL; behind ||= s < -TOL; }
+      if (ahead && behind) return false;
+      // flat side check: the outline of everything coplanar with t must not enclose much more than the triangles cover
+      const group = faces.filter(f => Math.abs(dot(f.n, t.n)) > .999 && Math.abs(dot(t.n, V[f.i[0]]) - t.d) <= TOL);
+      if (group.length) {
+        const e1 = norm(sub(V[t.i[1]], V[t.i[0]])), e2 = cross(t.n, e1), pts = []; let area = t.area;
+        for (const f of [t, ...group]) { if (f !== t) area += f.area; for (const i of f.i) pts.push([dot(V[i], e1), dot(V[i], e2)]); }
+        if (hullArea(pts) > area * 1.15 + 1e-5) return false;
+      }
+      if (bent) flat = false;
+      return true;
+    };
+    let queue = near(seed), waiting = [];
+    for (let pass = 0; pass < 3; pass++) {
+      for (let q = 0; q < queue.length; q++) {
+        const t = queue[q]; if (t.used) continue;
+        if (method === 'piece' || fits(t)) { t.used = true; faces.push(t); for (const i of t.i) verts.add(i); queue.push(...near(t)); }
+        else waiting.push(t);
+      }
+      queue = waiting; waiting = [];
+    }
+    if (method === 'piece') flat = faces.every(f => Math.abs(dot(f.n, seed.n)) > .999 && Math.abs(dot(seed.n, V[f.i[0]]) - seed.d) <= TOL);
+    let area = 0; const col = [0, 0, 0]; for (const f of faces) { area += f.area; for (let j = 0; j < 3; j++) col[j] += f.col[j] * f.area; }
+    for (const f of faces) f.part = out.length;
+    out.push({ pts: [...verts].map(i => V[i]), flat: flat ? seed.n : null, col: col.map(x => x / area) });
+  }
+  return out;
+}
+const DIRS = n => Array.from({ length: n }, (_, i) => { const y = 1 - (2 * i + 1) / n, r = Math.sqrt(1 - y * y), a = i * 2.399963; return [r * Math.cos(a), y, r * Math.sin(a)]; });
+const SPHERE = icosphere(1), outer = SPHERE.V, probes = [...outer, ...DIRS(300)];
+const support = (P, n) => { let m = -1e30, b; for (const p of P) { const v = p[0]*n[0] + p[1]*n[1] + p[2]*n[2]; if (v > m) { m = v; b = p; } } return b; };
+function finishPart(p) {
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (const q of p.pts) for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], q[j]); hi[j] = Math.max(hi[j], q[j]); }
+  p.c = lo.map((v, j) => (v + hi[j]) / 2);
+  let pts = p.pts.map(q => sub(q, p.c));
+  if (pts.length > 24) pts = [...new Set(probes.map(n => support(pts, n)))];
+  if (p.flat) pts = pts.flatMap(q => [-.002, .002].map(d => [0, 1, 2].map(j => q[j] + d * p.flat[j])));      // a flat patch gets a little thickness
+  p.pts = pts; p.bound = Math.max(.004, ...pts.map(q => Math.hypot(...q))) * 1.02;
+  return p;
+}
+
+// ------------------------------------------------------------ 3. GPU
+let device, ctx, format, S = 32, built = null, data = null;
+const cam = { yaw: .7, pitch: .5, zoom: 1 };
+const TRI = SHADE => `
+struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, opt: vec4f, sun: vec4f, dbg: vec4f };
+@group(0) @binding(0) var<uniform> u: U;
+fn camRay(uv: vec2f) -> vec3f { return normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); }
+${SHADE}
+struct V { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) col: vec3f };
+@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) col: vec3f) -> V {
+  var o: V; o.p = p; o.n = n; o.col = col; let r = p - u.pos.xyz; let z = dot(r, u.fwd.xyz);
+  o.clip = vec4f(dot(r, u.right.xyz) / u.right.w, dot(r, u.up.xyz) / u.up.w, (z - .1) * 100. / 99.9, z); return o;
+}
+@fragment fn fs(v: V) -> @location(0) vec4f {
+  let rd = normalize(v.p - u.pos.xyz); var n = normalize(v.n); if (dot(n, rd) > 0.) { n = -n; }
+  if (u.opt.x == 1.) { return tone(n * .5 + .5, v.clip.xy); }
+  return tone(lit(v.p, n, v.col, 0., rd, max(dot(n, normalize(u.sun.xyz)), 0.)), v.clip.xy);
+}
+@vertex fn vsBack(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 1., 1.); }
+@fragment fn fsBack(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.); let ro = u.pos.xyz; let rd = camRay(uv); var col = sky(rd);
+  if (rd.y < -1e-5) { let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.); col = lit(p, n, groundAlb(p), 0., rd, max(dot(n, normalize(u.sun.xyz)), 0.)); }
+  return tone(col, frag.xy);
+}`;
+// The baked textures already hold the lighting, so the sun is weak and there is no fog. Same function for both renderers.
+const flatLight = s => s.replace(/fn lit\([\s\S]*?\n}\n/, `fn lit(p: vec3f, n: vec3f, alb: vec3f, gloss: f32, rd: vec3f, sun: f32) -> vec3f {
+  return alb * (.75 + .5 * sun + .15 * n.y);
+}
+`);
+const shade = flatLight(SHADE);
+function proxyCode() {
+  let c = WGSL(true).replace('texture_2d_array<f32>', 'texture_2d<f32>');
+  c = c.replace(/fn smap\([\s\S]*?\n}\n/, `fn smap(layer: i32, n: vec3f) -> vec3f {
+  let S = ${S}.; let row = ${Math.floor(4096 / S)}; let tile = vec2f(f32(layer % row), f32(layer / row)) * S;
+  return textureSampleLevel(maps, smp, (tile + octEnc(n) * (S - 1.) + .5) / vec2f(textureDimensions(maps)), 0.).xyz;
+}
+`);
+  return c + flatLight(PROXY(false));
+}
+async function init() {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw new Error('This page needs WebGPU: open it from http://localhost:8123/wild/scene.html.');
+  if (!adapter.features.has('timestamp-query')) console.warn('no timestamp queries');
+  device = await adapter.requestDevice({ requiredFeatures: adapter.features.has('timestamp-query') ? ['timestamp-query'] : [],
+    requiredLimits: { maxTextureDimension2D: adapter.limits.maxTextureDimension2D, maxBufferSize: adapter.limits.maxBufferSize, maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize } });
+  device.addEventListener('uncapturederror', e => { console.error(e.error.message); status('GPU error: ' + e.error.message); });
+  ctx = canvas.getContext('webgpu'); format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
+}
+const buffer = (arr, usage) => { const b = device.createBuffer({ size: Math.max(16, arr.byteLength), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, arr); return b; };
+let ubo, depthHide, depthOut, qs, qres, qread;
+function targets() {
+  if (ubo) return;
+  ubo = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const make = () => device.createTexture({ size: [1280, 800], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
+  depthHide = make(); depthOut = make();
+  if (device.features.has('timestamp-query')) {
+    qs = device.createQuerySet({ type: 'timestamp', count: 2 });
+    qres = device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+    qread = device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  }
+}
+async function build(model, method) {
+  targets();
+  const t0 = performance.now(), parts = [];
+  let done = 0;
+  for (const u of model.units) {
+    const base = parts.length; parts.push(...partsOf(u, method).map(finishPart)); for (const t of u.tris) t.g = base + t.part;
+    if (++done % 20 === 0) { status(`Splitting… ${done}/${model.units.length} meshes, ${parts.length} parts`); await tick(); }
+  }
+  const splitMs = performance.now() - t0;
+  const perRow = Math.floor(4096 / S), max = perRow * Math.floor(device.limits.maxTextureDimension2D / S);
+  let drawn = parts, dropped = 0;
+  if (parts.length > max) { drawn = parts.slice().sort((a, b) => b.bound - a.bound).slice(0, max); dropped = parts.length - max; }
+  const N = drawn.length;
+  // bake: one S x S support-point image per part, in one atlas
+  const W = perRow * S, H = Math.ceil(N / perRow) * S, atlas = new Float16Array(W * H * 4);
+  const dirs = [];
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const x = i / (S-1) * 2 - 1, y = j / (S-1) * 2 - 1, z = 1 - Math.abs(x) - Math.abs(y);
+    dirs.push(norm(z < 0 ? [(1 - Math.abs(y)) * Math.sign(x || 1), (1 - Math.abs(x)) * Math.sign(y || 1), z] : [x, y, z])); }
+  const pdata = new Float32Array(N * 32), inV = [], inI = [], inner = [], proxyV = [], proxy = [];
+  let nv = 0, ni = 0, np = 0;
+  for (let k = 0; k < N; k++) {
+    const p = drawn[k], tx = (k % perRow) * S, ty = Math.floor(k / perRow) * S;
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) atlas.set(support(p.pts, dirs[j * S + i]), ((ty + j) * W + tx + i) * 4);
+    const o = k * 32;
+    pdata.set([1, 0, 0, p.c[0], 0, 1, 0, p.c[1], 0, 0, 1, p.c[2], p.bound, k, k, 0, ...p.col, 0, 0, -1, -1, 0], o);
+    const m = staticMesh(n => support(p.pts, n), SPHERE, p.bound);
+    inner.push({ first: ni, n: m.index.length, base: nv }); inV.push(m.verts); inI.push(m.index); ni += m.index.length; nv += m.verts.length / 6;
+    const planes = p.flat ? [...outer, p.flat, p.flat.map(x => -x)] : outer;
+    const hs = planes.map(n => dot(support(p.pts, n), n) + 2e-4);
+    const v = polytope(planes, hs, p.bound * 2);
+    proxy.push({ first: np, n: v.length / 3, planes, hs }); proxyV.push(v); np += v.length / 3;
+    if (k % 200 === 199) { status(`Baking maps… ${k + 1}/${N}`); await tick(); }
+  }
+  const join = (list, T) => { const out = new T(list.reduce((s, a) => s + a.length, 0)); let o = 0; for (const a of list) { out.set(a, o); o += a.length; } return out; };
+  const tex = device.createTexture({ size: [W, H], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: tex }, atlas, { bytesPerRow: W * 8 }, [W, H]);
+  const pbo = buffer(pdata, GPUBufferUsage.STORAGE), ivb = buffer(join(inV, Float32Array), GPUBufferUsage.VERTEX), iib = buffer(join(inI, Uint32Array), GPUBufferUsage.INDEX), pvb = buffer(join(proxyV, Float32Array), GPUBufferUsage.VERTEX);
+  // conventional path: every source triangle, one draw, coloured by the part it went into
+  const tv = [];
+  for (const u of model.units) for (const t of u.tris) for (const p of t.p) tv.push(...p, ...t.n, ...parts[t.g].col);
+  const tvb = buffer(new Float32Array(tv), GPUBufferUsage.VERTEX), ntri = tv.length / 27;
+
+  const mod = device.createShaderModule({ code: proxyCode() }), F = GPUShaderStage.FRAGMENT, V = GPUShaderStage.VERTEX;
+  const bgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V | F, buffer: {} }, { binding: 1, visibility: V | F, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: F, texture: {} }, { binding: 3, visibility: F, sampler: {} }, { binding: 4, visibility: F, texture: { sampleType: 'depth' } }] });
+  const vbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V, buffer: {} }, { binding: 1, visibility: V, buffer: { type: 'read-only-storage' } }] });
+  const attr = (loc, offset) => ({ shaderLocation: loc, offset, format: 'float32x3' });
+  const depth = (compare, write) => ({ format: 'depth32float', depthCompare: compare, depthWriteEnabled: write });
+  const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+  const pipe = (vs, fs, buffers, cullMode, compare, write) => device.createRenderPipelineAsync({ layout, vertex: { module: mod, entryPoint: vs, buffers },
+    fragment: { module: mod, entryPoint: fs, targets: [{ format }] }, primitive: { cullMode }, depthStencil: depth(compare, write) });
+  const pbuf = [{ arrayStride: 12, attributes: [attr(0, 0)] }];
+  const outside = await pipe('vsProxy', 'fsProxy', pbuf, 'back', 'less', true), inside = await pipe('vsProxy', 'fsProxyInside', pbuf, 'front', 'less', true);
+  const back = await pipe('vsBack', 'fsBack', [], 'none', 'less-equal', false);
+  const hide = await device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [vbgl] }),
+    vertex: { module: mod, entryPoint: 'vsInner', buffers: [{ arrayStride: 24, attributes: [attr(0, 0)] }] }, primitive: { cullMode: 'back' }, depthStencil: depth('less', true) });
+  const ent = [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }];
+  const bind = device.createBindGroup({ layout: bgl, entries: [...ent, { binding: 2, resource: tex.createView() }, { binding: 3, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) }, { binding: 4, resource: depthHide.createView() }] });
+  const vbind = device.createBindGroup({ layout: vbgl, entries: ent });
+  const hb = device.createRenderBundleEncoder({ colorFormats: [], depthStencilFormat: 'depth32float' });
+  hb.setPipeline(hide); hb.setBindGroup(0, vbind); hb.setVertexBuffer(0, ivb); hb.setIndexBuffer(iib, 'uint32');
+  inner.forEach((m, k) => hb.drawIndexed(m.n, 1, m.first, m.base, k));
+  const sb = device.createRenderBundleEncoder({ colorFormats: [format], depthStencilFormat: 'depth32float' });
+  sb.setPipeline(outside); sb.setBindGroup(0, bind); sb.setVertexBuffer(0, pvb);
+  proxy.forEach((m, k) => sb.draw(m.n, 1, m.first, k));
+
+  const tmod = device.createShaderModule({ code: TRI(shade) });
+  const tpipe = (vs, fs, buffers, compare, write) => device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: tmod, entryPoint: vs, buffers },
+    fragment: { module: tmod, entryPoint: fs, targets: [{ format }] }, depthStencil: depth(compare, write) });
+  const tri = await tpipe('vs', 'fs', [{ arrayStride: 36, attributes: [attr(0, 0), attr(1, 12), attr(2, 24)] }], 'less', true), tback = await tpipe('vsBack', 'fsBack', [], 'less-equal', false);
+  const tbind = p => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [ent[0]] });
+
+  const bytes = atlas.byteLength;
+  return { method, parts: parts.length, drawn: N, dropped, flat: drawn.filter(p => p.flat).length, splitMs, ntri, bytes,
+    bundles: { hide: hb.finish(), shade: sb.finish() }, drawnParts: drawn, proxy, inside, back, bind, pvb, tri, tback, tvb, tbind: tbind(tri), tbbind: tbind(tback),
+    resources: [tex, pbo, ivb, iib, pvb, tvb] };
+}
+
+function camera() {
+  const tan = .36, cp = Math.cos(cam.pitch), bk = [Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), Math.cos(cam.yaw) * cp];
+  const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], dist = Math.max(27, data.height * 2.4) * cam.zoom, target = [0, data.height * .25, 0];
+  return { pos: bk.map((a, i) => target[i] + a * dist), right, up: cross(bk, right), fwd: bk.map(a => -a), tan };
+}
+function uniforms(c, mode = 0) {
+  device.queue.writeBuffer(ubo, 0, new Float32Array([...c.pos, 0, ...c.right, c.tan * 1.6, ...c.up, c.tan, ...c.fwd, 0,
+    1280, 800, built.drawn, 24, mode, 0, 2.5 / S, 0, .45, .8, .35, 0, 0, 3, 1, 0]));
+}
+function frame(which = $('renderer').value, timed = false, repeat = 1) {
+  const c = camera(), b = built; uniforms(c);
+  const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
+  const near = [];          // parts whose proxy may contain the camera need their far side drawn
+  if (which === 'proxy') b.drawnParts.forEach((p, k) => { const q = sub(c.pos, p.c); if (Math.hypot(...q) > p.bound * 2 + .2) return;
+    const x = b.proxy[k]; if (x.planes.every((n, i) => dot(q, n) <= x.hs[i] + .15)) near.push(k); });
+  const stamp = (r, begin, end) => { if (!timed) return {}; const w = { querySet: qs }; if (begin && r === 0) w.beginningOfPassWriteIndex = 0; if (end && r === repeat - 1) w.endOfPassWriteIndex = 1;
+    return Object.keys(w).length > 1 ? { timestampWrites: w } : {}; };
+  const att = (v, store = 'store') => ({ view: v, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: store });
+  for (let r = 0; r < repeat; r++) {
+    if (which === 'proxy') {
+      const h = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: att(depthHide.createView()), ...stamp(r, true, false) });
+      h.executeBundles([b.bundles.hide]); h.end();
+    }
+    const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: att(depthOut.createView()), ...stamp(r, which !== 'proxy', true) });
+    if (which === 'proxy') {
+      p.executeBundles([b.bundles.shade]);
+      if (near.length) { p.setPipeline(b.inside); p.setBindGroup(0, b.bind); p.setVertexBuffer(0, b.pvb); for (const k of near) p.draw(b.proxy[k].n, 1, b.proxy[k].first, k); }
+      p.setPipeline(b.back); p.setBindGroup(0, b.bind); p.draw(3);
+    } else {
+      p.setPipeline(b.tri); p.setBindGroup(0, b.tbind); p.setVertexBuffer(0, b.tvb); p.draw(b.ntri * 3);
+      p.setPipeline(b.tback); p.setBindGroup(0, b.tbbind); p.draw(3);
+    }
+    p.end();
+  }
+  if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
+  device.queue.submit([enc.finish()]);
+}
+async function bench(which, n = 25, repeat = 4) {
+  if (!qs) return NaN;
+  const v = [];
+  for (let i = 0; i < n + 3; i++) { frame(which, true, repeat); await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap(); if (i >= 3) v.push(Number(q[1] - q[0]) / 1e6 / repeat); }
+  v.sort((a, b) => a - b); return v[v.length >> 1];
+}
+// Error against the source triangles, from the two depth buffers of the same view.
+async function depthOf(which) {
+  frame(which);
+  const rb = device.createBuffer({ size: 5120 * 800, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), enc = device.createCommandEncoder();
+  enc.copyTextureToBuffer({ texture: depthOut, aspect: 'depth-only' }, { buffer: rb, bytesPerRow: 5120 }, [1280, 800]);
+  device.queue.submit([enc.finish()]); await rb.mapAsync(GPUMapMode.READ); const d = new Float32Array(rb.getMappedRange().slice(0)); rb.destroy(); return d;
+}
+async function compare(th = .05) {
+  const a = await depthOf('proxy'), b = await depthOf('tri'), z = d => .1 / (1 - d * .999);
+  let tri = 0, extra = 0, missing = 0, off = 0;
+  for (let i = 0; i < a.length; i++) { const p = a[i] < 1, t = b[i] < 1; if (t) tri++; if (p && !t) extra++; else if (!p && t) missing++; else if (p && Math.abs(z(a[i]) - z(b[i])) > th) off++; }
+  const pc = x => +(x / tri * 100).toFixed(2);
+  return { trianglePixels: tri, extra: pc(extra), missing: pc(missing), depthOff: pc(off) };
+}
+async function measure() {
+  if (!built) return;
+  running = false; status('Measuring…');
+  const proxy = await bench('proxy'), tri = await bench('tri'), err = await compare();
+  const cpu = []; for (let i = 0; i < 20; i++) { const t = performance.now(); frame('proxy'); cpu.push(performance.now() - t); await device.queue.onSubmittedWorkDone(); }
+  cpu.sort((a, b) => a - b);
+  const r = { proxyMs: proxy, triMs: tri, cpuMs: cpu[10], ...err };
+  running = true;
+  status(describe() + `\n\nGPU per frame, 1280×800\nsupport maps ${proxy.toFixed(2)} ms\nsource triangles ${tri.toFixed(2)} ms\nsupport-map CPU ${r.cpuMs.toFixed(1)} ms\n\nAgainst the triangles, this view (% of pixels they cover)\nextra ${err.extra}%  missing ${err.missing}%\ndepth differs by > 0.05 of 20 units: ${err.depthOff}%`);
+  return r;
+}
+const describe = () => `${data.total.toLocaleString()} source triangles (${built.ntri.toLocaleString()} drawn, degenerate ones skipped)\n${built.parts.toLocaleString()} convex parts (${built.flat.toLocaleString()} flat)` +
+  (built.dropped ? `, ${built.dropped} NOT drawn (atlas full)` : '') + `\n${data.units.length} meshes, ${(built.bytes / 1e6).toFixed(0)} MB of ${S}² maps, split ${(built.splitMs / 1000).toFixed(1)} s` +
+  `\nNot drawn: ${data.skipped.transparent} see-through submeshes. Flat colour per part. No textures, shadows, transparency or animation.`;
+
+let running = false;
+async function rebuild() {
+  running = false; $('measure').disabled = true;
+  S = +$('size').value;
+  built?.resources.forEach(r => r.destroy()); built = null;
+  built = await build(data, $('method').value);
+  status(describe()); $('measure').disabled = false; running = true;
+}
+async function load(root, file, box) {
+  try {
+    running = false; $('measure').disabled = true; data = null;
+    data = await loadUnits(root, file, box);
+    await rebuild();
+  } catch (e) { console.error(e); status('Failed: ' + (e.message ?? e)); }
+}
+$('file').addEventListener('change', e => { const f = e.target.files[0]; if (f) load('', f); });
+$('town').addEventListener('click', () => load(TOWN.url, TOWN.file, TOWN.box));
+for (const id of ['method', 'size']) $(id).addEventListener('change', () => data && rebuild().catch(e => status('Failed: ' + e.message)));
+$('measure').addEventListener('click', measure);
+let drag = null;
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointermove', e => { if (!drag) return; cam.yaw -= (e.clientX - drag[0]) * .006; cam.pitch = Math.max(.03, Math.min(1.5, cam.pitch + (e.clientY - drag[1]) * .006)); drag = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', () => drag = null);
+canvas.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(.08, Math.min(3, cam.zoom * Math.exp(e.deltaY * .001))); }, { passive: false });
+await init().catch(e => { status(e.message); throw e; });
+(function loop() { requestAnimationFrame(loop); if (running && built) frame(); })();
+window.sm = { get device() { return device; }, load, rebuild, measure, bench, compare, frame, cam, get data() { return data; }, get built() { return built; }, TOWN };
+</script>
+</body>
+</html>

@@ -274,3 +274,44 @@ As a general renderer, no: the convex-only limit is fundamental, and triangles s
 As a specialised tool, plausibly yes. It is strongest where other methods are weakest: shapes defined by Minkowski sums and blends, which are awkward for meshes and inexact for distance fields. Candidate uses are stylised worlds built from rounded, morphing solids, tool-path and clearance visualisation (offsets and swept shapes are Minkowski sums), and drawing exactly what a physics engine collides against, since it would share the same support maps.
 
 The most interesting loose end is the Legendre-transform view. If a whole depth image can be produced by a fast transform of the map instead of a per-pixel search, that would be a different rendering algorithm, not just a different shape format.
+
+## Loading real scenes (2026-12-24)
+
+`scene.html` (`http://localhost:8123/wild/scene.html`) loads a .glb, .gltf, .obj or .babylon file with the Babylon.js loaders, or the Hill Valley town from babylonjs.com at run time (nothing is saved), and draws it as support-map parts next to the same source triangles. `support-shaders.js` is a line-range copy of the shader in `index.html`; `scene.html` changes two functions at load: the map lookup reads tiles of one 2D atlas (rgba16float, so the part count is not held to the texture-array layer limit), and lighting is flat with no fog, the same for both renderers.
+
+**Parts.** `split.js` is not used: the town is largely open shells with no inside to voxelise. Instead each surface is cut into patches by growing across shared edges while every patch vertex stays on the inner side of every patch face, and a flat side stays within 1.15 times the area of its triangles. A part is the convex hull of its patch; flat patches get a thickness of 0.004 units (scene scaled to 20 units across). Each part has one flat colour, sampled from its texture.
+
+**Measured** on Chrome, an NVIDIA "blackwell" GPU, 1280×800, 32² maps, 24 portal steps, no shadows. Town cropped to x [-85,60], y [-2,30], z [-45,45]:
+
+| | Town |
+|---|---|
+| Source triangles (drawn) | 351,341 (351,321) |
+| Convex parts (of which flat) | 41,074 (17,549) |
+| Map memory | 337 MB |
+| Load, including fetch and split (split alone) | 51 s once (5 to 7 s) |
+| GPU, support maps (timestamp queries, median) | 1.8 to 1.9 ms in three views; 0.9 ms in an earlier run |
+| GPU, source triangles | 0.05 to 0.10 ms |
+| CPU per support-map frame | 7 to 12 ms |
+
+The triangle pass is flat-coloured, in one draw call: about the cheapest possible baseline. Support maps are roughly 20 to 40 times slower here (10 to 20 in the earlier run). Timings on this GPU moved by up to 2x between runs.
+
+Error against the source triangles, from the two depth buffers, as a percentage of pixels the triangles cover:
+
+| View (yaw, pitch, zoom) | extra | missing | depth off > 0.05 / 0.2 / 1 units |
+|---|---|---|---|
+| wide (0.7, 0.5, 1) | 0.47 | 3.40 | 5.7 / 3.6 / 1.6 |
+| close (0.7, 0.55, 0.55) | 0.24 | 1.26 | 4.8 / 3.2 / 1.7 |
+| low (2.3, 0.15, 0.45) | 0.09 | 5.86 | 13.6 / 8.0 / 1.3 |
+
+One hull per connected piece instead: 11,671 parts, 0.7 to 0.8 ms, but 21 to 40% of pixels off in depth by more than 0.05 units and streets and facades visibly filled in. Patches are the usable choice.
+
+Test models made in the page: an 8-vertex cube became 1 part (missing 0.01%, depth off 0.03%). A 6,144-triangle torus became 138 parts (OBJ) or 160 (GLB); depth off > 0.05 / 0.2 / 1 units was 36 / 4.6 / 0.03% at 32² and 25 / 3.1 / 0% at 64².
+
+**Where it breaks**
+- Part count. A part covers only about 9 triangles on average in the town, so one draw, one proxy and one 8 KB map per part is a poor trade against the triangles themselves. Detailed props (the DeLorean, foliage, ornaments) are the likely source of most parts (not counted).
+- 3 to 6% of pixels are missing in the wide and low views. Not diagnosed; thin and tiny parts below the map's resolution are the likely cause (inferred).
+- Curved parts are only as good as the map: interpolation between texels pulls the surface inwards (the torus numbers).
+- Not drawn or not handled: see-through materials (alpha below 0.5, and untextured cut-outs such as the overhead wires; 5 submeshes), leaf cut-outs (drawn opaque), textures, shadows, animation, skinning, morph targets.
+- 64² maps were not tried on the town; 41,000 tiles of 64² do not fit one atlas, so some parts would be dropped.
+- Only the cube and torus (OBJ, GLB) and the town were tested; no third-party GLB file, no .gltf with external buffers (the picker takes one file), no OBJ materials.
+- The town view was checked by eye at one close angle only, against the triangle view.
