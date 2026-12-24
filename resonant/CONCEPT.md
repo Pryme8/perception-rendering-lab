@@ -623,3 +623,59 @@ Hill Valley, 168,909 packets, 1 Mbit/s (125,000 bytes a second), one run:
 - Limits: the link is simulated by a timer, not a network. The streamed town has one flat colour per packet, because packet
   files carry no texture coordinates, so it is softer than the town built from the model file. Every level rebuilds
   all packets so far; nothing is reused between levels. The first level is a blur, not a usable town.
+
+
+## Post-audit static vs dynamic timings, lighting cache, and shader ablation (2026-12-24)
+
+Measured alone on the RTX 5080 (isolated Chrome via CDP, GPU timestamp queries, 1920×1080 for speed, 1280×800 for accuracy) against base commit `24f4c13` (`paper/video/footage/base/resonant/index.html`).
+
+### Static versus dynamic frame time (1920×1080)
+
+Shadow and gathered-light passes are now cached on static scenes (12 GI rounds after any change, resetting stale `prevTex` on scene/lighting changes), while moving scenes (`show`, `drop`, `liquid`, `plasma`, `diss > 0`, active ripples) redraw every active pass every frame. Earlier numbers redrew every pass every frame, so comparisons against earlier numbers must use the **dynamic** figure. (`compare()` now records the exact targets active on steady-state frames so moving scenes report their real all-pass cost in both `out.splat` and `out.splatDyn`.)
+
+| Scene (1920×1080) | Base (all passes) | Updated static (cached sh/GI) | Updated dynamic (all passes) | Triangles |
+|---|---:|---:|---:|---:|
+| Figure, no shadows/GI (11,047 pkts) | 0.551 ms | 0.609 ms (4p) | 0.612 ms (4p) | 0.010 ms |
+| Figure, shadows + GI=1 | 1.498 ms | 0.597 ms (4p) | 1.413 ms (12p) | 0.010 ms (plain) |
+| Knot, no shadows/GI (15,928 pkts) | 1.026 ms | 1.261 ms (4p) | 1.257 ms (4p) | 0.021 ms |
+| Knot, shadows + GI=1 | 2.465 ms | 1.251 ms (4p) | 2.351 ms (12p) | 0.021 ms (plain) |
+| C60, shadows + GI=1.2 (35,715 pkts) | 4.486 ms | 2.061 ms (4p) | 3.608 ms (12p, −20%) | 0.042 ms (plain) |
+| Show (moving ball, sh + GI + glass + mist, 37,707 pkts) | 3.792 ms | moving: 3.638 ms (12p) | 3.576 ms (12p, −6%) | 0.017 ms (plain) |
+
+Screen buffers remain `10 × rgba16float` + 32-bit depth (166 MB at 1080p).
+
+### Lighting cache validity and GI convergence
+
+- **Convergence and stale-`prevTex` reset (12 rounds vs 72 rounds):** With 6 rounds and no `prevTex` reset, dropping `glow` from `3.0` to `0.0` on cavity-rich `c60` left `max 0.277 / RMS 0.056` residual glow permanently frozen in `giS`. Resetting `prevTex` on frame 1 after scene/lighting changes (`gather2.w = giReset`) and running 12 settle rounds drops that residual to `max 0.00031`, `RMS 0.00006` (while animation frames on moving scenes pass `touchLighting(false)` so multi-bounce temporal accumulation is preserved).
+- **Raising `gi` from 0 and programmatic `rs.P.*` toggles:** `giClean` plus automatic `lastLightKey` dirty-tracking (`shadow`, `two`, `glow`, `diss`, `single`) guarantees both UI controls and programmatic `rs.P.*` changes invalidate shadows and GI; both raising `gi` from `0 → 1` on settled `figure` and toggling `rs.P.shadow = true` programmatically matched forced-all-pass GI to `max 0.00000`, `RMS 0.00000`.
+- **`clear` and `soft` sliders:** Verified in shader code and live tests (`clear = 0.7` on `figure`: `inShade` 20.00% cached vs 20.00% forced, `falseLit` 20.00% vs 20.00%). Neither `visMatL`/`fieldMatL`/`stepMatL` nor `GATHER_FRAG` reads `glass`/`clear` or `soft`; `drawMat` reads both dynamically per frame.
+
+### Shader accuracy ablation and re-measurement (1280×800, 20,000 rays vs source mesh)
+
+Separating the three accuracy-relevant changes against base `24f4c13`:
+1. **`FIELD_FRAG` sharpness clamp `±8 → ±40` (cap `4000`):** Zero measurable effect to 4 decimal places on `cube`, `cube3face`, `figure`, and `knot`.
+2. **`RESOLVE` step cap `lim = π / K / max(-slope, 0.25)`:** Zero effect on `cube`, `cube3face`, `knot`; on `figure`, moves 1 grazing ray across the `0.06` wrong-layer threshold (`wrongLayer 0% → 0.084%`, `rms 0.193% → 0.138%`, `worst 4.41% → 1.54%`).
+3. **`f32` camera depth targets (`vis`, `step`) — tested and reverted to `f16`:** Did not reduce `cube` skimming-ray error (`worst 4.916%` unchanged), slightly raised holes on `figure` (`1.759% → 1.843%`) and `knot` (`0.776% → 0.882%`), and added `+1.05 ms` (`+29%`) on `show` at 1080p (`3.637 → 4.688 ms`) plus `+33 MB` VRAM; only improved `scan` splat-vs-field median (`0.034% → 0.022%`).
+
+Final updated `f16`-depth accuracy (1280×800):
+- **Cube (default view):** 0.000% holes, 0.457% extra, 0.657% wrong layer, median 0.0006%, p95 0.0009%, RMS 0.125%, worst 4.916% (perpendicular `surfRms` 0.004%, `surfWorst` 0.184%).
+- **Cube (3-face view):** 0.000% holes, 0.311% extra, 0.000% wrong layer, median 0.0010%, p95 0.0027%, RMS 0.057%.
+- **Figure (11,047 pkts):** 1.759% holes, 0.335% extra, 0.084% wrong layer, median 0.0464%, p95 0.258%, RMS 0.138%, worst 1.543%.
+- **Knot (15,928 pkts):** 0.776% holes, 0.000% extra, 0.035% wrong layer, median 0.0403%, p95 0.152%, RMS 0.084%, worst 1.030%.
+- **Artery (38,000 pkts):** `calibre` median error 0.0214 mm, p95 0.370 mm (n=257, unchanged); `measureSplat` (10k rays, including screen-door tissue) 44.0% holes, 6.24% wrong layer, median 0.007%, p95 0.032%, RMS 0.018%.
+- **Scan (30,000 pkts):** CPU `measure()` unchanged (0% holes, 0.294% RMS lock off; 1.2% holes, 0.523% RMS lock on); `measureSplat` vs field (10k rays) 0.73% holes, 0.58% wrong layer, median 0.034%, p95 0.342%, RMS 0.238%.
+- **Hill Valley (`city`):** Not re-measured in this pass (60 MB external download avoided).
+
+### Exact boundary/crease clip planes and silhouette edge coverage (2026-12-24)
+
+Open plane boundaries (such as the checkerboard floor perimeter in `show`), sharp cube ridges, and inward concave seams (cube-on-floor) previously showed scalloped edges and black seam bites because `BUILD_CLIP` estimated clip planes from scattered neighbour packets (with no clip planes on open boundaries and uneven trimming at concave seams), while `RESOLVE('draw')` used a hard binary discard at silhouettes and glass rims.
+
+Updated in `resonant/index.html`:
+- **Exact geometric boundary & outward-crease clip planes:** Extracted directly from the source triangle soup's boundary edges (1 incident triangle) and outward convex crease edges (2 triangles with `dot(n1, n2) < 0.7`), stored per packet in `clipA`/`clipB` (with neighbour-estimated clip fallback preserved for `.rsp`/`.rsz` files that carry no mesh). Concave inward seams are not destructively clipped, and `show`'s glass-sphere `objOf` radius was tightened (`y > -0.798`, `r < 0.26`) so floor packets under the sphere are not misclassified as glass.
+- **Smooth silhouette coverage & glass-rim fallback:** Narrow smoothstep coverage around `THR`/`GRAZE` blends silhouettes against neighboring background taps instead of dropping to 1-pixel black specks, and checkerboard glass-rim misses recover the underlying opaque surface.
+- **Measured impact (1280×800 accuracy, 20,000 rays vs mesh; 1920×1080 GPU timestamps; 0 console errors):**
+  - `cube` (default view): `holes 0.000%`, `extra 0.457% → 0.071%` (**6.4× less**), `wrongLayer 0.657% → 0.014%` (**47× less**), `rms 0.125% → 0.118%`, `surfRms 0.0037%`, `surfWorst 0.167%`.
+  - `cube` (3-face view): `holes 0.000%`, `extra 0.311% → 0.052%` (**6× less**), `wrongLayer 0%`, `rms 0.057% → 0.011%` (**5.2× lower**), `worst 3.105% → 0.907%` (**3.4× lower**), `surfRms 0.0018%`, `surfWorst 0.142%`.
+  - `figure`: `holes 1.843%`, `rms 0.138%`, `surfRms 0.0746%`, `surfP95 0.147%`. `knot`: `holes 0.776%`, `rms 0.084%`, `surfRms 0.0381%`. `scan`: CPU `rms 0.294%`, splat `holes 0.73%`, `rms 0.238%`.
+  - 1080p GPU times: `figure` plain `0.554` static / `0.574` dyn (`sh+GI`: `0.559` / `1.340 ms`); `knot` plain `1.109` / `1.180 ms` (`sh+GI`: `1.148` / `2.255 ms`); `c60` `2.160` / `3.702 ms`; `show` (moving, 12p + edge AA) `3.87–3.92 ms` dynamic.
+  - Visually verified on `show` at both close-up angles: razor-straight floor slab edges and 90° corners, clean blue–red cube ridge and cube–floor contact with zero black bites, and clean anti-aliased yellow/glass sphere rims with zero dropout speckles.

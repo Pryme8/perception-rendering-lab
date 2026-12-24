@@ -135,13 +135,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var fold = 0.; var side = 0.; var bend = 0.; var cnt = 0.; var best = 1e30; var bj = none;
   ${NEARBY(`if (j == i || d2 >= bp.b.y) { continue; }
       let c = dot(n, nj);
-      if (c < .77) { fold += 1.; let outw = dot(d, n) > 0.; side += select(1., -1., outw); if (!outw && (d2 < best || (d2 == best && j < bj))) { best = d2; bj = j; } }
+      if (c < .77) { fold += 1.; let convex = dot(d, n) <= 0. && dot(d, nj) >= 0.; side += select(-1., 1., convex); if (convex && (d2 < best || (d2 == best && j < bj))) { best = d2; bj = j; } }
       else { bend += 1. - c; cnt += 1.; }`)}
   var sharp = 1. - smoothstep(.07, .24, sqrt(max(0., 2. * bend) / max(cnt, 1.)));
   var a = -1.; var b = -1.;
   if (fold >= 2.) { sharp = bp.a.w * select(-1., 1., side >= 0.);
     if (bp.a.w > 0. && bj != none) { a = f32(bj); let nb = pts[bj].n.xyz; var best2 = 1e30; var b2 = none;
-      ${NEARBY(`if (j == i || j == bj || d2 >= bp.b.y || dot(n, nj) >= .77 || dot(d, n) > 0. || dot(nb, nj) > .77) { continue; }
+      ${NEARBY(`if (j == i || j == bj || d2 >= bp.b.y || dot(n, nj) >= .77 || dot(d, n) > 0. || dot(d, nj) < 0. || dot(nb, nj) > .77) { continue; }
       if (d2 < best2 || (d2 == best2 && j < b2)) { best2 = d2; b2 = j; }`)}
       if (b2 != none) { b = f32(b2); } } }
   info[i] = vec4f(sharp, a, b, 0.);
@@ -156,7 +156,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let p = pts[i].p.xyz; let n = pts[i].n.xyz; let own = bp.a.z > 1.5;
   var re = 0.; var im = 0.;
   ${NEARBY(`if (d2 >= bp.b.z) { continue; }
-      let dn = -dot(d, nj); let a = bp.b.w * exp(-(d2 - dn * dn) * bp.c.z - dn * dn * bp.c.w);
+      let dn = -dot(d, nj); let a = pts[j].p.w * exp(-(d2 - dn * dn) * bp.c.z - dn * dn * bp.c.w);
       if (a < 1e-5 || (own && dot(n, nj) < .77)) { continue; }
       let w = a * exp(clamp(bp.c.y * info[j].x * dn, -40., 40.)); let ph = bp.c.x * dn + select(phIn[j].x, phIn[j].y, own);
       re += w * cos(ph); im += w * sin(ph);`)}
@@ -360,7 +360,8 @@ fn main(input: VertexInputs) -> FragmentInputs {
   let c = pp - k.n * select(k.phase / uniforms.info.y, 0., on);            // where this packet alone would put the surface
   let a = select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(nd.x) > .9);
   let ex = normalize(cross(nd, a)); let ey = cross(nd, ex);
-  let R = uniforms.info.z * k.st * select(select(1., 1.6, dot(k.clipA.xyz, k.clipA.xyz) > .5), 2.2 * (1. + 4. * s), on);   // beside a fold the disc is cut anyway, so it can be wider and close cracks along the crease
+  let nearEdge = select(select(1., 1.4, k.sharp < -.5), 1.6, dot(k.clipA.xyz, k.clipA.xyz) > .5);
+  let R = uniforms.info.z * k.st * select(nearEdge, 2.2 * (1. + 4. * s), on);   // beside a crease, open boundary or inward seam the disc is wider to close gaps cleanly
   let wp = c + R * (vertexInputs.position.x * ex + vertexInputs.position.y * ey);
   var clip = uniforms.viewProjection * vec4f(wp, 1.);
   if (vertexInputs.position.z >= uniforms.info.x || (s > 0. && !on)) { clip = vec4f(2., 2., 2., 1.); }
@@ -385,17 +386,22 @@ fn octEncode(n: vec3f) -> vec2f {     // a direction packed into two numbers
 fn main(input: FragmentInputs) -> FragmentOutputs {
   let v = fragmentInputs.vPos - uniforms.camPos; let t = length(v);
   if ((abs(fragmentInputs.vId - uniforms.tune.z) > .5 && dot(fragmentInputs.vN, v) > -uniforms.tune.x * t) || distance(fragmentInputs.vPos, fragmentInputs.vC.xyz) > fragmentInputs.vC.w) { discard; }
-  // Past the face round the corner this disc would hang over the edge, so it is cut there. A thin strip is kept to
-  // close hairline cracks, but pushed back so that the other face wins wherever it has a disc of its own.
-  let slack = .06 * fragmentInputs.vC.w; let over = max(dot(fragmentInputs.vPos, fragmentInputs.vA.xyz) - fragmentInputs.vA.w, dot(fragmentInputs.vPos, fragmentInputs.vB.xyz) - fragmentInputs.vB.w);
-  if (over > slack) { discard; }
+  // Exact geometric clip planes: |clip.xyz| ~ 1 is an outward convex crease (tiny slack closes hairline cracks,
+  // pushed back so the adjacent face wins), |clip.xyz| ~ 2 is an open mesh boundary (zero slack, crisp edge).
+  let slack = .015 * fragmentInputs.vC.w;
+  let la = length(fragmentInputs.vA.xyz); let lb = length(fragmentInputs.vB.xyz);
+  let da = select(-1., (dot(fragmentInputs.vPos, fragmentInputs.vA.xyz) - fragmentInputs.vA.w) / max(la, 1e-6), la > .5);
+  let db = select(-1., (dot(fragmentInputs.vPos, fragmentInputs.vB.xyz) - fragmentInputs.vB.w) / max(lb, 1e-6), lb > .5);
+  let sa = select(slack, 0., la > 1.5); let sb = select(slack, 0., lb > 1.5);
+  if (da > sa || db > sb) { discard; }
+  let pushed = (la > .5 && la <= 1.5 && da > 0.) || (lb > .5 && lb <= 1.5 && db > 0.);
   // A see-through object gives up every other pixel, so that those pixels settle on whatever lies behind it.
   if ((abs(fragmentInputs.vId - uniforms.tune.y) < .5 || abs(fragmentInputs.vId - uniforms.tune.z) < .5) && (u32(fragmentInputs.position.x) + u32(fragmentInputs.position.y)) % 2u == 1u) { discard; }
-  let clip = uniforms.viewProjection * vec4f(fragmentInputs.vPos + v / t * select(0., 4. * slack, over > 0.), 1.);
+  let clip = uniforms.viewProjection * vec4f(fragmentInputs.vPos + v / t * select(0., 4. * slack, pushed), 1.);
   fragmentOutputs.fragDepth = clip.z / clip.w;
   fragmentOutputs.color = vec4f(t, fragmentInputs.vId, octEncode(normalize(fragmentInputs.vN)));   // depth, which object, and which way the winning disc faces
 }`;
-const FIELD_VERT = /* wgsl */`
+const FIELD_VERT = lite => /* wgsl */`
 attribute position: vec3f;
 ${PACKETS}
 uniform camRight: vec3f;
@@ -406,50 +412,64 @@ varying vPos: vec3f;
 varying vC: vec4f;
 varying vN: vec4f;
 varying vQ: vec4f;
-varying vCol: vec3f;
 varying vId: f32;
+${lite ? '' : `varying vCol: vec3f;
 varying vGi: vec3f;
 varying vTu: vec4f;
 varying vTv: vec4f;
 varying vTx: vec4f;
-uniform gi: vec4f;         // x: width of the picture that holds each packet's gathered light
+uniform gi: vec4f;         // x: width of the picture that holds each packet's gathered light, y: 1 when GI is active
 var giTex: texture_2d<f32>;
-var giTexSampler: sampler;
+var giTexSampler: sampler;`}
 @vertex
 fn main(input: VertexInputs) -> FragmentInputs {
   let k = packets[u32(vertexInputs.position.z)];
-  let row = floor(vertexInputs.position.z / uniforms.gi.x);
-  vertexOutputs.vGi = textureSampleLevel(giTex, giTexSampler, (vec2f(vertexInputs.position.z - row * uniforms.gi.x, row) + .5) / uniforms.gi.x, 0.).rgb;
   // A freed packet stays in the same sum: same phase and normal, but moved, wider and weaker.
   let s = looseness(k, vertexInputs.position.z); let on = s > 0. && uniforms.loose.x > .5;
   let grow = select(1., 1. + 4. * s, on); let st = k.st * grow; let pp = select(k.p, drift(k, vertexInputs.position.z, s), on);
-  let R = uniforms.info.w * st * 1.2;
-  let wp = pp + R * (vertexInputs.position.x * uniforms.camRight + vertexInputs.position.y * uniforms.camUp);
+  let away = pp - uniforms.camPos; let dist = max(length(away), 1e-4); let vdir = away / dist;
+  // Perspective-exact oriented ellipsoid footprint (cuts grazing-angle overdraw without clipping).
+  let Rt = uniforms.info.w * st * 1.12;
+  var wp = pp + Rt * (vertexInputs.position.x * uniforms.camRight + vertexInputs.position.y * uniforms.camUp);
+  if (!on) {
+    let nDotV = dot(k.n, vdir); let nPerp = k.n - vdir * nDotV; let np2 = dot(nPerp, nPerp);
+    if (np2 > 1e-6) {
+      let eN = nPerp * inverseSqrt(np2); let eT = normalize(cross(vdir, eN));
+      let Rn = uniforms.info.w * k.sn * 1.3;
+      let rN = sqrt(Rn * Rn * np2 + Rt * Rt * max(1. - np2, 0.));
+      wp = pp + vertexInputs.position.x * Rt * eT + vertexInputs.position.y * rN * eN;
+    }
+  }
   var clip = uniforms.viewProjection * vec4f(wp, 1.);
-  let away = pp - uniforms.camPos;
-  if (vertexInputs.position.z >= uniforms.info.x || (s > 0. && !on) || dot(k.n, away) > uniforms.size.z * length(away)) { clip = vec4f(2., 2., 2., 1.); }
+  if (vertexInputs.position.z >= uniforms.info.x || (s > 0. && !on) || dot(k.n, away) > uniforms.size.z * dist) { clip = vec4f(2., 2., 2., 1.); }
   vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(pp, st); vertexOutputs.vN = vec4f(k.n, k.sn);
-  vertexOutputs.vQ = vec4f(k.phase, k.amp * select(1., exp(-2. * s) / (grow * grow), on), k.sharp, k.mat); vertexOutputs.vCol = k.col; vertexOutputs.vId = k.pad + select(0., 8., on);
-  vertexOutputs.vTu = k.tu; vertexOutputs.vTv = k.tv; vertexOutputs.vTx = k.tx;
+  vertexOutputs.vQ = vec4f(k.phase, k.amp * select(1., exp(-2. * s) / (grow * grow), on), k.sharp, k.mat); vertexOutputs.vId = k.pad + select(0., 8., on);
+  ${lite ? '' : `vertexOutputs.vCol = k.col;
+  var giCol = vec3f(0.);
+  if (uniforms.gi.y > .5) {
+    let row = floor(vertexInputs.position.z / uniforms.gi.x);
+    giCol = textureSampleLevel(giTex, giTexSampler, (vec2f(vertexInputs.position.z - row * uniforms.gi.x, row) + .5) / uniforms.gi.x, 0.).rgb;
+  }
+  vertexOutputs.vGi = giCol; vertexOutputs.vTu = k.tu; vertexOutputs.vTv = k.tv; vertexOutputs.vTx = k.tx;`}
   vertexOutputs.position = clip;
 }`;
-const FIELD_FRAG = /* wgsl */`
+const FIELD_FRAG = lite => /* wgsl */`
 varying vPos: vec3f;
 varying vC: vec4f;
 varying vN: vec4f;
 varying vQ: vec4f;
-varying vCol: vec3f;
 varying vId: f32;
+${lite ? '' : `varying vCol: vec3f;
 varying vGi: vec3f;
 varying vTu: vec4f;
 varying vTv: vec4f;
 varying vTx: vec4f;
 uniform tex: vec4f;        // 1 when pictures are looked up here, texels across one pixel at distance 1 for a picture stretched over one unit
 var atlas: texture_2d_array<f32>;
-var atlasSampler: sampler;
+var atlasSampler: sampler;`}
 uniform camPos: vec3f;
-uniform wave: vec4f;       // K, sharpness, second wave's K as a fraction of the first
-uniform size: vec4f;       // 1 / width, 1 / height, back-facing limit
+uniform wave: vec4f;       // K, sharpness, second wave's K as a fraction of the first (0 when off)
+uniform size: vec4f;       // 1 / width, 1 / height, back-facing limit, own-face normal cosine gate
 var t0Tex: texture_2d<f32>;
 var t0TexSampler: sampler;
 fn octDecode(e: vec2f) -> vec3f {
@@ -458,7 +478,8 @@ fn octDecode(e: vec2f) -> vec3f {
 }
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
-  let first = textureSampleLevel(t0Tex, t0TexSampler, fragmentInputs.position.xy * uniforms.size.xy, 0.); let t0 = first.x;
+  let first = textureLoad(t0Tex, vec2i(fragmentInputs.position.xy), 0); let t0 = first.x;
+  if (t0 > 1e3 || abs(first.y - fragmentInputs.vId) > .5) { discard; }   // early reject background and other objects before any math
   let rd = normalize(fragmentInputs.vPos - uniforms.camPos);
   let r = uniforms.camPos + rd * t0 - fragmentInputs.vC.xyz; let n = fragmentInputs.vN.xyz;
   let dn = dot(r, n); let dt2 = max(dot(r, r) - dn * dn, 0.);
@@ -466,16 +487,26 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   // A freed packet counts by how close the ray passes to it, whatever the depth, so that everything loose along
   // the ray adds up. A packet on the surface counts by how close this depth is to it.
   let dr = dot(r, rd); let off2 = max(dot(r, r) - dr * dr, 0.);
-  let a = fragmentInputs.vQ.y * select(exp(-.5 * (dt2 / (st * st) + dn * dn / (sn * sn))), exp(-.5 * off2 / (st * st)), fragmentInputs.vId > 7.5);
-  if (t0 > 1e3 || a < 1e-4 || abs(first.y - fragmentInputs.vId) > .5) { discard; }   // separate objects do not add into each other's surface
+  let ex = select(-.5 * (dt2 / (st * st) + dn * dn / (sn * sn)), -.5 * off2 / (st * st), fragmentInputs.vId > 7.5);
+  if (ex < -10.) { discard; }
+  let a = fragmentInputs.vQ.y * exp(ex);
+  if (a < 1e-4) { discard; }
   // Across a fold, a packet still counts towards how solid this spot is, but not towards where the surface lies,
   // which way it faces or its colour. Each face is then settled by its own packets, so the crease stays straight.
-  let same = dot(octDecode(first.zw), n) >= uniforms.size.w;
-  let g = select(0., a * exp(clamp(uniforms.wave.y * fragmentInputs.vQ.z * dn, -8., 8.)), same);
+  if (dot(octDecode(first.zw), n) < uniforms.size.w) {
+    fragmentOutputs.fragData0 = vec4f(0., 0., 0., a);
+    fragmentOutputs.fragData1 = vec4f(0.);
+    fragmentOutputs.fragData2 = vec4f(0.);
+    ${lite ? '' : 'fragmentOutputs.fragData3 = vec4f(0.);'}
+    return fragmentOutputs;
+  }
+  let g = min(a * exp(clamp(uniforms.wave.y * fragmentInputs.vQ.z * dn, -40., 40.)), 4000.);   // matches BUILD_LOCK / BAKE while staying safe in f16
   let ph = uniforms.wave.x * dn + fragmentInputs.vQ.x;
-  let ph2 = uniforms.wave.z * ph;                              // same packet, same displacement, longer wave
+  var c2 = 0.; var s2 = 0.;
+  if (uniforms.wave.z > 0.) { let ph2 = uniforms.wave.z * ph; c2 = g * cos(ph2); s2 = g * sin(ph2); }
   fragmentOutputs.fragData0 = vec4f(g * cos(ph), g * sin(ph), g, a);
-  fragmentOutputs.fragData1 = vec4f(g * n, g * cos(ph2));
+  fragmentOutputs.fragData1 = vec4f(g * n, c2);
+  ${lite ? 'fragmentOutputs.fragData2 = vec4f(0., 0., 0., s2);' : `
   // A packet from a textured triangle gives the picture's colour at this pixel's own place, not one colour for its
   // whole disc: its flat map of the picture is followed from its centre to here. Neighbours from the same triangle
   // agree exactly, so the blend is the picture itself; across a seam the two pictures cross-fade.
@@ -485,8 +516,8 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     let lod = log2(max(max(length(fragmentInputs.vTu.xyz), length(fragmentInputs.vTv.xyz)) * t0 * uniforms.tex.y, 1.));
     c = pow(textureSampleLevel(atlas, atlasSampler, uv, i32(fragmentInputs.vTx.x + .5), lod).rgb, vec3f(2.2)) * fragmentInputs.vTx.yzw;
   }
-  fragmentOutputs.fragData2 = vec4f(g * c, g * sin(ph2));
-  fragmentOutputs.fragData3 = vec4f(g * fragmentInputs.vGi, 0.);   // each packet's gathered light, blended like its colour
+  fragmentOutputs.fragData2 = vec4f(g * c, s2);
+  fragmentOutputs.fragData3 = vec4f(g * fragmentInputs.vGi, 0.);   // each packet's gathered light, blended like its colour`}
 }`;
 // Smoke: packets that have left the surface are drawn as soft round puffs that only add up. The picture holds how
 // much smoke lies along each pixel's ray and, weighted by that, how far away it is.
@@ -541,10 +572,10 @@ fn main(input: VertexInputs) -> FragmentInputs {
   vertexOutputs.position = vec4f(vertexInputs.position.xy, .5, 1.);
 }`;
 const GATHER_FRAG = /* wgsl */`
-struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f, tu: vec4f, tv: vec4f, tx: vec4f };
-var<storage,read> packets : array<Packet>;
+struct GiPt { p: vec3f, st: f32, n: vec3f, pad: f32, col: vec3f, w: f32 };   // compact 48-byte copy of the first GI packets (3x smaller than Packet)
+var<storage,read> giPts : array<GiPt>;
 uniform gather: vec4f;     // places that gather, discs tested against, disc radius, width of this picture
-uniform gather2: vec4f;    // rays (64), sky brightness, 1 = hits give light (0 = sky only)
+uniform gather2: vec4f;    // rays (64), sky brightness, 1 = hits give light (0 = sky only), 1 = ignore stale prevTex (reset)
 uniform glows: vec4f;      // glow of object 0, of other objects, of object 4
 uniform lightVP: mat4x4f;
 uniform lightPos: vec4f;
@@ -577,7 +608,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let W = uniforms.gather.w; let full = floor(fragmentInputs.position.xy); let block = floor(full / W); let px = full - block * W; let i = px.y * W + px.x;
   if (i >= uniforms.gather.x) { fragmentOutputs.color = vec4f(0.); return fragmentOutputs; }
   let first = i32(block.y * 4. + block.x) * 4;
-  let k = packets[u32(i)];
+  let k = giPts[u32(i)];
   let a = select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(k.n.x) > .9); let ex = normalize(cross(k.n, a)); let ey = cross(k.n, ex);
   let o = k.p + k.n * (.5 * k.st); let M = u32(uniforms.gather.y); let R2 = uniforms.gather.z * uniforms.gather.z;
   let RAYS = i32(uniforms.gather2.x); let turn = 6.28318 * rnd(i * 12.9898);
@@ -588,7 +619,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     let dir = normalize((ex * cos(phi) + ey * sin(phi)) * sn + k.n * sqrt(1. - u));
     var best = 1e9; var hit = -1; var back = false;
     for (var j = 0u; j < M; j++) {
-      let e = packets[j]; let dn = dot(dir, e.n);
+      let e = giPts[j]; let dn = dot(dir, e.n);
       if (abs(dn) < 1e-4) { continue; }
       // A flat disc on a rounded surface pokes out past its neighbours. Discs of this packet's own stretch of
       // surface (close by and facing much the same way) are left out so it does not shade itself.
@@ -606,8 +637,8 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     }
     if (hit < 0) { sum += sky(dir) * uniforms.gather2.y; }
     else if (!back && uniforms.gather2.z > .5) {
-      let e = packets[u32(hit)]; let row = floor(f32(hit) / W);
-      let got = textureSampleLevel(prevTex, prevTexSampler, (vec2f(f32(hit) - row * W, row) + .5) / W, 0.).rgb;
+      let e = giPts[u32(hit)]; let row = floor(f32(hit) / W);
+      let got = select(textureSampleLevel(prevTex, prevTexSampler, (vec2f(f32(hit) - row * W, row) + .5) / W, 0.).rgb, vec3f(0.), uniforms.gather2.w > .5);
       let glow = select(select(uniforms.glows.x, uniforms.glows.y, e.pad > .5), uniforms.glows.z, abs(e.pad - 4.) < .5);
       sum += e.col * (vec3f(fromLamp(e.p, e.n) + glow) + got);
     }
@@ -630,7 +661,9 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
 // nearer ones counting for more.
 const SPREAD_FRAG = /* wgsl */`
 struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f, tu: vec4f, tv: vec4f, tx: vec4f };
+struct GiPt { p: vec3f, st: f32, n: vec3f, pad: f32, col: vec3f, w: f32 };
 var<storage,read> packets : array<Packet>;
+var<storage,read> giPts : array<GiPt>;
 uniform spread: vec4f;     // packets in use, places that gather, width of their picture, 1 / (reach squared)
 uniform spread2: vec4f;    // width of this picture
 var gotTex: texture_2d<f32>;
@@ -642,8 +675,11 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let k = packets[u32(i)]; let K = u32(uniforms.spread.y); let W = uniforms.spread.z;
   var sum = vec3f(0.); var ws = 0.;
   for (var j = 0u; j < K; j++) {
-    let e = packets[j]; let d = e.p - k.p; let f = max(dot(e.n, k.n), 0.);
-    let w = exp(-dot(d, d) * uniforms.spread.w) * f * f * f * f;
+    let e = giPts[j]; let f = max(dot(e.n, k.n), 0.);
+    if (f <= 0.) { continue; }
+    let d = e.p - k.p; let dd = dot(d, d) * uniforms.spread.w;
+    if (dd > 9.5) { continue; }
+    let w = exp(-dd) * f * f * f * f;
     if (w < 1e-4) { continue; }
     let row = floor(f32(j) / W);
     sum += w * textureSampleLevel(gotTex, gotTexSampler, (vec2f(f32(j) - row * W, row) + .5) / W, 0.).rgb; ws += w;
@@ -660,11 +696,13 @@ attribute position: vec3f;
 uniform viewProjection: mat4x4f;
 uniform camRight: vec3f;
 uniform camUp: vec3f;
+uniform camPos: vec3f;
 uniform arc: vec4f;        // time, radius the tendrils end at, electrode radius, packets in one strand
 uniform arc2: vec4f;       // tendrils, packet width, phase per unit of distance off the middle, strength of one packet
 uniform arc3: vec4f;       // strands in one tendril
 varying vQ: vec3f;
 varying vPh: f32;
+varying vT: f32;
 fn hh(i: f32) -> f32 {
   return fract(sin(i * 12.9898 + 1.3) * 43758.5453);
 }
@@ -692,15 +730,21 @@ fn main(input: VertexInputs) -> FragmentInputs {
   if (f >= uniforms.arc2.x) { clip = vec4f(2., 2., 2., 1.); }
   vertexOutputs.vQ = vec3f(vertexInputs.position.xy, uniforms.arc2.w * (1. + 2. * pow(u, 8.)));
   vertexOutputs.vPh = uniforms.arc2.z * dot(off, e1);
+  vertexOutputs.vT = distance(c, uniforms.camPos);
   vertexOutputs.position = clip;
 }`;
 const ARC_FRAG = /* wgsl */`
 varying vQ: vec3f;
 varying vPh: f32;
+varying vT: f32;
+var tTex: texture_2d<f32>;
+var tTexSampler: sampler;
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
   let r2 = dot(fragmentInputs.vQ.xy, fragmentInputs.vQ.xy);
   if (r2 > 1.) { discard; }
+  let first = textureLoad(tTex, vec2i(fragmentInputs.position.xy), 0);
+  if (first.x < fragmentInputs.vT && abs(first.y - 1.) < .5) { discard; }   // occluded behind the electrode/stem
   let a = fragmentInputs.vQ.z * exp(-32. * r2);
   fragmentOutputs.color = vec4f(a * cos(fragmentInputs.vPh), a * sin(fragmentInputs.vPh), a, fragmentInputs.vQ.z * exp(-4.5 * r2) * (1. - r2));
 }`;
@@ -778,20 +822,21 @@ uniform soft: vec4f;        // lamp radius, width of the light's picture at dist
 // within the patch of the light's picture the lamp could be hidden behind. The shadow's edge is then as wide as
 // similar triangles say: lamp width times (distance past the blocker) over (blocker's distance). Then average
 // that much of the picture. The taps sit on a spiral turned differently at every pixel.
-fn shadowAt(p: vec3f, facing: f32) -> f32 {
+fn shadowAt(p: vec3f, facing: f32, px: vec2f) -> f32 {
   if (uniforms.shadow.x < .5) { return 0.; }
   if (uniforms.soft.x <= 0.) { return shadowHard(p, facing); }
   let c = uniforms.lightVP * vec4f(p, 1.); let ndc = c.xyz / c.w;
   let uv = vec2f(ndc.x * .5 + .5, .5 - uniforms.shadow.y * ndc.y * .5);
   if (abs(ndc.x) > .99 || abs(ndc.y) > .99) { return 0.; }
   let far = distance(p, uniforms.lightPos.xyz); let d = far - uniforms.lightPos.w * min(1. / max(facing, 1e-3), uniforms.shadow.w);
-  let turn = 6.28318 * fract(52.9829189 * fract(dot(p.xy + p.zz, vec2f(127.1, 311.7))));
+  let turn = 6.28318 * fract(52.9829189 * fract(dot(px, vec2f(.06711056, .00583715))));
   let search = uniforms.soft.x / (uniforms.soft.y * far) * .6 + uniforms.shadow.z;
   var sum = 0.; var cnt = 0.;
   for (var i = 0; i < 12; i++) { let a = turn + f32(i) * 2.39996; let q = uv + search * sqrt((f32(i) + .5) / 12.) * vec2f(cos(a), sin(a));
     let w = textureSampleLevel(lightTex, lightTexSampler, q, 0.); let b = w.x + w.z; if (b < d) { sum += b; cnt += 1.; } }
   if (cnt < .5) { return 0.; }
   let block = sum / cnt; let width = max(uniforms.soft.x * (far - block) / max(block, 1e-3) / (uniforms.soft.y * far), uniforms.shadow.z);
+  if (cnt >= 11.5 && width <= 1.5 * uniforms.shadow.z && uniforms.glass.x >= .999) { return 1.; }
   var shade = 0.;
   for (var i = 0; i < 20; i++) { let a = turn + f32(i) * 2.39996; shade += shadeTap(uv + width * sqrt((f32(i) + .5) / 20.) * vec2f(cos(a), sin(a)), d); }
   return shade / 20.;
@@ -800,11 +845,11 @@ uniform gi: vec4f;          // strength of gathered light, 0 = the flat stand-in
 var sumD: texture_2d<f32>;
 var sumDSampler: sampler;
 // The surface's own light: d is what a see-through surface lets the background replace, s is shine, which stays.
-fn shade(h: Hit, rd: vec3f) -> Lit {
+fn shade(h: Hit, rd: vec3f, px: vec2f) -> Lit {
   var n = h.n; let p = h.p; let base = h.base;
   if (dot(n, rd) > 0.) { n = -n; }
   let L = select(normalize(vec3f(-.45, .8, -.4)), normalize(uniforms.lightPos.xyz - p), uniforms.shadow.x > .5);
-  let lit = 1. - shadowAt(p, dot(n, L));
+  let lit = 1. - shadowAt(p, dot(n, L), px);
   let M = select(select(uniforms.matA, uniforms.matB, h.first.y > .5), uniforms.matC, abs(h.first.y - 4.) < .5); let rough = clamp(M.x, .06, 1.); let metal = M.y;
   let V = -rd; let H = normalize(L + V); let nl = max(dot(n, L), 0.); let nv = max(dot(n, V), 1e-3); let nh = max(dot(n, H), 0.); let vh = max(dot(V, H), 0.);
   let a2 = rough * rough * rough * rough; let dd = nh * nh * (a2 - 1.) + 1.; let k = rough * rough * .5;
@@ -826,6 +871,7 @@ struct Hit {
   th1: f32,
   amt: f32,
   gi: vec3f,
+  cov: f32,
 }
 // What one pixel's sums say: whether there is a surface on this ray, and where, facing which way, in what colour.
 fn resolve(uv: vec2f, ro: vec3f, rd: vec3f) -> Hit {
@@ -849,83 +895,171 @@ fn resolve(uv: vec2f, ro: vec3f, rd: vec3f) -> Hit {
   let agree = uniforms.size.z <= 0. || !(fine && two && s2 >= uniforms.test.x) || abs(th2 / K2 - e) * K <= uniforms.size.z;
   if (!fine && coarse) { e = th2 / K2; len = length(w2); }
   let ok = t0 < 1e3 && (fine || coarse) && agree && dot(rd, n) <= -uniforms.test.y;
+  ${kind === 'draw' ? `let str = select(s1, max(s1, s2), two);
+  let phv = select(abs(th1), min(abs(th1), abs(th2)), two && s2 >= .6 * uniforms.test.x);
+  let phl = select(uniforms.test.z, max(uniforms.test.z, uniforms.test.w), two);
+  let cStr = smoothstep(.6 * uniforms.test.x, 1.2 * uniforms.test.x, str);
+  let cGrz = smoothstep(.45 * uniforms.test.y, 1.5 * uniforms.test.y, -dot(rd, n));
+  let cPh = 1. - smoothstep(.65 * phl, 1.15 * phl, phv);
+  let cov = select(f32(ok), select(0., cStr * cGrz * cPh, t0 < 1e3 && agree && dot(B.xyz, B.xyz) > 1e-12), uniforms.size.w > .5);` : 'let cov = f32(ok);'}
   // Each packet's phase changes by K (rd . n_i) per unit of depth; the sum's phase changes by their weighted mean
   // over the sum's own length, so e over that rate is the step to where the phase is zero.
-  let lim = 3.14159 / select(K, K2, two);
   let slope = min(dot(rd, B.xyz) / max(len, 1e-20), -uniforms.tune.x);   // the shallowest angle the step is trusted at
+  let lim = 3.14159 / select(K, K2, two) / max(-slope, .25);
   let t = t0 - clamp(e / slope, -lim, lim);
   let p = ro + rd * t;
-  return Hit(ok, t, p, n, Cc.rgb / max(A.z, 1e-20), first, s1, th1, A.w, ${kind === 'step' ? 'vec3f(0.)' : 'textureSampleLevel(sumD, sumDSampler, uv, 0.).rgb / max(A.z, 1e-20)'});
+  return Hit(ok, t, p, n, Cc.rgb / max(A.z, 1e-20), first, s1, th1, A.w, ${kind === 'step' ? 'vec3f(0.)' : 'textureSampleLevel(sumD, sumDSampler, uv, 0.).rgb / max(A.z, 1e-20)'}, cov);
 }
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
-  let uv = fragmentInputs.position.xy * uniforms.size.xy;
+  let px = fragmentInputs.position.xy;
+  let uv = px * uniforms.size.xy;
   let ro = uniforms.camPos; let rd = normalize(fragmentInputs.vPos - ro);
   let stepX = dpdx(fragmentInputs.vPos); let stepY = dpdy(fragmentInputs.vPos) * sign(dpdy(uv.y));   // one pixel across and down, in the world
   let h = resolve(uv, ro, rd); let ok = h.ok; let t = h.t; let p = h.p; let n = h.n; let first = h.first; let t0 = first.x; let s1 = h.s1; let th1 = h.th1;
-  ${kind === 'step' ? 'let whole = floor(t * 32.) / 32.;   // half floats hold about three digits: keep the remainder separately when asked (size.w)\n  fragmentOutputs.color = vec4f(select(select(6e4, t0, t0 < 1e3 && abs(first.y - uniforms.tune.w) < .5), select(t, whole, uniforms.size.w > .5), ok), first.y, select(first.z, t - whole, uniforms.size.w > .5), first.w);' : kind === 'probe' ? 'if (!ok) { fragmentOutputs.color = vec4f(t0, s1, th1, -1. - f32(dot(rd, n) > -uniforms.test.y)); } else {\n  fragmentOutputs.color = vec4f(p, 1. + shadowAt(p, dot(select(n, -n, dot(n, rd) > 0.), normalize(uniforms.lightPos.xyz - p)))); }' : `
-  let fog = uniforms.tune.z; var colour = vec3f(0.); var depth = .99999; var tEnd = length(fragmentInputs.vPos - ro); var drawn = false;
+  ${kind === 'step' ? 'let whole = floor(t * 32.) / 32.;   // half floats hold about three digits: keep the remainder separately when asked (size.w)\n  fragmentOutputs.color = vec4f(select(select(6e4, t0, t0 < 1e3 && abs(first.y - uniforms.tune.w) < .5), select(t, whole, uniforms.size.w > .5), ok), first.y, select(first.z, t - whole, uniforms.size.w > .5), first.w);' : kind === 'probe' ? 'if (!ok) { fragmentOutputs.color = vec4f(t0, s1, th1, -1. - f32(dot(rd, n) > -uniforms.test.y)); } else {\n  fragmentOutputs.color = vec4f(p, 1. + shadowAt(p, dot(select(n, -n, dot(n, rd) > 0.), normalize(uniforms.lightPos.xyz - p)), px)); }' : `
+  let fog = uniforms.tune.z; var colour = vec3f(0.); var depth = .99999; var tEnd = length(fragmentInputs.vPos - ro); var drawn = false; var covOut = 1.;
   let alpha = uniforms.glass.x; let gid = uniforms.glass.y;
   if (uniforms.haze.x >= 0.) {
     // One sum decides. Freed packets hold every other pixel. Where their waves still agree strongly enough, the
     // pixel is a surface as usual. Where they do not, it is haze: the strength that is there, without the
     // agreement, sets how much it hides. What lies behind comes from the neighbouring pixels.
     let sid = uniforms.haze.x; let selfFront = first.x < 1e3 && abs(first.y - sid) < .5;
-    var fa = 0.; var fcol = vec3f(0.); var back = vec3f(0.); var bc = 0.;
-    for (var i = 0; i < 5; i++) {
-      let o = OFFS[i]; let r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro);
-      let k = resolve(uv + o * uniforms.size.xy, ro, r);
-      if (k.first.x < 1e3 && abs(k.first.y - sid) < .5) {
-        var a = 1.; var c = vec3f(0.);
-        if (k.ok) { let l = shade(k, r); c = l.d + l.s; }
-        else { a = 1. - exp(-uniforms.haze.y * k.amt); c = uniforms.smokeCol.rgb * (.3 + .7 * (1. - shadowHard(ro + r * k.first.x, 1.))); }
-        let w = select(.25, 1., i == 0); fa += w * a; fcol += w * a * c;
-        if (a > .004) { drawn = true; }
-      } else if (i == 0 || selfFront) {
-        bc += 1.;
-        if (k.ok) { let l = shade(k, r); back += l.d + l.s; drawn = true; }
+    var anyHaze = selfFront;
+    if (!anyHaze) {
+      for (var i = 1; i < 5; i++) { let f2 = textureSampleLevel(tTex, tTexSampler, uv + OFFS[i] * uniforms.size.xy, 0.); if (f2.x < 1e3 && abs(f2.y - sid) < .5) { anyHaze = true; } }
+    }
+    if (!anyHaze) {
+      if (ok) { let l = shade(h, rd, px); colour = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; drawn = true; }
+    } else {
+      var fa = 0.; var fcol = vec3f(0.); var back = vec3f(0.); var bc = 0.;
+      for (var i = 0; i < 5; i++) {
+        let o = OFFS[i]; let r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro);
+        let k = resolve(uv + o * uniforms.size.xy, ro, r);
+        if (k.first.x < 1e3 && abs(k.first.y - sid) < .5) {
+          var a = 1.; var c = vec3f(0.);
+          if (k.ok) { let l = shade(k, r, px + o); c = l.d + l.s; }
+          else { a = 1. - exp(-uniforms.haze.y * k.amt); c = uniforms.smokeCol.rgb * (.3 + .7 * (1. - shadowHard(ro + r * k.first.x, 1.))); }
+          let w = select(.25, 1., i == 0); fa += w * a; fcol += w * a * c;
+          if (a > .004) { drawn = true; }
+        } else if (i == 0 || selfFront) {
+          bc += 1.;
+          if (k.ok) { let l = shade(k, r, px + o); back += l.d + l.s; drawn = true; }
+        }
+      }
+      colour = fcol + back / max(bc, 1.) * (1. - min(fa, 1.));
+      if (ok) { let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; }
+    }
+  } else if (alpha > .999) {
+    if (h.cov >= .999) {
+      let l = shade(h, rd, px); colour = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; drawn = true;
+    } else if (h.cov > .01 || (uniforms.size.w > .5 && first.y > -.5)) {
+      var bg = vec3f(0.); var bgT = 0.; var bgZ = 0.; var bc = 0.;
+      for (var i = 1; i < 5; i++) {
+        let o = OFFS[i]; let r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro);
+        let k = resolve(uv + o * uniforms.size.xy, ro, r);
+        let behind = abs(k.first.y - first.y) > .5 || (t0 < 1e3 && k.t > t + .04);
+        if (k.ok && behind) { let l = shade(k, r, px + o); bg += l.d + l.s; bgT += k.t; let kc = uniforms.viewProjection * vec4f(k.p, 1.); bgZ += kc.z / kc.w; bc += 1.; }
+      }
+      var fgCol = vec3f(0.); var fgZ = .99999;
+      if (h.cov > .01) { let l = shade(h, rd, px); fgCol = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); fgZ = clip.z / clip.w; }
+      if (bc > .5) {
+        colour = mix(bg / bc, fgCol, h.cov); tEnd = mix(bgT / bc, t, h.cov); depth = select(bgZ / bc, fgZ, h.cov > .5); drawn = true; covOut = 1.;
+      } else if (h.cov > .01) {
+        colour = fgCol; tEnd = t; depth = fgZ; drawn = true; covOut = h.cov;
       }
     }
-    colour = fcol + back / max(bc, 1.) * (1. - min(fa, 1.));
-    if (ok) { let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; }
-  } else if (alpha > .999) {
-    if (ok) { let l = shade(h, rd); colour = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; drawn = true; }
   } else {
     // See-through. The see-through object holds every other pixel and what lies behind it holds the rest, so this
-    // pixel and its four neighbours between them carry both layers. The front layer is averaged from those of the
-    // five that belong to the object, the back layer from those that do not.
+    // pixel and its four neighbours between them carry both layers. Smooth coverage avoids rim dropouts and stair-steps.
     var taps: array<Hit, 5>; var rays: array<vec3f, 5>;
-    var gp = vec3f(0.); var gn = vec3f(0.); var gb = vec3f(0.); var gg = vec3f(0.); var gc = 0.;
+    var gp = vec3f(0.); var gn = vec3f(0.); var gb = vec3f(0.); var gg = vec3f(0.); var gc = 0.; var gNeigh = 0.;
     for (var i = 0; i < 5; i++) {
       let o = OFFS[i]; let r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro);
       let k = resolve(uv + o * uniforms.size.xy, ro, r); taps[i] = k; rays[i] = r;
-      if (k.ok && abs(k.first.y - gid) < .5) { gp += k.p; gn += select(k.n, -k.n, dot(k.n, r) > 0.); gb += k.base; gg += k.gi; gc += 1.; }
+      if (k.cov > .01 && abs(k.first.y - gid) < .5) {
+        let w = k.cov; gp += w * k.p; gn += w * select(k.n, -k.n, dot(k.n, r) > 0.); gb += w * k.base; gg += w * k.gi; gc += w;
+        if (i > 0) { gNeigh += w; }
+      }
     }
-    let selfFront = ok && abs(first.y - gid) < .5;
-    if (!selfFront && gc < 1.5) {
-      if (ok) { let l = shade(h, rd); colour = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; drawn = true; }
+    let selfIsGlass = abs(first.y - gid) < .5;
+    let selfFront = h.cov > .01 && selfIsGlass;
+    let gCov = select(select(0., select(f32(gc >= 1.5), clamp(gNeigh * .25, 0., 1.), uniforms.size.w > .5), gc > .01), h.cov, selfFront);
+    if (gCov <= .01) {
+      if (selfIsGlass && uniforms.size.w > .5) {
+        // An even glass-rim pixel failed resolve: recover the unoccluded opaque layer from its four odd neighbours.
+        var bg = vec3f(0.); var bgT = 0.; var bgZ = 0.; var bSum = 0.;
+        for (var i = 1; i < 5; i++) {
+          let k = taps[i]; let r = rays[i];
+          if (k.cov > .01 && abs(k.first.y - gid) >= .5) {
+            let l = shade(k, r, px + OFFS[i]); let w = k.cov;
+            bg += w * (l.d + l.s); bgT += w * k.t; let kc = uniforms.viewProjection * vec4f(k.p, 1.); bgZ += w * (kc.z / kc.w); bSum += w;
+          }
+        }
+        if (bSum > .01) { colour = bg / bSum; tEnd = bgT / bSum; depth = bgZ / bSum; drawn = true; covOut = clamp(bSum * .25, 0., 1.); }
+      } else if (h.cov >= .999) {
+        let l = shade(h, rd, px); colour = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; drawn = true;
+      } else if (h.cov > .01 || (uniforms.size.w > .5 && !selfIsGlass && first.y > -.5)) {
+        var bg = vec3f(0.); var bgT = 0.; var bgZ = 0.; var bc = 0.;
+        for (var i = 1; i < 5; i++) {
+          let k = taps[i]; let r = rays[i];
+          let behind = abs(k.first.y - gid) >= .5 && (abs(k.first.y - first.y) > .5 || (t0 < 1e3 && k.t > t + .04));
+          if (k.ok && behind) { let l = shade(k, r, px + OFFS[i]); bg += l.d + l.s; bgT += k.t; let kc = uniforms.viewProjection * vec4f(k.p, 1.); bgZ += kc.z / kc.w; bc += 1.; }
+        }
+        var fgCol = vec3f(0.); var fgZ = .99999;
+        if (h.cov > .01) { let l = shade(h, rd, px); fgCol = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); fgZ = clip.z / clip.w; }
+        if (bc > .5) {
+          colour = mix(bg / bc, fgCol, h.cov); tEnd = mix(bgT / bc, t, h.cov); depth = select(bgZ / bc, fgZ, h.cov > .5); drawn = true; covOut = 1.;
+        } else if (h.cov > .01) {
+          colour = fgCol; tEnd = t; depth = fgZ; drawn = true; covOut = h.cov;
+        }
+      }
     } else {
       let fp = gp / gc; let fn_ = normalize(gn); let ft = distance(fp, ro);
-      let front = shade(Hit(true, ft, fp, fn_, gb / gc, vec4f(ft, gid, 0., 0.), 1., 0., 1., gg / gc), rd);
+      let front = shade(Hit(true, ft, fp, fn_, gb / gc, vec4f(ft, gid, 0., 0.), 1., 0., 1., gg / gc, 1.), rd, px);
       // What is seen through a curved surface is shifted: look a few pixels to the side, by how far the surface
       // is turned from the eye. The shift keeps to the pixels that hold the back layer.
       let side = fn_ - rd * dot(fn_, rd); let scale = ft / max(length(fragmentInputs.vPos - ro), 1e-3);
       var off = round(vec2f(dot(side, stepX) / dot(stepX, stepX), dot(side, stepY) / dot(stepY, stepY)) * (-uniforms.glass.w / scale));
       if (u32(abs(off.x) + abs(off.y)) % 2u == 1u) { off.x += 1.; }
       let moved = dot(off, off) > .5;
-      var back = vec3f(0.); var bc = 0.;
+      var uBack = vec3f(0.); var uBc = 0.; var uBt = 0.;
       for (var i = 0; i < 5; i++) {
-        var k = taps[i]; var r = rays[i];
-        if (moved) { let o = OFFS[i] + off; r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro); k = resolve(uv + o * uniforms.size.xy, ro, r); }
+        let k = taps[i]; let r = rays[i];
         if (k.first.x < 1e3 && abs(k.first.y - gid) < .5) { continue; }
-        if (k.ok) { let l = shade(k, r); back += l.d + l.s; bc += 1.; }
+        if (k.cov > .01) { let l = shade(k, r, px + OFFS[i]); let w = k.cov; uBack += w * (l.d + l.s); uBt += w * k.t; uBc += w; }
       }
-      back /= max(bc, 1.);
+      var rBack = uBack; var rBc = uBc;
+      if (moved) {
+        rBack = vec3f(0.); rBc = 0.;
+        for (var i = 0; i < 5; i++) {
+          let o = OFFS[i] + off; let r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro);
+          let k = resolve(uv + o * uniforms.size.xy, ro, r);
+          if (k.first.x < 1e3 && abs(k.first.y - gid) < .5) { continue; }
+          if (k.cov > .01) { let l = shade(k, r, px + OFFS[i]); let w = k.cov; rBack += w * (l.d + l.s); rBc += w; }
+        }
+      }
+      let backRef = select(vec3f(0.), rBack / max(rBc, 1e-4), rBc > .01);
       let fres = .04 + .96 * pow(1. - max(dot(fn_, -rd), 0.), 5.);
-      colour = front.d * alpha + front.s + back * (1. - alpha) * (1. - fres) * mix(vec3f(1.), gb / gc, .5);
-      let clip = uniforms.viewProjection * vec4f(fp, 1.); depth = clip.z / clip.w; tEnd = ft; drawn = true;
+      let glassCol = front.d * alpha + front.s + backRef * (1. - alpha) * (1. - fres) * mix(vec3f(1.), gb / gc, .5);
+      if (gCov < .999) {
+        var uCol = vec3f(0.); var bgFrac = 0.; var bgT = ft;
+        if (!selfIsGlass) {
+          bgFrac = h.cov;
+          if (h.cov > .01) { let l = shade(h, rd, px); uCol = l.d + l.s; bgT = t; }
+        } else if (uBc > .01) {
+          bgFrac = clamp(uBc * .25, 0., 1.); uCol = uBack / uBc; bgT = uBt / uBc;
+        }
+        covOut = mix(bgFrac, 1., gCov);
+        colour = mix(uCol, glassCol, gCov / max(covOut, 1e-4));
+        tEnd = mix(bgT, ft, gCov);
+      } else {
+        colour = glassCol; covOut = 1.; tEnd = ft;
+      }
+      let clip = uniforms.viewProjection * vec4f(fp, 1.); depth = clip.z / clip.w; drawn = true;
     }
   }
+  if (fog <= 0. && drawn && covOut < .999) { colour *= covOut; covOut = 1.; }
   // Smoke lies in front of the surface (puffs behind it were not added): it hides what is behind it and is lit or
   // shadowed at its mean depth.
   if (uniforms.smokeCol.w > .5) {
@@ -936,7 +1070,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     }
     if (sm.x > 2e-3) {
       let ps = ro + rd * (sm.y / sm.x); let clear = exp(-sm.x);
-      colour = colour * clear + uniforms.smokeCol.rgb * (.3 + .7 * (1. - shadowHard(ps, 1.))) * (.6 + .4 * clear) * (1. - clear); drawn = true;
+      colour = colour * clear + uniforms.smokeCol.rgb * (.3 + .7 * (1. - shadowHard(ps, 1.))) * (.6 + .4 * clear) * (1. - clear); drawn = true; covOut = 1.;
     }
   }
   // Arcs give off light, so they simply add. The halo follows the plain strength; the white core follows the part
@@ -945,7 +1079,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     let w = textureSampleLevel(arcTex, arcTexSampler, uv, 0.);
     if (w.z + w.w > 1e-3) {
       let agree = length(w.xy) / max(w.z, 1e-4);
-      colour += vec3f(.5, .22, 1.) * (uniforms.plasma.z * w.z + uniforms.plasma.w * w.w) + vec3f(1., .85, 1.) * uniforms.plasma.y * length(w.xy) * agree * agree; drawn = true;
+      colour += vec3f(.5, .22, 1.) * (uniforms.plasma.z * w.z + uniforms.plasma.w * w.w) + vec3f(1., .85, 1.) * uniforms.plasma.y * length(w.xy) * agree * agree; drawn = true; covOut = 1.;
     }
   }
   if (!drawn && fog <= 0.) { discard; }
@@ -953,14 +1087,26 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     // Mist: walk from where the ray enters the volume to the surface (or out the far side). Each step asks the
     // light's picture whether that point of air is lit, so shadows show as dark shafts through the mist.
     let h = uniforms.tune.y; let ia = (-h - ro) / rd; let ib = (h - ro) / rd; let lo = min(ia, ib);
-    let tIn = max(max(lo.x, lo.y), max(lo.z, 0.)); let dt = max(tEnd - tIn, 0.) / 24.;
+    let tIn = max(max(lo.x, lo.y), max(lo.z, 0.)); let tFar = length(fragmentInputs.vPos - ro);
+    let partial = drawn && covOut < .999;
+    let tLim = select(tEnd, tFar, !drawn || partial);
+    let dt = max(tLim - tIn, 0.) / 24.;
     let jit = fract(52.9829189 * fract(dot(fragmentInputs.position.xy, vec2f(.06711056, .00583715))));
-    var clear = 1.; var glow = 0.;
+    var clear = 1.; var glow = 0.; var clearS = 1.; var glowS = 0.;
     for (var i = 0; i < 24; i++) {
-      let q = ro + rd * (tIn + (f32(i) + jit) * dt); let dens = fog * smoothstep(h, .55 * h, length(q));
-      glow += clear * dens * dt * (.12 + 1. - shadowHard(q, 1.)); clear *= exp(-dens * dt);
+      let t0s = tIn + f32(i) * dt; let q = ro + rd * (t0s + jit * dt); let dens = fog * smoothstep(h, .55 * h, length(q));
+      let dg = clear * dens * dt * (.12 + 1. - shadowHard(q, 1.)); let dc = exp(-dens * dt);
+      if (partial && t0s < tEnd) {
+        let frac = clamp((tEnd - t0s) / max(dt, 1e-6), 0., 1.);
+        glowS = glow + dg * frac; clearS = clear * exp(-dens * dt * frac);
+      }
+      glow += dg; clear *= dc;
     }
-    colour = colour * clear + vec3f(.42, .39, .34) * glow;
+    if (partial) {
+      colour = mix(vec3f(.42, .39, .34) * glow, colour * clearS + vec3f(.42, .39, .34) * glowS, covOut);
+    } else {
+      colour = colour * clear + vec3f(.42, .39, .34) * glow;
+    }
   }
   fragmentOutputs.color = finish(colour, fragmentInputs.position.xy);
   fragmentOutputs.fragDepth = depth;`}
@@ -996,7 +1142,7 @@ async function soupFromMeshes(meshes, crop = null) {
   for (const m of meshes) {
     const p = m.getVerticesData('position'), idx = m.getIndices(); if (!p || !idx || !idx.length) continue;
     const nn = m.getVerticesData('normal'), cc = m.getVerticesData('color'), uv = m.getVerticesData('uv');
-    const cs = cc ? cc.length / (p.length / 3) : 0, w = m.computeWorldMatrix(true).m, subs = (m.sourceMesh ?? m).subMeshes;
+    const cs = cc ? cc.length / (p.length / 3) : 0, wm = m.computeWorldMatrix(true), w = wm.m, nw = BABYLON.Matrix.Invert(wm).transpose().m, subs = (m.sourceMesh ?? m).subMeshes;
     for (const sm of subs?.length ? subs : [null]) {
     const mt = (sm ? sm.getMaterial() : null) ?? m.material, i0 = sm ? sm.indexStart : 0, i1 = sm ? Math.min(idx.length, i0 + sm.indexCount) : idx.length;
     const t = mt?.albedoTexture ?? mt?.diffuseTexture ?? mt?.emissiveTexture; let base = mt?.albedoColor ?? mt?.diffuseColor ?? { r: 1, g: 1, b: 1 };
@@ -1009,7 +1155,7 @@ async function soupFromMeshes(meshes, crop = null) {
       if (q % 3 === 0) texOf.push(ti);
       const x = p[i*3], y = p[i*3+1], z = p[i*3+2];
       pos.push(x*w[0] + y*w[4] + z*w[8] + w[12], x*w[1] + y*w[5] + z*w[9] + w[13], x*w[2] + y*w[6] + z*w[10] + w[14]);
-      if (nn) { const a = nn[i*3], b = nn[i*3+1], c = nn[i*3+2]; nor.push(a*w[0] + b*w[4] + c*w[8], a*w[1] + b*w[5] + c*w[9], a*w[2] + b*w[6] + c*w[10]); } else nor.push(0, 0, 0);
+      if (nn) { const a = nn[i*3], b = nn[i*3+1], c = nn[i*3+2]; nor.push(a*nw[0] + b*nw[4] + c*nw[8], a*nw[1] + b*nw[5] + c*nw[9], a*nw[2] + b*nw[6] + c*nw[10]); } else nor.push(0, 0, 0);
       let r = base.r, g = base.g, b = base.b;
       if (cc) { r *= cc[i*cs]; g *= cc[i*cs+1]; b *= cc[i*cs+2]; }
       plain.push(r, g, b); uvs.push(uv ? uv[i*2] : 0, uv ? uv[i*2+1] : 0);
@@ -1094,7 +1240,7 @@ function encode(pts, k, m) {
   const buf = new ArrayBuffer(24 + k * 16), dv = new DataView(buf);
   dv.setUint32(0, 0x31505352, true); dv.setUint32(4, k, true); dv.setFloat32(8, pts.area, true); dv.setFloat32(12, m.mat, true); dv.setFloat32(16, m.crease, true);
   for (let i = 0; i < k; i++) { const o = 24 + i * 16;
-    for (let d = 0; d < 3; d++) { dv.setUint16(o + d * 2, Math.round((pts.pos[i*3+d] / HALF * .5 + .5) * 65535), true); dv.setUint8(o + 12 + d, Math.round(Math.min(1, Math.sqrt(pts.col[i*3+d])) * 255)); }
+    for (let d = 0; d < 3; d++) { dv.setUint16(o + d * 2, Math.round(Math.max(0, Math.min(1, pts.pos[i*3+d] / HALF * .5 + .5)) * 65535), true); dv.setUint8(o + 12 + d, Math.round(Math.min(1, Math.sqrt(Math.max(0, pts.col[i*3+d]))) * 255)); }
     // normal as two 16-bit octahedral coordinates
     const x = pts.nor[i*3], y = pts.nor[i*3+1], z = pts.nor[i*3+2], s = Math.abs(x) + Math.abs(y) + Math.abs(z); let u = x / s, v = y / s;
     if (z < 0) { const a = u; u = (1 - Math.abs(v)) * Math.sign(a || 1); v = (1 - Math.abs(a)) * Math.sign(v || 1); }
@@ -1122,7 +1268,7 @@ function decode(buf) {
 function quantise(pts, k) {
   const q = new Uint16Array(k * 8);
   for (let i = 0; i < k; i++) { const o = i * 8;
-    for (let d = 0; d < 3; d++) { q[o + d] = Math.round((pts.pos[i*3+d] / HALF * .5 + .5) * 65535); q[o + 5 + d] = Math.round(Math.min(1, Math.sqrt(pts.col[i*3+d])) * 255); }
+    for (let d = 0; d < 3; d++) { q[o + d] = Math.round(Math.max(0, Math.min(1, pts.pos[i*3+d] / HALF * .5 + .5)) * 65535); q[o + 5 + d] = Math.round(Math.min(1, Math.sqrt(Math.max(0, pts.col[i*3+d]))) * 255); }
     const x = pts.nor[i*3], y = pts.nor[i*3+1], z = pts.nor[i*3+2], l = Math.abs(x) + Math.abs(y) + Math.abs(z); let u = x / l, v = y / l;
     if (z < 0) { const a = u; u = (1 - Math.abs(v)) * Math.sign(a || 1); v = (1 - Math.abs(a)) * Math.sign(v || 1); }
     q[o + 3] = Math.round(u * 32767) & 65535; q[o + 4] = Math.round(v * 32767) & 65535; }
@@ -1134,7 +1280,9 @@ function threadOrder(pts, k) {
   for (const b of cuts) {
     const cell = 2 * Math.sqrt(pts.area / b), inv = 1 / cell, map = new Map(), key = (x, y, z) => x + 4096 * (y + 4096 * z), cc = (i, d) => Math.floor((pts.pos[i*3+d] + 2) * inv);
     for (let i = a; i < b; i++) { const kk = key(cc(i, 0), cc(i, 1), cc(i, 2)), l = map.get(kk); l ? l.push(i) : map.set(kk, [i]); }
-    const spare = [...map.keys()].sort((p, q) => p - q).flatMap(kk => map.get(kk).slice()); let sp = 0, left = b - a;
+    const part3 = v => { v &= 1023; v = (v | v << 16) & 0x30000ff; v = (v | v << 8) & 0x300f00f; v = (v | v << 4) & 0x30c30c3; return (v | v << 2) & 0x9249249; };
+    const mKey = kk => { const x = kk & 4095, y = (kk / 4096 | 0) & 4095, z = Math.floor(kk / 16777216) & 4095; return part3(x) | (part3(y) << 1) | (part3(z) << 2); };
+    const spare = [...map.keys()].sort((p, q) => mKey(p) - mKey(q)).flatMap(kk => map.get(kk).slice()); let sp = 0, left = b - a;
     if (cur < 0) cur = a;
     while (left > 0) {
       let best = -1, bd = 1e30; const cx = cc(cur, 0), cy = cc(cur, 1), cz = cc(cur, 2);
@@ -1240,47 +1388,178 @@ let model = null, G = null, awake = false, CLIP = true, OWN_FACE = false, FOLLOW
 function links(g) { const h = g.h, grid = hashGrid(g.pos, g.n, 1.9 * h), A = [], B = [], W = []; let mean = 0;
   for (let i = 0; i < g.n; i++) grid.near(g.pos[i*3], g.pos[i*3+1], g.pos[i*3+2], (1.9 * h) ** 2, (j, d2) => { if (j > i) { const w = Math.exp(-d2 / (2 * h * h)); A.push(i); B.push(j); W.push(w); mean += 2 * w * d2 / g.n; } });
   g.a = Uint32Array.from(A); g.b = Uint32Array.from(B); g.w = Float32Array.from(W, w => w * 4 / mean); }
+function erf(x) {
+  const a = Math.abs(x), t = 1 / (1 + .3275911 * a);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - .284496736) * t + .254829592) * t * Math.exp(-a * a);
+  return x < 0 ? -y : y;
+}
+// Exact geometric boundary and outward convex crease edges from the source triangle soup.
+function extractFeatureEdges(s) {
+  const Q = 1e4, vmap = new Map(), emap = new Map(); let nv = 0;
+  const vid = (x, y, z) => { const k = `${Math.round(x * Q)},${Math.round(y * Q)},${Math.round(z * Q)}`; let i = vmap.get(k); if (i === undefined) { i = nv++; vmap.set(k, i); } return i; };
+  for (let t = 0; t < s.nT; t++) {
+    const o = t * 9, p = s.pos, nn = s.nor;
+    const x0 = p[o], y0 = p[o+1], z0 = p[o+2], x1 = p[o+3], y1 = p[o+4], z1 = p[o+5], x2 = p[o+6], y2 = p[o+7], z2 = p[o+8];
+    const e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0, e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+    const cx = e1y * e2z - e1z * e2y, cy = e1z * e2x - e1x * e2z, cz = e1x * e2y - e1y * e2x, cl = Math.hypot(cx, cy, cz);
+    if (cl < 1e-12) continue;
+    const anx = nn[o] + nn[o+3] + nn[o+6], any = nn[o+1] + nn[o+4] + nn[o+7], anz = nn[o+2] + nn[o+5] + nn[o+8];
+    const sg = (anx * cx + any * cy + anz * cz) < 0 ? -1 : 1, fnx = sg * cx / cl, fny = sg * cy / cl, fnz = sg * cz / cl;
+    const vs = [[x0, y0, z0, vid(x0, y0, z0)], [x1, y1, z1, vid(x1, y1, z1)], [x2, y2, z2, vid(x2, y2, z2)]];
+    for (const [ia, ib, ic] of [[0, 1, 2], [1, 2, 0], [2, 0, 1]]) {
+      const A = vs[ia], B = vs[ib], C = vs[ic]; if (A[3] === B[3]) continue;
+      const dx = B[0] - A[0], dy = B[1] - A[1], dz = B[2] - A[2], dl = Math.hypot(dx, dy, dz); if (dl < 1e-10) continue;
+      let ox = (dy * fnz - dz * fny) / dl, oy = (dz * fnx - dx * fnz) / dl, oz = (dx * fny - dy * fnx) / dl;
+      const ol = Math.hypot(ox, oy, oz); if (ol < 1e-10) continue; ox /= ol; oy /= ol; oz /= ol;
+      if ((C[0] - A[0]) * ox + (C[1] - A[1]) * oy + (C[2] - A[2]) * oz > 0) { ox = -ox; oy = -oy; oz = -oz; }
+      const lo = A[3] < B[3] ? A[3] : B[3], hi = A[3] < B[3] ? B[3] : A[3], key = lo * 2097152 + hi;
+      const he = { ax: A[0], ay: A[1], az: A[2], bx: B[0], by: B[1], bz: B[2], fnx, fny, fnz, ox, oy, oz };
+      const list = emap.get(key); list ? list.push(he) : emap.set(key, [he]);
+    }
+  }
+  // Merge any open-edge candidates that split across a 1e-4 rounding boundary (e.g. UV seams).
+  const singles = []; for (const [k, l] of emap) if (l.length === 1) singles.push([k, l[0]]);
+  if (singles.length > 1) {
+    const cell = 5e-4, inv = 1 / cell, gmap = new Map(), gk = (x, y, z) => `${x},${y},${z}`, dead = new Set();
+    const mid = h => [(h.ax + h.bx) * .5, (h.ay + h.by) * .5, (h.az + h.bz) * .5];
+    singles.forEach(([k, h], idx) => { const m = mid(h), ck = gk(Math.floor(m[0] * inv), Math.floor(m[1] * inv), Math.floor(m[2] * inv)), a = gmap.get(ck); a ? a.push(idx) : gmap.set(ck, [idx]); });
+    const close = (ax, ay, az, bx, by, bz) => (ax - bx) ** 2 + (ay - by) ** 2 + (az - bz) ** 2 < 4e-8;
+    for (let i = 0; i < singles.length; i++) {
+      if (dead.has(i)) continue; const [ki, hi] = singles[i], m = mid(hi), cx = Math.floor(m[0] * inv), cy = Math.floor(m[1] * inv), cz = Math.floor(m[2] * inv);
+      for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const a = gmap.get(gk(cx + dx, cy + dy, cz + dz)); if (!a) continue;
+        for (const j of a) {
+          if (j <= i || dead.has(j)) continue; const [kj, hj] = singles[j];
+          if ((close(hi.ax, hi.ay, hi.az, hj.ax, hj.ay, hj.az) && close(hi.bx, hi.by, hi.bz, hj.bx, hj.by, hj.bz)) ||
+              (close(hi.ax, hi.ay, hi.az, hj.bx, hj.by, hj.bz) && close(hi.bx, hi.by, hi.bz, hj.ax, hj.ay, hj.az))) {
+            emap.get(ki).push(hj); emap.delete(kj); dead.add(j);
+          }
+        }
+      }
+    }
+  }
+  const edges = [];
+  const push = (h, px, py, pz, boundary) => edges.push({ ax: h.ax, ay: h.ay, az: h.az, bx: h.bx, by: h.by, bz: h.bz,
+    fnx: h.fnx, fny: h.fny, fnz: h.fnz, ox: h.ox, oy: h.oy, oz: h.oz, px, py, pz, pd: px * h.ax + py * h.ay + pz * h.az, boundary });
+  for (const list of emap.values()) {
+    if (list.length === 1) { const h = list[0]; push(h, h.ox, h.oy, h.oz, true); }
+    else {
+      for (let a = 0; a < list.length; a++) {
+        const ha = list[a];
+        for (let b = 0; b < list.length; b++) {
+          if (a === b) continue; const hb = list[b], dotN = ha.fnx * hb.fnx + ha.fny * hb.fny + ha.fnz * hb.fnz;
+          if (dotN >= .77) continue;
+          if (dotN < -.95) { push(ha, ha.ox, ha.oy, ha.oz, true); break; }
+          const convA = ha.ox * hb.fnx + ha.oy * hb.fny + ha.oz * hb.fnz;
+          const convB = hb.ox * ha.fnx + hb.oy * ha.fny + hb.oz * ha.fnz;
+          if (convA > .05 && convB > .05) push(ha, hb.fnx, hb.fny, hb.fnz, false);
+        }
+      }
+    }
+  }
+  return edges;
+}
+function applyFeatureClips(g, model) {
+  const all = model.soup?.edges; if (!all?.length) return;
+  const edges = model.crease > 0 ? all : all.filter(e => e.boundary);
+  if (!edges.length) return;
+  const cell = 2 * g.st, inv = 1 / cell, reach2 = (1.8 * g.st) ** 2, planeLim = .6 * g.st;
+  const map = new Map(), key = (x, y, z) => x + 1024 * (y + 1024 * z);
+  for (let ei = 0; ei < edges.length; ei++) {
+    const e = edges[ei], len = Math.hypot(e.bx - e.ax, e.by - e.ay, e.bz - e.az), steps = Math.max(1, Math.ceil(len / (.5 * cell)));
+    let prev = -1;
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps, x = e.ax + (e.bx - e.ax) * t, y = e.ay + (e.by - e.ay) * t, z = e.az + (e.bz - e.az) * t;
+      const k = key(Math.floor((x + 2) * inv), Math.floor((y + 2) * inv), Math.floor((z + 2) * inv));
+      if (k === prev) continue; prev = k; const a = map.get(k); a ? a.push(ei) : map.set(k, [ei]);
+    }
+  }
+  const seen = new Int32Array(edges.length).fill(-1), cands = [];
+  for (let i = 0; i < g.n; i++) {
+    const j = i * 3, px = g.pos[j], py = g.pos[j+1], pz = g.pos[j+2], nx = g.nor[j], ny = g.nor[j+1], nz = g.nor[j+2];
+    const cx0 = Math.floor((px + 2) * inv), cy0 = Math.floor((py + 2) * inv), cz0 = Math.floor((pz + 2) * inv);
+    cands.length = 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const a = map.get(key(cx0 + dx, cy0 + dy, cz0 + dz)); if (!a) continue;
+      for (const ei of a) {
+        if (seen[ei] === i) continue; seen[ei] = i;
+        const e = edges[ei];
+        if (nx * e.fnx + ny * e.fny + nz * e.fnz < .77) continue;
+        const off = (px - e.ax) * e.fnx + (py - e.ay) * e.fny + (pz - e.az) * e.fnz;
+        if (Math.abs(off) > planeLim) continue;
+        const ex = e.bx - e.ax, ey = e.by - e.ay, ez = e.bz - e.az, el2 = ex * ex + ey * ey + ez * ez;
+        const t = el2 > 1e-18 ? Math.max(0, Math.min(1, ((px - e.ax) * ex + (py - e.ay) * ey + (pz - e.az) * ez) / el2)) : 0;
+        const qx = e.ax + t * ex, qy = e.ay + t * ey, qz = e.az + t * ez;
+        const d2 = (px - qx) ** 2 + (py - qy) ** 2 + (pz - qz) ** 2; if (d2 > reach2) continue;
+        const sd = px * e.px + py * e.py + pz * e.pz - e.pd; if (sd > 1e-4) continue;
+        const sdEdge = (px - qx) * e.ox + (py - qy) * e.oy + (pz - qz) * e.oz; if (sdEdge > 1e-4) continue;
+        cands.push([d2, sd, e]);
+      }
+    }
+    if (!cands.length) continue;
+    cands.sort((a, b) => a[0] - b[0]);
+    let used = 0, firstE = null, bndFrac = 1;
+    for (const [, sd, e] of cands) {
+      if (firstE && firstE.px * e.px + firstE.py * e.py + firstE.pz * e.pz > .95 && Math.abs(firstE.pd - e.pd) < .05 * g.st) continue;
+      const sc = e.boundary ? 2 : 1;
+      g.clip.set([sc * e.px, sc * e.py, sc * e.pz, sc * e.pd], i * 8 + used * 4);
+      if (e.boundary) bndFrac *= .5 * (1 + erf(Math.max(0, -sd) / (Math.SQRT2 * g.st)));
+      firstE = e; if (++used === 2) break;
+    }
+    g.geoClip[i] = used;
+    if (bndFrac < 1) g.ampScale[i] = 1 / Math.max(bndFrac, .25);
+  }
+}
 function build() {
   const pts = model.pts, n = Math.min(P.count, pts.n), h = Math.sqrt(pts.area / n), K = 2 * Math.PI / P.lambda;
   const g = G = { n, pos: pts.pos, nor: pts.nor, col: pts.col, h, st: 1.1 * h, sn: model.fine ? P.lambda / 4 : Math.max(P.lambda / 4, 1.3 * VOX), amp: 1 / (2 * Math.PI * 1.21),
+    ampScale: new Float32Array(n).fill(1), geoClip: new Uint8Array(n),
     sharp: new Float32Array(n), clip: new Float32Array(n * 8), clipOf: new Int32Array(n * 2).fill(-1), phase: new Float32Array(n), eff: new Float32Array(n), u: new Float32Array(n), v: new Float32Array(n), acc: new Float32Array(n) };
   if (model.obj) g.obj = model.obj;
   if (pts.uvf) { g.uvf = pts.uvf; g.tex = pts.tex; g.tint = pts.tint; }
+  applyFeatureClips(g, model);
   if (n > 60000) { const r = Math.max(3.4 * g.st, 3 * g.sn); g.fineGrid = hashGrid(g.pos, n, r); g.fineR2 = r * r; }
   // Per-packet sharpness: full on flat faces and folds, zero where the surface curves, negative on inward folds.
   const reach = 2.6 * h, grid = GPU_BUILD ? null : hashGrid(g.pos, n, reach);
   for (let i = 0; i < n && !GPU_BUILD; i++) {
     const x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2], nx = g.nor[i*3], ny = g.nor[i*3+1], nz = g.nor[i*3+2];
-    let fold = 0, side = 0, bend = 0, cnt = 0; const over = [];   // over: neighbours across an outward fold
+    let fold = 0, side = 0, bend = 0, cnt = 0; const over = [];   // over: neighbours across an outward convex fold
     grid.near(x, y, z, reach * reach, (j, d2) => {
       if (j === i) return;
-      const c = nx * g.nor[j*3] + ny * g.nor[j*3+1] + nz * g.nor[j*3+2];
-      if (c < .77) { fold++; const out = (g.pos[j*3] - x) * nx + (g.pos[j*3+1] - y) * ny + (g.pos[j*3+2] - z) * nz > 0; side += out ? -1 : 1; if (!out) over.push([d2, j]); } else { bend += 1 - c; cnt++; }
+      const J = j * 3, dx = g.pos[J] - x, dy = g.pos[J+1] - y, dz = g.pos[J+2] - z;
+      const c = nx * g.nor[J] + ny * g.nor[J+1] + nz * g.nor[J+2];
+      if (c < .77) { fold++; const convex = dx * nx + dy * ny + dz * nz <= 0 && dx * g.nor[J] + dy * g.nor[J+1] + dz * g.nor[J+2] >= 0; side += convex ? 1 : -1; if (convex) over.push([d2, j]); } else { bend += 1 - c; cnt++; }
     });
     const flat = 1 - smooth(.07, .24, Math.sqrt(Math.max(0, 2 * bend) / Math.max(cnt, 1)));   // identical normals can round to a dot product a hair over 1
     g.sharp[i] = fold >= 2 ? model.crease * (side >= 0 ? 1 : -1) : flat;
-    // Next to an outward fold, remember the plane of the face round the corner (two at a box corner). The packet's
-    // disc is cut off there when packets draw themselves, so it cannot hang past the edge and hide that face.
-    if (fold >= 2 && model.crease > 0 && over.length) { over.sort((a, b) => a[0] - b[0]); let first = -1, used = 0;
-      for (const [, j] of over) { const J = j * 3; if (first >= 0 && g.nor[first*3] * g.nor[J] + g.nor[first*3+1] * g.nor[J+1] + g.nor[first*3+2] * g.nor[J+2] > .77) continue;
-        g.clip.set([g.nor[J], g.nor[J+1], g.nor[J+2], g.nor[J] * g.pos[J] + g.nor[J+1] * g.pos[J+1] + g.nor[J+2] * g.pos[J+2]], i * 8 + used * 4); g.clipOf[i*2+used] = j; first = j; if (++used === 2) break; } }
+    // Next to an outward fold, remember the plane of the face round the corner (two at a box corner) when no source mesh supplied exact clip planes.
+    if (fold >= 2 && model.crease > 0 && over.length) { over.sort((a, b) => a[0] - b[0]);
+      if (g.geoClip[i] > 0) {
+        for (let q = 0; q < g.geoClip[i]; q++) { const o = i * 8 + q * 4, l = Math.hypot(g.clip[o], g.clip[o+1], g.clip[o+2]);
+          if (l > .5 && l <= 1.5) for (const [, j] of over) { const J = j * 3; if (g.clip[o] * g.nor[J] + g.clip[o+1] * g.nor[J+1] + g.clip[o+2] * g.nor[J+2] > .9) { g.clipOf[i*2+q] = j; break; } } }
+      } else if (!model.soup) { let first = -1, used = 0;
+        for (const [, j] of over) { const J = j * 3; if (first >= 0 && g.nor[first*3] * g.nor[J] + g.nor[first*3+1] * g.nor[J+1] + g.nor[first*3+2] * g.nor[J+2] > .77) continue;
+          g.clip.set([g.nor[J], g.nor[J+1], g.nor[J+2], g.nor[J] * g.pos[J] + g.nor[J+1] * g.pos[J+1] + g.nor[J+2] * g.pos[J+2]], i * 8 + used * 4); g.clipOf[i*2+used] = j; first = j; if (++used === 2) break; } } }
   }
-  // Coarse cells: which packets can reach each one, and how far the empty ones are from anything.
-  const R = 3 * Math.max(g.st, g.sn), cnt = new Uint32Array(CD ** 3), cl = v => Math.max(0, Math.min(CD - 1, Math.floor((v + HALF) / CELL)));
-  const each = fn => { for (let i = 0; i < n; i++) { const x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2];
-    for (let cz = cl(z - R); cz <= cl(z + R); cz++) for (let cy = cl(y - R); cy <= cl(y + R); cy++) for (let cx = cl(x - R); cx <= cl(x + R); cx++) fn(cx + CD * (cy + CD * cz), i); } };
-  each(c => cnt[c]++);
-  const cells = g.cells = new Uint32Array(CD ** 3 * 4); let total = 0;
-  for (let c = 0; c < CD ** 3; c++) { cells[c*4] = total; total += cnt[c]; }
-  if (total > MAXLIST) throw new Error('Too many packet overlaps for the cell lists');
-  const lists = g.lists = new Uint32Array(total); each((c, i) => { lists[cells[c*4] + cells[c*4+1]++] = i; });
-  let frontier = []; for (let c = 0; c < CD ** 3; c++) if (cnt[c]) frontier.push(c);
-  for (let d = 1; frontier.length; d++) { const next = [];
-    for (const c of frontier) { const x = c % CD, y = Math.floor(c / CD) % CD, z = Math.floor(c / CD / CD);
-      for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const X = x + dx, Y = y + dy, Z = z + dz; if (X < 0 || Y < 0 || Z < 0 || X >= CD || Y >= CD || Z >= CD) continue;
-        const q = X + CD * (Y + CD * Z); if (!cnt[q] && !cells[q*4+2]) { cells[q*4+2] = d; next.push(q); } } }
-    frontier = next; }
+  // Coarse cells: skipped when n > 60000 (those models use fineGrid and draw without the 3D grid).
+  const cells = g.cells = new Uint32Array(CD ** 3 * 4);
+  if (n <= 60000) {
+    const R = 3 * Math.max(g.st, g.sn), cnt = new Uint32Array(CD ** 3), cl = v => Math.max(0, Math.min(CD - 1, Math.floor((v + HALF) / CELL)));
+    const each = fn => { for (let i = 0; i < n; i++) { const x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2];
+      for (let cz = cl(z - R); cz <= cl(z + R); cz++) for (let cy = cl(y - R); cy <= cl(y + R); cy++) for (let cx = cl(x - R); cx <= cl(x + R); cx++) fn(cx + CD * (cy + CD * cz), i); } };
+    each(c => cnt[c]++);
+    let total = 0;
+    for (let c = 0; c < CD ** 3; c++) { cells[c*4] = total; total += cnt[c]; }
+    if (total > MAXLIST) throw new Error('Too many packet overlaps for the cell lists');
+    const lists = g.lists = new Uint32Array(total); each((c, i) => { lists[cells[c*4] + cells[c*4+1]++] = i; });
+    let frontier = []; for (let c = 0; c < CD ** 3; c++) if (cnt[c]) frontier.push(c);
+    for (let d = 1; frontier.length; d++) { const next = [];
+      for (const c of frontier) { const x = c % CD, y = Math.floor(c / CD) % CD, z = Math.floor(c / CD / CD);
+        for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const X = x + dx, Y = y + dy, Z = z + dz; if (X < 0 || Y < 0 || Z < 0 || X >= CD || Y >= CD || Z >= CD) continue;
+          const q = X + CD * (Y + CD * Z); if (!cnt[q] && !cells[q*4+2]) { cells[q*4+2] = d; next.push(q); } } }
+      frontier = next; }
+  } else g.lists = new Uint32Array(1);
   // Phase lock: nudge each packet so the summed phase, not just its own, is zero at its centre.
   for (let pass = 0; pass < (model.lock === false || GPU_BUILD ? 0 : 2); pass++) {   // lock off: the surface is the packets' weighted average, which smooths noisy points
     g.eff.set(g.phase); const fix = new Float32Array(n);
@@ -1289,7 +1568,7 @@ function build() {
   }
   // The same lock again for the sum that keeps each face to itself (used when packets draw themselves).
   g.phaseOwn = new Float32Array(n);
-  if (model.crease > 0 && !GPU_BUILD) for (let pass = 0; pass < 2; pass++) {
+  if (model.crease > 0 && model.lock !== false && !GPU_BUILD) for (let pass = 0; pass < 2; pass++) {
     g.eff.set(g.phaseOwn); const fix = new Float32Array(n);
     for (let i = 0; i < n; i++) { const f = psi(g.pos[i*3], g.pos[i*3+1], g.pos[i*3+2], [g.nor[i*3], g.nor[i*3+1], g.nor[i*3+2]]); fix[i] = Math.atan2(f[1], f[0]); }
     for (let i = 0; i < n; i++) g.phaseOwn[i] -= fix[i];
@@ -1308,7 +1587,7 @@ function psi(x, y, z, face = null) {   // face: a normal; packets facing more th
   const g = G, K = 2 * Math.PI / P.lambda, it = 1 / (2 * g.st * g.st), inn = 1 / (2 * g.sn * g.sn);
   let re = 0, im = 0, grown = 0, env = 0;
   const add = i => { const j = i * 3, dx = x - g.pos[j], dy = y - g.pos[j+1], dz = z - g.pos[j+2];
-    const dn = dx * g.nor[j] + dy * g.nor[j+1] + dz * g.nor[j+2], a = g.amp * Math.exp(-(dx*dx + dy*dy + dz*dz - dn*dn) * it - dn * dn * inn);
+    const dn = dx * g.nor[j] + dy * g.nor[j+1] + dz * g.nor[j+2], a = g.amp * g.ampScale[i] * Math.exp(-(dx*dx + dy*dy + dz*dz - dn*dn) * it - dn * dn * inn);
     if (a < 1e-5) return;
     if (face && face[0] * g.nor[j] + face[1] * g.nor[j+1] + face[2] * g.nor[j+2] < .77) { env += a; return; }
     const w = a * Math.exp(Math.max(-40, Math.min(40, P.sharp * g.sharp[i] * dn))), ph = K * dn + g.eff[i];
@@ -1323,15 +1602,17 @@ function psi(x, y, z, face = null) {   // face: a normal; packets facing more th
 // A collision query from the same sum: how far a point is outside the surface (negative inside) and which way is out.
 // The waves only exist in a shell about half a wavelength thick, so farther away than that the answer is null.
 function contact(x, y, z, skip = null) {   // skip: packets to leave out, so a body does not collide with itself
-  const g = G, K = 2 * Math.PI / P.lambda, cl = v => Math.floor((v + HALF) / CELL), cx = cl(x), cy = cl(y), cz = cl(z);
-  if (cx < 0 || cy < 0 || cz < 0 || cx >= CD || cy >= CD || cz >= CD) return null;
-  const c = 4 * (cx + CD * (cy + CD * cz)), i0 = g.cells[c], i1 = i0 + g.cells[c+1], it = 1 / (2 * g.st * g.st), inn = 1 / (2 * g.sn * g.sn);
+  const g = G, K = 2 * Math.PI / P.lambda, it = 1 / (2 * g.st * g.st), inn = 1 / (2 * g.sn * g.sn);
   let re = 0, im = 0, grown = 0, env = 0, nx = 0, ny = 0, nz = 0;
-  for (let q = i0; q < i1; q++) { const i = g.lists[q], j = i * 3, dx = x - g.pos[j], dy = y - g.pos[j+1], dz = z - g.pos[j+2];
-    const dn = dx * g.nor[j] + dy * g.nor[j+1] + dz * g.nor[j+2], a = g.amp * Math.exp(-(dx*dx + dy*dy + dz*dz - dn*dn) * it - dn * dn * inn);
-    if (a < 1e-5 || (skip && skip[i])) continue;
+  const add = i => { if (skip && skip[i]) return; const j = i * 3, dx = x - g.pos[j], dy = y - g.pos[j+1], dz = z - g.pos[j+2];
+    const dn = dx * g.nor[j] + dy * g.nor[j+1] + dz * g.nor[j+2], a = g.amp * g.ampScale[i] * Math.exp(-(dx*dx + dy*dy + dz*dz - dn*dn) * it - dn * dn * inn);
+    if (a < 1e-5) return;
     const w = a * Math.exp(Math.max(-40, Math.min(40, P.sharp * g.sharp[i] * dn))), ph = K * dn + g.eff[i];
-    re += w * Math.cos(ph); im += w * Math.sin(ph); grown += w; env += a; nx += w * g.nor[j]; ny += w * g.nor[j+1]; nz += w * g.nor[j+2]; }
+    re += w * Math.cos(ph); im += w * Math.sin(ph); grown += w; env += a; nx += w * g.nor[j]; ny += w * g.nor[j+1]; nz += w * g.nor[j+2]; };
+  if (g.fineGrid) g.fineGrid.near(x, y, z, g.fineR2, add);
+  else { const cl = v => Math.floor((v + HALF) / CELL), cx = cl(x), cy = cl(y), cz = cl(z);
+    if (cx < 0 || cy < 0 || cz < 0 || cx >= CD || cy >= CD || cz >= CD) return null;
+    const c = 4 * (cx + CD * (cy + CD * cz)), i0 = g.cells[c], i1 = i0 + g.cells[c+1]; for (let q = i0; q < i1; q++) add(g.lists[q]); }
   const strength = Math.hypot(re, im) * env / Math.max(grown, 1e-30); if (strength < THR) return null;
   const l = Math.hypot(nx, ny, nz) || 1; return { d: Math.atan2(im, re) / K, n: [nx / l, ny / l, nz / l], strength };
 }
@@ -1431,6 +1712,13 @@ function stepWaves(dt) {
   for (let e = 0; e < a.length; e++) { const f = w[e] * (u[b[e]] - u[a[e]]); acc[a[e]] += f; acc[b[e]] -= f; }
   const k = Math.exp(-damp * dt);
   for (let i = 0; i < g.n; i++) { v[i] = (v[i] + dt * (c2 * acc[i] - spring * u[i])) * k; u[i] += dt * v[i]; energy = Math.max(energy, Math.abs(u[i]), Math.abs(v[i]) * .1); }
+  // Tangent gradient of ripple height tilts each packet's normal so ripples shade in the self-drawn path too.
+  g.du ??= new Float32Array(g.n * 3); g.du.fill(0);
+  const lim = .3 * P.lambda, pos = g.pos, du = g.du;
+  for (let e = 0; e < a.length; e++) { const ia = a[e], ib = b[e], h = .5 * w[e] * (lim * Math.tanh(u[ib] / lim) - lim * Math.tanh(u[ia] / lim));
+    const dx = pos[ib*3] - pos[ia*3], dy = pos[ib*3+1] - pos[ia*3+1], dz = pos[ib*3+2] - pos[ia*3+2];
+    du[ia*3] += h * dx; du[ia*3+1] += h * dy; du[ia*3+2] += h * dz;
+    du[ib*3] += h * dx; du[ib*3+1] += h * dy; du[ib*3+2] += h * dz; }
   return energy;
 }
 function strike(i, power = 1.6) {
@@ -1516,7 +1804,7 @@ const BUILT_IN = {
         paint(cube, (x, y, z, nx, ny) => Math.abs(ny) > .5 ? [.85, .55, .25] : Math.abs(nx) > .5 ? [.7, .22, .18] : [.2, .42, .7]),
         paint(knot, (x, y, z) => hsv((Math.atan2(z, x) / (2 * Math.PI) + 1) % 1, .7, .85)), paint(glass, () => [.75, .88, .95]), paint(ball, () => [1, .55, .2])],
       inside: (x, y, z) => y < -.802 || inCube(x, y, z),
-      objOf: (x, y, z) => Math.hypot(x, y - .55, z + .25) < .26 ? 1 : Math.hypot(x - .05, y + .55, z - .78) < .27 ? 4 : 0,
+      objOf: (x, y, z) => Math.hypot(x, y - .55, z + .25) < .26 ? 1 : (y > -.798 && Math.hypot(x - .05, y + .55, z - .78) < .26) ? 4 : 0,
       mat: .3, crease: 1, target: 38000, lambda: .1, graze: .02, fine: true, ball: true, glassId: 4, mats: { A: [.8, 0, 0], C: [.08, 0, 0] },
       preset: { shadow: true, gi: 1, glow: 1.4, fog: .1, clear: .72, rough: .3 }, cam: [-Math.PI / 2 - .5, 1.12, 3.3],
       note: 'One sum of waves gives the surfaces, shadows, bounced light, glass, mist and the bounce. Click to send a ripple.' };
@@ -1632,35 +1920,42 @@ async function start() {
   mat.backFaceCulling = true;
   // Resources for packets drawing themselves: quads for discs and footprints, and the render targets they fill.
   const W = BABYLON.ShaderStore.ShadersStoreWGSL;
-  W.rsVisVertexShader = VIS_VERT; W.rsVisFragmentShader = VIS_FRAG; W.rsFieldVertexShader = FIELD_VERT; W.rsFieldFragmentShader = FIELD_FRAG;
+  W.rsVisVertexShader = VIS_VERT; W.rsVisFragmentShader = VIS_FRAG;
+  W.rsFieldVertexShader = FIELD_VERT(false); W.rsFieldFragmentShader = FIELD_FRAG(false);
+  W.rsFieldLiteVertexShader = FIELD_VERT(true); W.rsFieldLiteFragmentShader = FIELD_FRAG(true);
   W.rsGatherVertexShader = GATHER_VERT; W.rsGatherFragmentShader = GATHER_FRAG; W.rsSpreadFragmentShader = SPREAD_FRAG; W.rsSumVertexShader = GATHER_VERT; W.rsSumFragmentShader = SUM_FRAG; W.rsSpreadVertexShader = GATHER_VERT; W.rsArcVertexShader = ARC_VERT; W.rsArcFragmentShader = ARC_FRAG; W.rsSmokeVertexShader = SMOKE_VERT; W.rsSmokeFragmentShader = SMOKE_FRAG;
   W.rsStepFragmentShader = RESOLVE('step'); W.rsDrawFragmentShader = RESOLVE('draw'); W.rsProbeFragmentShader = RESOLVE('probe');
-  const quads = name => { const m = new BABYLON.Mesh(name, scene), pos = new Float32Array(MAXN * 12), idx = new Uint32Array(MAXN * 6), vd = new BABYLON.VertexData();
+  // One shared quad geometry buffer cloned across all splat passes; indexCount is trimmed to G.n * 6 per frame.
+  const baseQuads = (() => { const m = new BABYLON.Mesh('quadsBase', scene), pos = new Float32Array(MAXN * 12), idx = new Uint32Array(MAXN * 6), vd = new BABYLON.VertexData();
     for (let i = 0; i < MAXN; i++) { pos.set([-1, -1, i, 1, -1, i, 1, 1, i, -1, 1, i], i * 12); const o = i * 4; idx.set([o, o + 1, o + 2, o, o + 2, o + 3], i * 6); }
-    vd.positions = pos; vd.indices = idx; vd.applyToMesh(m); m.alwaysSelectAsActiveMesh = true; m.isPickable = false; scene.removeMesh(m); return m; };
+    vd.positions = pos; vd.indices = idx; vd.applyToMesh(m); m.alwaysSelectAsActiveMesh = true; m.isPickable = false; scene.removeMesh(m); return m; })();
+  const quads = name => { const m = baseQuads.clone(name); m.alwaysSelectAsActiveMesh = true; m.isPickable = false; scene.removeMesh(m); return m; };
   const volume = name => { const m = BABYLON.MeshBuilder.CreateBox(name, { size: 2 * HALF, sideOrientation: BABYLON.Mesh.BACKSIDE }, scene); m.isPickable = false; scene.removeMesh(m); return m; };
-  const WGSL = { shaderLanguage: BABYLON.ShaderLanguage.WGSL }, HF = C.TEXTURETYPE_HALF_FLOAT, NEAR = C.TEXTURE_NEAREST_SAMPLINGMODE, rtSize = { width: 4, height: 4 };
+  const WGSL = { shaderLanguage: BABYLON.ShaderLanguage.WGSL }, HF = C.TEXTURETYPE_HALF_FLOAT, F32 = C.TEXTURETYPE_FLOAT, NEAR = C.TEXTURE_NEAREST_SAMPLINGMODE, rtSize = { width: 4, height: 4 };
   const disMat = name => new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsVis', fragment: 'rsVis' }, { attributes: ['position'], uniforms: ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'tune'], storageBuffers: ['packets'], ...WGSL });
   const visMat = disMat('vis'), visMatL = disMat('visL');
-  const sumMat = name => { const m = new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsField', fragment: 'rsField' }, { attributes: ['position'],
-      uniforms: ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'camRight', 'camUp', 'wave', 'size', 'gi', 'tex'], samplers: ['t0Tex', 'giTex', 'atlas'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
+  const sumMat = (name, lite = false) => { const sh = lite ? 'rsFieldLite' : 'rsField';
+    const m = new BABYLON.ShaderMaterial(name, scene, { vertex: sh, fragment: sh }, { attributes: ['position'],
+      uniforms: lite ? ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'camRight', 'camUp', 'wave', 'size'] : ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'camRight', 'camUp', 'wave', 'size', 'gi', 'tex'],
+      samplers: lite ? ['t0Tex'] : ['t0Tex', 'giTex', 'atlas'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
     m.alphaMode = C.ALPHA_ONEONE_ONEONE; m.disableDepthWrite = true; m.depthFunction = C.ALWAYS; return m; };
-  const fieldMat = sumMat('field'), field2Mat = sumMat('field2'), fieldMatL = sumMat('fieldL'), fieldMatL2 = sumMat('fieldL2');
+  const fieldMat = sumMat('field', false), field2Mat = sumMat('field2', false), fieldMatL = sumMat('fieldL', true), fieldMatL2 = sumMat('fieldL2', true);
   const mkAtlas = (data, size, layers) => { const t = new BABYLON.RawTexture2DArray(data, size, size, layers, C.TEXTUREFORMAT_RGBA, scene, true, false, C.TEXTURE_TRILINEAR_SAMPLINGMODE); t.wrapU = t.wrapV = C.TEXTURE_WRAP_ADDRESSMODE; return t; };
   const noAtlas = mkAtlas(new Uint8Array(4).fill(255), 1, 1); let atlas = null, ATLAS = 512;
   for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2]) { m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; }
   const resolveMat = kind => new BABYLON.ShaderMaterial(kind, scene, { vertex: 'resonant', fragment: 'rs' + kind }, { attributes: ['position'],
     uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'matC', 'glass', 'smokeCol', 'haze', 'plasma', 'gi', 'soft', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex', 'smokeTex', 'arcTex', 'sumD'], ...WGSL });
   const stepMat = resolveMat('Step'), drawMat = resolveMat('Draw'), probeMat = resolveMat('Probe');
-  const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: depth });
-    t.clearColor = new BABYLON.Color4(6e4, 0, 0, 0); t.renderList = [mesh]; return t; };
-  const sumTarget = (name, mesh) => { const t = new BABYLON.MultiRenderTarget(name, rtSize, 4, scene, { generateMipMaps: false, generateDepthBuffer: false, types: [HF, HF, HF, HF], samplingModes: [NEAR, NEAR, NEAR, NEAR] });
+  const depthTarget = (name, mesh, depth, type = HF) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type, samplingMode: NEAR, generateDepthBuffer: depth });
+    t.clearColor = new BABYLON.Color4(6e4, -1, 0, 0); t.renderList = [mesh]; return t; };
+  const sumTarget = (name, mesh, count = 4) => { const t = new BABYLON.MultiRenderTarget(name, rtSize, count, scene, { generateMipMaps: false, generateDepthBuffer: false, types: Array(count).fill(HF), samplingModes: Array(count).fill(NEAR) });
     t.clearColor = new BABYLON.Color4(0, 0, 0, 0); t.renderList = [mesh]; return t; };
   const discs = quads('discs'), prints = quads('footprints'), prints2 = quads('footprints2'), stepBox = volume('stepVolume'), probeBox = volume('probeVolume');
   discs.material = visMat; prints.material = fieldMat; prints2.material = field2Mat; stepBox.material = stepMat; probeBox.material = probeMat;
-  const vis = depthTarget('firstDepth', discs, true), field = sumTarget('waveSum', prints), step = depthTarget('correctedDepth', stepBox, false), field2 = sumTarget('waveSum2', prints2);
-  const probe = new BABYLON.RenderTargetTexture('probe', rtSize, scene, { generateMipMaps: false, type: C.TEXTURETYPE_FLOAT, samplingMode: NEAR, generateDepthBuffer: false });
-  probe.clearColor = new BABYLON.Color4(0, 0, 0, 0); probe.renderList = [probeBox];
+  const vis = depthTarget('firstDepth', discs, true), field = sumTarget('waveSum', prints, 4), step = depthTarget('correctedDepth', stepBox, false), field2 = sumTarget('waveSum2', prints2, 4);
+  let probe = null;   // allocated lazily only when measureSplat() runs (saves 33 MB at 1080p)
+  const ensureProbe = () => { if (probe) return probe; probe = new BABYLON.RenderTargetTexture('probe', vis.getSize(), scene, { generateMipMaps: false, type: F32, samplingMode: NEAR, generateDepthBuffer: false });
+    probe.clearColor = new BABYLON.Color4(0, 0, 0, 0); probe.renderList = [probeBox]; return probe; };
   // Smoke: loose packets as puffs that add up, cut where they pass behind the surface found above.
   const smokeMat = new BABYLON.ShaderMaterial('smoke', scene, { vertex: 'rsSmoke', fragment: 'rsSmoke' }, { attributes: ['position'],
     uniforms: ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'camRight', 'camUp', 'puff', 'size'], samplers: ['tTex'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
@@ -1668,56 +1963,80 @@ async function start() {
   const puffs = quads('puffs'); puffs.material = smokeMat;
   const smoke = new BABYLON.RenderTargetTexture('smoke', rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
   smoke.clearColor = new BABYLON.Color4(0, 0, 0, 0); smoke.renderList = [puffs]; let PUFF = .3, BEND = .12, HAZE = 5;
-  // Gathered light: one texel a packet, two pictures that feed each other, taking turns, so each frame does one round.
+  // Gathered light: one texel a packet, using a compact 48-byte copy of the first GI packets for L2 cache residency.
+  const GI_MAX = 2048, giBuf = new BABYLON.StorageBuffer(engine, GI_MAX * 48), giData = new Float32Array(GI_MAX * 12);
   const GIW = Math.ceil(Math.sqrt(MAXN)), flat = new BABYLON.Mesh('flat', scene), fv = new BABYLON.VertexData();
   fv.positions = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]; fv.indices = [0, 1, 2, 0, 2, 3]; fv.applyToMesh(flat); flat.isPickable = false; flat.alwaysSelectAsActiveMesh = true; scene.removeMesh(flat);
   const flat2 = flat.clone('flat2'); scene.removeMesh(flat2);
-  const GATH_W = 32, pass = (name, frag, uniforms, samplers, buf = true) => { const m = new BABYLON.ShaderMaterial(name, scene, { vertex: frag, fragment: frag }, { attributes: ['position'], uniforms, samplers, storageBuffers: buf ? ['packets'] : [], ...WGSL });
-    if (buf) m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; m.disableDepthWrite = true; m.depthFunction = C.ALWAYS; return m; };
-  const gath = pass('gather', 'rsGather', ['gather', 'gather2', 'glows', 'lightVP', 'lightPos', 'shadow'], ['prevTex', 'lightTex']), gsumMat = pass('gatherSum', 'rsSum', ['sum'], ['raysTex'], false), spreadMat = pass('spread', 'rsSpread', ['spread', 'spread2'], ['gotTex']);
+  const GATH_W = 32, pass = (name, frag, uniforms, samplers, bufs = []) => { const m = new BABYLON.ShaderMaterial(name, scene, { vertex: frag, fragment: frag }, { attributes: ['position'], uniforms, samplers, storageBuffers: bufs.map(([k]) => k), ...WGSL });
+    for (const [k, b] of bufs) m.setStorageBuffer(k, b); m.backFaceCulling = false; m.disableDepthWrite = true; m.depthFunction = C.ALWAYS; return m; };
+  const gath = pass('gather', 'rsGather', ['gather', 'gather2', 'glows', 'lightVP', 'lightPos', 'shadow'], ['prevTex', 'lightTex'], [['giPts', giBuf]]);
+  const gsumMat = pass('gatherSum', 'rsSum', ['sum'], ['raysTex']);
+  const spreadMat = pass('spread', 'rsSpread', ['spread', 'spread2'], ['gotTex'], [['packets', packetBuf], ['giPts', giBuf]]);
   const flat3 = flat.clone('flat3'); scene.removeMesh(flat3); flat.material = gath; flat2.material = gsumMat; flat3.material = spreadMat;
   const giTarget = (name, mesh, size) => { const t = new BABYLON.RenderTargetTexture(name, size, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
     t.clearColor = new BABYLON.Color4(0, 0, 0, 0); t.renderList = [mesh]; return t; };
   const giR = giTarget('gatheredRays', flat, 4 * GATH_W), giA = giTarget('gatheredSum', flat2, GATH_W), giS = giTarget('gatheredSpread', flat3, GIW);
   let GI_M = 384, GI_DISC = .8, GI_K = 1024, GI_SKY = .45, GI_BOUNCE = 1, GI_REACH = .7;   // discs rays are tested against; their radius in units of their spacing; places that gather; sky brightness; 0 = sky only; how far light spreads, in units of the gathering places' spacing
   const arcMat = new BABYLON.ShaderMaterial('arc', scene, { vertex: 'rsArc', fragment: 'rsArc' }, { attributes: ['position'],
-    uniforms: ['viewProjection', 'camRight', 'camUp', 'arc', 'arc2', 'arc3'], needAlphaBlending: true, ...WGSL });
+    uniforms: ['viewProjection', 'camRight', 'camUp', 'camPos', 'arc', 'arc2', 'arc3'], samplers: ['tTex'], needAlphaBlending: true, ...WGSL });
   arcMat.alphaMode = C.ALPHA_ONEONE_ONEONE; arcMat.disableDepthWrite = true; arcMat.depthFunction = C.ALWAYS; arcMat.backFaceCulling = false;
   const arcQuads = quads('arcs'); arcQuads.material = arcMat;
   const arcs = new BABYLON.RenderTargetTexture('arcs', rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
   arcs.clearColor = new BABYLON.Color4(0, 0, 0, 0); arcs.renderList = [arcQuads];
   let ARCS = 8, ARC_N = 300, ARC_W = .011, ARC_K = 1.3, CORE = 2.6, HALO = .5, STRANDS = 5, GLOW = .5, INNER = .92;   // INNER: inside radius of the glass as a share of the outside
-  // The same three passes once more, seen from the light: discs, wave sum, one phase step. Their result is the shadow picture.
+  // The same three passes once more, seen from the light: discs, lite 3-target wave sum, one phase step.
   const SHRES = 1024, lightPos = new BABYLON.Vector3(-.45, .8, -.4).normalize().scale(6), lightCam = new BABYLON.FreeCamera('light', lightPos, scene);
   lightCam.setTarget(BABYLON.Vector3.Zero()); lightCam.freezeProjectionMatrix(BABYLON.Matrix.PerspectiveFovLH(.72, 1, .5, 14, engine.isNDCHalfZRange));
   const stepMatL = resolveMat('Step'), stepMatL2 = resolveMat('Step'), discsL = quads('discsL'), printsL = quads('footprintsL'), stepBoxL = volume('stepVolumeL'), printsL2 = quads('footprintsL2'), stepBoxL2 = volume('stepVolumeL2');
   printsL2.material = fieldMatL2; stepBoxL2.material = stepMatL2;
   discsL.material = visMatL; printsL.material = fieldMatL; stepBoxL.material = stepMatL;
-  const visL = depthTarget('lightFirstDepth', discsL, true), fieldL = sumTarget('lightWaveSum', printsL), stepL = depthTarget('lightDepth', stepBoxL, false), fieldL2 = sumTarget('lightWaveSum2', printsL2), stepL2 = depthTarget('lightDepthConfirmed', stepBoxL2, false);
+  const visL = depthTarget('lightFirstDepth', discsL, true), fieldL = sumTarget('lightWaveSum', printsL, 3), stepL = depthTarget('lightDepth', stepBoxL, false), fieldL2 = sumTarget('lightWaveSum2', printsL2, 3), stepL2 = depthTarget('lightDepthConfirmed', stepBoxL2, false);
   for (const t of [visL, fieldL, stepL, fieldL2, stepL2]) { t.resize({ width: SHRES, height: SHRES }); t.activeCamera = lightCam; }
+  const pktQuads = [discs, prints, prints2, puffs, discsL, printsL, printsL2];
   let BIAS = .02, LFLIP = -1, LREFINE = true, SLOPE = 1, LCONFIRM = true;   // LCONFIRM: sum the waves again at the corrected light depth and keep only what passes the full test   // shadow margin; row direction of the light's picture; use the phase-corrected light depth or the discs alone
-  let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2, MATCH = 0, CULL = 2, GATE = true, FACING = .004, STEEP = null;   // FACING: discs turned further from the eye than this cosine are not drawn   // CULL: cosine past which back-facing packets are skipped in the wave sum, 2 = never;   // MATCH: two-wave agreement limit in radians, 0 = off
-  const useSplat = () => P.splat && P.mode === 1, splatTargets = () => [...(P.shadow ? (LREFINE ? (LCONFIRM ? [visL, fieldL, stepL, fieldL2, stepL2] : [visL, fieldL, stepL]) : [visL]) : []), ...(P.gi > 0 ? [giR, giA, giS] : []), ...(ROUNDS > 1 ? [vis, field, step, field2] : [vis, field]), smoke, arcs];
+  let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2, MATCH = 0, CULL = 2, GATE = true, FACING = .004, STEEP = null, EDGE_AA = true;   // FACING: discs turned further from the eye than this cosine are not drawn   // CULL: cosine past which back-facing packets are skipped in the wave sum, 2 = never;   // MATCH: two-wave agreement limit in radians, 0 = off
+  let shadowDirty = true, giFrames = 0, giClean = false, giReset = true, lastLightKey = '', forceAllPasses = false, dissCache = null;
+  const touchLighting = (resetGi = true) => { shadowDirty = true; giFrames = 12; giClean = false; if (resetGi) giReset = true; };
+  const useSplat = () => P.splat && P.mode === 1;
+  const splatTargets = (all = false) => {
+    const needShadow = P.shadow && (all || forceAllPasses || shadowDirty);
+    const needGi = P.gi > 0 && (all || forceAllPasses || giFrames > 0 || !giClean);
+    const needSmoke = P.diss > 0 && !P.single;
+    const needArcs = model?.name === 'plasma';
+    return [...(needShadow ? (LREFINE ? (LCONFIRM ? [visL, fieldL, stepL, fieldL2, stepL2] : [visL, fieldL, stepL]) : [visL]) : []),
+      ...(needGi ? [giR, giA, giS] : []), ...(ROUNDS > 1 ? [vis, field, step, field2] : [vis, field]),
+      ...(needSmoke ? [smoke] : []), ...(needArcs ? [arcs] : [])];
+  };
   function setSplatUniforms(w, h) {
-    if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe, smoke, arcs]) t.resize({ width: w, height: h });
+    if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, smoke, arcs, ...(probe ? [probe] : [])]) t.resize({ width: w, height: h });
+    for (const m of pktQuads) if (m.subMeshes?.[0]) m.subMeshes[0].indexCount = G.n * 6;
+    if (arcQuads.subMeshes?.[0]) arcQuads.subMeshes[0].indexCount = Math.min(MAXN, ARCS * STRANDS * ARC_N) * 6;
     const e = eye(), inv = BABYLON.Matrix.Invert(cam.getViewMatrix()).m, K = 2 * Math.PI / P.lambda;
-    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), sizeLast = new BABYLON.Vector4(1 / w, 1 / h, MATCH, 0), sizeSum = new BABYLON.Vector4(1 / w, 1 / h, CULL, GATE && model.crease > 0 ? .77 : -2), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
+    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), sizeLast = new BABYLON.Vector4(1 / w, 1 / h, MATCH, EDGE_AA ? 1 : 0), sizeSum = new BABYLON.Vector4(1 / w, 1 / h, CULL, GATE && model.crease > 0 ? .77 : -2), wave = new BABYLON.Vector4(K, P.sharp, P.two ? 1 / RATIO : 0, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
     // The see-through and dissolve sliders act on the ball in the ball scene and on the whole model otherwise.
-    const pick = model.glassId ?? (model.name === 'drop' ? 1 : 0), one = P.single && P.diss > 0, solid = one ? 1 : 1 - P.clear, now = performance.now() / 1000 % 1000; let lo = 1e9, hi = -1e9, cr = 0, cg = 0, cb = 0, cn = 0;
-    if (P.diss > 0) for (let i = 0; i < G.n; i++) if ((G.obj ? G.obj[i] : 0) === pick) { const y = G.pos[i*3+1]; lo = Math.min(lo, y); hi = Math.max(hi, y); cr += G.col[i*3]; cg += G.col[i*3+1]; cb += G.col[i*3+2]; cn++; }
+    const pick = model.glassId ?? (model.name === 'drop' ? 1 : 0), one = P.single && P.diss > 0, solid = one ? 1 : 1 - P.clear, now = performance.now() / 1000 % 1000;
+    let lo = 1e9, hi = -1e9, cr = 0, cg = 0, cb = 0, cn = 0;
+    if (P.diss > 0) {
+      if (dissCache && dissCache.g === G && dissCache.pick === pick && !model.ball && !model.fluid) ({ lo, hi, cr, cg, cb, cn } = dissCache);
+      else { for (let i = 0; i < G.n; i++) if ((G.obj ? G.obj[i] : 0) === pick) { const y = G.pos[i*3+1]; lo = Math.min(lo, y); hi = Math.max(hi, y); cr += G.col[i*3]; cg += G.col[i*3+1]; cb += G.col[i*3+2]; cn++; }
+        dissCache = { g: G, pick, lo, hi, cr, cg, cb, cn }; }
+    }
     const diss = new BABYLON.Vector4(P.diss, lo, hi, pick), right = new BABYLON.Vector3(inv[0], inv[1], inv[2]), up = new BABYLON.Vector3(inv[4], inv[5], inv[6]);
     for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2, smokeMat]) { m.setVector4('diss', diss); m.setVector4('loose', new BABYLON.Vector4(one && m !== visMatL && m !== fieldMatL && m !== fieldMatL2 ? 1 : 0, now, 0, 0)); }
     const plasma = model.name === 'plasma';
-    arcMat.setVector3('camRight', right); arcMat.setVector3('camUp', up); arcMat.setVector4('arc', new BABYLON.Vector4(now, FIT * INNER * .965, FIT * .23, ARC_N)); arcMat.setVector4('arc3', new BABYLON.Vector4(STRANDS, 0, 0, 0));
+    arcMat.setVector3('camRight', right); arcMat.setVector3('camUp', up); arcMat.setVector3('camPos', e); arcMat.setTexture('tTex', ROUNDS > 1 ? step : vis);
+    arcMat.setVector4('arc', new BABYLON.Vector4(now, FIT * INNER * .965, FIT * .23, ARC_N)); arcMat.setVector4('arc3', new BABYLON.Vector4(STRANDS, 0, 0, 0));
     arcMat.setVector4('arc2', new BABYLON.Vector4(plasma ? ARCS : 0, ARC_W, ARC_K / ARC_W, (FIT * .73 / ARC_N) / (ARC_W * 2.5) / STRANDS));
     for (const m of [drawMat, probeMat]) { m.setVector4('plasma', new BABYLON.Vector4(plasma ? 1 : 0, CORE, HALO, GLOW)); m.setTexture('arcTex', arcs); }
     smokeMat.setVector4('info', info); smokeMat.setVector3('camPos', e); smokeMat.setVector3('camRight', right); smokeMat.setVector3('camUp', up); smokeMat.setVector4('size', size);
     smokeMat.setVector4('puff', new BABYLON.Vector4(performance.now() / 1000 % 1000, PUFF, 0, 0)); smokeMat.setTexture('tTex', ROUNDS > 1 ? step : vis);
     for (const m of [drawMat, probeMat]) { m.setVector4('glass', new BABYLON.Vector4(solid, pick, .25 + .75 * solid, BEND)); m.setTexture('smokeTex', smoke); m.setVector4('haze', new BABYLON.Vector4(one ? pick + 8 : -1, HAZE, 0, 0));
       m.setVector4('smokeCol', new BABYLON.Vector4(.45 + .4 * cr / Math.max(cn, 1), .45 + .4 * cg / Math.max(cn, 1), .45 + .4 * cb / Math.max(cn, 1), P.diss > 0 && !one ? 1 : 0)); }
-    visMat.setVector4('info', info); visMat.setVector4('tune', new BABYLON.Vector4(FACING, solid < .999 ? pick : -1, one ? pick + 8 : -1, 0)); visMat.setVector3('camPos', e);
+    const visFace = Math.max(FACING, .35 * GRAZE);
+    visMat.setVector4('info', info); visMat.setVector4('tune', new BABYLON.Vector4(visFace, solid < .999 ? pick : -1, one ? pick + 8 : -1, 0)); visMat.setVector3('camPos', e);
     for (const [m, depth] of [[fieldMat, vis], [field2Mat, step]]) { m.setVector4('info', info); m.setVector3('camPos', e); m.setVector4('size', sizeSum); m.setVector4('wave', wave);
-      m.setVector3('camRight', new BABYLON.Vector3(inv[0], inv[1], inv[2])); m.setVector3('camUp', new BABYLON.Vector3(inv[4], inv[5], inv[6])); m.setTexture('t0Tex', depth); }
+      m.setVector3('camRight', right); m.setVector3('camUp', up); m.setTexture('t0Tex', depth); }
     // The first guess only has to be near enough to correct; the corrected depth has to pass the real test.
     const loose = new BABYLON.Vector4(.5 * THR, .5 * GRAZE, 3.2, 3.2), strict = new BABYLON.Vector4(THR, GRAZE, ROUNDS > 1 ? AGREE : 1, ROUNDS > 1 ? AGREE : 1);
     const last = ROUNDS > 1 ? [step, field2] : [vis, field];
@@ -1725,11 +2044,12 @@ async function start() {
       m.setVector3('camPos', e); m.setVector4('size', m === stepMat ? size : sizeLast); m.setVector4('wave', wave2); m.setVector4('test', test);
       m.setTexture('tTex', depth); m.setTexture('sumA', sums.textures[0]); m.setTexture('sumB', sums.textures[1]); m.setTexture('sumC', sums.textures[2]); if (m !== stepMat) m.setTexture('sumD', sums.textures[3]); }
     const invL = BABYLON.Matrix.Invert(lightCam.getViewMatrix()).m, sizeL = new BABYLON.Vector4(1 / SHRES, 1 / SHRES, CULL, GATE && model.crease > 0 ? .77 : -2);
+    const rightL = new BABYLON.Vector3(invL[0], invL[1], invL[2]), upL = new BABYLON.Vector3(invL[4], invL[5], invL[6]);
     visMatL.setVector4('info', info); visMatL.setVector4('tune', new BABYLON.Vector4(FACING, -1, -1, 0)); visMatL.setVector3('camPos', lightPos);
     fieldMatL.setVector4('info', info); fieldMatL.setVector3('camPos', lightPos); fieldMatL.setVector4('size', sizeL); fieldMatL.setVector4('wave', wave);
-    fieldMatL.setVector3('camRight', new BABYLON.Vector3(invL[0], invL[1], invL[2])); fieldMatL.setVector3('camUp', new BABYLON.Vector3(invL[4], invL[5], invL[6])); fieldMatL.setTexture('t0Tex', visL);
+    fieldMatL.setVector3('camRight', rightL); fieldMatL.setVector3('camUp', upL); fieldMatL.setTexture('t0Tex', visL);
     fieldMatL2.setVector4('info', info); fieldMatL2.setVector3('camPos', lightPos); fieldMatL2.setVector4('size', sizeL); fieldMatL2.setVector4('wave', wave); fieldMatL2.setTexture('t0Tex', stepL);
-    fieldMatL2.setVector3('camRight', new BABYLON.Vector3(invL[0], invL[1], invL[2])); fieldMatL2.setVector3('camUp', new BABYLON.Vector3(invL[4], invL[5], invL[6]));
+    fieldMatL2.setVector3('camRight', rightL); fieldMatL2.setVector3('camUp', upL);
     stepMatL2.setVector3('camPos', lightPos); stepMatL2.setVector4('size', new BABYLON.Vector4(1 / SHRES, 1 / SHRES, 0, 1)); stepMatL2.setVector4('wave', wave2); stepMatL2.setVector4('test', new BABYLON.Vector4(THR, .25 * GRAZE, AGREE, AGREE));
     stepMatL2.setTexture('tTex', stepL); stepMatL2.setTexture('sumA', fieldL2.textures[0]); stepMatL2.setTexture('sumB', fieldL2.textures[1]); stepMatL2.setTexture('sumC', fieldL2.textures[2]);
     stepMatL.setVector3('camPos', lightPos); stepMatL.setVector4('size', new BABYLON.Vector4(1 / SHRES, 1 / SHRES, 0, 0)); stepMatL.setVector4('wave', wave2); stepMatL.setVector4('test', loose);
@@ -1745,10 +2065,10 @@ async function start() {
     const mats = [mA.z, mB.z, mC.z];
     gath.setMatrix('lightVP', lightVP); gath.setVector4('lightPos', new BABYLON.Vector4(lightPos.x, lightPos.y, lightPos.z, 2.5 * BIAS));
     gath.setVector4('shadow', new BABYLON.Vector4(P.shadow ? 1 : 0, LFLIP, 1 / SHRES, SLOPE)); gath.setTexture('lightTex', LREFINE ? (LCONFIRM ? stepL2 : stepL) : visL); gath.setTexture('prevTex', giA);
-    gath.setVector4('gather', new BABYLON.Vector4(NK, Math.min(GI_M, G.n), Rc, GATH_W)); gath.setVector4('gather2', new BABYLON.Vector4(64, GI_SKY, GI_BOUNCE, 0)); gath.setVector4('glows', new BABYLON.Vector4(...mats, 0));
+    gath.setVector4('gather', new BABYLON.Vector4(NK, Math.min(GI_M, G.n, GI_MAX), Rc, GATH_W)); gath.setVector4('gather2', new BABYLON.Vector4(64, GI_SKY, GI_BOUNCE, giReset ? 1 : 0)); gath.setVector4('glows', new BABYLON.Vector4(...mats, 0));
     gsumMat.setTexture('raysTex', giR); gsumMat.setVector4('sum', new BABYLON.Vector4(GATH_W, 0, 0, 0));
     spreadMat.setTexture('gotTex', giA); spreadMat.setVector4('spread', new BABYLON.Vector4(G.n, NK, GATH_W, 1 / (sK * sK))); spreadMat.setVector4('spread2', new BABYLON.Vector4(GIW, 0, 0, 0));
-    for (const m of [fieldMat, field2Mat, fieldMatL, fieldMatL2]) { m.setTexture('giTex', giS); m.setVector4('gi', new BABYLON.Vector4(GIW, 0, 0, 0)); m.setTexture('atlas', atlas ?? noAtlas);
+    for (const m of [fieldMat, field2Mat]) { m.setTexture('giTex', giS); m.setVector4('gi', new BABYLON.Vector4(GIW, P.gi > 0 && m === (ROUNDS > 1 ? field2Mat : fieldMat) ? 1 : 0, 0, 0)); m.setTexture('atlas', atlas ?? noAtlas);
       m.setVector4('tex', new BABYLON.Vector4(atlas && P.uvtex && m === (ROUNDS > 1 ? field2Mat : fieldMat) ? 1 : 0, ATLAS * 2 * Math.tan(cam.fov / 2) / h, 0, 0)); }
     for (const m of [drawMat, probeMat]) { m.setVector4('gi', new BABYLON.Vector4(P.gi, 0, 0, 0)); m.setVector4('soft', new BABYLON.Vector4(P.soft, 2 * Math.tan(.36), 0, 0)); }
     for (const m of [drawMat, probeMat]) { m.setMatrix('lightVP', lightVP); m.setVector4('lightPos', new BABYLON.Vector4(lightPos.x, lightPos.y, lightPos.z, BIAS));
@@ -1759,18 +2079,28 @@ async function start() {
 
   const pdata = new Float32Array(MAXN * STRIDE);
   function uploadPackets() {
-    const g = G, lim = .3 * P.lambda; refreshPhase();
+    const g = G, lim = .3 * P.lambda, tilt = awake && g.du; refreshPhase();
     for (let i = 0, k = 0; i < g.n; i++, k += STRIDE) { const j = i * 3;
       pdata[k] = g.pos[j]; pdata[k+1] = g.pos[j+1]; pdata[k+2] = g.pos[j+2]; pdata[k+3] = g.st;
-      pdata[k+4] = g.nor[j]; pdata[k+5] = g.nor[j+1]; pdata[k+6] = g.nor[j+2]; pdata[k+7] = g.sn;
-      pdata[k+8] = g.eff[i]; pdata[k+9] = g.amp; pdata[k+10] = g.sharp[i]; pdata[k+11] = model.mat;
+      let nx = g.nor[j], ny = g.nor[j+1], nz = g.nor[j+2];
+      if (tilt) { const gx = g.du[j], gy = g.du[j+1], gz = g.du[j+2], gd = gx * nx + gy * ny + gz * nz;
+        nx -= gx - gd * nx; ny -= gy - gd * ny; nz -= gz - gd * nz; const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl; }
+      pdata[k+4] = nx; pdata[k+5] = ny; pdata[k+6] = nz; pdata[k+7] = g.sn;
+      pdata[k+8] = g.eff[i]; pdata[k+9] = g.amp * g.ampScale[i]; pdata[k+10] = g.sharp[i]; pdata[k+11] = model.mat;
       pdata[k+12] = g.col[j]; pdata[k+13] = g.col[j+1]; pdata[k+14] = g.col[j+2]; pdata[k+15] = g.obj ? g.obj[i] : 0; for (let q = 0; q < 8; q++) pdata[k+16+q] = CLIP ? g.clip[i*8+q] : 0;
       // A ripple moves the face round the corner too, so the cut moves with it and the two faces keep sharing their edge.
       if (CLIP && FOLLOW) for (let q = 0; q < 2; q++) { const o = g.clipOf[i*2+q]; if (o >= 0) pdata[k+19+q*4] += lim * Math.tanh(g.u[o] / lim); }
       // Where the packet came from a textured triangle: its place in the picture, how that place changes along the surface, which picture, and a tint.
       if (g.uvf && g.tex[i] >= 0) { for (let q = 0; q < 8; q++) pdata[k+24+q] = g.uvf[i*8+q]; pdata[k+32] = g.tex[i]; pdata[k+33] = g.tint[j]; pdata[k+34] = g.tint[j+1]; pdata[k+35] = g.tint[j+2]; } else pdata[k+32] = -1; }
     packetBuf.update(pdata, 0, g.n * STRIDE * 4);
+    const ng = Math.min(GI_MAX, g.n);
+    for (let i = 0; i < ng; i++) { const j = i * 3, o = i * 12;
+      giData[o] = g.pos[j]; giData[o+1] = g.pos[j+1]; giData[o+2] = g.pos[j+2]; giData[o+3] = g.st;
+      giData[o+4] = pdata[i*STRIDE+4]; giData[o+5] = pdata[i*STRIDE+5]; giData[o+6] = pdata[i*STRIDE+6]; giData[o+7] = g.obj ? g.obj[i] : 0;
+      giData[o+8] = g.col[j]; giData[o+9] = g.col[j+1]; giData[o+10] = g.col[j+2]; giData[o+11] = 0; }
+    giBuf.update(giData, 0, ng * 48);
     ubo.updateFloat4('half', HALF, HALF, HALF, g.n); ubo.updateFloat4('wave', 2 * Math.PI / P.lambda, P.sharp, VOX, CD); ubo.update();
+    touchLighting(false);
   }
   // Buffers and passes for the build on the card.
   const SLOTS = 1 << 20, bPts = new BABYLON.StorageBuffer(engine, MAXN * 32), bStart = new BABYLON.StorageBuffer(engine, (SLOTS + 1) * 4), bOrder = new BABYLON.StorageBuffer(engine, MAXN * 4),
@@ -1788,7 +2118,7 @@ async function start() {
     const keys = new Uint32Array(n), start = new Uint32Array(M + 1), order = new Uint32Array(n), pd = new Float32Array(n * 8);
     for (let i = 0; i < n; i++) { const j = i * 3, f = v => Math.floor(Math.fround(g.pos[j + v] * inv));
       keys[i] = ((Math.imul(f(0), 73856093) ^ Math.imul(f(1), 19349663) ^ Math.imul(f(2), 83492791)) >>> 0) & mask; start[keys[i] + 1]++;
-      pd.set(g.pos.subarray(j, j + 3), i * 8); pd.set(g.nor.subarray(j, j + 3), i * 8 + 4); }
+      pd.set(g.pos.subarray(j, j + 3), i * 8); pd[i * 8 + 3] = g.amp * g.ampScale[i]; pd.set(g.nor.subarray(j, j + 3), i * 8 + 4); }
     for (let k = 0; k < M; k++) start[k + 1] += start[k];
     const at = start.slice(0, M); for (let i = 0; i < n; i++) order[at[keys[i]]++] = i;
     bPts.update(pd, 0, pd.byteLength); bStart.update(start, 0, start.byteLength); bOrder.update(order, 0, order.byteLength); bPhA.update(new Float32Array(n * 2), 0, n * 8);
@@ -1799,20 +2129,26 @@ async function start() {
     // The lock: two rounds for the plain sum, then two for the sum that keeps each face to itself. Each round reads
     // every packet's phase from one buffer and writes the corrected one to the other.
     if (model.lock !== false) for (const cs of csLock[0]) await cs.dispatchWhenReady(groups);
-    if (model.crease > 0) for (const cs of csLock[1]) await cs.dispatchWhenReady(groups);
+    if (model.crease > 0 && model.lock !== false) for (const cs of csLock[1]) await cs.dispatchWhenReady(groups);
     const [iu, pu] = await Promise.all([bInfo.read(0, n * 16), bPhA.read(0, n * 8)]); T.push(performance.now());
     if (G !== g) return;
     const info = new Float32Array(iu.buffer, iu.byteOffset, n * 4), ph = new Float32Array(pu.buffer, pu.byteOffset, n * 2);
-    for (let i = 0; i < n; i++) { g.sharp[i] = info[i*4]; g.phase[i] = ph[i*2]; g.phaseOwn[i] = model.crease > 0 ? ph[i*2+1] : ph[i*2];
-      for (let q = 0; q < 2; q++) { const j = info[i*4+1+q]; if (j >= 0) { const J = j * 3; g.clipOf[i*2+q] = j;
-        g.clip.set([g.nor[J], g.nor[J+1], g.nor[J+2], g.nor[J] * g.pos[J] + g.nor[J+1] * g.pos[J+1] + g.nor[J+2] * g.pos[J+2]], i * 8 + q * 4); } } }
+    for (let i = 0; i < n; i++) { g.sharp[i] = info[i*4]; g.phase[i] = ph[i*2]; g.phaseOwn[i] = model.crease > 0 && model.lock !== false ? ph[i*2+1] : ph[i*2];
+      if (g.geoClip[i] > 0) {
+        for (let q = 0; q < g.geoClip[i]; q++) { const o = i * 8 + q * 4, l = Math.hypot(g.clip[o], g.clip[o+1], g.clip[o+2]);
+          if (l > .5 && l <= 1.5) for (let r = 0; r < 2; r++) { const j = info[i*4+1+r]; if (j >= 0) { const J = j * 3;
+            if (g.clip[o] * g.nor[J] + g.clip[o+1] * g.nor[J+1] + g.clip[o+2] * g.nor[J+2] > .9) { g.clipOf[i*2+q] = j; break; } } } }
+      } else if (!model.soup) {
+        for (let q = 0; q < 2; q++) { const j = info[i*4+1+q]; if (j >= 0) { const J = j * 3; g.clipOf[i*2+q] = j;
+          g.clip.set([g.nor[J], g.nor[J+1], g.nor[J+2], g.nor[J] * g.pos[J] + g.nor[J+1] * g.pos[J+1] + g.nor[J+2] * g.pos[J+2]], i * 8 + q * 4); } }
+      } }
     refreshPhase(); T.push(performance.now()); window.__gpuBuild = { sort: T[1] - T[0], card: T[2] - T[1], unpack: T[3] - T[2] };
   }
   let bakeReady = false;
   async function runBake() { uploadPackets(); if (bakeReady) bake.dispatch(DIM / 4, DIM / 4, DIM / 4); else { await bake.dispatchWhenReady(DIM / 4, DIM / 4, DIM / 4); bakeReady = true; } }
   function rebuild() {
     const t = performance.now(); build(); buildMs = performance.now() - t; window.__cpuBuild = buildMs;
-    cellBuf.update(G.cells); listBuf.update(G.lists, 0, G.lists.byteLength); dirty = true; metricAt = performance.now() + 150;
+    cellBuf.update(G.cells); listBuf.update(G.lists, 0, G.lists.byteLength); dirty = true; touchLighting(true); metricAt = performance.now() + 150;
     if (!GPU_BUILD) return;
     // The sums over neighbours come back from the card a moment later; until then the packets have no lock.
     return gpuBuild(G).then(() => { buildMs = performance.now() - t; dirty = true; metricAt = performance.now() + 150; }, e => { console.error('Build on the card failed; using the CPU', e); GPU_BUILD = false; rebuild(); });
@@ -1824,6 +2160,7 @@ async function start() {
     else {
       const T = [performance.now()]; soup = await soupFromMeshes(def.meshes, def.crop); def.meshes.forEach(m => m.dispose()); def.dispose?.(); T.push(performance.now()); window.__times = T;
       if (!soup.nT) throw new Error('No triangles found in that file');
+      soup.edges = extractFeatureEdges(soup);
       const target = Math.min(def.target ?? 16000, MAXN);
       const cand = scatter(soup, target * (def.over ?? 6), seeded(11), def.inside); window.__times.push(performance.now()); pts = progressive(cand, target); window.__times.push(performance.now());
     }
@@ -1831,7 +2168,14 @@ async function start() {
       preset: def.preset, mats: def.mats, glassId: def.glassId, ball: name === 'drop' || !!def.ball, fine: !!def.fine, measure: def.measure, note: def.note, toSource: soup ? (x, y, z) => [x / soup.scale + soup.centre[0], y / soup.scale + soup.centre[1], z / soup.scale + soup.centre[2]] : (x, y, z) => [x, y, z], scale: soup ? soup.scale : 1 };
     atlas?.dispose(); atlas = null;
     if (soup && pts.uvf && soup.texs.length) { const L = Math.min(256, soup.texs.length); ATLAS = L > 180 ? 256 : 512; const data = new Uint8Array(ATLAS * ATLAS * 4 * L);
-      soup.texs.slice(0, L).forEach((t, l) => { for (let y = 0; y < ATLAS; y++) { const sy = Math.min(t.h - 1, Math.floor((y + .5) * t.h / ATLAS)); for (let x = 0; x < ATLAS; x++) { const sx = Math.min(t.w - 1, Math.floor((x + .5) * t.w / ATLAS)), a = 4 * (sx + t.w * sy), b = 4 * (x + ATLAS * (y + ATLAS * l)); data[b] = t.px[a]; data[b+1] = t.px[a+1]; data[b+2] = t.px[a+2]; data[b+3] = 255; } } });
+      // Bilinear resampling avoids nearest-neighbour aliasing when packing mixed-size textures into the atlas.
+      soup.texs.slice(0, L).forEach((t, l) => { const w = t.w, h = t.h, px = t.px;
+        for (let y = 0; y < ATLAS; y++) { const fy = (y + .5) * h / ATLAS - .5, y0 = Math.max(0, Math.min(h - 1, Math.floor(fy))), y1 = Math.min(h - 1, y0 + 1), wy = Math.max(0, Math.min(1, fy - y0));
+          for (let x = 0; x < ATLAS; x++) { const fx = (x + .5) * w / ATLAS - .5, x0 = Math.max(0, Math.min(w - 1, Math.floor(fx))), x1 = Math.min(w - 1, x0 + 1), wx = Math.max(0, Math.min(1, fx - x0));
+            const a00 = 4 * (x0 + w * y0), a10 = 4 * (x1 + w * y0), a01 = 4 * (x0 + w * y1), a11 = 4 * (x1 + w * y1), b = 4 * (x + ATLAS * (y + ATLAS * l));
+            const w00 = (1 - wx) * (1 - wy), w10 = wx * (1 - wy), w01 = (1 - wx) * wy, w11 = wx * wy;
+            for (let c = 0; c < 3; c++) data[b + c] = Math.round(px[a00+c] * w00 + px[a10+c] * w10 + px[a01+c] * w01 + px[a11+c] * w11);
+            data[b + 3] = 255; } } });
       atlas = mkAtlas(data, ATLAS, L); }
     if (def.objOf && soup) { model.obj = new Uint8Array(pts.n); for (let i = 0; i < pts.n; i++) model.obj[i] = def.objOf(...model.toSource(pts.pos[i*3], pts.pos[i*3+1], pts.pos[i*3+2])); }
     if (def.liquid && soup) {   // the liquid's packets go after the scene's own, as object 1
@@ -1866,7 +2210,7 @@ async function start() {
     await rebuild(); applyMode(); $('cmp').innerHTML = ''; $('model').value = BUILT_IN[name] ? name : 'file';
   }
   function applyMode() { const tri = P.mode === 3 && triMesh; box.setEnabled(!tri); triMesh?.setEnabled(!!tri);
-    box.material = useSplat() ? drawMat : mat; scene.customRenderTargets = useSplat() ? splatTargets() : []; dirty = true; }
+    box.material = useSplat() ? drawMat : mat; touchLighting(); scene.customRenderTargets = useSplat() ? splatTargets() : []; dirty = true; }
 
   // ---- input
   let pings = [], lastPing = -1e9, now = 0, dirty = true, metric = null, metricAt = 0, buildMs = 0;
@@ -1884,15 +2228,15 @@ async function start() {
   addEventListener('keydown', e => { if (e.code === 'Space' && !e.target.closest?.('button,summary,input,select')) { e.preventDefault(); ping(); } });
   const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%', rough: v => v.toFixed(2), metal: v => v.toFixed(2), glow: v => v.toFixed(2), fog: v => v.toFixed(2), gi: v => v.toFixed(2), soft: v => v.toFixed(2), clear: v => Math.round(v * 100) + '%', diss: v => Math.round(v * 100) + '%', hard: v => Math.round(10 ** v), dens: v => v.toFixed(1) };
   for (const id in show) { const el = $(id), out = el.previousElementSibling, sync = () => { P[id] = +el.value; out.textContent = show[id](P[id]); };
-    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog', 'clear', 'diss', 'gi', 'soft'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else if (model.pts.n <= 60000) rebuild(); });
+    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['glow', 'diss'].includes(id)) touchLighting(); if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog', 'clear', 'diss', 'gi', 'soft'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else if (model.pts.n <= 60000) rebuild(); });
     el.addEventListener('change', () => { if (model && model.pts.n > 60000 && ['count', 'lambda', 'sharp'].includes(id)) { $('stats').textContent = 'Rebuilding…'; setTimeout(rebuild, 30); } }); }
   $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.mode = +b.dataset.mode; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('path').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.splat = b.dataset.splat === '1'; for (const x of $('path').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
-  $('two').addEventListener('change', e => { P.two = e.target.checked; });
+  $('two').addEventListener('change', e => { P.two = e.target.checked; touchLighting(); });
   $('shadow').addEventListener('change', e => { P.shadow = e.target.checked; applyMode(); });
-  $('single').addEventListener('change', e => { P.single = e.target.checked; });
+  $('single').addEventListener('change', e => { P.single = e.target.checked; touchLighting(); });
   $('uvtex').addEventListener('change', e => { P.uvtex = e.target.checked; });
-  $('gi').addEventListener('input', () => applyMode());
+  $('gi').addEventListener('input', () => { if (P.gi > 0 && !giClean && giFrames === 0) giFrames = 12; });
   $('ping').addEventListener('click', ping);
   const choose = async name => { try { $('stats').textContent = 'Building ' + name + '…'; await new Promise(r => setTimeout(r, 30)); await setModel(await BUILT_IN[name](scene), name); } catch (e) { console.error(e); $('stats').textContent = 'Could not build that scene: ' + e.message; } };
   $('model').addEventListener('change', e => choose(e.target.value));
@@ -1962,11 +2306,20 @@ async function start() {
       G.obj = new Uint8Array(G.n); for (let i = 0; i < G.n; i++) { const r = Math.hypot(G.pos[i*3], G.pos[i*3+1], G.pos[i*3+2]); G.obj[i] = r < .89 * FIT ? 1 : r < .96 * FIT ? 4 : 0; }
       dirty = true; }
     if (awake) { acc += dt; let e = 1; const sub = Math.min(1 / 240, .3 * G.h / (1.7 - .8 * model.mat));   // small packets need small steps to stay stable
-      while (acc > sub) { e = stepWaves(sub); acc -= sub; } dirty = true; if (e < 2e-4) { awake = false; G.u.fill(0); G.v.fill(0); } }
+      while (acc > sub) { e = stepWaves(sub); acc -= sub; } dirty = true; if (e < 2e-4) { awake = false; G.u.fill(0); G.v.fill(0); G.du?.fill(0); } }
     if (dirty || bakeEveryFrame) { dirty = false; if (useSplat()) uploadPackets(); else runBake(); }   // drawing themselves, packets need no field re-sum
-    if (useSplat()) setSplatUniforms(engine.getRenderWidth(), engine.getRenderHeight());
+    const sp = useSplat();
+    if (sp) {
+      const lk = `${P.shadow ? 1 : 0}|${P.two ? 1 : 0}|${P.glow}|${P.diss}|${P.single ? 1 : 0}`;
+      if (lk !== lastLightKey) { lastLightKey = lk; touchLighting(true); }
+      setSplatUniforms(engine.getRenderWidth(), engine.getRenderHeight());
+      if (!probeRunning) scene.customRenderTargets = splatTargets();
+    }
+    const ranGi = sp && P.gi > 0 && (forceAllPasses || giFrames > 0 || !giClean);
     if (metricAt && ms > metricAt) { metricAt = 0; refreshPhase(); metric = measure(); }
     setUniforms(engine.getRenderWidth(), engine.getRenderHeight()); scene.render();
+    if (ranGi) giReset = false;
+    if (sp && !forceAllPasses) { if (P.shadow && shadowDirty) shadowDirty = false; if (P.gi > 0) { if (!giClean && giFrames <= 0) giFrames = 12; if (giFrames > 0 && --giFrames === 0) giClean = true; } }
     if (ms > statAt) { statAt = ms + 500; const pct = v => isNaN(v) ? 'no surface' : v < .01 ? 'under 0.01%' : v.toFixed(2) + '%', m = metric;
       $('stats').innerHTML = [`${G.n.toLocaleString()} packets, ${(G.n * 16 / 1024).toFixed(0)} KB as a file`,
         ...(m ? [`Holes: ${m.holes.toFixed(1)}%`, `Surface error: ${pct(m.rms)} of model size`] : [model.probe ? 'Measuring…' : 'Loaded from packets: no source mesh to measure against']),
@@ -1979,23 +2332,35 @@ async function start() {
   const gpuMs = (counter, frames = 150, skip = 12) => new Promise(done => { const got = []; let seen = 0;
     const ob = scene.onAfterRenderObservable.add(() => { if (++seen > skip) got.push([counter()].flat().reduce((a, c) => a + c.counter.current, 0) / 1e6);
       if (got.length >= frames) { scene.onAfterRenderObservable.remove(ob); done(got.reduce((a, b) => a + b, 0) / got.length); } }); });
-  let benchSize = null, bakeEveryFrame = false;
+  let benchSize = null, bakeEveryFrame = false, probeRunning = false;
   async function compare(w = 1920, h = 1080) {
     if (!triMesh) return null; const keep = P.mode, keepSplat = P.splat, out = { w, h, packets: G.n, tris: model.soup.nT };
     benchSize = [w, h]; engine.setSize(w, h);
     P.splat = false;
     for (const [key, mode] of [['lit', 1], ['echo', 0], ['tri', 3]]) { P.mode = mode; applyMode(); if (mode === 0) pings = [{ t0: now - 2.5 }]; out[key] = await gpuMs(() => engine.gpuTimeInFrameForMainPass); }
-    P.mode = 1; P.splat = true; applyMode(); await gpuMs(() => engine.gpuTimeInFrameForMainPass, 30, 0);   // let the new passes settle
-    out.splatParts = []; for (const t of splatTargets()) out.splatParts.push(await gpuMs(() => t.renderTarget.gpuTimeInFrame, 90, 4)); out.splatParts.push(await gpuMs(() => engine.gpuTimeInFrameForMainPass, 90, 4)); out.splat = out.splatParts.reduce((a, b) => a + b, 0); P.splat = keepSplat;
+    P.mode = 1; P.splat = true; applyMode(); await gpuMs(() => engine.gpuTimeInFrameForMainPass, 30, 0);   // let shadows/GI settle for static timing
+    const settled = [...scene.customRenderTargets];   // exact targets running on steady-state frames (includes shadow+GI on moving scenes)
+    out.isDynamic = !!(model.ball || model.fluid || awake || model.name === 'plasma' || P.diss > 0); out.splatPasses = settled.length;
+    out.splatParts = []; for (const t of settled) out.splatParts.push(await gpuMs(() => t.renderTarget.gpuTimeInFrame, 90, 4));
+    out.splatParts.push(await gpuMs(() => engine.gpuTimeInFrameForMainPass, 90, 4));
+    out.splat = out.splatParts.reduce((a, b) => a + b, 0);   // steady-state frame (cached on static scenes; full on moving scenes)
+    forceAllPasses = true; await gpuMs(() => engine.gpuTimeInFrameForMainPass, 10, 0);
+    const allT = splatTargets(true); out.splatDynPasses = allT.length;
+    out.splatDynParts = []; for (const t of allT) out.splatDynParts.push(await gpuMs(() => t.renderTarget.gpuTimeInFrame, 60, 4));
+    out.splatDynParts.push(await gpuMs(() => engine.gpuTimeInFrameForMainPass, 60, 4));
+    out.splatDyn = out.splatDynParts.reduce((a, b) => a + b, 0);   // dynamic frame (all shadow + GI passes)
+    forceAllPasses = false; P.splat = keepSplat;
     P.mode = 1; applyMode(); bakeEveryFrame = true; out.bake = await gpuMs(() => bake.gpuTimeInFrame); bakeEveryFrame = false;
     out.packetBytes = G.n * 16; out.meshBytes = model.soup.nT * 3 * 27;      // position + normal as floats, colour as bytes, per corner
-    out.fieldBytes = DIM ** 3 * 12; out.targetBytes = w * h * (8 * 8 + 4);   // eight half-float targets and one depth buffer out.buildMs = buildMs;
+    out.fieldBytes = DIM ** 3 * 12; out.targetBytes = w * h * (10 * 8 + 4);      // ten half-float targets, one depth buffer
+    out.buildMs = buildMs;
     P.mode = keep; P.splat = keepSplat; applyMode(); benchSize = null; engine.resize(); return out;
   }
   $('bench').addEventListener('click', async () => {
     $('cmp').textContent = 'Measuring…'; const r = await compare(); if (!r) { $('cmp').textContent = 'No triangle version of this model to compare with.'; return; }
     const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`, ms = v => v.toFixed(2) + ' ms', kb = v => v > 2e6 ? (v / 1048576).toFixed(1) + ' MB' : (v / 1024).toFixed(0) + ' KB';
-    $('cmp').innerHTML = `At ${r.w}×${r.h}, per frame:<table>${row('Packets, rays through a grid', ms(r.lit))}${row('Packets drawing themselves', ms(r.splat))}${row('Packets, echo', ms(r.echo))}${row(`Triangles (${r.tris.toLocaleString()})`, ms(r.tri))}${row('Re-sum grid after a change (rays only)', ms(r.bake))}${row('Packet file', kb(r.packetBytes))}${row('Triangle data', kb(r.meshBytes))}${row('Field grid in GPU memory', kb(r.fieldBytes))}${row('Screen buffers, drawing themselves', kb(r.targetBytes))}</table>`;
+    const steadyLabel = r.isDynamic ? 'Packets drawing themselves (moving scene, all passes)' : 'Packets drawing themselves (static, cached shadow/GI)';
+    $('cmp').innerHTML = `At ${r.w}×${r.h}, per frame:<table>${row('Packets, rays through a grid', ms(r.lit))}${row(steadyLabel, ms(r.splat))}${row('Packets drawing themselves (dynamic, all passes)', ms(r.splatDyn))}${row('Packets, echo', ms(r.echo))}${row(`Triangles (${r.tris.toLocaleString()})`, ms(r.tri))}${row('Re-sum grid after a change (rays only)', ms(r.bake))}${row('Packet file', kb(r.packetBytes))}${row('Triangle data', kb(r.meshBytes))}${row('Field grid in GPU memory', kb(r.fieldBytes))}${row('Screen buffers, drawing themselves', kb(r.targetBytes))}</table>`;
   });
 
   // ---- checking the packets-draw-themselves picture against the exact field, ray by ray, on the CPU
@@ -2011,8 +2376,8 @@ async function start() {
       prev = { t, f }; t += Math.hypot(f[0], f[1]) > .15 ? Math.max(Math.abs(Math.atan2(f[1], f[0])) / K * .7, .002) : P.lambda / 8; }
     return null;
   }
-  function meshRay(o, d) {
-    const q = model.soup.pos; let best = null;
+  function meshRayFull(o, d) {
+    const q = model.soup.pos; let best = null, cos = 1;
     const b = o.x * d.x + o.y * d.y + o.z * d.z; if (o.x * o.x + o.y * o.y + o.z * o.z - b * b > 3 * FIT * FIT) return null;
     for (let i = 0; i < q.length; i += 9) {
       const e1x = q[i+3] - q[i], e1y = q[i+4] - q[i+1], e1z = q[i+5] - q[i+2], e2x = q[i+6] - q[i], e2y = q[i+7] - q[i+1], e2z = q[i+8] - q[i+2];
@@ -2020,36 +2385,62 @@ async function start() {
       if (Math.abs(det) < 1e-12) continue;
       const inv = 1 / det, tx = o.x - q[i], ty = o.y - q[i+1], tz = o.z - q[i+2], u = (tx * px + ty * py + tz * pz) * inv; if (u < 0 || u > 1) continue;
       const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x, v = (d.x * qx + d.y * qy + d.z * qz) * inv; if (v < 0 || u + v > 1) continue;
-      const t = (e2x * qx + e2y * qy + e2z * qz) * inv; if (t > 0 && (best === null || t < best)) best = t;
+      const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+      if (t > 0 && (best === null || t < best)) { best = t;
+        const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x, nl = Math.hypot(nx, ny, nz) || 1;
+        cos = Math.abs((nx * d.x + ny * d.y + nz * d.z) / nl); }
     }
-    return best;
+    return best === null ? null : { t: best, cos };
   }
+  const meshRay = (o, d) => { const r = meshRayFull(o, d); return r ? r.t : null; };
   // against = 'mesh' compares the picture with the triangles the packets were made from; 'field' with the exact wave field.
   async function measureSplat(rays = 20000, against = 'field') {
-    const reference = against === 'mesh' ? meshRay : marchCPU;
-    const keep = [P.mode, P.splat]; P.mode = 1; P.splat = true; applyMode(); scene.customRenderTargets = [...splatTargets(), probe];
+    const keep = [P.mode, P.splat]; P.mode = 1; P.splat = true; applyMode();
+    const pr = ensureProbe(); probeRunning = true; scene.customRenderTargets = [...splatTargets(true), pr];
     for (let i = 0; i < 3; i++) await new Promise(done => scene.onAfterRenderObservable.addOnce(done));
-    const px = await probe.readPixels(), { width: w, height: h } = probe.getSize(); [P.mode, P.splat] = keep; applyMode();
-    const rnd = seeded(5), I = BABYLON.Matrix.Identity(); let both = 0, holes = 0, extra = 0, sq = 0, worst = 0, off = 0, inShade = 0, falseLit = 0, falseShade = 0; const errs = [], whyHole = {}, holeList = [];
+    const px = await pr.readPixels(), { width: w, height: h } = pr.getSize(); probeRunning = false; [P.mode, P.splat] = keep; applyMode();
+    const rnd = seeded(5), I = BABYLON.Matrix.Identity(); let both = 0, holes = 0, extra = 0, sq = 0, worst = 0, ssq = 0, sworst = 0, off = 0, inShade = 0, falseLit = 0, falseShade = 0; const errs = [], serrs = [], whyHole = {}, holeList = [];
     for (let s = 0; s < rays; s++) { const x = Math.floor(rnd() * w), y = Math.floor(rnd() * h), ray = scene.createPickingRay(x + .5, y + .5, I, cam), o = ray.origin, d = ray.direction;
-      const ref = reference(o, d), q = 4 * (x + w * (PROBE_FLIP ? h - 1 - y : y)), hit = px[q + 3] > .5;
-      if (ref !== null && hit) { const e = Math.hypot(px[q] - o.x - d.x * ref, px[q+1] - o.y - d.y * ref, px[q+2] - o.z - d.z * ref);
-        if (e > .06) off++; else { both++; sq += e * e; worst = Math.max(worst, e); errs.push(e);
+      const rf = against === 'mesh' ? meshRayFull(o, d) : (() => { const t = marchCPU(o, d); return t === null ? null : { t, cos: 1 }; })();
+      const ref = rf ? rf.t : null, q = 4 * (x + w * (PROBE_FLIP ? h - 1 - y : y)), hit = px[q + 3] > .5;
+      if (ref !== null && hit) { const e = Math.hypot(px[q] - o.x - d.x * ref, px[q+1] - o.y - d.y * ref, px[q+2] - o.z - d.z * ref), se = e * rf.cos;
+        if (e > .06) off++; else { both++; sq += e * e; worst = Math.max(worst, e); errs.push(e); ssq += se * se; sworst = Math.max(sworst, se); serrs.push(se);
           if (P.shadow && against === 'mesh') {   // true shadow: does the mesh block the way from the true surface point to the light?
             const sx = o.x + d.x * ref, sy = o.y + d.y * ref, sz = o.z + d.z * ref, lx = lightPos.x - sx, ly = lightPos.y - sy, lz = lightPos.z - sz, ll = Math.hypot(lx, ly, lz), ld = { x: lx / ll, y: ly / ll, z: lz / ll };
             const truth = meshRay({ x: sx + ld.x * SHEPS, y: sy + ld.y * SHEPS, z: sz + ld.z * SHEPS }, ld) !== null, drawn = px[q + 3] - 1;
             if (truth) inShade++; if (truth && drawn < .5) falseLit++; if (!truth && drawn >= .5) falseShade++; } } }
       else if (ref !== null) { holes++; const a = px[q + 3], why = a > -.5 ? 'noData' : px[q] > 1e3 ? 'firstStageFailed' : px[q] < ref - .03 ? 'inFront' : px[q] > ref + .03 ? 'behind' : a < -1.5 ? 'grazing' : px[q + 1] < THR ? 'weak' : 'phase'; whyHole[why] = (whyHole[why] || 0) + 1; if (holeList.length < 400) holeList.push([o.x + d.x * ref, o.y + d.y * ref, o.z + d.z * ref, px[q], px[q+1], px[q+2], a, x, y]); } else if (hit) extra++; }
-    const on = both + off + holes; errs.sort((a, b) => a - b);
-    return { whyHole, holeList, inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
+    const on = both + off + holes; errs.sort((a, b) => a - b); serrs.sort((a, b) => a - b);
+    return { whyHole, holeList, inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100, surfRms: Math.sqrt(ssq / both) / FIT * 100, surfP95: serrs[Math.floor(serrs.length * .95)] / FIT * 100, surfWorst: sworst / FIT * 100 };
   }
   let SHEPS = .01; let PROBE_FLIP = true;    // read-back rows run bottom to top
-  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, set giTune(v) { [GI_M, GI_DISC, GI_K, GI_SKY, GI_BOUNCE, GI_REACH] = v; }, giS, meshRay, GIW, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO, STRANDS, GLOW] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, get probe() { return ensureProbe(); }, set foot(v) { FOOT = v; touchLighting(); }, set disc(v) { DISC = v; touchLighting(); }, set graze(v) { GRAZE = v; touchLighting(); }, set agree(v) { AGREE = v; touchLighting(); }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; touchLighting(); }, set gate(v) { GATE = v; touchLighting(); }, set facing(v) { FACING = v; touchLighting(); }, set edgeAA(v) { EDGE_AA = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, set giTune(v) { [GI_M, GI_DISC, GI_K, GI_SKY, GI_BOUNCE, GI_REACH] = v; touchLighting(); }, giS, meshRay, GIW, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO, STRANDS, GLOW] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; touchLighting(); }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; touchLighting(); }, set slope(v) { SLOPE = v; touchLighting(); }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; touchLighting(); }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes, touchLighting, set forceAll(v) { forceAllPasses = v; },
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; }, calibre, choose, rebuild, set gpuBuild(v) { GPU_BUILD = v; }, get gpuBuild() { return GPU_BUILD; }, get fluid() { return fluid; }, FLUID, pack, unpack, quantise, threadOrder, set lock(v) { model.lock = v; rebuild(); } };
   const first = new URLSearchParams(location.search).get('scene');
   if (first && BUILT_IN[first]) { await setModel(BUILT_IN.figure(scene), 'figure'); await choose(first); } else await setModel(BUILT_IN.figure(scene), 'figure');
   const su = new URLSearchParams(location.search).get('stream');   // a .rss file read from the network as it arrives
   if (su) { const r = await fetch(su); if (r.ok) playStream(r.body, su.split('/').pop().replace(/\.rss$/i, ''), +r.headers.get('content-length')); else $('stats').textContent = 'Could not fetch ' + su; }
+  if (new URLSearchParams(location.search).get('bench') === '1') {
+    const pre = document.createElement('pre'); pre.id = 'benchOut';
+    pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:540px;max-height:85vh;overflow:auto;background:#111e;color:#9f9;padding:8px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
+    pre.textContent = 'Running ?bench=1…'; document.body.appendChild(pre);
+    setTimeout(async () => {
+      const out = { splatAcc: {}, cmp: {} };
+      for (const name of ['cube', 'figure', 'knot']) {
+        await choose(name);
+        const m = await measureSplat(20000, 'mesh');
+        out.splatAcc[name] = { n: G.n, buildMs: +buildMs.toFixed(1), holes: +m.holes.toFixed(2), extra: +m.extra.toFixed(2), wrongLayer: +m.wrongLayer.toFixed(2),
+          median: +m.median.toFixed(3), p95: +m.p95.toFixed(3), rms: +m.rms.toFixed(3), worst: +m.worst.toFixed(3),
+          surfRms: +m.surfRms.toFixed(3), surfP95: +m.surfP95.toFixed(3), surfWorst: +m.surfWorst.toFixed(3), whyHole: m.whyHole };
+      }
+      for (const name of ['figure', 'knot', 'show']) {
+        await choose(name);
+        out.cmp[name] = await compare(1920, 1080);
+      }
+      await choose('show');
+      pre.textContent = 'BENCH_DONE ' + JSON.stringify(out);
+    }, 300);
+  }
 }
 start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
 </script>
