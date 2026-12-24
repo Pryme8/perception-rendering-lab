@@ -160,23 +160,79 @@ Left off by default because of the cube: the skipped packets were helping reject
 
 **Depth buffers** now single channel: 68 to 56 bytes a pixel (141 MB to 116 MB at 1080p, computed, not read back).
 
-**Soft outlines** (`rs.soft`, on by default). The final pass reads how comfortably each pixel passes the surface
-test (strength, phase, grazing angle) at the pixel and its four neighbours, places the outline between pixel
-centres by linear interpolation, and writes that as coverage. No extra pass; main-pass GPU time 0.008 ms with
-and without. It can only act where the neighbour across the outline has wave data. Share of outline pixels
-softened, 777×949 picture:
+**Soft outlines: tried and removed.** Coverage from the surface-test margin softened about half the cube's
+outline and 7 to 15% of curved outlines at no GPU cost, but the owner judged the edges worse; smoothing is left
+to a post-process.
 
-| Model | Inside pixels | Outside pixels |
+## Edge discs cut at the fold (2026-12-24)
+
+Cause of the bites along box edges in the self-drawn path: a disc from one face hangs past the edge and covers the
+face behind it. Of the cube's missing pixels, two thirds had a corrected depth in front of the true surface.
+Fix: at build time each packet beside an outward fold stores the plane of the face round the corner (two at a
+corner); its disc is discarded past that plane (slack 0.1 disc radii). Packet record on the GPU grows from 16 to
+24 floats; the file is unchanged.
+
+Cube, 12,000 rays against the exact field (8,125 on the surface), 777×949:
+
+| | Before | After |
 |---|---|---|
-| Cube | 958 of 1,938 | 626 of 1,901 |
-| Figure | 377 of 2,738 | 371 of 2,672 |
-| Knot | 230 of 3,099 | 413 of 2,747 |
-| Figure, discs 1.5 times wider | 1,033 of 2,719 | 811 of 2,674 |
-| Knot, discs 1.5 times wider | 1,450 of 3,575 | 1,161 of 3,128 |
+| Missing pixels | 2.09% | 1.56% |
+| of which in front of the true surface | 101 rays | 1 ray |
+| Drawn on the wrong layer | 0.55% | 0.20% |
+| RMS error | 0.139% | 0.044% |
 
-No pixel away from an outline changed. The rest of the outline is set by where the first-pass discs end, which
-is still a hard edge; closing that needs coverage from the disc pass. Quality was judged by these counts only,
-not by eye or against a supersampled reference.
+The remaining missing pixels fail the first-stage test (not yet diagnosed; likely grazing outline pixels).
+Inward folds and curved creases are not handled.
+
+## Shadows (2026-12-24)
+
+The packets draw themselves once more from a point light: discs, wave sum, phase step, and a confirm round, at
+1024×1024. The result is the distance from the light to the first surface; the final pass compares against it
+with four blended taps and a margin of 0.02. Self-drawn path only.
+
+Share of surface pixels whose shadow state differs from the source mesh (ray from the true point to the light):
+
+| Model (surface rays) | Wrongly lit | Wrongly shadowed |
+|---|---|---|
+| Cube (2,373), no confirm round | 0.00% | 6.95% (teeth cast by discs hanging past edges) |
+| Cube, confirm round | 0.00% | 0.30% |
+| Knot (894), confirm round | 1.69% | 0.45% |
+| Knot, discs only (no wave sum), earlier light setup | 1.94% | 0.97% |
+
+Measured before the edge-disc cut above, which should also help; not re-measured. Figure numbers were spoiled by
+the camera being moved during the run. Light passes cost 0.33 to 1.2 ms at 1024×1024 with the confirm round
+(knot 0.44 ms, cube 1.2 ms), about the cost of the camera passes again. A slope-scaled margin was tried instead
+of the confirm round: it cut the cube's teeth to 1.8% but raised wrongly lit pixels on the knot from 1.7% to 6%.
+
+## Collision from the wave sum (2026-12-24)
+
+`contact(x, y, z)` runs the same sum on the CPU and returns the distance outside the surface (phase / K), the
+outward direction (weighted normals) and the strength, or nothing when the strength is under the threshold.
+Checked at 500 fresh surface points per model, offset along the true normal by a fraction of the wavelength:
+
+| Model | Distance error (RMS), on surface to ±0.25 λ | Direction error | No answer beyond |
+|---|---|---|---|
+| Knot (λ 0.2) | 0.04 to 0.06% of model size | 0.5 to 0.9° | +0.4 λ outside |
+| Cube (λ 0.2) | 0.03 to 0.05% outside; 0.16 to 0.66% inside (worst 4.4% near edges) | 0 to 7° | +0.4 λ outside, -0.4 λ inside |
+| Figure (λ 0.13) | 0.22 to 0.70% (worst 6.9%, where limbs meet) | 4 to 10° | +0.4 λ outside |
+
+4 to 13 microseconds a query in JavaScript. The limit is the thin shell: farther than about 0.4 wavelengths from
+the surface there is no answer, so fast or deep objects need swept queries or a remembered contact.
+
+**Dropping ball scene.** A ball and a slab as one packet set. The slab's field is the collider: the ball asks
+`contact` at points below its centre, leaving out its own packets. The ball is a single soft body with one squash
+amount (height scaled by s, width by 1/√s); hardness is its spring stiffness, density sets its mass. Ground
+height found through the field matched the mesh to within the 7 printed digits (difference under 1e-7 after
+settling). Smallest s on first impact, drop of about 1.26 units, ball radius 0.345:
+
+| Stiffness | Density | Smallest s | Resting s |
+|---|---|---|---|
+| 40 | 8 | 0.30 (the limit) | not settled in 3 s |
+| 316 | 2 | 0.69 | 0.98 |
+| 6,310 | 2 | 0.93 | 1.00 |
+
+This is a one-number squash, not per-packet soft-body physics: no bulge at the contact patch, no volume
+solver, no rotation or sideways motion. Moving packets work only in the self-drawn path, which needs no re-sum.
 
 ## What is and is not new
 
