@@ -503,6 +503,42 @@ gathered light; one lamp. This is surfel-based light gathering, a known family (
 games); nothing is claimed as new beyond the packets, their file order and the wave sum already supplying the
 parts. No prior-art search was made.
 
+## Gathered light, whole every frame (2026-12-24, later)
+
+The owner saw the running average build up and asked for it to be immediate. Two attempts:
+
+1. **Blend faster where the light changed** (per-packet quick average, jump when it is more than four times its
+   own noise from the stored value). After a doubling of the sky: half-way in 4 frames instead of 16, 90% in 20
+   instead of 48. Still visibly builds up. Dropped.
+2. **No averaging over time at all** (kept). The first 1,024 packets of the file are the places that gather.
+   Each sends 64 rays, the same ones every frame, against the first 384 packets as discs. A second pass gives
+   every packet a weighted mix of the gathering places near it that face much the same way (reach 0.7 of their
+   spacing). The wave sum carries that to the pixels as before. A hit also returns the light gathered there last
+   frame, so each frame adds a bounce; a hit on a glowing object returns its glow, so glowing objects light
+   their surroundings.
+
+Measured (same reference and settings as the table above; 777 by 949 window):
+
+| | Correlation with mesh ray tracing | RMS difference | Cost |
+|---|---|---|---|
+| Torus knot | 0.982 | 0.0080 | rays 0.26 ms + spread 0.22 ms |
+| Figure | 0.961 | 0.0106 | rays 0.26 ms + spread 0.22 ms |
+
+After a doubling of the sky on the ball scene, the packets whose light changed were 94% of the way after one
+frame, 97% after three, 99.7% after four (the remainder is later bounces arriving one a frame).
+
+How the pass is laid out matters: 1,024 pixels each looping over 64 rays cost about 3.4 ms; the same rays as
+16 copies of the picture with 4 rays each, added up by a tiny pass, cost 0.26 ms.
+
+Seen: with glow 1.5 on the ball, the slab around it and its shadow are lit warm.
+
+Not measured: flicker in a still scene (the rays are fixed, so none is expected; a reading on the ball scene
+differed between two frames, probably because the ball was still moving). The bounced and glow parts have no
+reference. Limits: light detail finer than the spacing of 1,024 places is smoothed away (close contact
+shadows, thin parts); glow reaches other surfaces only through the 384 coarse discs, so a small glowing object
+can be missed; one lamp. This layout is close to irradiance caching and surfel light gathering; nothing new is
+claimed beyond the file's first packets serving as both the cache and the scene. No prior-art search was made.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit
