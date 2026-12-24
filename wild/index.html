@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Support-map rendering</title>
+<style>
+  :root { color-scheme: dark; --ink:#e9e6df; --dim:#a09b92; --line:#ffffff24; --hot:#7fc4b8; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#0c0d10; color:var(--ink);
+    font:14px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+  canvas#c { position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+  #panel { position:fixed; left:16px; top:16px; width:280px; max-height:calc(100% - 32px); overflow:auto;
+    background:#14151ae8; border:1px solid var(--line); border-radius:8px; }
+  summary { padding:10px 14px; font-weight:600; cursor:pointer; }
+  .body { padding:2px 14px 14px; display:grid; gap:11px; }
+  label { display:grid; grid-template-columns:1fr auto; gap:2px 8px; align-items:center; }
+  label output { color:var(--dim); font-variant-numeric:tabular-nums; }
+  input[type=range] { grid-column:1/-1; width:100%; margin:0; accent-color:var(--hot); }
+  select, button { font:inherit; color:inherit; background:#22242b; border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
+  button { cursor:pointer; } #measure { background:var(--hot); color:#0c1a18; font-weight:600; border:0; }
+  label.check { grid-template-columns:auto 1fr; } .check input { accent-color:var(--hot); margin:0; }
+  #map { display:flex; gap:10px; align-items:center; color:var(--dim); font-size:13px; }
+  #map canvas { width:84px; height:84px; border:1px solid var(--line); border-radius:4px; image-rendering:pixelated; flex:none; }
+  #stats { color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; border-top:1px solid var(--line); padding-top:10px; white-space:pre-line; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; font-variant-numeric:tabular-nums; }
+  td,th { padding:2px 4px; text-align:right; } td:first-child,th:first-child { text-align:left; } th { color:var(--dim); font-weight:500; }
+  #hint { position:fixed; right:16px; bottom:14px; color:var(--dim); font-size:13px; pointer-events:none; }
+  #error { position:fixed; inset:0; display:none; place-content:center; padding:24px; text-align:center; background:#0c0d10; }
+  :focus-visible { outline:2px solid var(--hot); outline-offset:2px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<details id="panel" open>
+  <summary>Support-map rendering</summary>
+  <div class="body">
+    <label>Scene<select id="scene">
+      <option value="car">Car (19 convex parts)</option>
+      <option value="morph">Morph (one part)</option>
+      <option value="test">Accuracy shapes</option>
+      <option value="bench">100 shapes</option></select></label>
+    <label>View<select id="mode">
+      <option value="0">Lit</option><option value="1">Normals</option>
+      <option value="2">Error vs exact ray tracing</option><option value="3">Exact ray tracing</option></select></label>
+    <label id="morphRow">Morph<output></output><input type="range" id="morph" min="0" max="7" step="0.01" value="0.5"></label>
+    <label class="check" id="autoRow"><input type="checkbox" id="auto" checked>Animate morph</label>
+    <div id="map"><canvas id="mapc" width="64" height="64"></canvas><span>This flat image is the whole 3D shape: brightness is how far it reaches in each direction.</span></div>
+    <label>Map size<select id="size"><option>32</option><option>64</option><option selected>128</option><option>256</option></select></label>
+    <label>Portal steps (max)<output></output><input type="range" id="iters" min="0" max="48" step="1" value="24"></label>
+    <label class="check"><input type="checkbox" id="polish" checked>Refine normals</label>
+    <label class="check"><input type="checkbox" id="shadows" checked>Shadows</label>
+    <button id="measure">Measure accuracy and speed</button>
+    <div id="stats"></div>
+  </div>
+</details>
+<div id="hint">Drag to orbit, scroll to zoom.</div>
+<div id="error" role="alert"></div>
+<script type="module">
+const $ = id => document.getElementById(id);
+const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
+
+// ------------------------------------------------------------ support functions (CPU side, used only to bake maps)
+// A support mapping x(n) returns the farthest point of a convex shape in unit direction n. Everything below is arithmetic on x.
+const sg = x => Math.abs(x) < 1e-9 ? 0 : Math.sign(x), dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const box = (a, b, c) => n => [a * sg(n[0]), b * sg(n[1]), c * sg(n[2])];
+const sph = r => n => [r * n[0], r * n[1], r * n[2]];
+const ell = (a, b, c) => n => { const l = Math.hypot(a * n[0], b * n[1], c * n[2]); return [a * a * n[0] / l, b * b * n[1] / l, c * c * n[2] / l]; };
+const cylY = (r, H) => n => { const q = Math.hypot(n[0], n[2]); return q < 1e-9 ? [0, H * sg(n[1]), 0] : [r * n[0] / q, H * sg(n[1]), r * n[2] / q]; };
+const cylZ = (r, H) => n => { const q = Math.hypot(n[0], n[1]); return q < 1e-9 ? [0, 0, H * sg(n[2])] : [r * n[0] / q, r * n[1] / q, H * sg(n[2])]; };
+const pts = P => n => { let m = -1e9, b = P[0]; for (const p of P) { const v = dot3(p, n); if (v > m) { m = v; b = p; } } return b; };
+const coneY = (r, H) => n => { const q = Math.hypot(n[0], n[2]) || 1e-9, base = [r * n[0] / q, -H, r * n[2] / q]; return dot3(base, n) > H * n[1] ? base : [0, H, 0]; };
+const sum = (...f) => n => f.reduce((s, g) => { const p = g(n); return [s[0] + p[0], s[1] + p[1], s[2] + p[2]]; }, [0, 0, 0]);   // Minkowski sum
+const hull = (...f) => n => f.map(g => g(n)).reduce((a, b) => dot3(b, n) > dot3(a, n) ? b : a);                               // convex hull of a union
+const off = (f, v) => n => { const p = f(n); return [p[0] + v[0], p[1] + v[1], p[2] + v[2]]; };                                // translation
+
+const SHAPES = {
+  cube: box(.72, .72, .72), ball: sph(.95), tetra: pts([[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]].map(p => p.map(x => x * .72))),
+  can: cylY(.72, .8), cone: coneY(.9, .8), octa: pts([[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]].map(p => p.map(x => x * 1.1))),
+  coin: sum(cylY(.95, .1), sph(.08)), egg: ell(.6, 1.05, .6),
+  tEll: ell(1, .6, .45), tBox: box(.8, .55, .4), tCyl: cylY(.6, .7),
+  body: sum(box(1.75, .22, .72), sph(.14)), well: cylZ(.47, 1.2),
+  cabin: sum(hull(off(box(.95, .01, .66), [-.15, 0, 0]), off(box(.5, .01, .55), [-.25, .5, 0])), sph(.1)),
+  glass: sum(hull(off(box(.854, .01, .6456), [-.174, .12, 0]), off(box(.566, .01, .5752), [-.238, .44, 0])), sph(.1)),
+  wheel: sum(cylZ(.36, .1), sph(.06)), hub: sum(cylZ(.2, .02), sph(.02)),
+  lamp: ell(.08, .1, .16), tail: ell(.06, .08, .18), bumper: sum(box(.03, .02, .7), sph(.07)),
+};
+const NAMES = Object.keys(SHAPES), LAYER = Object.fromEntries(NAMES.map((n, i) => [n, i]));
+const MORPH = ['cube', 'ball', 'tetra', 'can', 'cone', 'octa', 'coin', 'egg'];
+const REF = { tEll: [1, 1, .6, .45], tBox: [2, .8, .55, .4], tCyl: [3, .6, .7, 0] };   // exact intersections exist for these
+
+let S = 128, maps, bound = [], mid = [];
+function octDir(i, j) {
+  const x = i / (S - 1) * 2 - 1, y = j / (S - 1) * 2 - 1, z = 1 - Math.abs(x) - Math.abs(y);
+  const v = z < 0 ? [(1 - Math.abs(y)) * Math.sign(x || 1), (1 - Math.abs(x)) * Math.sign(y || 1), z] : [x, y, z];
+  const l = Math.hypot(...v); return v.map(a => a / l);
+}
+function bake() {
+  maps = new Float32Array(S * S * 4 * NAMES.length); bound = []; mid = [];
+  NAMES.forEach((name, L) => { const f = SHAPES[name], c = [0, 0, 0], base = L * S * S * 4;
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const x = f(octDir(i, j)); maps.set(x, base + (j * S + i) * 4); for (let k = 0; k < 3; k++) c[k] += x[k] / (S * S); }
+    let m = 0; for (let k = 0; k < S * S; k++) m = Math.max(m, Math.hypot(maps[base + k*4] - c[0], maps[base + k*4+1] - c[1], maps[base + k*4+2] - c[2]));
+    mid[L] = c; bound[L] = m * 1.02; });       // mid: a point inside the shape; bound: radius of a sphere around it that holds the shape
+}
+
+// ------------------------------------------------------------ scenes: lists of parts
+const rot = (ax, ay, az) => { const [a, b, c] = [ax, ay, az].map(Math.cos), [d, e, f] = [ax, ay, az].map(Math.sin);
+  return [[b*c, d*e*c - a*f, a*e*c + d*f], [b*f, d*e*f + a*c, a*e*f - d*c], [-e, d*b, a*b]]; };
+const part = (shape, c, col, o = {}) => ({ shape, c, col, s: o.s ?? 1, R: o.R ?? rot(0, 0, 0), kind: o.kind ?? 0, cut: o.cut ?? [-1, -1], gloss: o.gloss ?? .25, to: o.to, blend: 0 });
+function carScene() {
+  const p = [part('body', [0, .62, 0], [.78, .08, .07], { cut: [1, 2], gloss: .7 }),
+    part('well', [1.2, .4, 0], [.06, .06, .07], { kind: 1 }), part('well', [-1.2, .4, 0], [.06, .06, .07], { kind: 1 }),
+    part('cabin', [0, .92, 0], [.78, .08, .07], { gloss: .7 }), part('glass', [0, .92, 0], [.05, .09, .14], { gloss: 1 })];
+  for (const x of [1.2, -1.2]) for (const z of [.74, -.74]) {
+    p.push(part('wheel', [x, .42, z], [.03, .03, .035], { gloss: .1 }), part('hub', [x, .42, z + Math.sign(z) * .15], [.7, .72, .75], { gloss: .9 })); }
+  for (const z of [.48, -.48]) p.push(part('lamp', [1.86, .7, z], [1.6, 1.5, 1.1]), part('tail', [-1.87, .72, z], [1.3, .08, .05]));
+  p.push(part('bumper', [1.9, .45, 0], [.5, .52, .55], { gloss: .9 }), part('bumper', [-1.9, .45, 0], [.5, .52, .55], { gloss: .9 }));
+  return { parts: p, target: [0, .7, 0], dist: 7.5 };
+}
+const morphScene = () => ({ parts: [part('cube', [0, 1.15, 0], [.82, .62, .3], { gloss: .5, R: rot(.35, .5, .1) })], target: [0, 1.1, 0], dist: 6 });
+const testScene = () => ({ parts: [part('tEll', [-2.2, 1, 0], [.8, .45, .3], { R: rot(.3, .4, .2) }), part('tBox', [0, 1, 0], [.35, .6, .8], { R: rot(.5, .6, .1) }),
+  part('tCyl', [2.1, 1, 0], [.5, .75, .4], { R: rot(.9, .2, .3) })], target: [0, .9, 0], dist: 8 });
+function benchScene() {
+  let s = 12345; const rnd = () => (s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32; const p = [];
+  for (let i = 0; i < 100; i++) { const k = ['tEll', 'tBox', 'tCyl'][i % 3];
+    p.push(part(k, [(i % 10 - 4.5) * 1.15, .55 + rnd() * .5, (Math.floor(i / 10) - 4.5) * 1.15], [.3 + rnd() * .6, .3 + rnd() * .6, .3 + rnd() * .6],
+      { s: .42 + rnd() * .12, R: rot(rnd() * 6, rnd() * 6, rnd() * 6), gloss: rnd() })); }
+  return { parts: p, target: [0, .4, 0], dist: 13 };
+}
+const SCENES = { car: carScene, morph: morphScene, test: testScene, bench: benchScene };
+
+// ------------------------------------------------------------ shader
+const WGSL = filterable => /* wgsl */`
+struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, opt: vec4f, sun: vec4f, dbg: vec4f };
+// m0..m2: rows of the world-to-local matrix, w = centre. a: bound radius, map A, map B, blend. k: kind, cutter 1, cutter 2, exact type.
+struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, col: vec4f, k: vec4f, dims: vec4f, mid: vec4f };
+struct Hit { t: f32, n: vec3f, ok: bool };
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> parts: array<Part>;
+@group(0) @binding(2) var maps: texture_2d_array<f32>;
+${filterable ? '@group(0) @binding(3) var smp: sampler;' : ''}
+
+fn octEnc(n: vec3f) -> vec2f {
+  var p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+  if (n.z < 0.) { p = (1. - abs(p.yx)) * vec2f(select(-1., 1., p.x >= 0.), select(-1., 1., p.y >= 0.)); }
+  return p * .5 + .5;
+}
+fn smap(layer: i32, n: vec3f) -> vec3f {
+  let S = f32(textureDimensions(maps).x); let x = octEnc(n) * (S - 1.);
+  ${filterable ? 'return textureSampleLevel(maps, smp, (x + .5) / S, layer, 0.).xyz;' : `
+  let i = vec2i(floor(x)); let f = x - floor(x); let j = min(i + 1, vec2i(i32(S) - 1));
+  return mix(mix(textureLoad(maps, i, layer, 0).xyz, textureLoad(maps, vec2i(j.x, i.y), layer, 0).xyz, f.x),
+             mix(textureLoad(maps, vec2i(i.x, j.y), layer, 0).xyz, textureLoad(maps, j, layer, 0).xyz, f.x), f.y);`}
+}
+// Farthest point of part pi in unit direction n, relative to its inside point. Blending two maps is a Minkowski blend:
+// every in-between is a valid convex shape, and no correspondence between the two shapes is needed.
+fn sup(pi: i32, n: vec3f) -> vec3f {
+  let a = parts[pi].a; var x = smap(i32(a.y), n);
+  if (a.w > 0.) { x = mix(x, smap(i32(a.z), n), a.w); }
+  return x - parts[pi].mid.xyz;
+}
+// The plane with normal N that just touches the shape cuts the ray at this distance. It is never past the true entry point,
+// and the true surface normal is the N that makes it largest.
+fn fev(pi: i32, N: vec3f, o: vec3f, d: vec3f) -> f32 {
+  let n = normalize(N); return dot(n, sup(pi, n) - o) / min(dot(n, d), -1e-6);
+}
+fn perp(v: vec2f) -> vec2f { return vec2f(-v.y, v.x); }
+fn cr(a: vec2f, b: vec2f) -> f32 { return a.x * b.y - a.y * b.x; }
+fn inTri(a: vec2f, b: vec2f, c: vec2f) -> bool {          // is the ray (the 2D origin) inside triangle abc?
+  let s1 = cr(a, b); let s2 = cr(b, c); let s3 = cr(c, a);
+  return (s1 >= 0. && s2 >= 0. && s3 >= 0.) || (s1 <= 0. && s2 <= 0. && s3 <= 0.);
+}
+// Where a ray enters one part (local space, unit direction).
+//  1. Looking along the ray, the shape's outline is given directly by support points for directions square to the ray.
+//     Walk a triangle of them until it surrounds the ray, or until one direction proves the ray passes outside (exact miss).
+//  2. That triangle is a "portal" inside the shape that the ray passes through. Ask for the farthest point along the
+//     portal's normal and swap it in, which moves the portal out towards the surface. Stop when it cannot move further.
+//  3. Polish the normal with one step of the search described at fev. Portal and plane bracket the true distance.
+fn enter(pi: i32, oo: vec3f, d: vec3f) -> Hit {
+  var r: Hit; r.ok = false; r.t = 1e9; r.n = vec3f(0., 1., 0.);
+  let rb = parts[pi].a.x; let o = oo - parts[pi].mid.xyz; let bq = dot(o, d);
+  if (dot(o, o) - bq * bq > rb * rb) { return r; }
+  let e1 = normalize(cross(d, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(d.x) > .7))); let e2 = cross(d, e1);
+  var w = vec2f(dot(o, e1), dot(o, e2)); if (dot(w, w) < 1e-12) { w = vec2f(1., 0.); }
+  var A = sup(pi, normalize(w.x * e1 + w.y * e2)); var a = vec2f(dot(A - o, e1), dot(A - o, e2));
+  if (dot(a, w) < 0.) { return r; }
+  w = -a; if (dot(w, w) < 1e-14) { w = vec2f(1., 0.); }
+  var B = sup(pi, normalize(w.x * e1 + w.y * e2)); var b = vec2f(dot(B - o, e1), dot(B - o, e2));
+  if (dot(b, w) < 0.) { return r; }
+  var C = A; var c = a; var found = false;
+  for (var k = 0; k < 12; k++) {
+    w = perp(b - a); if (dot(w, a) > 0.) { w = -w; }
+    if (dot(w, w) < 1e-16) { return r; }
+    C = sup(pi, normalize(w.x * e1 + w.y * e2)); c = vec2f(dot(C - o, e1), dot(C - o, e2));
+    if (dot(c, w) < 0.) { return r; }
+    var q = perp(c - a); if (dot(q, b - a) > 0.) { q = -q; }
+    if (dot(q, a) < 0.) { b = c; B = C; continue; }
+    q = perp(c - b); if (dot(q, a - b) > 0.) { q = -q; }
+    if (dot(q, b) < 0.) { a = c; A = C; continue; }
+    found = true; break;
+  }
+  if (!found) { return r; }
+  var n = -d; let iters = i32(u.view.w); let tol = 1e-4 * rb;
+  for (var it = 0; it <= iters; it++) {
+    var m = cross(B - A, C - A); if (dot(m, d) > 0.) { m = -m; }
+    let ml = length(m); if (ml < 1e-14) { break; }
+    n = m / ml; if (it == iters) { break; }
+    let X = sup(pi, n); if (dot(X - A, n) < tol) { break; }
+    let x = vec2f(dot(X - o, e1), dot(X - o, e2));
+    if (inTri(x, a, b)) { C = X; c = x; } else if (inTri(x, b, c)) { A = X; a = x; } else { B = X; b = x; }
+  }
+  let cd = min(dot(n, d), -1e-6); let tp = dot(n, A - o) / cd;     // ray meets the portal: at or just inside the surface
+  var tl = dot(n, sup(pi, n) - o) / cd;                             // ray meets the touching plane: at or just outside
+  let pol = i32(u.dbg.y);
+  for (var k = 0; k < pol; k++) {
+    let cn = min(dot(n, d), -1e-6); let s = min(u.opt.z, -.5 * cn);
+    let ta = normalize(cross(n, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(n.x) > .7))); let tb = cross(n, ta);
+    var f: array<f32, 9>;
+    for (var j = 0; j < 9; j++) { f[j] = fev(pi, n + s * (f32(j % 3 - 1) * ta + f32(j / 3 - 1) * tb), o, d); }
+    let g = vec2f(f[2] + f[5] + f[8] - f[0] - f[3] - f[6], f[6] + f[7] + f[8] - f[0] - f[1] - f[2]) / 6.;
+    let h11 = (f[0] + f[3] + f[6] + f[2] + f[5] + f[8] - 2. * (f[1] + f[4] + f[7])) / 3.;
+    let h22 = (f[0] + f[1] + f[2] + f[6] + f[7] + f[8] - 2. * (f[3] + f[4] + f[5])) / 3.;
+    let h12 = (f[8] - f[6] - f[2] + f[0]) / 4.; let det = h11 * h22 - h12 * h12;
+    if (!(h11 < 0. && det > 0.)) { break; }
+    var dl = -vec2f(h22 * g.x - h12 * g.y, h11 * g.y - h12 * g.x) / det; let len = length(dl); if (len > 2.) { dl *= 2. / len; }
+    let n2 = normalize(n + s * (dl.x * ta + dl.y * tb)); let t2 = fev(pi, n2, o, d);
+    if (!(t2 > tl && t2 <= tp + 2. * tol / -cd)) { break; }             // keep a step only if it is a tighter, still valid, bound
+    n = n2; tl = t2; if (len < .3) { break; }
+  }
+  let tm = i32(u.dbg.x);
+  // Portal (inside) and plane (outside) bracket the true distance. Average them when they agree; otherwise trust the portal.
+  if (tm == 1) { r.t = tl; } else if (tm == 2 || tp - tl > 8. * tol / -cd) { r.t = tp; } else { r.t = .5 * (tp + tl); }
+  r.n = n; r.ok = true; return r;
+}
+// Exact intersections, used only as the reference to measure against.
+fn exact(ty: i32, dm: vec3f, o: vec3f, d: vec3f) -> Hit {
+  var r: Hit; r.ok = false; r.t = 1e9; r.n = vec3f(0., 1., 0.);
+  if (ty == 1) {
+    let oo = o / dm; let dd = d / dm; let A = dot(dd, dd); let B = dot(oo, dd); let D = B * B - A * (dot(oo, oo) - 1.);
+    if (D < 0.) { return r; }
+    r.t = (-B - sqrt(D)) / A; r.ok = true; r.n = normalize((o + r.t * d) / (dm * dm)); return r;
+  }
+  if (ty == 2) {
+    let inv = 1. / d; let t0 = (-dm - o) * inv; let t1 = (dm - o) * inv; let lo = min(t0, t1); let hi = max(t0, t1);
+    let tn = max(lo.x, max(lo.y, lo.z)); if (tn > min(hi.x, min(hi.y, hi.z))) { return r; }
+    r.t = tn; r.ok = true;
+    if (lo.x >= tn) { r.n = vec3f(-sign(d.x), 0., 0.); } else if (lo.y >= tn) { r.n = vec3f(0., -sign(d.y), 0.); } else { r.n = vec3f(0., 0., -sign(d.z)); }
+    return r;
+  }
+  let A = d.x * d.x + d.z * d.z; let B = o.x * d.x + o.z * d.z; let C = o.x * o.x + o.z * o.z - dm.x * dm.x;
+  var tn = -1e9; var tf = 1e9; var nn = vec3f(0., 1., 0.);
+  if (A < 1e-12) { if (C > 0.) { return r; } } else {
+    let D = B * B - A * C; if (D < 0.) { return r; }
+    tn = (-B - sqrt(D)) / A; tf = (-B + sqrt(D)) / A; let p = o + tn * d; nn = normalize(vec3f(p.x, 0., p.z));
+  }
+  if (abs(d.y) < 1e-12) { if (abs(o.y) > dm.y) { return r; } } else {
+    let ta = (-dm.y - o.y) / d.y; let tb = (dm.y - o.y) / d.y;
+    if (min(ta, tb) > tn) { tn = min(ta, tb); nn = vec3f(0., -sign(d.y), 0.); }
+    tf = min(tf, max(ta, tb));
+  }
+  if (tn > tf) { return r; }
+  r.t = tn; r.n = nn; r.ok = true; return r;
+}
+// World-space hit on one part. rev = where the ray leaves instead of where it enters (the same search on the reversed ray).
+fn partHit(pi: i32, o: vec3f, d: vec3f, rev: bool, useExact: bool) -> Hit {
+  let P = parts[pi]; let q = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
+  let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
+  var dl = vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d)); if (rev) { dl = -dl; }
+  let len = length(dl); var h: Hit;
+  if (useExact && P.k.w > 0.) { h = exact(i32(P.k.w), P.dims.xyz, ol, dl / len); } else { h = enter(pi, ol, dl / len); }
+  h.t = h.t / len; if (rev) { h.t = -h.t; }
+  h.n = normalize(P.m0.xyz * h.n.x + P.m1.xyz * h.n.y + P.m2.xyz * h.n.z);
+  return h;
+}
+struct SHit { t: f32, n: vec3f, col: vec4f };
+fn trace(o: vec3f, d: vec3f, useExact: bool) -> SHit {
+  var best: SHit; best.t = 1e9; best.n = vec3f(0., 1., 0.); best.col = vec4f(0.);
+  let np = i32(u.view.z);
+  for (var i = 0; i < np; i++) {
+    let P = parts[i]; if (P.k.x > .5) { continue; }
+    let h = partHit(i, o, d, false, useExact); if (!h.ok || h.t >= best.t) { continue; }
+    var t = h.t; var n = h.n; var col = P.col;
+    if (P.k.y >= 0.) {                     // subtract cutters: slide along the ray out of any cutter the point sits in
+      let tout = partHit(i, o, d, true, useExact).t;
+      for (var rep = 0; rep < 2; rep++) { for (var c = 0; c < 2; c++) {
+        let ci = i32(select(P.k.y, P.k.z, c == 1)); if (ci < 0) { continue; }
+        let hc = partHit(ci, o, d, false, useExact); if (!hc.ok || hc.t > t + 1e-4) { continue; }
+        let ec = partHit(ci, o, d, true, useExact); if (ec.t > t) { t = ec.t; n = -ec.n; col = parts[ci].col; }
+      } }
+      if (t >= tout - 1e-4) { continue; }
+    }
+    if (t > 1e-3 && t < best.t) { best.t = t; best.n = n; best.col = col; }
+  }
+  return best;
+}
+fn shadowed(p: vec3f, l: vec3f, useExact: bool) -> bool {
+  let np = i32(u.view.z);
+  for (var i = 0; i < np; i++) {
+    if (parts[i].k.x > .5) { continue; }
+    let h = partHit(i, p, l, false, useExact); if (h.ok && h.t > 2e-3) { return true; }
+  }
+  return false;
+}
+fn camRay(uv: vec2f) -> vec3f { return normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); }
+`;
+const DRAW = /* wgsl */`
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.); }
+fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(d.y * 1.4 + .15, 0., 1.)); }
+@fragment fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
+  let ro = u.pos.xyz; let rd = camRay(uv); let mode = i32(u.opt.x); let L = normalize(u.sun.xyz);
+  var h = trace(ro, rd, mode == 3);
+  if (mode == 2) {
+    let e = trace(ro, rd, true); let a = h.t < 1e8; let b = e.t < 1e8;
+    if (a != b) { return vec4f(select(vec3f(.1, .3, 1.), vec3f(1., .15, .1), a), 1.); }     // red: extra pixel, blue: missing pixel
+    if (!a) { return vec4f(.03, .03, .04, 1.); }
+    let x = clamp(abs(h.t - e.t) / .01, 0., 1.);                                          // full scale = 1% of a unit
+    return vec4f(mix(vec3f(.08, .1, .12), vec3f(1., .9, .3), sqrt(x)), 1.);
+  }
+  var col: vec3f; var p: vec3f; var n: vec3f; var alb: vec3f; var gloss = .1; var hit = h.t < 1e8;
+  let tg = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
+  if (tg < h.t) {
+    hit = true; p = ro + tg * rd; n = vec3f(0., 1., 0.);
+    let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
+    alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch) * exp(-dot(p.xz, p.xz) * .004) + vec3f(.1) * (1. - exp(-dot(p.xz, p.xz) * .004));
+  } else if (hit) { p = ro + h.t * rd; n = h.n; alb = h.col.rgb; gloss = h.col.a; }
+  if (!hit) { col = sky(rd); }
+  else if (mode == 1) { col = n * .5 + .5; }
+  else {
+    var sun = max(dot(n, L), 0.);
+    if (u.opt.y > .5 && sun > 0. && shadowed(p + n * 4e-3, L, mode == 3)) { sun = 0.; }
+    let hv = normalize(L - rd); let spec = pow(max(dot(n, hv), 0.), 20. + 180. * gloss) * gloss * 1.6;
+    let fres = pow(1. - max(dot(n, -rd), 0.), 4.) * gloss * .5;
+    col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec + fres * sky(reflect(rd, n));
+    col = mix(col, sky(rd), 1. - exp(-max(length(p - ro) - 14., 0.) * .05));
+  }
+  let d = fract(52.9829189 * fract(dot(frag.xy, vec2f(.06711056, .00583715)))) - .5;
+  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)) + d / 255., 1.);
+}`;
+// Fires a 256x256 grid of camera rays at one part and writes: depth error along the ray, normal error (radians),
+// which method hit, and the same error measured square to the surface (so grazing rays are not over-counted).
+const MEASURE = /* wgsl */`
+@group(0) @binding(4) var<storage, read_write> outb: array<vec4f>;
+@compute @workgroup_size(8, 8) fn cs(@builtin(global_invocation_id) id: vec3u) {
+  let rd = camRay((vec2f(id.xy) + .5) / 128. - 1.); let pi = i32(u.opt.w);
+  let a = partHit(pi, u.pos.xyz, rd, false, false); let b = partHit(pi, u.pos.xyz, rd, false, true);
+  outb[id.y * 256u + id.x] = vec4f(a.t - b.t, acos(clamp(dot(a.n, b.n), -1., 1.)), f32(a.ok) + 2. * f32(b.ok), (a.t - b.t) * abs(dot(b.n, rd)));
+}`;
+
+// ------------------------------------------------------------ app
+const canvas = $('c'), cam = { yaw: .7, pitch: .32, zoom: 1 };
+let scene, device, time = 0; const dbg = { t: 0, pol: 3 };
+const norm = v => { const l = Math.hypot(...v) || 1; return v.map(a => a / l); };
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+function camera(c = cam, sc = scene, shift = $('panel').open && innerWidth >= 700 ? 296 / innerWidth : 0) {
+  const aspect = innerWidth / innerHeight, tan = .36, cp = Math.cos(c.pitch), back = [Math.sin(c.yaw) * cp, Math.sin(c.pitch), Math.cos(c.yaw) * cp];
+  const right = [Math.cos(c.yaw), 0, -Math.sin(c.yaw)], dist = sc.dist * c.zoom * Math.max(1, 1.1 / aspect);
+  return { pos: back.map((a, i) => sc.target[i] + a * dist), right, up: cross(back, right), fwd: back.map(a => -a), tan, aspect, shift };
+}
+function packParts(list) {
+  const d = new Float32Array(Math.max(list.length, 1) * 32);
+  list.forEach((p, i) => { const s = Array.isArray(p.s) ? p.s : [p.s, p.s, p.s], L = LAYER[p.shape], L2 = p.to ? LAYER[p.to] : L, o = i * 32;
+    for (let r = 0; r < 3; r++) d.set([p.R[0][r] / s[r], p.R[1][r] / s[r], p.R[2][r] / s[r], p.c[r]], o + r * 4);   // rows of inverse(R * scale)
+    d.set([Math.max(bound[L], bound[L2]), L, L2, p.blend], o + 12); d.set([...p.col, p.gloss], o + 16);
+    d.set([p.kind, p.cut[0], p.cut[1], REF[p.shape] && !p.to ? REF[p.shape][0] : 0], o + 20); d.set(REF[p.shape] ? REF[p.shape].slice(1) : [0, 0, 0], o + 24);
+    d.set(mid[L].map((v, k) => v * (1 - p.blend) + mid[L2][k] * p.blend), o + 28); });
+  return d;
+}
+function drawMap() {
+  const p = scene.parts[0], A = LAYER[p.shape], B = LAYER[p.to ?? p.shape], g = $('mapc').getContext('2d'), im = g.createImageData(64, 64);
+  let lo = 1e9, hi = -1e9; const v = new Float32Array(4096);
+  for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) { const x = Math.round(i / 63 * (S - 1)), y = Math.round(j / 63 * (S - 1));
+    const n = octDir(x, y), ia = ((A * S + y) * S + x) * 4, ib = ((B * S + y) * S + x) * 4; let h = 0;
+    for (let k = 0; k < 3; k++) h += n[k] * (maps[ia + k] * (1 - p.blend) + maps[ib + k] * p.blend); v[j * 64 + i] = h; lo = Math.min(lo, h); hi = Math.max(hi, h); }
+  for (let k = 0; k < 4096; k++) { const c = 40 + 215 * (v[k] - lo) / (hi - lo + 1e-6); im.data.set([c * .55, c * .85, c * .8, 255], k * 4); }
+  g.putImageData(im, 0, 0);
+}
+
+async function start() {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) return fail('This demo needs WebGPU. Open it from http://localhost:8123/wild/ in a current Chrome or Edge.');
+  const filterable = adapter.features.has('float32-filterable') && !location.search.includes('nofilter');
+  const stamps = adapter.features.has('timestamp-query');
+  device = await adapter.requestDevice({ requiredFeatures: [...(filterable ? ['float32-filterable'] : []), ...(stamps ? ['timestamp-query'] : [])] });
+  device.addEventListener('uncapturederror', e => console.error(e.error.message));
+  const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
+  const common = WGSL(filterable);
+  const draw = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: device.createShaderModule({ code: common + DRAW }) },
+    fragment: { module: device.createShaderModule({ code: common + DRAW }), targets: [{ format }] } });
+  const meas = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: common + MEASURE }) } });
+  const ubo = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const mubo = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const pbo = device.createBuffer({ size: 128 * 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const mpbo = device.createBuffer({ size: 8 * 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const outb = device.createBuffer({ size: 65536 * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const readb = device.createBuffer({ size: 65536 * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  let tex, drawBind, measBind;
+  function upload() {
+    bake(); tex?.destroy();
+    tex = device.createTexture({ size: [S, S, NAMES.length], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: tex }, maps, { bytesPerRow: S * 16, rowsPerImage: S }, [S, S, NAMES.length]);
+    const ent = (u, p) => [{ binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: p } }, { binding: 2, resource: tex.createView({ dimension: '2d-array' }) },
+      ...(filterable ? [{ binding: 3, resource: smp }] : [])];
+    drawBind = device.createBindGroup({ layout: draw.getBindGroupLayout(0), entries: ent(ubo, pbo) });
+    measBind = device.createBindGroup({ layout: meas.getBindGroupLayout(0), entries: [...ent(mubo, mpbo), { binding: 4, resource: { buffer: outb } }] });
+  }
+  const uni = (c, w, h, np, iters, mode, shadows, mpart = 0) => new Float32Array([...c.pos, c.shift, ...c.right, c.tan * c.aspect, ...c.up, c.tan, ...c.fwd, 0,
+    w, h, np, iters, mode, shadows, 2.5 / S, mpart, .45, .8, .35, 0, dbg.t, $('polish').checked ? dbg.pol : 0, 0, 0]);
+  const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 2 });
+  const qres = stamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+  const qread = stamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  function frame(timed = false) {
+    const w = Math.max(1, Math.round(innerWidth * Math.min(devicePixelRatio, 1.5))), h = Math.max(1, Math.round(innerHeight * Math.min(devicePixelRatio, 1.5)));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    device.queue.writeBuffer(pbo, 0, packParts(scene.parts));
+    device.queue.writeBuffer(ubo, 0, uni(camera(), w, h, scene.parts.length, +$('iters').value, +$('mode').value, $('shadows').checked ? 1 : 0));
+    const enc = device.createCommandEncoder();
+    const p = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }],
+      ...(timed ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : {}) });
+    p.setPipeline(draw); p.setBindGroup(0, drawBind); p.draw(3); p.end();
+    if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
+    device.queue.submit([enc.finish()]);
+  }
+  // Average GPU time per frame: queue a batch of frames, then wait for the GPU to finish them all.
+  // GPU time of the render pass itself, from the GPU's own timestamps: median of n frames, in milliseconds.
+  async function bench(n = 25) {
+    if (!stamps) { frame(); await device.queue.onSubmittedWorkDone(); const t = performance.now(); for (let i = 0; i < 60; i++) frame();
+      await device.queue.onSubmittedWorkDone(); return (performance.now() - t) / 60; }
+    const v = [];
+    for (let i = 0; i < n + 3; i++) { frame(true); await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap();
+      if (i >= 3) v.push(Number(q[1] - q[0]) / 1e6); }
+    v.sort((a, b) => a - b); return v[v.length >> 1];
+  }
+  // Accuracy of one shape against its exact intersection, over rays from 8 viewpoints.
+  async function accuracy(shape, iters = +$('iters').value) {
+    const sc = { parts: [part(shape, [0, 0, 0], [1, 1, 1])], target: [0, 0, 0], dist: 4.6 };
+    device.queue.writeBuffer(mpbo, 0, packParts(sc.parts));
+    let n = 0, e2 = 0, emax = 0, s2 = 0, smax = 0, extra = 0, missing = 0, either = 0; const ang = [];
+    for (let v = 0; v < 8; v++) {
+      const y = 1 - 2 * (v + .5) / 8, c = { pos: 0, ...camera({ yaw: v * 2.4 + .3, pitch: Math.asin(y) * .95, zoom: 1 }, sc, 0), aspect: 1, tan: .3 };
+      device.queue.writeBuffer(mubo, 0, uni(c, 256, 256, 1, iters, 0, 0, 0));
+      const enc = device.createCommandEncoder(), p = enc.beginComputePass(); p.setPipeline(meas); p.setBindGroup(0, measBind); p.dispatchWorkgroups(32, 32); p.end();
+      enc.copyBufferToBuffer(outb, 0, readb, 0, 65536 * 16); device.queue.submit([enc.finish()]);
+      await readb.mapAsync(GPUMapMode.READ); const d = new Float32Array(readb.getMappedRange().slice(0)); readb.unmap();
+      for (let i = 0; i < 65536; i++) { const cls = d[i * 4 + 2]; if (cls > 0) either++;
+        if (cls === 1) extra++; else if (cls === 2) missing++; else if (cls === 3) { n++; e2 += d[i * 4] ** 2; emax = Math.max(emax, Math.abs(d[i * 4])); s2 += d[i * 4 + 3] ** 2; smax = Math.max(smax, Math.abs(d[i * 4 + 3])); ang.push(d[i * 4 + 1] * 180 / Math.PI); } }
+    }
+    ang.sort((a, b) => a - b);
+    return { surfRms: Math.sqrt(s2 / n) * 100, surfMax: smax * 100, depthRms: Math.sqrt(e2 / n) * 100, depthMax: emax * 100, normalMedian: ang[ang.length >> 1], normalP95: ang[Math.floor(ang.length * .95)],
+      extra: extra / either * 100, missing: missing / either * 100, rays: either };
+  }
+  function setScene(name) { scene = SCENES[name](); $('scene').value = name;
+    for (const id of ['morphRow', 'autoRow']) $(id).style.display = name === 'morph' ? '' : 'none'; $('map').style.display = name === 'morph' ? 'flex' : 'none'; }
+  function setSize(n) { S = n; $('size').value = n; upload(); }
+  async function measure() {
+    $('stats').textContent = 'Measuring…'; const rows = [];
+    for (const [k, label] of [['tEll', 'Ellipsoid'], ['tBox', 'Box'], ['tCyl', 'Cylinder']]) { const a = await accuracy(k);
+      rows.push(`<tr><td>${label}</td><td>${a.surfRms.toFixed(3)}</td><td>${a.normalMedian.toFixed(2)}°</td><td>${(a.extra + a.missing).toFixed(2)}</td></tr>`); }
+    const keep = $('scene').value, m = $('mode').value; const ms = await bench();
+    setScene('bench'); $('mode').value = 0; const b1 = await bench(); $('mode').value = 3; const b2 = await bench(); $('mode').value = m; setScene(keep);
+    $('stats').innerHTML = `<table><tr><th>${S}² map</th><th>surface %</th><th>normal</th><th>outline %</th></tr>${rows.join('')}</table>` +
+      `This scene: ${ms.toFixed(2)} ms a frame\n100 shapes: ${b1.toFixed(2)} ms, exact ray tracing ${b2.toFixed(2)} ms\n${canvas.width}×${canvas.height} pixels, ${(maps.byteLength / NAMES.length / 1024).toFixed(0)} KB a shape`;
+  }
+  $('scene').addEventListener('change', e => setScene(e.target.value));
+  $('size').addEventListener('change', e => setSize(+e.target.value));
+  $('measure').addEventListener('click', measure);
+  for (const id of ['morph', 'iters']) { const el = $(id), sync = () => el.previousElementSibling.textContent = id === 'morph' ? `${MORPH[Math.floor(el.value) % 8]} → ${MORPH[(Math.floor(el.value) + 1) % 8]}` : el.value;
+    el.addEventListener('input', () => { sync(); if (id === 'morph') $('auto').checked = false; }); sync(); }
+  const ptr = new Map(); let pinch = 0;
+  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0; });
+  canvas.addEventListener('pointermove', e => { const p = ptr.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1]; ptr.set(e.pointerId, [e.clientX, e.clientY]);
+    if (ptr.size === 2) { const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) cam.zoom = Math.max(.4, Math.min(2.5, cam.zoom * pinch / d)); pinch = d; }
+    else { cam.yaw -= dx * .006; cam.pitch = Math.max(.03, Math.min(1.45, cam.pitch + dy * .006)); } });
+  for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, e => ptr.delete(e.pointerId));
+  canvas.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(.4, Math.min(2.5, cam.zoom * Math.exp(e.deltaY * .001))); }, { passive: false });
+
+  upload(); setScene('car'); let last = performance.now(), avg = 16, statAt = 0;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches; if (calm) $('auto').checked = false;
+  function loop(ms) {
+    requestAnimationFrame(loop); const dt = Math.min(ms - last, 100); last = ms; avg += (dt - avg) * .05;
+    if ($('scene').value === 'morph') {
+      if ($('auto').checked) { time += dt / 1000; const k = Math.floor(time / 2.2), f = time / 2.2 - k, e = Math.min(1, f * 1.5); $('morph').value = (k % 8) + e * e * (3 - 2 * e) * .999; $('morph').previousElementSibling.textContent = `${MORPH[k % 8]} → ${MORPH[(k + 1) % 8]}`; }
+      const m = +$('morph').value, i = Math.floor(m) % 8, p = scene.parts[0]; p.shape = MORPH[i]; p.to = MORPH[(i + 1) % 8]; p.blend = m - Math.floor(m);
+      if (ms > statAt) drawMap();
+    }
+    frame();
+    if (ms > statAt) { statAt = ms + 500; if (!$('stats').innerHTML.includes('<table')) $('stats').textContent = `${Math.round(1000 / avg)} frames per second`; }
+  }
+  window.wild = { dbg, stamps, bench, accuracy, measure, setScene, setSize, cam, filterable, get scene() { return scene; }, device, adapter };
+  requestAnimationFrame(loop);
+}
+start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
+</script>
+</body>
+</html>
