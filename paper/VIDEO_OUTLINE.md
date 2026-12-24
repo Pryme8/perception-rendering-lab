@@ -89,7 +89,7 @@ Tone: an honest lab notebook, not a product launch. Each method gets its strengt
   Overlay: drawn shape and collider agree to about 0.0002 units at the median (0.002 at the 95th centile).
 - **5c Soft shadows with no extra rays (0:20).** Footage: car, lamp-size slider. Overlay: 0.38 ms hard, 0.59 ms soft (1280 by 800); two-sided edge; no many-ray reference yet.
 - **5d A whole town (0:30).** Footage: `wild/scene.html`, patches against sealed solids. Overlay: 41,074 parts to
-  10,096; 0.48 ms patches, 0.25 ms sealed, against 0.10 ms for triangles (second agent's earlier run; not re-measured after the last changes).
+  10,096 (337 MB to 83 MB of maps). Sealed, re-measured 2026-12-24 after the optimisation pass: 0.26 ms against 0.08 ms for its triangles (1280 by 800, one run), missing 0.68%, extra 0.12%, depth off on 9.6% of pixels. Patches not re-timed (0.48 ms in the second agent's earlier run). Clips `w5-town-patches`, `w6-town-sealed`.
 - **Caveats spoken:** convex shapes only, so real models must be split and the splitter is crude; trees become lumps;
   2.5 to 9 times slower than triangles.
 
@@ -106,8 +106,8 @@ Tone: an honest lab notebook, not a product launch. Each method gets its strengt
   16 bytes a packet as written, 11.1 coarse-to-fine and compressed, 8.5 in thread order (7.2 on the town); then
   Morton 8.94, Hilbert 8.84, thread 8.52; then coloured points Morton 4.99, Hilbert 4.89, thread 4.41. Caption:
   lossless, every number comes back exactly.
-- **6c Streaming (0:25).** Footage: the town streaming at 1 Mbit/s with the stats line. Overlay: first picture after
-  8 KB (0.7% of the file); complete after 9.9 s.
+- **6c Streaming (0:25).** Clip `s1-town-streaming`: the town arriving at 1 Mbit/s (canvas only). Overlay: first picture after
+  0.15 s and 8 KB (0.7% of the 1,191 KB file); levels 5 to 9 hold 13,271, 26,113, 50,337, 94,367 and 168,909 packets; complete after 9.9 s.
 - **6d Does it beat existing tools (0:25).** Infographic: four-row verdict table. Our packets: clear gain. Real splats:
   2% over Hilbert, 4.5% with colour. Scanner-ordered LiDAR: no gain, LAZ wins. Triangle meshes: no gain, Draco wins.
 - **Caveats spoken:** ordering points along a curve is an old idea; ours is a path through the data rather than a grid.
@@ -146,3 +146,7 @@ Decided: one film of about 12 minutes. Tools are the ones in `Z:/Work/gitHub/FLM
 2. **Music:** a bed under the narration, or none.
 3. **End link:** the repository is private. Show nothing, or publish the report first?
 4. **Cuts or additions** to the sections above, and to the narration draft.
+
+## Overlays
+
+Built in MusicMachine by `paper/video/overlays.py` (project `paper/video/m2/overlays.json`, tempo 60 so a beat is a second). Done so far: streaming, town as patches, town sealed, car soft shadow. Each shot has a title and note on a panel lower left and measured numbers on a card top right.

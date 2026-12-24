@@ -1,0 +1,1290 @@
+{
+  "name": "untitled",
+  "tempo": 60.0,
+  "time_sig": [
+    4,
+    4
+  ],
+  "sample_rate": 48000,
+  "markers": [],
+  "tracks": [],
+  "buses": [],
+  "master": {
+    "volume_db": 0.0,
+    "effects": []
+  },
+  "video": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30.0,
+    "media": [
+      {
+        "name": "s1-town-streaming",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\s1-town-streaming.mp4",
+        "seconds": 16.966667,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "w5-town-patches",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\w5-town-patches.mp4",
+        "seconds": 11.9,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "w6-town-sealed",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\w6-town-sealed.mp4",
+        "seconds": 11.933333,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "w1-car-soft-shadow",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\w1-car-soft-shadow.mp4",
+        "seconds": 13.9,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      }
+    ],
+    "tracks": [
+      {
+        "name": "card",
+        "clips": [
+          {
+            "media": "",
+            "start": 1.6,
+            "length": 3.4,
+            "content": {
+              "kind": "text",
+              "text": "First picture\n0.15 s, 8 KB\n0.7% of the file",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 3.0,
+                  "value": 1.0
+                },
+                {
+                  "at": 3.4,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 5.4,
+            "length": 5.5,
+            "content": {
+              "kind": "text",
+              "text": "Each level about\ndoubles the packets\n13,271 > 26,113 > 50,337 > 94,367",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.1,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.5,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 11.3,
+            "length": 5.3,
+            "content": {
+              "kind": "text",
+              "text": "Complete\n9.9 s, 1,191 KB",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 4.8999999999999995,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 18.42,
+            "length": 10.2,
+            "content": {
+              "kind": "text",
+              "text": "41,074 parts\n337 MB of 32 by 32 pictures",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 9.799999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.2,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 30.270000000000003,
+            "length": 4.7,
+            "content": {
+              "kind": "text",
+              "text": "10,096 parts\n83 MB",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 4.3,
+                  "value": 1.0
+                },
+                {
+                  "at": 4.7,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 35.27,
+            "length": 5.2,
+            "content": {
+              "kind": "text",
+              "text": "0.26 ms a frame\ntriangles: 0.08 ms\n1280 by 800, one run",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 4.8,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.2,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 42.150000000000006,
+            "length": 5.5,
+            "content": {
+              "kind": "text",
+              "text": "0.38 ms hard\n0.59 ms soft\n1280 by 800",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.1,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.5,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 47.95,
+            "length": 6.3,
+            "content": {
+              "kind": "text",
+              "text": "Not yet checked against\na many-ray reference",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.4,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 5.8999999999999995,
+                  "value": 1.0
+                },
+                {
+                  "at": 6.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "title",
+        "clips": [
+          {
+            "media": "",
+            "start": 0.3,
+            "length": 16.3,
+            "content": {
+              "kind": "text",
+              "text": "A town sent at 1 megabit a second",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 15.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 16.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 17.220000000000002,
+            "length": 11.4,
+            "content": {
+              "kind": "text",
+              "text": "The same town in support maps",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.0,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.4,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 29.070000000000004,
+            "length": 11.4,
+            "content": {
+              "kind": "text",
+              "text": "Sealed into solids",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.0,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.4,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 40.95,
+            "length": 13.3,
+            "content": {
+              "kind": "text",
+              "text": "Soft shadows from the outline",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.058,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.56,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.842,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 12.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 13.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "note",
+        "clips": [
+          {
+            "media": "",
+            "start": 0.3,
+            "length": 16.3,
+            "content": {
+              "kind": "text",
+              "text": "Hill Valley as 168,909 packets, in thread order, coarse levels first",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 15.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 16.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 17.220000000000002,
+            "length": 11.4,
+            "content": {
+              "kind": "text",
+              "text": "Every part is a convex shape stored as a small picture. No triangles are drawn.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.0,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.4,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 29.070000000000004,
+            "length": 11.4,
+            "content": {
+              "kind": "text",
+              "text": "A quarter of the parts and of the memory. Thin things suffer: trees become lumps.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.0,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.4,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 40.95,
+            "length": 13.3,
+            "content": {
+              "kind": "text",
+              "text": "The stored picture already knows the shape's edge, so no extra rays are sent.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.57,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 12.9,
+                  "value": 1.0
+                },
+                {
+                  "at": 13.3,
+                  "value": 0.0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "shade",
+        "clips": [
+          {
+            "media": "",
+            "start": 0.3,
+            "length": 16.32,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 15.92,
+                  "value": 1.0
+                },
+                {
+                  "at": 16.32,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 17.220000000000002,
+            "length": 11.25,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.85,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.25,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 29.070000000000004,
+            "length": 11.28,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 10.879999999999999,
+                  "value": 1.0
+                },
+                {
+                  "at": 11.28,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 40.95,
+            "length": 13.25,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.6,
+              "height": 0.15,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.825,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 12.85,
+                  "value": 1.0
+                },
+                {
+                  "at": 13.25,
+                  "value": 0.0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "footage",
+        "clips": [
+          {
+            "media": "s1-town-streaming",
+            "start": 0.0,
+            "length": 16.92
+          },
+          {
+            "media": "w5-town-patches",
+            "start": 16.92,
+            "length": 11.85,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "w6-town-sealed",
+            "start": 28.770000000000003,
+            "length": 11.88,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "w1-car-soft-shadow",
+            "start": 40.650000000000006,
+            "length": 13.85
+          }
+        ]
+      }
+    ]
+  }
+}
