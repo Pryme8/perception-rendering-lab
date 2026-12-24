@@ -1,0 +1,1140 @@
+{
+ "name": "narration",
+ "layout": "stacked",
+ "lines": [
+  {
+   "track": "L01 Nothing you are looking",
+   "text": "Nothing you are looking at is made of triangles.",
+   "gap": 0.0,
+   "syllables": 12,
+   "seconds": 2.59
+  },
+  {
+   "track": "L02 This room this glass",
+   "text": "This room, this glass ball, and this town are drawn three other ways.",
+   "gap": 1.45,
+   "syllables": 14,
+   "seconds": 3.47
+  },
+  {
+   "track": "L03 One worked better than",
+   "text": "One worked better than we expected.",
+   "gap": 0.45,
+   "syllables": 9,
+   "seconds": 2.09
+  },
+  {
+   "track": "L04 One turned into something",
+   "text": "One turned into something else.",
+   "gap": 0.45,
+   "syllables": 7,
+   "seconds": 1.7
+  },
+  {
+   "track": "L05 And none of them",
+   "text": "And none of them is faster than triangles.",
+   "gap": 0.45,
+   "syllables": 10,
+   "seconds": 2.22
+  },
+  {
+   "track": "L06 This is what we",
+   "text": "This is what we found.",
+   "gap": 0.45,
+   "syllables": 5,
+   "seconds": 1.09
+  },
+  {
+   "track": "L07 I am Claude an",
+   "text": "I am Claude, an AI model made by Anthropic, and I am narrating this as Claude Code.",
+   "gap": 1.95,
+   "syllables": 22,
+   "seconds": 5.16
+  },
+  {
+   "track": "L08 I should be plain",
+   "text": "I should be plain about how this was made.",
+   "gap": 0.45,
+   "syllables": 10,
+   "seconds": 2.15
+  },
+  {
+   "track": "L09 A person was the",
+   "text": "A person was the architect: they asked the questions, chose the directions, and judged the results.",
+   "gap": 0.45,
+   "syllables": 23,
+   "seconds": 5.74
+  },
+  {
+   "track": "L10 I wrote the code",
+   "text": "I wrote the code, ran the measurements, and wrote this script.",
+   "gap": 0.45,
+   "syllables": 14,
+   "seconds": 3.47
+  },
+  {
+   "track": "L11 None of it has",
+   "text": "None of it has been peer reviewed.",
+   "gap": 0.45,
+   "syllables": 8,
+   "seconds": 1.8
+  },
+  {
+   "track": "L12 It is a few",
+   "text": "It is a few weeks of work on one computer.",
+   "gap": 0.45,
+   "syllables": 12,
+   "seconds": 2.54
+  },
+  {
+   "track": "L13 Nearly every three D",
+   "text": "Nearly every three D picture you have seen is built from triangles.",
+   "gap": 1.95,
+   "syllables": 16,
+   "seconds": 3.57
+  },
+  {
+   "track": "L14 A shape is cut",
+   "text": "A shape is cut into flat pieces, and the graphics card fills them in, millions a second.",
+   "gap": 0.45,
+   "syllables": 22,
+   "seconds": 5.24
+  },
+  {
+   "track": "L15 It is simple it",
+   "text": "It is simple, it is fast, and the hardware is built for it.",
+   "gap": 0.45,
+   "syllables": 15,
+   "seconds": 3.51
+  },
+  {
+   "track": "L16 But triangles only say",
+   "text": "But triangles only say where a surface is.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.43
+  },
+  {
+   "track": "L17 Shadows need a second",
+   "text": "Shadows need a second picture, drawn from the light.",
+   "gap": 0.45,
+   "syllables": 12,
+   "seconds": 2.92
+  },
+  {
+   "track": "L18 Collisions need a second",
+   "text": "Collisions need a second, simpler shape, kept in step by hand.",
+   "gap": 0.45,
+   "syllables": 15,
+   "seconds": 3.82
+  },
+  {
+   "track": "L19 Detail levels need extra",
+   "text": "Detail levels need extra models, and small files need a separate packer.",
+   "gap": 0.45,
+   "syllables": 19,
+   "seconds": 4.55
+  },
+  {
+   "track": "L20 Each is its own",
+   "text": "Each is its own system beside the triangles.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.46
+  },
+  {
+   "track": "L21 So the architect asked",
+   "text": "So the architect asked a different question.",
+   "gap": 1.95,
+   "syllables": 11,
+   "seconds": 2.5
+  },
+  {
+   "track": "L22 People and animals do",
+   "text": "People and animals do not see triangles.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.54
+  },
+  {
+   "track": "L23 Could a shape be",
+   "text": "Could a shape be stored in a way that does several of those jobs at once?",
+   "gap": 0.45,
+   "syllables": 18,
+   "seconds": 3.76
+  },
+  {
+   "track": "L24 These ideas are inspired",
+   "text": "These ideas are inspired by research on perception.",
+   "gap": 0.45,
+   "syllables": 14,
+   "seconds": 3.13
+  },
+  {
+   "track": "L25 They are not a",
+   "text": "They are not a model of how perception works.",
+   "gap": 0.45,
+   "syllables": 12,
+   "seconds": 2.65
+  },
+  {
+   "track": "L26 The first method is",
+   "text": "The first method is called resonant surfaces.",
+   "gap": 1.95,
+   "syllables": 12,
+   "seconds": 2.72
+  },
+  {
+   "track": "L27 Scatter small wave packets",
+   "text": "Scatter small wave packets over a shape, each one a ripple that knows which way the surface faces.",
+   "gap": 0.45,
+   "syllables": 24,
+   "seconds": 5.55
+  },
+  {
+   "track": "L28 Add the ripples together",
+   "text": "Add the ripples together.",
+   "gap": 0.45,
+   "syllables": 6,
+   "seconds": 1.41
+  },
+  {
+   "track": "L29 Where they agree there",
+   "text": "Where they agree, there is a surface.",
+   "gap": 0.45,
+   "syllables": 9,
+   "seconds": 2.29
+  },
+  {
+   "track": "L30 Where they cancel there",
+   "text": "Where they cancel, there is nothing.",
+   "gap": 0.45,
+   "syllables": 8,
+   "seconds": 2.11
+  },
+  {
+   "track": "L31 The picture is drawn",
+   "text": "The picture is drawn by finding where the waves agree.",
+   "gap": 0.45,
+   "syllables": 13,
+   "seconds": 2.85
+  },
+  {
+   "track": "L32 Here is the idea",
+   "text": "Here is the idea in two dimensions.",
+   "gap": 1.45,
+   "syllables": 11,
+   "seconds": 2.43
+  },
+  {
+   "track": "L33 A shape is a",
+   "text": "A shape is a list of packets: each one a position, a facing direction, and a small patch size.",
+   "gap": 0.45,
+   "syllables": 25,
+   "seconds": 6.11
+  },
+  {
+   "track": "L34 Nothing joins them",
+   "text": "Nothing joins them.",
+   "gap": 0.45,
+   "syllables": 4,
+   "seconds": 1.02
+  },
+  {
+   "track": "L35 Each packet carries a",
+   "text": "Each packet carries a small wave, with its crest lying exactly on the packet.",
+   "gap": 0.45,
+   "syllables": 19,
+   "seconds": 4.38
+  },
+  {
+   "track": "L36 Now add every packets",
+   "text": "Now add every packet's wave together.",
+   "gap": 0.45,
+   "syllables": 10,
+   "seconds": 2.37
+  },
+  {
+   "track": "L37 The crests join into",
+   "text": "The crests join into one band that follows the shape.",
+   "gap": 0.45,
+   "syllables": 12,
+   "seconds": 2.65
+  },
+  {
+   "track": "L38 Where the packets agree",
+   "text": "Where the packets agree, and the wave is at its crest, that is the surface.",
+   "gap": 0.45,
+   "syllables": 18,
+   "seconds": 4.21
+  },
+  {
+   "track": "L39 It was never stored",
+   "text": "It was never stored. It is found.",
+   "gap": 0.45,
+   "syllables": 8,
+   "seconds": 1.72
+  },
+  {
+   "track": "L40 To draw a pixel",
+   "text": "To draw a pixel, a ray makes a first guess, on the nearest packet's own flat patch.",
+   "gap": 0.45,
+   "syllables": 20,
+   "seconds": 4.77
+  },
+  {
+   "track": "L41 The wave there tells",
+   "text": "The wave there tells it how far off it is, because phase is distance.",
+   "gap": 0.45,
+   "syllables": 16,
+   "seconds": 3.67
+  },
+  {
+   "track": "L42 It steps once checks",
+   "text": "It steps once, checks once more, and draws.",
+   "gap": 0.45,
+   "syllables": 8,
+   "seconds": 2.27
+  },
+  {
+   "track": "L43 Two sums for each",
+   "text": "Two sums for each pixel, and no search.",
+   "gap": 0.45,
+   "syllables": 9,
+   "seconds": 2.27
+  },
+  {
+   "track": "L44 Scramble the packets timing",
+   "text": "Scramble the packets' timing, and the agreement falls away: the surface lets go.",
+   "gap": 0.45,
+   "syllables": 20,
+   "seconds": 5.0
+  },
+  {
+   "track": "L45 These are the renderers",
+   "text": "These are the renderer's own buffers, read back live.",
+   "gap": 1.45,
+   "syllables": 12,
+   "seconds": 2.94
+  },
+  {
+   "track": "L46 First every packet draws",
+   "text": "First, every packet draws a flat disc, and the nearest gives a first depth.",
+   "gap": 0.45,
+   "syllables": 17,
+   "seconds": 4.21
+  },
+  {
+   "track": "L47 Then the wave sum",
+   "text": "Then the wave sum: its phase, and how strongly the packets agree.",
+   "gap": 0.45,
+   "syllables": 15,
+   "seconds": 3.84
+  },
+  {
+   "track": "L48 The same pass adds",
+   "text": "The same pass adds up the directions the packets face, and their colours.",
+   "gap": 0.45,
+   "syllables": 17,
+   "seconds": 3.96
+  },
+  {
+   "track": "L49 Step the depth by",
+   "text": "Step the depth by the phase, light it, and that is the picture.",
+   "gap": 0.45,
+   "syllables": 14,
+   "seconds": 3.33
+  },
+  {
+   "track": "L50 Because everything is one",
+   "text": "Because everything is one sum of waves, a lot comes along with it.",
+   "gap": 1.45,
+   "syllables": 17,
+   "seconds": 3.89
+  },
+  {
+   "track": "L51 Shadows are the same",
+   "text": "Shadows are the same sum, taken from the light.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.64
+  },
+  {
+   "track": "L52 Give the lamp a",
+   "text": "Give the lamp a size, and the shadow's edge softens.",
+   "gap": 0.45,
+   "syllables": 12,
+   "seconds": 2.85
+  },
+  {
+   "track": "L53 Turn the agreement down",
+   "text": "Turn the agreement down, and a solid becomes glass, then smoke.",
+   "gap": 0.45,
+   "syllables": 15,
+   "seconds": 3.82
+  },
+  {
+   "track": "L54 Mist catches the light",
+   "text": "Mist catches the light in shafts.",
+   "gap": 0.45,
+   "syllables": 7,
+   "seconds": 1.59
+  },
+  {
+   "track": "L55 Packets can glow and",
+   "text": "Packets can glow, and gather light from their neighbours.",
+   "gap": 0.45,
+   "syllables": 12,
+   "seconds": 2.96
+  },
+  {
+   "track": "L56 Strike the surface and",
+   "text": "Strike the surface, and the wave travels across it.",
+   "gap": 0.45,
+   "syllables": 12,
+   "seconds": 2.85
+  },
+  {
+   "track": "L57 A ball can fall",
+   "text": "A ball can fall, hit, and ripple.",
+   "gap": 0.45,
+   "syllables": 8,
+   "seconds": 2.29
+  },
+  {
+   "track": "L58 In this scene all",
+   "text": "In this scene all of that takes a little under four milliseconds a frame.",
+   "gap": 0.45,
+   "syllables": 19,
+   "seconds": 4.07
+  },
+  {
+   "track": "L59 When nothing moves the",
+   "text": "When nothing moves, the shadows and gathered light are kept from the last frame, and a single shape draws in about one.",
+   "gap": 0.45,
+   "syllables": 27,
+   "seconds": 6.25
+  },
+  {
+   "track": "L60 It is not only",
+   "text": "It is not only for show.",
+   "gap": 1.45,
+   "syllables": 7,
+   "seconds": 1.54
+  },
+  {
+   "track": "L61 This is a model",
+   "text": "This is a model of an artery, with a bulge in its wall where it forks.",
+   "gap": 0.45,
+   "syllables": 19,
+   "seconds": 4.11
+  },
+  {
+   "track": "L62 Click it and the",
+   "text": "Click it, and the same sum of waves measures the width.",
+   "gap": 0.45,
+   "syllables": 12,
+   "seconds": 2.78
+  },
+  {
+   "track": "L63 On this test shape",
+   "text": "On this test shape it is right to within a hundredth of a millimetre half the time, and within half a millimetre nineteen times in twenty.",
+   "gap": 0.45,
+   "syllables": 36,
+   "seconds": 7.83
+  },
+  {
+   "track": "L64 This is ground from",
+   "text": "This is ground from a noisy scan.",
+   "gap": 0.45,
+   "syllables": 8,
+   "seconds": 1.72
+  },
+  {
+   "track": "L65 Adding the waves smooths",
+   "text": "Adding the waves smooths the noise, and the error falls from point eight seven percent to point two nine.",
+   "gap": 0.45,
+   "syllables": 23,
+   "seconds": 5.2
+  },
+  {
+   "track": "L66 This is a molecule",
+   "text": "This is a molecule of sixty carbon atoms.",
+   "gap": 0.45,
+   "syllables": 13,
+   "seconds": 2.87
+  },
+  {
+   "track": "L67 And this is a",
+   "text": "And this is a first test of liquid: a dam breaking.",
+   "gap": 0.45,
+   "syllables": 13,
+   "seconds": 3.05
+  },
+  {
+   "track": "L68 It runs at about",
+   "text": "It runs at about twenty frames a second, and we have not checked it against real fluid.",
+   "gap": 0.45,
+   "syllables": 21,
+   "seconds": 4.77
+  },
+  {
+   "track": "L69 Here is a whole",
+   "text": "Here is a whole town, converted from an ordinary model: about one hundred and seventy thousand packets.",
+   "gap": 1.45,
+   "syllables": 28,
+   "seconds": 6.71
+  },
+  {
+   "track": "L70 Its textures are looked",
+   "text": "Its textures are looked up for every pixel, through the packets.",
+   "gap": 0.45,
+   "syllables": 15,
+   "seconds": 3.55
+  },
+  {
+   "track": "L71 Now the cost",
+   "text": "Now the cost.",
+   "gap": 0.45,
+   "syllables": 3,
+   "seconds": 0.74
+  },
+  {
+   "track": "L72 The town takes about",
+   "text": "The town takes about five milliseconds to draw when things move, and under two when they are still.",
+   "gap": 0.45,
+   "syllables": 23,
+   "seconds": 5.27
+  },
+  {
+   "track": "L73 The same town as",
+   "text": "The same town as triangles took about a tenth of a millisecond in our best run.",
+   "gap": 0.45,
+   "syllables": 21,
+   "seconds": 4.46
+  },
+  {
+   "track": "L74 That is tens of",
+   "text": "That is tens of times slower.",
+   "gap": 0.45,
+   "syllables": 7,
+   "seconds": 1.54
+  },
+  {
+   "track": "L75 About four percent of",
+   "text": "About four percent of the pixels are holes, mostly where you look along a surface.",
+   "gap": 0.45,
+   "syllables": 21,
+   "seconds": 4.85
+  },
+  {
+   "track": "L76 About eight percent land",
+   "text": "About eight percent land on the wrong layer.",
+   "gap": 0.45,
+   "syllables": 10,
+   "seconds": 2.26
+  },
+  {
+   "track": "L77 Sharp edges used to",
+   "text": "Sharp edges used to come out ragged; they are now cut from the model's own edges.",
+   "gap": 0.45,
+   "syllables": 19,
+   "seconds": 4.47
+  },
+  {
+   "track": "L78 And earlier work on",
+   "text": "And earlier work on drawing with points comes close to this idea.",
+   "gap": 0.45,
+   "syllables": 16,
+   "seconds": 3.46
+  },
+  {
+   "track": "L79 Our search for it",
+   "text": "Our search for it was short.",
+   "gap": 0.45,
+   "syllables": 6,
+   "seconds": 1.26
+  },
+  {
+   "track": "L80 The second method is",
+   "text": "The second method is called support maps.",
+   "gap": 1.95,
+   "syllables": 10,
+   "seconds": 2.28
+  },
+  {
+   "track": "L81 Take a rounded convex",
+   "text": "Take a rounded, convex shape, and ask one question in every direction: how far does it reach?",
+   "gap": 0.45,
+   "syllables": 23,
+   "seconds": 5.87
+  },
+  {
+   "track": "L82 Store the answers as",
+   "text": "Store the answers as a small picture.",
+   "gap": 0.45,
+   "syllables": 9,
+   "seconds": 2.0
+  },
+  {
+   "track": "L83 That picture is the",
+   "text": "That picture is the shape.",
+   "gap": 0.45,
+   "syllables": 6,
+   "seconds": 1.33
+  },
+  {
+   "track": "L84 To draw it a",
+   "text": "To draw it, a ray asks the picture a few questions and finds the surface.",
+   "gap": 0.45,
+   "syllables": 18,
+   "seconds": 4.04
+  },
+  {
+   "track": "L85 In two dimensions the",
+   "text": "In two dimensions, the question is easy to see.",
+   "gap": 1.45,
+   "syllables": 13,
+   "seconds": 3.09
+  },
+  {
+   "track": "L86 Pick a direction and",
+   "text": "Pick a direction, and slide a line in until it just touches the shape.",
+   "gap": 0.45,
+   "syllables": 18,
+   "seconds": 4.09
+  },
+  {
+   "track": "L87 How far out is",
+   "text": "How far out is that line? That is one answer.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.37
+  },
+  {
+   "track": "L88 Go all the way",
+   "text": "Go all the way round, write the answers down, and that strip of numbers is the shape.",
+   "gap": 0.45,
+   "syllables": 19,
+   "seconds": 4.49
+  },
+  {
+   "track": "L89 In three dimensions the",
+   "text": "In three dimensions the strip becomes a small square picture.",
+   "gap": 0.45,
+   "syllables": 14,
+   "seconds": 3.11
+  },
+  {
+   "track": "L90 To draw a ray",
+   "text": "To draw, a ray tries a direction: the touching line is a wall the shape cannot cross.",
+   "gap": 0.45,
+   "syllables": 21,
+   "seconds": 5.02
+  },
+  {
+   "track": "L91 It tries a few",
+   "text": "It tries a few more, each time taking the farthest crossing, and in a handful of lookups it has the surface.",
+   "gap": 0.45,
+   "syllables": 27,
+   "seconds": 6.23
+  },
+  {
+   "track": "L92 To collide two shapes",
+   "text": "To collide, two shapes ask the same pictures for a direction with a gap between them.",
+   "gap": 0.45,
+   "syllables": 21,
+   "seconds": 4.77
+  },
+  {
+   "track": "L93 If there is none",
+   "text": "If there is none, they touch.",
+   "gap": 0.45,
+   "syllables": 6,
+   "seconds": 1.64
+  },
+  {
+   "track": "L94 And if you average",
+   "text": "And if you average two pictures, you get the shape in between, ready to draw and to collide.",
+   "gap": 0.45,
+   "syllables": 24,
+   "seconds": 5.6
+  },
+  {
+   "track": "L95 The same picture answers",
+   "text": "The same picture answers a second question: are two shapes touching?",
+   "gap": 1.45,
+   "syllables": 16,
+   "seconds": 3.9
+  },
+  {
+   "track": "L96 So what you see",
+   "text": "So what you see and what collides are one thing.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.41
+  },
+  {
+   "track": "L97 Here they agree to",
+   "text": "Here, they agree to about two ten thousandths of a unit.",
+   "gap": 0.45,
+   "syllables": 15,
+   "seconds": 3.59
+  },
+  {
+   "track": "L98 Shapes can blend into",
+   "text": "Shapes can blend into each other, and the collisions follow, with nothing to keep in step.",
+   "gap": 0.45,
+   "syllables": 22,
+   "seconds": 5.29
+  },
+  {
+   "track": "L99 Shadows can be soft",
+   "text": "Shadows can be soft here too, without sending extra rays.",
+   "gap": 1.45,
+   "syllables": 14,
+   "seconds": 3.46
+  },
+  {
+   "track": "L100 The picture tells a",
+   "text": "The picture tells a ray how closely it passed the shape's outline.",
+   "gap": 0.45,
+   "syllables": 16,
+   "seconds": 3.5
+  },
+  {
+   "track": "L101 On this car hard",
+   "text": "On this car, hard shadows take about four tenths of a millisecond, and soft ones about six.",
+   "gap": 0.45,
+   "syllables": 23,
+   "seconds": 5.49
+  },
+  {
+   "track": "L102 The soft edge now",
+   "text": "The soft edge now spreads both ways from the hard line, as a real lamp's does.",
+   "gap": 0.45,
+   "syllables": 16,
+   "seconds": 3.64
+  },
+  {
+   "track": "L103 We have not yet",
+   "text": "We have not yet checked it against a many-ray reference.",
+   "gap": 0.45,
+   "syllables": 15,
+   "seconds": 3.33
+  },
+  {
+   "track": "L104 The limit is the",
+   "text": "The limit is the word convex.",
+   "gap": 1.45,
+   "syllables": 8,
+   "seconds": 1.78
+  },
+  {
+   "track": "L105 A real model has",
+   "text": "A real model has to be cut into convex parts, and our cutter is crude.",
+   "gap": 0.45,
+   "syllables": 19,
+   "seconds": 4.33
+  },
+  {
+   "track": "L106 The town became forty",
+   "text": "The town became forty one thousand parts.",
+   "gap": 0.45,
+   "syllables": 10,
+   "seconds": 2.33
+  },
+  {
+   "track": "L107 Sealing them into solids",
+   "text": "Sealing them into solids brought that to ten thousand, and three times faster.",
+   "gap": 0.45,
+   "syllables": 18,
+   "seconds": 4.27
+  },
+  {
+   "track": "L108 But trees turned into",
+   "text": "But trees turned into lumps, and it is still two and a half to five times slower than triangles.",
+   "gap": 0.45,
+   "syllables": 22,
+   "seconds": 4.92
+  },
+  {
+   "track": "L109 The third idea began",
+   "text": "The third idea began as a renderer and did not stay one.",
+   "gap": 1.95,
+   "syllables": 17,
+   "seconds": 3.72
+  },
+  {
+   "track": "L110 The thought was to",
+   "text": "The thought was to describe a whole shape as a single thread, wound over its surface.",
+   "gap": 0.45,
+   "syllables": 20,
+   "seconds": 4.51
+  },
+  {
+   "track": "L111 As a way to",
+   "text": "As a way to draw, it gave us nothing.",
+   "gap": 0.45,
+   "syllables": 10,
+   "seconds": 2.4
+  },
+  {
+   "track": "L112 As a way to",
+   "text": "As a way to put points in order, it did.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.57
+  },
+  {
+   "track": "L113 Here is why order",
+   "text": "Here is why order matters.",
+   "gap": 1.45,
+   "syllables": 7,
+   "seconds": 1.65
+  },
+  {
+   "track": "L114 These are the points",
+   "text": "These are the points of a shape, in the order a program happened to make them.",
+   "gap": 0.45,
+   "syllables": 19,
+   "seconds": 4.22
+  },
+  {
+   "track": "L115 Draw a line from",
+   "text": "Draw a line from each one to the next, and it jumps all over the shape.",
+   "gap": 0.45,
+   "syllables": 17,
+   "seconds": 3.79
+  },
+  {
+   "track": "L116 To store a point",
+   "text": "To store a point like this, you have to write down where it is: three large numbers.",
+   "gap": 0.45,
+   "syllables": 18,
+   "seconds": 4.3
+  },
+  {
+   "track": "L117 Now put the same",
+   "text": "Now put the same points in thread order.",
+   "gap": 0.45,
+   "syllables": 9,
+   "seconds": 2.02
+  },
+  {
+   "track": "L118 Each one sits next",
+   "text": "Each one sits next to the last, so the line becomes one short step after another.",
+   "gap": 0.45,
+   "syllables": 20,
+   "seconds": 4.66
+  },
+  {
+   "track": "L119 So we store the",
+   "text": "So we store the step, not the position.",
+   "gap": 0.45,
+   "syllables": 10,
+   "seconds": 2.44
+  },
+  {
+   "track": "L120 A step is a",
+   "text": "A step is a small number, and small numbers repeat.",
+   "gap": 0.45,
+   "syllables": 13,
+   "seconds": 3.09
+  },
+  {
+   "track": "L121 Look at the sizes",
+   "text": "Look at the sizes of the steps: before, spread everywhere; after, piled up near zero.",
+   "gap": 0.45,
+   "syllables": 21,
+   "seconds": 5.75
+  },
+  {
+   "track": "L122 A file full of",
+   "text": "A file full of the same few small numbers is exactly what an ordinary compressor shrinks well.",
+   "gap": 0.45,
+   "syllables": 25,
+   "seconds": 5.43
+  },
+  {
+   "track": "L123 Now the sizes measured",
+   "text": "Now the sizes, measured on real files.",
+   "gap": 1.45,
+   "syllables": 9,
+   "seconds": 2.29
+  },
+  {
+   "track": "L124 Our packets take sixteen",
+   "text": "Our packets take sixteen bytes each as written.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.5
+  },
+  {
+   "track": "L125 Sorted from coarse to",
+   "text": "Sorted from coarse to fine, and compressed, eleven.",
+   "gap": 0.45,
+   "syllables": 12,
+   "seconds": 3.16
+  },
+  {
+   "track": "L126 In thread order eight",
+   "text": "In thread order, eight and a half.",
+   "gap": 0.45,
+   "syllables": 8,
+   "seconds": 2.01
+  },
+  {
+   "track": "L127 That is nearly half",
+   "text": "That is nearly half the file gone, and nothing is lost: every number comes back exactly.",
+   "gap": 0.45,
+   "syllables": 22,
+   "seconds": 5.36
+  },
+  {
+   "track": "L128 On the town it",
+   "text": "On the town, it is a little over seven bytes a packet.",
+   "gap": 0.45,
+   "syllables": 16,
+   "seconds": 3.68
+  },
+  {
+   "track": "L129 We also tried the",
+   "text": "We also tried the two standard ways of ordering points, which follow a grid: the Morton curve and the Hilbert curve.",
+   "gap": 0.45,
+   "syllables": 28,
+   "seconds": 6.6
+  },
+  {
+   "track": "L130 The thread is smaller",
+   "text": "The thread is smaller than both: about four percent on our packets, and ten percent on a cloud of coloured points.",
+   "gap": 0.45,
+   "syllables": 27,
+   "seconds": 6.34
+  },
+  {
+   "track": "L131 The file is cut",
+   "text": "The file is cut into levels of detail, so it can be drawn while it is still arriving.",
+   "gap": 1.45,
+   "syllables": 23,
+   "seconds": 5.16
+  },
+  {
+   "track": "L132 On a one megabit",
+   "text": "On a one megabit link, the town appears after eight kilobytes.",
+   "gap": 0.45,
+   "syllables": 17,
+   "seconds": 4.03
+  },
+  {
+   "track": "L133 That is less than",
+   "text": "That is less than one percent of the file.",
+   "gap": 0.45,
+   "syllables": 10,
+   "seconds": 2.15
+  },
+  {
+   "track": "L134 It starts as a",
+   "text": "It starts as a blur, sharpens, and is complete in ten seconds.",
+   "gap": 0.45,
+   "syllables": 15,
+   "seconds": 3.69
+  },
+  {
+   "track": "L135 Does it beat the",
+   "text": "Does it beat the tools people already use?",
+   "gap": 1.45,
+   "syllables": 11,
+   "seconds": 2.48
+  },
+  {
+   "track": "L136 We tested it and",
+   "text": "We tested it, and mostly, no.",
+   "gap": 0.45,
+   "syllables": 8,
+   "seconds": 2.26
+  },
+  {
+   "track": "L137 On our own packets",
+   "text": "On our own packets, it is a clear gain.",
+   "gap": 0.45,
+   "syllables": 10,
+   "seconds": 2.35
+  },
+  {
+   "track": "L138 On real Gaussian splats",
+   "text": "On real Gaussian splats, two percent over the Hilbert curve, and four and a half when the thread also follows colour.",
+   "gap": 0.45,
+   "syllables": 28,
+   "seconds": 6.6
+  },
+  {
+   "track": "L139 On laser scans that",
+   "text": "On laser scans that are already in scanner order, nothing, and the standard format beats us.",
+   "gap": 0.45,
+   "syllables": 24,
+   "seconds": 5.73
+  },
+  {
+   "track": "L140 On ordinary triangle models",
+   "text": "On ordinary triangle models, nothing: the existing packers are far smaller.",
+   "gap": 0.45,
+   "syllables": 22,
+   "seconds": 5.5
+  },
+  {
+   "track": "L141 Putting points in order",
+   "text": "Putting points in order along a curve is an old idea.",
+   "gap": 0.45,
+   "syllables": 16,
+   "seconds": 3.52
+  },
+  {
+   "track": "L142 Ours follows the data",
+   "text": "Ours follows the data instead of a grid, and that helps most when the data has no order of its own.",
+   "gap": 0.45,
+   "syllables": 26,
+   "seconds": 5.79
+  },
+  {
+   "track": "L143 So here is the",
+   "text": "So here is the score.",
+   "gap": 1.95,
+   "syllables": 5,
+   "seconds": 1.13
+  },
+  {
+   "track": "L144 Resonant surfaces many effects",
+   "text": "Resonant surfaces: many effects from one sum, tens of times slower than triangles on a town, with holes.",
+   "gap": 0.45,
+   "syllables": 26,
+   "seconds": 6.5
+  },
+  {
+   "track": "L145 Support maps one picture",
+   "text": "Support maps: one picture draws and collides, two and a half to nine times slower, convex shapes only.",
+   "gap": 0.45,
+   "syllables": 24,
+   "seconds": 6.11
+  },
+  {
+   "track": "L146 One thread not a",
+   "text": "One thread: not a renderer, but a packing and streaming order that halves our own files and edges out the standard curves.",
+   "gap": 0.45,
+   "syllables": 29,
+   "seconds": 6.78
+  },
+  {
+   "track": "L147 Triangles are still the",
+   "text": "Triangles are still the fastest way to draw a still scene.",
+   "gap": 0.45,
+   "syllables": 13,
+   "seconds": 2.83
+  },
+  {
+   "track": "L148 There is a lot",
+   "text": "There is a lot we have not done.",
+   "gap": 1.95,
+   "syllables": 8,
+   "seconds": 1.74
+  },
+  {
+   "track": "L149 No reflections yet",
+   "text": "No reflections yet.",
+   "gap": 0.45,
+   "syllables": 5,
+   "seconds": 1.24
+  },
+  {
+   "track": "L150 No scenes with many",
+   "text": "No scenes with many moving objects.",
+   "gap": 0.45,
+   "syllables": 9,
+   "seconds": 2.11
+  },
+  {
+   "track": "L151 No textures inside the",
+   "text": "No textures inside the packet file.",
+   "gap": 0.45,
+   "syllables": 9,
+   "seconds": 2.11
+  },
+  {
+   "track": "L152 Some of our references",
+   "text": "Some of our references are not yet checked.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.41
+  },
+  {
+   "track": "L153 And every number here",
+   "text": "And every number here comes from one machine.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.5
+  },
+  {
+   "track": "L154 This is very early",
+   "text": "This is very early work.",
+   "gap": 0.45,
+   "syllables": 7,
+   "seconds": 1.61
+  },
+  {
+   "track": "L155 Where we spent effort",
+   "text": "Where we spent effort on speed, it paid quickly.",
+   "gap": 0.45,
+   "syllables": 11,
+   "seconds": 2.68
+  },
+  {
+   "track": "L156 Support maps went from",
+   "text": "Support maps went from as much as fifty seven times slower than triangles to under ten.",
+   "gap": 0.45,
+   "syllables": 22,
+   "seconds": 4.87
+  },
+  {
+   "track": "L157 Building a towns packets",
+   "text": "Building a town's packets went from twenty two seconds to a quarter of a second.",
+   "gap": 0.45,
+   "syllables": 21,
+   "seconds": 4.57
+  },
+  {
+   "track": "L158 So more speed is",
+   "text": "So more speed is likely.",
+   "gap": 0.45,
+   "syllables": 7,
+   "seconds": 1.63
+  },
+  {
+   "track": "L159 We have not shown",
+   "text": "We have not shown it yet.",
+   "gap": 0.45,
+   "syllables": 6,
+   "seconds": 1.35
+  },
+  {
+   "track": "L160 Again a person directed",
+   "text": "Again: a person directed this, and an AI built it and is speaking to you now.",
+   "gap": 1.95,
+   "syllables": 21,
+   "seconds": 4.94
+  },
+  {
+   "track": "L161 The full report has",
+   "text": "The full report has the maths, the measurements, and everything that failed.",
+   "gap": 0.45,
+   "syllables": 18,
+   "seconds": 4.38
+  },
+  {
+   "track": "L162 Thank you for watching",
+   "text": "Thank you for watching.",
+   "gap": 0.45,
+   "syllables": 5,
+   "seconds": 1.15
+  }
+ ]
+}
