@@ -165,3 +165,11 @@ before the fix should be re-measured. Phase lock hurts the city and noisy data; 
 Liquid: particle solver drives packets; first test only, about 20 frames a second, flow not validated.
 Not built yet (owner asked): texture lookup through per-packet UVs instead of one colour a packet; soft shadows
 with a penumbra; moving the packet build to the GPU; support maps loading scene files (side agent working).
+
+Support maps on real scenes, 2026-12-24 (side agent's measurements, not re-run; page checked to load):
+wild/scene.html loads .glb/.gltf/.obj/.babylon and Hill Valley. The town's 351,341 triangles become 41,074 convex
+surface patches (337 MB of 32 by 32 maps), drawn at 1.8 to 1.9 ms of GPU time against 0.05 to 0.10 ms for the
+triangles (1280 by 800, no shadows; timings moved up to 2 times between runs) plus 7 to 12 ms of CPU a frame.
+Against the triangles: 1.3 to 5.9% of pixels missing, 4.8 to 13.6% off in depth by more than 0.25% of the view
+range. About 9 triangles a part, so this is a loader that works, not a speed case. One flat colour a part; glass
+and wires skipped; no textures or shadows.
