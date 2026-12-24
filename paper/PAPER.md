@@ -619,6 +619,38 @@ novelty claim is submitted.
 - **Light.** Irradiance caching [Ward et al. 1988], reflective shadow maps [Dachsbacher and Stamminger 2005],
   surfel gathering [Bunnell 2005].
 
+- **Ordering points for compression** (added 2026-12-24 from a literature survey; see the note below).
+  Coding order as a compression tool goes back to [Devillers and Gandoin 2000]. Predictive point-cloud
+  compression [Gumhold et al. 2005‡] and spanning-tree coding [Merry et al. 2006‡] build a prediction tree
+  through the points and code residuals, which is the closest published relative of the thread in Section 5:
+  the thread is the special case of a tree with no branches. Octree coding [Huang et al. 2006‡] is the
+  standard geometry coder and is progressive by construction. For attributes, a Hilbert scan was measured to
+  keep neighbours closer than Morton order, with 6.1% and 6.5% coding gains [Chen et al. 2022‡], and scan
+  orders that take the attributes into account report gains of up to 2 to 9% over Morton [Yin et al. 2025‡].
+  Our measured 3 to 5% gain of a colour-aware thread over Morton on splats (thread/PACKET_ORDER.md) is the
+  same size of effect, so it is a confirmation and not a new finding. We have not yet compared against a
+  Hilbert order or a branching prediction tree; both are the fair baselines and are owed.
+- **Progressive streaming.** QSplat and Potree [Schuetz 2015‡] stream a hierarchy coarse to fine; octree
+  differencing does the same for live scans [Kammerl et al. 2012‡]. For Gaussian splats, compression is
+  surveyed in [Bagdasarian et al. 2025‡], a learned importance order gives any splat count as a prefix
+  [Milef et al. 2025‡], and hierarchies are built in [Kerbl et al. 2024‡]. A prefix order used as level of
+  detail is therefore established; what Section 5 adds is only the measurement that a nearest-neighbour walk
+  inside each level costs about 1% over one block.
+- **Other non-triangle renderers.** Surfels [Pfister et al. 2000], point set surfaces [Alexa et al. 2003],
+  sphere tracing of implicit surfaces [Hart 1996] and ray-traced Gaussian particles [Moënne-Loccoz et al.
+  2024‡] are the families a reviewer will compare against. Their published timings are against each other,
+  not against triangles, so our triangle comparisons have no direct counterpart there.
+- **Perception.** Phase alignment across space and frequency was recently used to synthesise peripheral
+  image detail that observers cannot tell from the rendered image [Kergaßner and Didyk 2026‡]. It is the
+  nearest rendering work built on the phase model of [Morrone and Burr 1988], but it acts on the image, not
+  on a 3D surface, and it includes the observer study that our work lacks.
+
+‡ Found by a Consensus literature survey (2026-12-24); title, authors, venue and DOI checked against OpenAlex;
+read as abstract or survey summary only, not in full. The survey reported no close match for: a surface as the
+set where summed wave packets agree in phase; two-wavelength unwrapping applied to point-sample surfaces;
+convex parts drawn from sampled support functions; soft shadow edges from a support function. A survey of
+this kind sees only what its index returned, so this strengthens but does not settle the claims below.
+
 **Not found in our searches** (about 15 searches a method, mostly summaries; "not found" is not "does not
 exist"): a surface defined as the zero-phase set of summed wave packets with coherence as the existence
 test; ripples as phase shifts of geometry-defining packets; smoke as the incoherent remainder of the same
@@ -689,27 +721,59 @@ human author.
 
 Entries without a link are given from memory and should be checked against the publication.
 
+- Alexa, Behr, Cohen-Or, Fleishman, Levin, Silva. Computing and rendering point set surfaces. IEEE TVCG, 2003.
+  [doi](https://doi.org/10.1109/tvcg.2003.1175093)
+- Bagdasarian, Knoll, Li, Barthel, Hilsmann, Eisert, Morgenstern. 3DGS.zip: a survey on 3D Gaussian splatting
+  compression methods. Computer Graphics Forum, 2025. [doi](https://doi.org/10.1111/cgf.70078)
 - Botsch, Hornung, Zwicker, Kobbelt. High-quality surface splatting on today's GPUs. Point-Based Graphics, 2005.
 - Bunnell. Dynamic ambient occlusion and indirect lighting. GPU Gems 2, 2005.
+- Chen, Yu, Wang. Hilbert space filling curve based scan-order for point cloud attribute compression.
+  IEEE Trans. Image Processing, 2022. [doi](https://doi.org/10.1109/tip.2022.3186532)
 - Dachsbacher, Stamminger. Reflective shadow maps. I3D, 2005.
 - Dachsbacher, Vogelgsang, Stamminger. Sequential point trees. SIGGRAPH, 2003.
 - Daugman. Uncertainty relation for resolution in space, spatial frequency, and orientation optimized by
   two-dimensional visual cortical filters. J. Opt. Soc. Am. A, 1985.
+- Devillers, Gandoin. Geometric compression for interactive transmission. IEEE Visualization, 2000.
+  [doi](https://doi.org/10.1109/visual.2000.885711)
 - Gilbert, Johnson, Keerthi. A fast procedure for computing the distance between complex objects in
   three-dimensional space. IEEE J. Robotics and Automation, 1988.
+- Gumhold, Karni, Isenburg, Seidel. Predictive point-cloud compression. SIGGRAPH Sketches, 2005.
+  [doi](https://doi.org/10.1145/1187112.1187277)
+- Hart. Sphere tracing: a geometric method for the antialiased ray tracing of implicit surfaces. The Visual
+  Computer, 1996. [doi](https://doi.org/10.1007/s003710050084)
+- Huang, Peng, Kuo, Gopi. Octree-based progressive geometry coding of point clouds. Point-Based Graphics, 2006.
+  [doi](https://doi.org/10.2312/spbg/spbg06/103-110)
 - Jones, Palmer. An evaluation of the two-dimensional Gabor filter model of simple receptive fields in cat
   striate cortex. J. Neurophysiology, 1987.
+- Kammerl, Blodow, Rusu, Gedikli, Beetz, Steinbach. Real-time compression of point cloud streams. ICRA, 2012.
+  [doi](https://doi.org/10.1109/icra.2012.6224647)
 - Kerbl, Kopanas, Leimkühler, Drettakis. 3D Gaussian splatting for real-time radiance field rendering.
   SIGGRAPH, 2023.
+- Kerbl, Meuleman, Kopanas, Wimmer, Lanvin, Drettakis. A hierarchical 3D Gaussian representation for real-time
+  rendering of very large datasets. ACM Trans. Graphics, 2024. [doi](https://doi.org/10.1145/3658160)
+- Kergaßner, Didyk. It’s not just a phase: creating phase-aligned peripheral metamers. SIGGRAPH, 2026.
+  [doi](https://doi.org/10.1145/3799902.3811056)
 - Kolluri. Provably good moving least squares. SODA, 2005.
 - Kovesi. Image features from phase congruency. Videre, 1999.
+- Merry, Marais, Gain. Compression of dense and regular point clouds. Computer Graphics Forum, 2006.
+  [doi](https://doi.org/10.1111/j.1467-8659.2006.00993.x)
+- Milef, Seyb, Keeler, Nguyen-Phuoc, Božič, Kondguli, Marshall. Learning fast 3D Gaussian splatting rendering
+  using continuous level of detail. Computer Graphics Forum, 2025. [doi](https://doi.org/10.1111/cgf.70069)
+- Moënne-Loccoz, Mirzaei, Perel, de Lutio, Martinez Esturo, State, Fidler, Sharp, Gojcic. 3D Gaussian ray
+  tracing: fast tracing of particle scenes. ACM Trans. Graphics, 2024. [doi](https://doi.org/10.1145/3687934)
 - Morrone, Burr. Feature detection in human vision: a phase-dependent energy model. Proc. R. Soc. B, 1988.
 - Öztireli, Guennebaud, Gross. Feature preserving point set surfaces based on non-linear kernel regression.
   Eurographics, 2009.
+- Pfister, Zwicker, van Baar, Gross. Surfels: surface elements as rendering primitives. SIGGRAPH, 2000.
+  [doi](https://doi.org/10.1145/344779.344936)
 - Rusinkiewicz, Levoy. QSplat: a multiresolution point rendering system for large meshes. SIGGRAPH, 2000.
+- Schuetz. Potree: rendering large point clouds in web browsers. Diploma thesis, TU Wien, 2015.
+  [doi](https://doi.org/10.34726/hss.2015.27710)
 - Snethen. XenoCollide: complex collision made simple. Game Programming Gems 7, 2008.
 - Tricard, Efremov, Zanni, Neyret, Martínez, Lefebvre. Procedural phasor noise. SIGGRAPH, 2019.
 - van den Bergen. Ray casting against general convex objects with application to continuous collision
   detection. 2004.
 - Ward, Rubinstein, Clear. A ray tracing solution for diffuse interreflection. SIGGRAPH, 1988.
+- Yin, Zhang, Yan, Zhang, Wang, Ma. Joint structure-texture scan-order for point cloud attribute compression
+  using affine transformation. ACM TOMM, 2025. [doi](https://doi.org/10.1145/3729232)
 - Zwicker, Pfister, van Baar, Gross. Surface splatting. SIGGRAPH, 2001.

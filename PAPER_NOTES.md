@@ -235,3 +235,18 @@ differencing to the previous neuron made every MLP case larger. Token embedding 
 2.0% smaller, deflate only. Nearest-neighbour to random-pair distance 0.82 to 0.85, too close to 1 for differences
 to pay. A free order can carry at most log2(H!) bits, 0.00083 bytes a weight. Sorting hidden units to remove order
 redundancy is published (Basu and Varshney, arXiv 1804.02800). Verdict: not worth pursuing. One model only.
+
+Literature survey, 2026-12-24 (Consensus, run by the owner; 16 papers checked against OpenAlex and added to
+paper/PAPER.md section 6 and references, marked as read in abstract only). No close match reported for the
+resonant-surface definition, two-wavelength unwrapping on point samples, drawing from sampled support functions,
+or support-function soft shadows. Thread order does have close relatives: prediction trees (Gumhold 2005, Merry
+2006), Hilbert scan for attributes (Chen 2022, 6.1 to 6.5% over Morton), attribute-aware scan orders (Yin 2025).
+Owed baselines for thread/: a Hilbert order and a branching prediction tree.
+
+Audit of the second agent's uncommitted changes, 2026-12-24 (read only, nothing of theirs edited). Same machine,
+777x949, base = commit 24f4c13 served from an ignored copy. UNRELIABLE: the other agent was running GPU tests at
+the same time. wild/index.html GPU ms, base then changed: car no shadow 0.138, 0.157; car hard 0.354, 0.400; car
+soft 0.465, 0.452; 100 shapes no shadow 0.111, 0.131; hard 0.754, 1.239; soft 1.337, 1.363. Accuracy unchanged
+to slightly better (ellipsoid worst surface error 0.043 to 0.033). Town, base only: patches 1.03 ms, sealed 0.31,
+triangles 0.10. thread/fast_thread.mjs matches brute-force nearest-unvisited on 6 cases (0 wrong steps).
+Re-run all of it once one agent has the GPU alone.
