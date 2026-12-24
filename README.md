@@ -3,6 +3,8 @@
 Three ways to represent and draw 3D shapes without triangles, each a working WebGPU demo with measurements
 against a reference. The aim is rendering that borrows from how people and animals perceive the world.
 
+**[Watch the 13-minute film](https://youtu.be/aAc3wzRM9cA)** · **[Try the live demos](https://pryme8.github.io/perception-rendering-lab/)** (needs WebGPU)
+
 **[Read the technical report](paper/PAPER.md)** (definitions, propositions with proofs, measurements, limits,
 prior work, and a plain statement of how AI was used).
 
