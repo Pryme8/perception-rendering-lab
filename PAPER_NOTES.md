@@ -105,3 +105,12 @@ Open, in rough order of value:
 - Materials and light: shadows, per-object roughness/metal/glow, sky reflection and mist with shadowed light shafts done in the self-drawn path (standard shading, checked by eye; mist adds 0.09 ms to the final pass at 777×949). See-through by checkerboard layers (no extra passes; final pass 0.02 to 0.16 ms) and dissolve-into-smoke (freed packets as additive puffs; 0.04 to 0.12 ms) done, by eye only; single-sum smoke then built: freed packets stay in the sum, pixels failing the agreement test but holding strength draw as haze (by eye; 1.64 to 2.60 ms against 1.47 ms without, and 1.50 ms for separate puffs). Plasma ball scene built: arcs as per-frame packets whose phase is their jump; white core from the phase-agreeing part of the sum, violet halo from plain strength (by eye; arc pass 0.028 ms). Not compared with ordinary glow sprites. Untested: one-bounce light from lit packets; arcs lighting the scene. Not built: scene reflections, several lights, per-packet materials in the file, smoke shadows. Untested ideas: reflections from a sum along the mirrored ray; translucency from partial strength; per-packet roughness and emission in the file.
 - One thread: use as the packet file order (expected about 4 bytes a sample against 16).
 - Support maps: automatic split into convex parts; a spatial index; comparison with triangles; orchestrator check of the agent's numbers.
+
+## Packet file order (2026-12-24, side agent, script re-run by the orchestrator)
+
+Node experiment, thread/PACKET_ORDER.md: sphere, cube, torus knot, about 12,000 packets, 3 seeds, .rsp quantisation.
+With delta coding and deflate the thread order (progressive levels, a walk inside each) takes 8.5 bytes a packet
+against 11.1 for the current progressive order and 16 for today's fixed record; prefix gaps are 1.60 against 1.55
+of ideal. In the fixed 16-byte record the order changes nothing. Farthest-point order gives clearly more even
+prefixes (1.1 to 1.2 of ideal) than the current progressive order. Untested: how prefixes render, a browser
+decoder, real meshes, other packet counts.
