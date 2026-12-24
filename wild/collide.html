@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Support maps: draw and collide from one data</title>
+<style>
+  :root { color-scheme: dark; --ink:#e9e6df; --dim:#a09b92; --line:#ffffff24; --hot:#7fc4b8; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#0c0d10; color:var(--ink); font:14px/1.4 "Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+  #panel { position:fixed; left:16px; top:16px; width:270px; background:#14151ae8; border:1px solid var(--line); border-radius:8px; padding:12px 14px; display:grid; gap:9px; }
+  label { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  label.check { justify-content:flex-start; }
+  select, button { font:inherit; color:inherit; background:#22242b; border:1px solid var(--line); border-radius:6px; padding:5px 8px; cursor:pointer; }
+  input { accent-color:var(--hot); }
+  #stats { color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; white-space:pre-line; border-top:1px solid var(--line); padding-top:8px; }
+  #error { position:fixed; inset:0; display:none; place-content:center; padding:24px; text-align:center; background:#0c0d10; }
+  :focus-visible { outline:2px solid var(--hot); outline-offset:2px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <strong>Draw and collide from one data</strong>
+  <label>Collide with<select id="proxy">
+    <option value="map">The drawn support maps</option>
+    <option value="box">A box around each part</option>
+    <option value="h1">Mesh hull, 42 vertices</option>
+    <option value="h2">Mesh hull, 162 vertices</option></select></label>
+  <label class="check"><input type="checkbox" id="run" checked>Run</label>
+  <label class="check"><input type="checkbox" id="shadows" checked>Shadows</label>
+  <button id="drop">Drop again</button>
+  <div id="stats"></div>
+</div>
+<div id="error" role="alert"></div>
+<script type="module">
+const $ = id => document.getElementById(id);
+const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
+
+// ============================================================ vectors
+const add = (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]], sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+const mul = (a, s) => [a[0]*s, a[1]*s, a[2]*s], dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const len = a => Math.hypot(a[0], a[1], a[2]), norm = a => { const l = len(a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+let seed = 7; const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+
+// ============================================================ shapes: analytic support mappings, used only to bake the maps
+const sg = x => Math.abs(x) < 1e-9 ? 0 : Math.sign(x);
+const box = (a, b, c) => n => [a*sg(n[0]), b*sg(n[1]), c*sg(n[2])];
+const ball = n => [n[0], n[1], n[2]];
+const ell = (a, b, c) => n => { const l = Math.hypot(a*n[0], b*n[1], c*n[2]); return [a*a*n[0]/l, b*b*n[1]/l, c*c*n[2]/l]; };
+const cyl = (r, H) => n => { const q = Math.hypot(n[0], n[2]); return q < 1e-9 ? [0, H*sg(n[1]), 0] : [r*n[0]/q, H*sg(n[1]), r*n[2]/q]; };
+const cone = (r, H) => n => { const q = Math.hypot(n[0], n[2]) || 1e-9, b = [r*n[0]/q, -H/2, r*n[2]/q], a = [0, 1.5*H, 0]; return dot(b, n) > dot(a, n) ? b : a; };
+const pts = P => n => { let m = -1e9, b = P[0]; for (const p of P) { const v = dot(p, n); if (v > m) { m = v; b = p; } } return b; };
+const BASE = {
+  ball, box: box(.46, .28, .34), cube: box(.36, .36, .36), core: box(.34, .18, .26), ell: ell(.55, .3, .38), can: cyl(.32, .4), disc: cyl(.42, .1),
+  cone: cone(.42, .38), tetra: pts([[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]].map(p => mul(p, .34))),
+  octa: pts([[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]].map(p => mul(p, .52))),
+};
+const NAMES = Object.keys(BASE), L = Object.fromEntries(NAMES.map((n, i) => [n, i]));
+
+// ============================================================ the maps: the one data both sides read
+const S = 128, maps = new Float32Array(S*S*4*NAMES.length), bound = [];
+function octDir(i, j) {
+  const x = i/(S-1)*2-1, y = j/(S-1)*2-1, z = 1 - Math.abs(x) - Math.abs(y);
+  return norm(z < 0 ? [(1-Math.abs(y))*Math.sign(x || 1), (1-Math.abs(x))*Math.sign(y || 1), z] : [x, y, z]);
+}
+NAMES.forEach((name, l) => { let m = 0; for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+  const x = BASE[name](octDir(i, j)); maps.set(x, ((l*S + j)*S + i)*4); m = Math.max(m, len(x)); } bound[l] = m*1.001; });
+// Bilinear lookup, the same arithmetic as smap() in the shader.
+function sample(l, nx, ny, nz, w, out) {
+  const a = Math.abs(nx) + Math.abs(ny) + Math.abs(nz); let px = nx/a, py = ny/a;
+  if (nz < 0) { const qx = (1 - Math.abs(py))*(px >= 0 ? 1 : -1); py = (1 - Math.abs(px))*(py >= 0 ? 1 : -1); px = qx; }
+  const x = (px*.5 + .5)*(S-1), y = (py*.5 + .5)*(S-1), i = Math.min(Math.floor(x), S-2), j = Math.min(Math.floor(y), S-2), fx = x - i, fy = y - j;
+  const k = ((l*S + j)*S + i)*4, w00 = (1-fx)*(1-fy)*w, w10 = fx*(1-fy)*w, w01 = (1-fx)*fy*w, w11 = fx*fy*w, k2 = k + S*4;
+  for (let c = 0; c < 3; c++) out[c] += w00*maps[k+c] + w10*maps[k+4+c] + w01*maps[k2+c] + w11*maps[k2+4+c];
+}
+
+// ============================================================ a body: x(n) = wa * map A(n) + wb * map B(n), rotated and placed.
+// One weight = a plain part; two fixed weights = a Minkowski sum (rounding); changing weights = a morph. Nothing is ever rebuilt.
+const KINDS = {
+  box: ['box'], ell: ['ell'], can: ['can'], cone: ['cone'], tetra: ['tetra'], octa: ['octa'],
+  roundBox: ['core', 'ball', 1, .15], roundTetra: ['tetra', 'ball', .8, .12], coin: ['disc', 'ball', 1, .08],
+  morph: ['cube', 'ball'], morph2: ['cone', 'can'], breathe: ['core', 'ball'],
+};
+const CLASS = k => k.startsWith('morph') || k === 'breathe' ? 'morphing' : ['roundBox', 'roundTetra', 'coin'].includes(k) ? 'summed' : 'plain';
+function shapeAt(b, t) {
+  const k = KINDS[b.kind], ease = x => x*x*(3-2*x);
+  if (b.kind === 'morph' || b.kind === 'morph2') { const s = ease(Math.abs((t*.25 + b.phase) % 2 - 1)); b.wa = 1 - s; b.wb = s*(b.kind === 'morph' ? .47 : 1); }
+  else if (b.kind === 'breathe') { b.wa = 1; b.wb = .03 + .24*ease(Math.abs((t*.3 + b.phase) % 2 - 1)); }
+  else { b.wa = k[2] ?? 1; b.wb = k[3] ?? 0; }
+  b.r = b.wa*bound[b.a] + b.wb*bound[b.b];
+}
+function makeBody(kind, pos, quat, t = 0) {
+  const k = KINDS[kind], b = { kind, a: L[k[0]], b: L[k[1] ?? k[0]], phase: rnd()*2, pos, q: quat, R: new Array(9), v: [0,0,0], w: [0,0,0], col: [0,0,0] };
+  setR(b); shapeAt(b, t); const m = (b.r*.8) ** 3 * 8; b.im = 1/m; b.iI = 1/(.4*m*(b.r*.75)**2);
+  const h = Object.keys(KINDS).indexOf(kind)*.53; b.col = CLASS(kind) === 'morphing' ? [.75, .28 + .1*Math.sin(h), .08] : [0,1,2].map(c => .14 + .46*(.5 + .5*Math.cos(h*2.2 + c*2.1)));
+  return b;
+}
+function setR(b) { const [x,y,z,w] = b.q; b.R = [1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w), 2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w), 2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]; }
+const rndQuat = () => { const u = rnd(), a = 2*Math.PI*rnd(), c = 2*Math.PI*rnd(), s = Math.sqrt(1-u), r = Math.sqrt(u); return [s*Math.sin(a), s*Math.cos(a), r*Math.sin(c), r*Math.cos(c)]; };
+
+// ---- local support under each collision choice
+const icos = level => {
+  const t = (1+Math.sqrt(5))/2; const V = [[-1,t,0],[1,t,0],[-1,-t,0],[1,-t,0],[0,-1,t],[0,1,t],[0,-1,-t],[0,1,-t],[t,0,-1],[t,0,1],[-t,0,-1],[-t,0,1]].map(norm);
+  let F = [[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+  for (let l = 0; l < level; l++) { const mids = new Map(), G = [];
+    const mid = (a, b) => { const k = a < b ? a*1e6+b : b*1e6+a; if (!mids.has(k)) { mids.set(k, V.length); V.push(norm(add(V[a], V[b]))); } return mids.get(k); };
+    for (const [a,b,c] of F) { const ab = mid(a,b), bc = mid(b,c), ca = mid(c,a); G.push([a,ab,ca], [b,bc,ab], [c,ca,bc], [ab,bc,ca]); } F = G; }
+  return { V, F };
+};
+const sphereDirs = { h1: icos(1), h2: icos(2), h3: icos(3) };
+const hullVerts = {};     // vertices of each base shape's mesh proxy (support of a convex mesh = farthest vertex)
+for (const [k, s] of Object.entries(sphereDirs)) hullVerts[k] = NAMES.map((_, l) => s.V.map(n => { const o = [0,0,0]; sample(l, n[0], n[1], n[2], 1, o); return o; }));
+const half = NAMES.map((_, l) => [0,1,2].map(c => { let m = 0; for (let k = 0; k < S*S; k++) m = Math.max(m, Math.abs(maps[(l*S*S + k)*4 + c])); return m; }));
+function vertSupport(P, nx, ny, nz, w, out) { let m = -1e9, b; for (const p of P) { const v = p[0]*nx + p[1]*ny + p[2]*nz; if (v > m) { m = v; b = p; } } out[0] += w*b[0]; out[1] += w*b[1]; out[2] += w*b[2]; }
+let mode = 'map';
+function local(body, nx, ny, nz, out) {
+  const { a, b, wa, wb } = body;
+  if (mode === 'map') { sample(a, nx, ny, nz, wa, out); if (wb) sample(b, nx, ny, nz, wb, out); }
+  else if (mode === 'box') { for (let c = 0; c < 3; c++) { const n = c === 0 ? nx : c === 1 ? ny : nz; out[c] += (n >= 0 ? 1 : -1)*(wa*half[a][c] + wb*half[b][c]); } }
+  else { vertSupport(hullVerts[mode][a], nx, ny, nz, wa, out); if (wb) vertSupport(hullVerts[mode][b], nx, ny, nz, wb, out); }
+}
+function support(body, d) {          // farthest world point of a body in world direction d
+  const R = body.R, nx = R[0]*d[0] + R[3]*d[1] + R[6]*d[2], ny = R[1]*d[0] + R[4]*d[1] + R[7]*d[2], nz = R[2]*d[0] + R[5]*d[1] + R[8]*d[2];
+  const l = Math.hypot(nx, ny, nz), o = [0,0,0]; local(body, nx/l, ny/l, nz/l, o);
+  return [R[0]*o[0] + R[1]*o[1] + R[2]*o[2] + body.pos[0], R[3]*o[0] + R[4]*o[1] + R[5]*o[2] + body.pos[1], R[6]*o[0] + R[7]*o[1] + R[8]*o[2] + body.pos[2]];
+}
+
+// ============================================================ collision: GJK for distance, EPA for penetration
+const mk = (A, B, d) => { const a = support(A, d), b = support(B, mul(d, -1)); return { a, b, p: sub(a, b) }; };
+function closestTri(a, b, c) {          // barycentrics of the point of triangle abc nearest the origin (Ericson 5.1.5)
+  const ab = sub(b, a), ac = sub(c, a), d1 = -dot(ab, a), d2 = -dot(ac, a); if (d1 <= 0 && d2 <= 0) return [1,0,0];
+  const d3 = -dot(ab, b), d4 = -dot(ac, b); if (d3 >= 0 && d4 <= d3) return [0,1,0];
+  const vc = d1*d4 - d3*d2; if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1/(d1-d3 || 1); return [1-v, v, 0]; }
+  const d5 = -dot(ab, c), d6 = -dot(ac, c); if (d6 >= 0 && d5 <= d6) return [0,0,1];
+  const vb = d5*d2 - d1*d6; if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2/(d2-d6 || 1); return [1-w, 0, w]; }
+  const va = d3*d6 - d5*d4; if (va <= 0 && d4-d3 >= 0 && d5-d6 >= 0) { const w = (d4-d3)/((d4-d3)+(d5-d6) || 1); return [0, 1-w, w]; }
+  const den = 1/(va+vb+vc); return [va*den, vb*den, vc*den];
+}
+const comb = (s, l, key) => { const o = [0,0,0]; for (let i = 0; i < s.length; i++) for (let c = 0; c < 3; c++) o[c] += l[i]*s[i][key][c]; return o; };
+function reduce(s) {                    // nearest point of the simplex to the origin, keeping only the vertices that support it
+  let l;
+  if (s.length === 1) l = [1];
+  else if (s.length === 2) { const ab = sub(s[1].p, s[0].p), t = Math.max(0, Math.min(1, -dot(s[0].p, ab)/(dot(ab, ab) || 1))); l = [1-t, t]; }
+  else if (s.length === 3) l = closestTri(s[0].p, s[1].p, s[2].p);
+  else {
+    let best = null;
+    for (const [i,j,k,o] of [[0,1,2,3],[0,3,1,2],[0,2,3,1],[1,3,2,0]]) {
+      const a = s[i].p, n = cross(sub(s[j].p, a), sub(s[k].p, a)), side = dot(n, sub(s[o].p, a)), origin = -dot(n, a);
+      if (side*origin > 0 && Math.abs(side) > 1e-12) continue;          // origin is on the inner side of this face
+      const f = [s[i], s[j], s[k]], lf = closestTri(f[0].p, f[1].p, f[2].p), v = comb(f, lf, 'p'), d = dot(v, v);
+      if (!best || d < best.d) best = { d, f, lf };
+    }
+    if (!best) return null;             // origin inside the tetrahedron
+    s = best.f; l = best.lf;
+  }
+  const keep = [], kl = []; for (let i = 0; i < s.length; i++) if (l[i] > 1e-12) { keep.push(s[i]); kl.push(l[i]); }
+  return { s: keep, l: kl, v: comb(keep, kl, 'p') };
+}
+const counters = { queries: 0, gjk: 0, epa: 0, epaCalls: 0, failed: 0 };
+// Returns signed separation (negative = overlap), unit normal from A to B, and the two nearest (or deepest) surface points.
+function collide(A, B) {
+  counters.queries++;
+  let v = sub(A.pos, B.pos); if (dot(v, v) < 1e-12) v = [1,0,0];
+  let s = [mk(A, B, mul(norm(v), -1))], l = [1]; v = s[0].p;
+  for (let it = 0; it < 48; it++) {
+    counters.gjk++;
+    const d2 = dot(v, v); if (d2 < 1e-12) break;
+    const w = mk(A, B, mul(v, -1/Math.sqrt(d2)));
+    const done = d2 - dot(v, w.p) <= Math.max(1e-7*d2, 1e-10) || s.some(q => len(sub(q.p, w.p)) < 1e-9);
+    if (!done) { const r = reduce([...s, w]); if (!r) { s = [...s, w]; return epa(A, B, s); }
+      if (dot(r.v, r.v) < d2*(1 - 1e-12)) { s = r.s; l = r.l; v = r.v; continue; } }
+    // Only a support point still on the far side of the origin proves the shapes are apart. Without this test a flat face of
+    // the difference passing close to the origin makes a deeply overlapping pair look separated by a hair.
+    if (dot(v, w.p) <= 0) return epa(A, B, s);
+    const sep = Math.sqrt(d2), pa = comb(s, l, 'a'), pb = comb(s, l, 'b'); return { sep, n: mul(v, -1/sep), pa, pb };
+  }
+  const d = len(v); if (d > 1e-5 && dot(v, mk(A, B, mul(v, -1/d)).p) > 0) return { sep: d, n: mul(v, -1/d), pa: comb(s, l, 'a'), pb: comb(s, l, 'b') };
+  return epa(A, B, s);
+}
+function epa(A, B, s) {
+  counters.epaCalls++;
+  // grow to a tetrahedron with volume
+  const dirs = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[.577,.577,.577],[-.577,-.577,-.577]];
+  s = s.slice();
+  const span = () => s.length < 2 ? 1 : s.length === 2 ? len(sub(s[1].p, s[0].p)) : s.length === 3 ? len(cross(sub(s[1].p, s[0].p), sub(s[2].p, s[0].p))) : Math.abs(dot(cross(sub(s[1].p, s[0].p), sub(s[2].p, s[0].p)), sub(s[3].p, s[0].p)));
+  while (s.length > 1 && span() < 1e-9) s.pop();
+  for (let k = 0; s.length < 4 && k < 30; k++) {
+    let d = dirs[k % 8];
+    if (s.length === 3) d = mul(norm(cross(sub(s[1].p, s[0].p), sub(s[2].p, s[0].p))), k & 1 ? -1 : 1);
+    s.push(mk(A, B, d)); if (span() < 1e-9) s.pop();
+  }
+  if (s.length < 4) { counters.failed++; return { sep: 0, n: norm(sub(B.pos, A.pos)), pa: s[0].a, pb: s[0].b }; }
+  const inside = mul(add(add(s[0].p, s[1].p), add(s[2].p, s[3].p)), .25);
+  const face = (i, j, k) => { let n = cross(sub(s[j].p, s[i].p), sub(s[k].p, s[i].p)); const l = len(n); if (l < 1e-14) return null; n = mul(n, 1/l);
+    if (dot(n, sub(s[i].p, inside)) < 0) { n = mul(n, -1); [j, k] = [k, j]; } return { i, j, k, n, d: dot(n, s[i].p) }; };
+  let faces = [face(0,1,2), face(0,3,1), face(0,2,3), face(1,3,2)].filter(Boolean), best;
+  for (let it = 0; it < 64; it++) {
+    counters.epa++;
+    best = faces[0]; for (const f of faces) if (f.d < best.d) best = f;
+    const w = mk(A, B, best.n); if (dot(w.p, best.n) - best.d < 2e-5) break;
+    const id = s.push(w) - 1, edges = new Map(), keep = [];
+    for (const f of faces) {
+      if (dot(f.n, sub(w.p, s[f.i].p)) > 1e-10) for (const [a, b] of [[f.i,f.j],[f.j,f.k],[f.k,f.i]]) { if (edges.has(b*4096+a)) edges.delete(b*4096+a); else edges.set(a*4096+b, [a,b]); }
+      else keep.push(f);
+    }
+    for (const [a, b] of edges.values()) { const f = face(a, b, id); if (f) keep.push(f); }
+    if (!keep.length) break; faces = keep;
+  }
+  const tri = [s[best.i], s[best.j], s[best.k]], lam = closestTri(tri[0].p, tri[1].p, tri[2].p), depth = Math.max(best.d, 0);
+  return { sep: -depth, n: best.n, pa: comb(tri, lam, 'a'), pb: comb(tri, lam, 'b') };
+}
+
+// ============================================================ a small rigid-body world
+const HALF = 2.6, G = 9.8, DT = 1/120;
+const WALLS = [{ n: [0,1,0], d: 0 }, { n: [1,0,0], d: -HALF }, { n: [-1,0,0], d: -HALF }, { n: [0,0,1], d: -HALF }, { n: [0,0,-1], d: -HALF }];
+const ORDER = ['box','morph','roundBox','ell','can','breathe','tetra','cone','morph2','octa','coin','roundTetra'];
+let world, simTime = 0;
+function reset(n = 36, sd = 7) {
+  seed = sd; simTime = 0; world = []; cache = new Map();
+  for (let i = 0; i < n; i++) world.push(makeBody(ORDER[i % 12], [(i % 3 - 1)*1.35 + (rnd()-.5)*.3, .9 + Math.floor(i/9)*1.05 + rnd()*.2, (Math.floor(i/3) % 3 - 1)*1.35 + (rnd()-.5)*.3], rndQuat()));
+}
+// Contacts are kept from step to step: up to four points per pair, each remembered in both bodies' own frames, with the
+// impulses it needed last time (warm starting). Pairs within MARGIN but not touching get a speculative contact.
+const MU = .6, MARGIN = .012, SLOP = .004;
+let cache = new Map();
+const toLocal = (b, p) => { const q = sub(p, b.pos), R = b.R; return [R[0]*q[0]+R[3]*q[1]+R[6]*q[2], R[1]*q[0]+R[4]*q[1]+R[7]*q[2], R[2]*q[0]+R[5]*q[1]+R[8]*q[2]]; };
+const toWorld = (b, q) => { const R = b.R; return [R[0]*q[0]+R[1]*q[1]+R[2]*q[2]+b.pos[0], R[3]*q[0]+R[4]*q[1]+R[5]*q[2]+b.pos[1], R[6]*q[0]+R[7]*q[1]+R[8]*q[2]+b.pos[2]]; };
+const changing = b => CLASS(b.kind) === 'morphing';
+function reducePoints(P) {           // the deepest point, then the three that spread the patch most
+  if (P.length <= 4) return P;
+  const rest = P.slice().sort((a, b) => b.depth - a.depth), out = [rest.shift()];
+  while (out.length < 4) { let bi = 0, bd = -1; rest.forEach((q, i) => { const d = Math.min(...out.map(o => len(sub(o.p, q.p)))); if (d > bd) { bd = d; bi = i; } }); out.push(rest.splice(bi, 1)[0]); }
+  return out;
+}
+function contactsOf() {
+  const C = [], next = new Map();
+  const emit = (key, P) => { P = reducePoints(P); if (!P.length) return; next.set(key, P); const top = Math.max(...P.map(c => c.depth)); let done = false;
+    for (const c of P) { c.share = !done && c.depth === top ? 1 : 0; done ||= c.share === 1; C.push(c); } };          // positions are corrected once per pair, at its deepest point
+  const near = (old, p) => old.find(q => !q.used && len(sub(q.p, p)) < .06);
+  world.forEach((b, bi) => WALLS.forEach((w, wi) => {
+    if (dot(b.pos, w.n) - b.r > w.d + MARGIN) return;
+    const down = mul(w.n, -1), e1 = norm(cross(down, Math.abs(down[0]) > .7 ? [0,1,0] : [1,0,0])), e2 = cross(down, e1), key = -1 - bi*8 - wi, old = cache.get(key) || [], found = [];
+    for (const q of old) q.used = false;
+    for (const [u, v] of [[.04,0],[-.04,0],[0,.04],[0,-.04]]) {          // a few tilted queries, so a flat face gets several points
+      const p = support(b, norm(add(down, add(mul(e1, u), mul(e2, v))))), depth = w.d - dot(p, w.n);
+      if (depth <= -MARGIN || found.some(c => len(sub(c.p, p)) < .03)) continue;
+      const m = near(old, p); if (m) m.used = true;
+      found.push({ A: null, B: b, n: w.n, p, depth, jn: m ? m.jn : 0, jt: m ? m.jt : [0,0,0] });
+    }
+    emit(key, found);
+  }));
+  for (let i = 0; i < world.length; i++) for (let j = i+1; j < world.length; j++) {
+    const A = world[i], B = world[j], dx = A.pos[0]-B.pos[0], dy = A.pos[1]-B.pos[1], dz = A.pos[2]-B.pos[2], r = A.r + B.r + MARGIN;
+    if (dx*dx + dy*dy + dz*dz > r*r) continue;
+    const c = collide(A, B); if (c.sep > MARGIN) continue;
+    const key = i*256 + j, old = cache.get(key) || [], p = mul(add(c.pa, c.pb), .5), P = [];
+    const fresh = { A, B, n: c.n, p, depth: -c.sep, jn: 0, jt: [0,0,0], la: toLocal(A, c.pa), lb: toLocal(B, c.pb), n0: c.n };
+    let match = null; for (const q of old) if (len(sub(q.p, p)) < .06 && !match) match = q;
+    if (match) { fresh.jn = match.jn; fresh.jt = match.jt; }
+    P.push(fresh);
+    if (!changing(A) && !changing(B)) for (const q of old) {      // a shape that changes invalidates remembered surface points
+      if (q === match) continue;
+      const wa = toWorld(A, q.la), wb = toWorld(B, q.lb), d = sub(wb, wa), sep = dot(d, c.n), drift = len(sub(d, mul(c.n, sep))), mid = mul(add(wa, wb), .5);
+      if (sep > MARGIN || drift > .02 || dot(q.n0, c.n) < .95 || len(sub(mid, p)) < .06) continue;
+      P.push({ ...q, n: c.n, p: mid, depth: -sep });
+    }
+    emit(key, P);
+  }
+  cache = next; return C;
+}
+const vel = (b, r) => add(b.v, cross(b.w, r));
+function push(b, r, J) { b.v = add(b.v, mul(J, b.im)); b.w = add(b.w, mul(cross(r, J), b.iI)); }
+const relVel = c => c.A ? sub(vel(c.B, c.rb), vel(c.A, c.ra)) : vel(c.B, c.rb);
+function apply(c, J) { push(c.B, c.rb, J); if (c.A) push(c.A, c.ra, mul(J, -1)); }
+function invMass(c, u) { let x = c.B.im + c.B.iI*dot(cross(c.rb, u), cross(c.rb, u)); if (c.A) x += c.A.im + c.A.iI*dot(cross(c.ra, u), cross(c.ra, u)); return x; }
+function prepare(c) {
+  c.ra = c.A && sub(c.p, c.A.pos); c.rb = sub(c.p, c.B.pos); const n = c.n;
+  c.t1 = norm(cross(n, Math.abs(n[0]) > .7 ? [0,1,0] : [1,0,0])); c.t2 = cross(n, c.t1);
+  c.kn = invMass(c, n); c.k1 = invMass(c, c.t1); c.k2 = invMass(c, c.t2);
+  const vn = dot(relVel(c), n);
+  // not yet touching: may close the gap but no further. Touching: stop, or bounce if it hit fast.
+  c.target = c.depth < 0 ? c.depth/DT : vn < -1.5 ? -.15*vn : 0;
+}
+function warmStart(c) { c.jt = sub(c.jt, mul(c.n, dot(c.jt, c.n))); apply(c, add(mul(c.n, c.jn), c.jt)); }
+function impulse(c) {
+  const { n, t1, t2 } = c, jn = Math.max(0, c.jn + (c.target - dot(relVel(c), n))/c.kn);
+  apply(c, mul(n, jn - c.jn)); c.jn = jn;
+  const rv = relVel(c);        // friction: accumulated, and never more than MU times the accumulated normal impulse
+  let a = dot(c.jt, t1) - dot(rv, t1)/c.k1, b = dot(c.jt, t2) - dot(rv, t2)/c.k2;
+  const l = Math.hypot(a, b), max = MU*jn; if (l > max) { a *= max/(l || 1); b *= max/(l || 1); }
+  const jt = add(mul(t1, a), mul(t2, b)); apply(c, sub(jt, c.jt)); c.jt = jt;
+}
+function step() {
+  simTime += DT;
+  for (const b of world) { shapeAt(b, simTime); b.v[1] -= G*DT; }
+  const C = contactsOf();
+  for (const c of C) prepare(c);
+  for (const c of C) warmStart(c);
+  for (let it = 0; it < 8; it++) for (const c of C) impulse(c);
+  for (const c of C) {                          // push overlapping pairs apart
+    const k = Math.max(0, c.depth - SLOP)*.5*c.share; if (!k) continue;
+    if (c.A) { const t = c.A.im + c.B.im; c.B.pos = add(c.B.pos, mul(c.n, k*c.B.im/t)); c.A.pos = add(c.A.pos, mul(c.n, -k*c.A.im/t)); }
+    else c.B.pos = add(c.B.pos, mul(c.n, k));
+  }
+  for (const b of world) {
+    b.v = mul(b.v, .998); b.w = mul(b.w, .995); b.pos = add(b.pos, mul(b.v, DT));
+    const [x,y,z,w] = b.q, [a,c,d] = b.w, h = DT/2;
+    const q = [x + h*( a*w + c*z - d*y), y + h*(-a*z + c*w + d*x), z + h*( a*y - c*x + d*w), w + h*(-a*x - c*y - d*z)], l = Math.hypot(...q);
+    b.q = q.map(v => v/l); setR(b);
+  }
+  return C;
+}
+
+// ============================================================ drawing (the search is the one in index.html, reading the same maps)
+const WGSL = /* wgsl */`
+struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, sun: vec4f };
+// m0..m2: rows of the world-to-local rotation, w = centre. a: bound radius, map A, map B. w: weight A, weight B.
+struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, w: vec4f, col: vec4f };
+struct Hit { t: f32, n: vec3f, ok: bool };
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> parts: array<Part>;
+@group(0) @binding(2) var<storage, read> maps: array<vec4f>;
+const S = ${S};
+fn octEnc(n: vec3f) -> vec2f {
+  var p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+  if (n.z < 0.) { p = (1. - abs(p.yx)) * vec2f(select(-1., 1., p.x >= 0.), select(-1., 1., p.y >= 0.)); }
+  return p * .5 + .5;
+}
+fn smap(layer: i32, n: vec3f) -> vec3f {
+  let x = octEnc(n) * f32(S - 1); let i = min(vec2i(floor(x)), vec2i(S - 2)); let f = x - vec2f(i); let k = (layer * S + i.y) * S + i.x;
+  return mix(mix(maps[k].xyz, maps[k + 1].xyz, f.x), mix(maps[k + S].xyz, maps[k + S + 1].xyz, f.x), f.y);
+}
+fn sup(pi: i32, n: vec3f) -> vec3f {
+  let a = parts[pi].a; let w = parts[pi].w; var x = smap(i32(a.y), n) * w.x;
+  if (w.y > 0.) { x += smap(i32(a.z), n) * w.y; }
+  return x;
+}
+fn fev(pi: i32, N: vec3f, o: vec3f, d: vec3f) -> f32 { let n = normalize(N); return dot(n, sup(pi, n) - o) / min(dot(n, d), -1e-6); }
+fn perp(v: vec2f) -> vec2f { return vec2f(-v.y, v.x); }
+fn cr(a: vec2f, b: vec2f) -> f32 { return a.x * b.y - a.y * b.x; }
+fn inTri(a: vec2f, b: vec2f, c: vec2f) -> bool {
+  let s1 = cr(a, b); let s2 = cr(b, c); let s3 = cr(c, a);
+  return (s1 >= 0. && s2 >= 0. && s3 >= 0.) || (s1 <= 0. && s2 <= 0. && s3 <= 0.);
+}
+fn enter(pi: i32, o: vec3f, d: vec3f) -> Hit {
+  var r: Hit; r.ok = false; r.t = 1e9; r.n = vec3f(0., 1., 0.);
+  let rb = parts[pi].a.x; let bq = dot(o, d);
+  if (dot(o, o) - bq * bq > rb * rb) { return r; }
+  let e1 = normalize(cross(d, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(d.x) > .7))); let e2 = cross(d, e1);
+  var w = vec2f(dot(o, e1), dot(o, e2)); if (dot(w, w) < 1e-12) { w = vec2f(1., 0.); }
+  var A = sup(pi, normalize(w.x * e1 + w.y * e2)); var a = vec2f(dot(A - o, e1), dot(A - o, e2));
+  if (dot(a, w) < 0.) { return r; }
+  w = -a; if (dot(w, w) < 1e-14) { w = vec2f(1., 0.); }
+  var B = sup(pi, normalize(w.x * e1 + w.y * e2)); var b = vec2f(dot(B - o, e1), dot(B - o, e2));
+  if (dot(b, w) < 0.) { return r; }
+  var C = A; var c = a; var found = false;
+  for (var k = 0; k < 12; k++) {
+    w = perp(b - a); if (dot(w, a) > 0.) { w = -w; }
+    if (dot(w, w) < 1e-16) { return r; }
+    C = sup(pi, normalize(w.x * e1 + w.y * e2)); c = vec2f(dot(C - o, e1), dot(C - o, e2));
+    if (dot(c, w) < 0.) { return r; }
+    var q = perp(c - a); if (dot(q, b - a) > 0.) { q = -q; }
+    if (dot(q, a) < 0.) { b = c; B = C; continue; }
+    q = perp(c - b); if (dot(q, a - b) > 0.) { q = -q; }
+    if (dot(q, b) < 0.) { a = c; A = C; continue; }
+    found = true; break;
+  }
+  if (!found) { return r; }
+  var n = -d; let tol = 1e-4 * rb;
+  for (var it = 0; it <= 24; it++) {
+    var m = cross(B - A, C - A); if (dot(m, d) > 0.) { m = -m; }
+    let ml = length(m); if (ml < 1e-14) { break; }
+    n = m / ml; if (it == 24) { break; }
+    let X = sup(pi, n); if (dot(X - A, n) < tol) { break; }
+    let x = vec2f(dot(X - o, e1), dot(X - o, e2));
+    if (inTri(x, a, b)) { C = X; c = x; } else if (inTri(x, b, c)) { A = X; a = x; } else { B = X; b = x; }
+  }
+  let cd = min(dot(n, d), -1e-6); let tp = dot(n, A - o) / cd;
+  var tl = dot(n, sup(pi, n) - o) / cd;
+  for (var k = 0; k < 3; k++) {
+    let cn = min(dot(n, d), -1e-6); let s = min(2.5 / f32(S), -.5 * cn);
+    let ta = normalize(cross(n, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(n.x) > .7))); let tb = cross(n, ta);
+    var f: array<f32, 9>;
+    for (var j = 0; j < 9; j++) { f[j] = fev(pi, n + s * (f32(j % 3 - 1) * ta + f32(j / 3 - 1) * tb), o, d); }
+    let g = vec2f(f[2] + f[5] + f[8] - f[0] - f[3] - f[6], f[6] + f[7] + f[8] - f[0] - f[1] - f[2]) / 6.;
+    let h11 = (f[0] + f[3] + f[6] + f[2] + f[5] + f[8] - 2. * (f[1] + f[4] + f[7])) / 3.;
+    let h22 = (f[0] + f[1] + f[2] + f[6] + f[7] + f[8] - 2. * (f[3] + f[4] + f[5])) / 3.;
+    let h12 = (f[8] - f[6] - f[2] + f[0]) / 4.; let det = h11 * h22 - h12 * h12;
+    if (!(h11 < 0. && det > 0.)) { break; }
+    var dl = -vec2f(h22 * g.x - h12 * g.y, h11 * g.y - h12 * g.x) / det; let l = length(dl); if (l > 2.) { dl *= 2. / l; }
+    let n2 = normalize(n + s * (dl.x * ta + dl.y * tb)); let t2 = fev(pi, n2, o, d);
+    if (!(t2 > tl && t2 <= tp + 2. * tol / -cd)) { break; }
+    n = n2; tl = t2; if (l < .3) { break; }
+  }
+  if (tp - tl > 8. * tol / -cd) { r.t = tp; } else { r.t = .5 * (tp + tl); }
+  r.n = n; r.ok = true; return r;
+}
+fn partHit(pi: i32, o: vec3f, d: vec3f) -> Hit {
+  let P = parts[pi]; let q = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
+  var h = enter(pi, vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q)), normalize(vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d))));
+  h.n = P.m0.xyz * h.n.x + P.m1.xyz * h.n.y + P.m2.xyz * h.n.z; return h;
+}
+`;
+const DRAW = WGSL + /* wgsl */`
+fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(d.y * 1.4 + .15, 0., 1.)); }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.); }
+@fragment fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
+  let ro = u.pos.xyz; let rd = normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); let np = i32(u.view.z);
+  var t = 1e9; var n = vec3f(0., 1., 0.); var alb = vec3f(0.); var gloss = .35;
+  for (var i = 0; i < np; i++) { let h = partHit(i, ro, rd); if (h.ok && h.t < t && h.t > 0.) { t = h.t; n = h.n; alb = parts[i].col.rgb; } }
+  let tg = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
+  if (tg < t) { t = tg; n = vec3f(0., 1., 0.); let p = ro + tg * rd; let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
+    alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch); if (max(abs(p.x), abs(p.z)) > u.sun.w) { alb *= .55; } gloss = .05; }
+  var col = sky(rd);
+  if (t < 1e8) {
+    let p = ro + t * rd; let L = normalize(u.sun.xyz); var sun = max(dot(n, L), 0.);
+    if (u.view.w > .5 && sun > 0.) { let q = p + n * 4e-3; for (var i = 0; i < np; i++) { let h = partHit(i, q, L); if (h.ok && h.t > 2e-3) { sun = 0.; break; } } }
+    let spec = pow(max(dot(n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
+    col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
+  }
+  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)), 1.);
+}`;
+// Measurement: the same partHit, fired along a contact normal at both bodies of a pair.
+const MEASURE = WGSL + /* wgsl */`
+struct Q { o: vec4f, d: vec4f };
+@group(0) @binding(3) var<storage, read> rays: array<Q>;
+@group(0) @binding(4) var<storage, read_write> outb: array<vec4f>;
+@compute @workgroup_size(64) fn cs(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= arrayLength(&rays)) { return; }
+  let q = rays[i]; let pi = i32(q.o.w); var o = q.o.xyz; let d = q.d.xyz; var h = partHit(pi, o, d); var nudged = 0.;
+  if (!h.ok) {      // a ray exactly on a silhouette: move it 0.002 towards the body and try once more
+    let c = vec3f(parts[pi].m0.w, parts[pi].m1.w, parts[pi].m2.w) - o; let s = c - d * dot(c, d);
+    if (length(s) > 1e-6) { o += normalize(s) * .002; h = partHit(pi, o, d); nudged = 1.; }
+  }
+  outb[i] = vec4f(h.t, f32(h.ok), nudged, 0.);
+}`;
+
+// The narrow phase on the GPU: the same GJK and EPA as collide(), in f32, one invocation per pair, reading the same maps.
+// parts[2i] and parts[2i+1] are the two bodies of pair i; everything is computed relative to body A's centre.
+const NARROW = WGSL + /* wgsl */`
+struct R { n: vec4f, pa: vec4f, pb: vec4f };      // normal and separation; point on A and EPA steps; point on B and GJK steps
+@group(0) @binding(4) var<storage, read_write> res: array<R>;
+struct V { p: vec3f, a: vec3f };                  // point of A minus B, and the point of A it came from
+struct Face { i: u32, j: u32, k: u32, n: vec3f, d: f32 };
+var<private> ia: i32; var<private> origin: vec3f; var<private> gs: array<V, 4>; var<private> gl: vec4f; var<private> gn: i32;
+var<private> ev: array<V, 40>; var<private> ef: array<Face, 80>; var<private> ee: array<vec2u, 64>;
+fn wsup(pi: i32, d: vec3f) -> vec3f {
+  let P = parts[pi]; let x = sup(pi, normalize(vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d))));
+  return P.m0.xyz * x.x + P.m1.xyz * x.y + P.m2.xyz * x.z + (vec3f(P.m0.w, P.m1.w, P.m2.w) - origin);
+}
+fn mk(d: vec3f) -> V { let a = wsup(ia, d); return V(a - wsup(ia + 1, -d), a); }
+fn closestTri(a: vec3f, b: vec3f, c: vec3f) -> vec3f {
+  let ab = b - a; let ac = c - a; let d1 = -dot(ab, a); let d2 = -dot(ac, a); if (d1 <= 0. && d2 <= 0.) { return vec3f(1., 0., 0.); }
+  let d3 = -dot(ab, b); let d4 = -dot(ac, b); if (d3 >= 0. && d4 <= d3) { return vec3f(0., 1., 0.); }
+  let vc = d1 * d4 - d3 * d2; if (vc <= 0. && d1 >= 0. && d3 <= 0.) { let v = d1 / max(d1 - d3, 1e-20); return vec3f(1. - v, v, 0.); }
+  let d5 = -dot(ab, c); let d6 = -dot(ac, c); if (d6 >= 0. && d5 <= d6) { return vec3f(0., 0., 1.); }
+  let vb = d5 * d2 - d1 * d6; if (vb <= 0. && d2 >= 0. && d6 <= 0.) { let w = d2 / max(d2 - d6, 1e-20); return vec3f(1. - w, 0., w); }
+  let va = d3 * d6 - d5 * d4; if (va <= 0. && d4 - d3 >= 0. && d5 - d6 >= 0.) { let w = (d4 - d3) / max((d4 - d3) + (d5 - d6), 1e-20); return vec3f(0., 1. - w, w); }
+  let den = 1. / (va + vb + vc); return vec3f(va, vb, vc) * den;
+}
+// Nearest point of the simplex to the origin; drops the vertices that do not support it. False: the origin is inside.
+fn reduceS() -> bool {
+  var l = vec4f(1., 0., 0., 0.);
+  if (gn == 2) { let ab = gs[1].p - gs[0].p; let t = clamp(-dot(gs[0].p, ab) / max(dot(ab, ab), 1e-20), 0., 1.); l = vec4f(1. - t, t, 0., 0.); }
+  if (gn == 3) { l = vec4f(closestTri(gs[0].p, gs[1].p, gs[2].p), 0.); }
+  if (gn == 4) {
+    var idx = array<vec4i, 4>(vec4i(0, 1, 2, 3), vec4i(0, 3, 1, 2), vec4i(0, 2, 3, 1), vec4i(1, 3, 2, 0));
+    var best = 1e30; var bf = vec3i(0); var bl = vec3f(0.); var any = false;
+    for (var f = 0; f < 4; f++) {
+      let q = idx[f]; let a = gs[q.x].p; let n = cross(gs[q.y].p - a, gs[q.z].p - a); let side = dot(n, gs[q.w].p - a); let o = -dot(n, a);
+      if (side * o > 0. && abs(side) > 1e-10) { continue; }
+      let lf = closestTri(a, gs[q.y].p, gs[q.z].p); let v = a * lf.x + gs[q.y].p * lf.y + gs[q.z].p * lf.z; let d = dot(v, v);
+      if (d < best) { best = d; bf = q.xyz; bl = lf; any = true; }
+    }
+    if (!any) { return false; }
+    let t = array<V, 3>(gs[bf.x], gs[bf.y], gs[bf.z]); gs[0] = t[0]; gs[1] = t[1]; gs[2] = t[2]; gn = 3; l = vec4f(bl, 0.);
+  }
+  var k = 0; var kl = vec4f(0.);
+  for (var i = 0; i < gn; i++) { if (l[i] > 1e-7) { gs[k] = gs[i]; kl[k] = l[i]; k++; } }
+  gn = k; gl = kl; return true;
+}
+fn combP() -> vec3f { var o = vec3f(0.); for (var i = 0; i < gn; i++) { o += gl[i] * gs[i].p; } return o; }
+fn combA() -> vec3f { var o = vec3f(0.); for (var i = 0; i < gn; i++) { o += gl[i] * gs[i].a; } return o; }
+fn span() -> f32 {
+  if (gn == 2) { return length(gs[1].p - gs[0].p); }
+  if (gn == 3) { return length(cross(gs[1].p - gs[0].p, gs[2].p - gs[0].p)); }
+  if (gn == 4) { return abs(dot(cross(gs[1].p - gs[0].p, gs[2].p - gs[0].p), gs[3].p - gs[0].p)); }
+  return 1.;
+}
+fn addFace(nf: ptr<function, u32>, i: u32, j0: u32, k0: u32, inside: vec3f) {
+  var j = j0; var k = k0; var n = cross(ev[j].p - ev[i].p, ev[k].p - ev[i].p); let l = length(n); if (l < 1e-9 || *nf >= 80u) { return; }
+  n /= l; if (dot(n, ev[i].p - inside) < 0.) { n = -n; j = k0; k = j0; }
+  ef[*nf] = Face(i, j, k, n, dot(n, ev[i].p)); *nf += 1u;
+}
+fn epa(out: u32, gjkSteps: f32) {
+  var dirs = array<vec3f, 8>(vec3f(1., 0., 0.), vec3f(-1., 0., 0.), vec3f(0., 1., 0.), vec3f(0., -1., 0.), vec3f(0., 0., 1.), vec3f(0., 0., -1.), vec3f(.577), vec3f(-.577));
+  loop { if (gn <= 1 || span() >= 1e-7) { break; } gn--; }
+  for (var k = 0; k < 30 && gn < 4; k++) {
+    var d = dirs[k % 8];
+    if (gn == 3) { d = normalize(cross(gs[1].p - gs[0].p, gs[2].p - gs[0].p)); if ((k & 1) == 1) { d = -d; } }
+    gs[gn] = mk(d); gn++; if (span() < 1e-7) { gn--; }
+  }
+  if (gn < 4) { res[out] = R(vec4f(normalize(vec3f(parts[ia+1].m0.w, parts[ia+1].m1.w, parts[ia+1].m2.w) - origin), 0.), vec4f(gs[0].a + origin, -1.), vec4f(gs[0].a - gs[0].p + origin, gjkSteps)); return; }
+  for (var i = 0; i < 4; i++) { ev[i] = gs[i]; }
+  let inside = (ev[0].p + ev[1].p + ev[2].p + ev[3].p) * .25;
+  var nv = 4u; var nf = 0u; addFace(&nf, 0u, 1u, 2u, inside); addFace(&nf, 0u, 3u, 1u, inside); addFace(&nf, 0u, 2u, 3u, inside); addFace(&nf, 1u, 3u, 2u, inside);
+  var best: Face; var steps = 0;
+  for (; steps < 36; steps++) {
+    best = ef[0]; for (var f = 1u; f < nf; f++) { if (ef[f].d < best.d) { best = ef[f]; } }
+    let w = mk(best.n); if (dot(w.p, best.n) - best.d < 3e-5) { break; }
+    ev[nv] = w; var ne = 0u; var keep = 0u;
+    for (var f = 0u; f < nf; f++) {
+      let F = ef[f];
+      if (dot(F.n, w.p - ev[F.i].p) > 1e-7) {
+        var ed = array<vec2u, 3>(vec2u(F.i, F.j), vec2u(F.j, F.k), vec2u(F.k, F.i));
+        for (var e = 0; e < 3; e++) {
+          var found = false;
+          for (var g = 0u; g < ne; g++) { if (ee[g].x == ed[e].y && ee[g].y == ed[e].x) { ee[g] = ee[ne - 1u]; ne--; found = true; break; } }
+          if (!found && ne < 64u) { ee[ne] = ed[e]; ne++; }
+        }
+      } else { ef[keep] = F; keep++; }
+    }
+    nf = keep; for (var g = 0u; g < ne; g++) { addFace(&nf, ee[g].x, ee[g].y, nv, inside); }
+    nv++; if (nf == 0u) { break; }
+  }
+  let a = ev[best.i]; let b = ev[best.j]; let c = ev[best.k]; let l = closestTri(a.p, b.p, c.p);
+  let pa = a.a * l.x + b.a * l.y + c.a * l.z; let p = a.p * l.x + b.p * l.y + c.p * l.z;
+  res[out] = R(vec4f(best.n, -max(best.d, 0.)), vec4f(pa + origin, f32(steps)), vec4f(pa - p + origin, gjkSteps));
+}
+@compute @workgroup_size(64) fn cs(@builtin(global_invocation_id) id: vec3u) {
+  let out = id.x; if (out >= u32(u.view.z)) { return; }
+  ia = i32(out) * 2; origin = vec3f(parts[ia].m0.w, parts[ia].m1.w, parts[ia].m2.w);
+  var v = origin - vec3f(parts[ia+1].m0.w, parts[ia+1].m1.w, parts[ia+1].m2.w); if (dot(v, v) < 1e-12) { v = vec3f(1., 0., 0.); }
+  gs[0] = mk(-normalize(v)); gn = 1; gl = vec4f(1., 0., 0., 0.); v = gs[0].p;
+  var it = 0;
+  for (; it < 32; it++) {
+    let d2 = dot(v, v); if (d2 < 1e-10) { break; }
+    let w = mk(-v / sqrt(d2));
+    var done = d2 - dot(v, w.p) <= max(1e-6 * d2, 1e-10);
+    for (var i = 0; i < gn; i++) { if (distance(gs[i].p, w.p) < 1e-6) { done = true; } }
+    if (!done) {
+      let keepS = gs; let keepN = gn; let keepL = gl;
+      gs[gn] = w; gn++;
+      if (!reduceS()) { epa(out, f32(it)); return; }
+      let r = combP(); if (dot(r, r) < d2 * (1. - 1e-6)) { v = r; continue; }
+      gs = keepS; gn = keepN; gl = keepL;
+    }
+    if (dot(v, w.p) <= 0.) { break; }
+    let sep = sqrt(d2); let pa = combA();
+    res[out] = R(vec4f(-v / sep, sep), vec4f(pa + origin, 0.), vec4f(pa - v + origin, f32(it))); return;
+  }
+  epa(out, f32(it));
+}`;
+
+function packParts(list) {
+  const d = new Float32Array(list.length*24);
+  list.forEach((b, i) => { const o = i*24, R = b.R; for (let r = 0; r < 3; r++) d.set([R[r], R[3+r], R[6+r], b.pos[r]], o + r*4);
+    d.set([b.r, b.a, b.b, 0, b.wa, b.wb, 0, 0, ...b.col, 0], o + 12); });
+  return d;
+}
+const canvas = $('c'), cam = { yaw: .6, pitch: .5, zoom: 1 };
+let device;
+
+async function start() {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) return fail('This demo needs WebGPU. Open it from http://localhost:8123/wild/collide.html in a current Chrome or Edge.');
+  const stamps = adapter.features.has('timestamp-query');
+  device = await adapter.requestDevice({ requiredFeatures: stamps ? ['timestamp-query'] : [] });
+  device.addEventListener('uncapturederror', e => console.error(e.error.message));
+  const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
+  const mod = device.createShaderModule({ code: DRAW });
+  const draw = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: mod }, fragment: { module: mod, targets: [{ format }] } });
+  const meas = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: MEASURE }) } });
+  const buf = (size, usage) => device.createBuffer({ size, usage });
+  const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+  const ubo = buf(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), pbo = buf(96*64, ST), mbo = buf(maps.byteLength, ST);
+  device.queue.writeBuffer(mbo, 0, maps);
+  const drawBind = device.createBindGroup({ layout: draw.getBindGroupLayout(0), entries: [ubo, pbo, mbo].map((b, i) => ({ binding: i, resource: { buffer: b } })) });
+  const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 2 });
+  const qres = buf(16, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC), qread = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+  function frame(timed = false, repeat = 1) {
+    const w = Math.max(1, Math.round(innerWidth*Math.min(devicePixelRatio, 1.5))), h = Math.max(1, Math.round(innerHeight*Math.min(devicePixelRatio, 1.5)));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const aspect = w/h, tan = .36, cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw)*cp, Math.sin(cam.pitch), Math.cos(cam.yaw)*cp];
+    const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7, 0], mul(back, dist));
+    device.queue.writeBuffer(pbo, 0, packParts(world));
+    device.queue.writeBuffer(ubo, 0, new Float32Array([...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), 0,
+      w, h, world.length, $('shadows').checked ? 1 : 0, .45, .8, .35, HALF]));
+    const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
+    for (let r = 0; r < repeat; r++) {
+      const stamp = timed && (r === 0 || r === repeat-1) ? { timestampWrites: { querySet: qs, ...(r === 0 ? { beginningOfPassWriteIndex: 0 } : {}), ...(r === repeat-1 ? { endOfPassWriteIndex: 1 } : {}) } } : {};
+      const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], ...stamp });
+      p.setPipeline(draw); p.setBindGroup(0, drawBind); p.draw(3); p.end();
+    }
+    if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
+    device.queue.submit([enc.finish()]);
+  }
+  async function gpuTime(n = 25, repeat = 10) {
+    if (!stamps) return null; const v = [];
+    for (let i = 0; i < n+3; i++) { frame(true, repeat); await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap(); if (i >= 3) v.push(Number(q[1]-q[0])/1e6/repeat); }
+    v.sort((a, b) => a-b); return { median: v[v.length >> 1], min: v[0], max: v[v.length-1], w: canvas.width, h: canvas.height };
+  }
+  // For each pair {A, B, c}: the gap between the two RENDERED surfaces along the contact normal, through the contact point.
+  async function renderedSep(pairs) {
+    const R = 3, parts = packParts(pairs.flatMap(p => [p.A, p.B])), rays = new Float32Array(pairs.length*16);
+    pairs.forEach((p, i) => { const m = mul(add(p.c.pa, p.c.pb), .5), n = p.c.n;
+      rays.set([...add(m, mul(n, R)), 2*i, ...mul(n, -1), 0, ...add(m, mul(n, -R)), 2*i+1, ...n, 0], i*16); });
+    const mk2 = data => { const b = buf(data.byteLength, ST); device.queue.writeBuffer(b, 0, data); return b; };
+    const pb = mk2(parts), rb = mk2(rays), size = pairs.length*32, out = buf(size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC), read = buf(size, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const bind = device.createBindGroup({ layout: meas.getBindGroupLayout(0), entries: [[1, pb], [2, mbo], [3, rb], [4, out]].map(([i, b]) => ({ binding: i, resource: { buffer: b } })) });
+    const enc = device.createCommandEncoder(), c = enc.beginComputePass(); c.setPipeline(meas); c.setBindGroup(0, bind); c.dispatchWorkgroups(Math.ceil(pairs.length*2/64)); c.end();
+    enc.copyBufferToBuffer(out, 0, read, 0, size); device.queue.submit([enc.finish()]);
+    await read.mapAsync(GPUMapMode.READ); const d = new Float32Array(read.getMappedRange().slice(0)); read.unmap(); [pb, rb, out, read].forEach(b => b.destroy());
+    let nudged = 0;
+    const res = pairs.map((_, i) => { nudged += d[i*8+2] + d[i*8+6]; return d[i*8+1] && d[i*8+5] ? d[i*8] + d[i*8+4] - 2*R : null; });
+    return { res, nudged, moved: pairs.map((_, i) => d[i*8+2] + d[i*8+6] > 0) };
+  }
+
+  // ========================================================== measurements
+  const stats = v => { if (!v.length) return null; const s = v.map(Math.abs).sort((a, b) => a-b), q = f => +s[Math.min(s.length-1, Math.floor(s.length*f))].toFixed(5);
+    return { n: s.length, median: q(.5), p95: q(.95), p99: q(.99), max: q(1) }; };
+  const KN = Object.keys(KINDS);
+  function randomPair() {
+    const t = rnd()*40, ka = KN[Math.floor(rnd()*KN.length)], kb = KN[Math.floor(rnd()*KN.length)];
+    const A = makeBody(ka, [0,0,0], rndQuat(), t), B = makeBody(kb, [0,0,0], rndQuat(), t);
+    return { A, B, u: norm([rnd()-.5, rnd()-.5, rnd()-.5]) };
+  }
+  // Slide B along u until the collision choice "m" reports the wanted separation.
+  function place(p, target, m) {
+    const keep = mode; mode = m; let lo = 0, hi = p.A.r*1.8 + p.B.r*1.8 + .1;
+    for (let i = 0; i < 26; i++) { const d = (lo+hi)/2; p.B.pos = mul(p.u, d); if (collide(p.A, p.B).sep > target) hi = d; else lo = d; }
+    p.B.pos = mul(p.u, (lo+hi)/2); p.c = collide(p.A, p.B); mode = keep; return p;
+  }
+  // 1 and 3: collision separation against the rendered surfaces, for random pairs near contact.
+  async function agreement(n = 3000, sd = 11) {
+    seed = sd; const f0 = counters.failed, pairs = [];
+    for (let i = 0; i < n; i++) pairs.push(place(randomPair(), -.06 + rnd()*.08, 'map'));
+    const { res, nudged, moved } = await renderedSep(pairs);
+    const clean = [], worst = [];
+    const by = { all: [], plain: [], summed: [], morphing: [] }; let missed = 0; const depths = [];
+    pairs.forEach((p, i) => { if (res[i] === null) { missed++; return; } const e = res[i] - p.c.sep; by.all.push(e); if (!moved[i]) clean.push(e); worst.push({ e: +e.toFixed(4), sep: +p.c.sep.toFixed(4), a: p.A.kind, b: p.B.kind, moved: moved[i] });
+      const cls = [CLASS(p.A.kind), CLASS(p.B.kind)]; by[cls.includes('morphing') ? 'morphing' : cls.includes('summed') ? 'summed' : 'plain'].push(e); depths.push(p.c.sep); });
+    worst.sort((a, b) => Math.abs(b.e) - Math.abs(a.e));
+    return { worst: worst.slice(0, 8), over01: worst.filter(w => Math.abs(w.e) > .01).length, over01Unmoved: worst.filter(w => Math.abs(w.e) > .01 && !w.moved).length, unmovedRays: stats(clean), error: Object.fromEntries(Object.entries(by).map(([k, v]) => [k, stats(v)])), separation: stats(depths), rayMissedPairs: missed, nudgedRays: nudged, epaFailed: counters.failed - f0 };
+  }
+  // Check of the worst cases: cast the same two rays on the CPU, using only GJK against a point (no portal search).
+  function cpuRay(body, o, d) {
+    const dot0 = { a: 0, b: 0, wa: 0, wb: 0, r: 0, R: [1,0,0,0,1,0,0,0,1], pos: o.slice() };
+    let t = 0;                       // conservative advancement along the ray
+    for (let i = 0; i < 200; i++) { dot0.pos = add(o, mul(d, t)); const c = collide(dot0, body); if (c.sep < 2e-5) return t; const closing = dot(c.n, d); if (closing <= 1e-6) return null; t += c.sep/closing; }
+    return t;
+  }
+  async function diagnose(n = 3000, sd = 11, k = 6) {
+    seed = sd; const pairs = []; for (let i = 0; i < n; i++) pairs.push(place(randomPair(), -.06 + rnd()*.08, 'map'));
+    const { res, moved } = await renderedSep(pairs);
+    const e = pairs.map((p, i) => ({ i, e: res[i] === null ? 0 : res[i] - p.c.sep })).sort((a, b) => Math.abs(b.e) - Math.abs(a.e)).slice(0, k);
+    return e.map(({ i, e }) => { const p = pairs[i], m = mul(add(p.c.pa, p.c.pb), .5), N = p.c.n;
+      const ta = cpuRay(p.A, add(m, mul(N, 3)), mul(N, -1)), tb = cpuRay(p.B, add(m, mul(N, -3)), N);
+      const h = (b, d) => dot(support(b, d), d);
+      return { lateral: +len(sub(sub(p.c.pb, p.c.pa), mul(N, p.c.sep))).toFixed(4), kinds: p.A.kind + "/" + p.B.kind, gpuError: +e.toFixed(4), cpuRayError: ta === null || tb === null ? 'miss' : +(ta + tb - 6 - p.c.sep).toFixed(4),
+        // separation along the reported normal from support values alone; equals sep when the answer is consistent
+        planeError: +(-h(p.A, N) - h(p.B, mul(N, -1)) - p.c.sep).toFixed(4), moved: moved[i] }; });
+  }
+  // 1: proxies. Where the proxy says "just touching", how far apart (or deep) are the drawn shapes?
+  function proxies(n = 1500, sd = 23) {
+    const out = {};
+    for (const m of ['map', 'box', 'h1', 'h2', 'h3']) {
+      seed = sd; const gap = []; let apart = 0, deep = 0;
+      for (let i = 0; i < n; i++) { const p = place(randomPair(), -.001, m); mode = 'map'; const s = collide(p.A, p.B).sep; gap.push(s + .001); if (s > .01) apart++; if (s < -.01) deep++; }
+      out[m] = { ...stats(gap), visiblyApart: +(apart/n*100).toFixed(1), visiblyOverlapping: +(deep/n*100).toFixed(1) };
+    }
+    return out;
+  }
+  // 1 and 3 in the running scene: at every contact of the simulation, what do the drawn surfaces do?
+  async function scene(m = 'map', steps = 600, every = 20) {
+    const keep = mode; mode = m; reset(); const pairs = [], errs = [], trueSep = [], depth = [], morphDepth = []; let floor = [];
+    for (let s = 1; s <= steps; s++) {
+      const C = step(); if (s % every) continue;
+      mode = 'map';
+      for (let i = 0; i < world.length; i++) for (let j = i+1; j < world.length; j++) {
+        const A = world[i], B = world[j]; if (len(sub(A.pos, B.pos)) > A.r + B.r) continue;
+        mode = m; const c = collide(A, B); mode = 'map'; if (c.sep >= 0) continue;
+        const t = collide(A, B); trueSep.push(t.sep); depth.push(-c.sep);
+        if (CLASS(A.kind) === 'morphing' || CLASS(B.kind) === 'morphing') morphDepth.push(-c.sep);
+        if (m === 'map') { const snap = b => ({ ...b, pos: b.pos.slice(), R: b.R.slice() }); pairs.push({ A: snap(A), B: snap(B), c: t }); }
+      }
+      for (const b of world) for (const w of WALLS) {
+        if (dot(b.pos, w.n) - b.r > w.d) continue;
+        mode = m; const low = dot(support(b, mul(w.n, -1)), w.n); mode = 'map'; if (low < w.d) floor.push(dot(support(b, mul(w.n, -1)), w.n) - w.d);
+      }
+      mode = m;
+    }
+    mode = keep;
+    const out = { contacts: trueSep.length, collisionDepth: stats(depth), drawnSeparationAtContact: stats(trueSep),
+      apartByOver01: +(trueSep.filter(s => s > .01).length/trueSep.length*100).toFixed(1), floorContactLowestPoint: stats(floor), morphDepth: stats(morphDepth) };
+    if (pairs.length) { const { res, nudged } = await renderedSep(pairs); out.renderedVsCollision = stats(res.map((r, i) => r === null ? null : r - pairs[i].c.sep).filter(x => x !== null));
+      out.rayMissedPairs = res.filter(r => r === null).length; out.nudgedRays = nudged; }
+    reset(); return out;
+  }
+  // 2: collision cost.
+  function pairCost(n = 3000, sd = 31) {
+    const out = {}, keep = mode;
+    for (const m of ['map', 'box', 'h1', 'h2', 'h3']) for (const [label, target] of [['apart', .03], ['touching', -.01], ['deep', -.15]]) {
+      seed = sd; const pairs = []; for (let i = 0; i < n; i++) pairs.push(place(randomPair(), target, 'map'));
+      mode = m; for (const p of pairs) collide(p.A, p.B);            // warm up
+      const g = counters.gjk, e = counters.epa; const t = performance.now(); let reps = 0;
+      do { for (const p of pairs) collide(p.A, p.B); reps++; } while (performance.now() - t < 300);
+      out[m + ' ' + label] = { microseconds: +((performance.now()-t)/(reps*n)*1000).toFixed(2), gjk: +((counters.gjk-g)/(reps*n)).toFixed(1), epa: +((counters.epa-e)/(reps*n)).toFixed(1) };
+    }
+    mode = keep; return out;
+  }
+  function frameCost(m = 'map') {
+    const keep = mode; mode = m; const out = {};
+    for (const [label, warm, steps] of [['falling', 0, 240], ['settled', 960, 240]]) {
+      let total = 0, q = 0, contacts = 0; const rounds = 5;
+      for (let r = 0; r < rounds; r++) { reset(); for (let s = 0; s < warm; s++) step(); const q0 = counters.queries, t = performance.now();
+        for (let s = 0; s < steps; s++) contacts += step().length; total += performance.now() - t; q += counters.queries - q0; }
+      out[label] = { msPerStep: +(total/(rounds*steps)).toFixed(3), msPerFrame2Steps: +(total/(rounds*steps)*2).toFixed(3), pairQueriesPerStep: +(q/(rounds*steps)).toFixed(1), contactsPerStep: +(contacts/(rounds*steps)).toFixed(1) };
+    }
+    mode = keep; reset(); return out;
+  }
+  // 3: what a collision mesh would cost to rebuild for one shape that changed (resample, then merge and index the triangles).
+  function rebuildCost() {
+    const out = {}, b = makeBody('morph', [0,0,0], [0,0,0,1], 3.3), keep = mode; mode = 'map';
+    for (const [name, sph] of Object.entries(sphereDirs)) {
+      const resample = () => sph.V.map(n => { const o = [0,0,0]; local(b, n[0], n[1], n[2], o); return o; });
+      const index = P => { const verts = [], tri = [], ids = new Map(), r = v => v.map(x => Math.round(x*1e5)).join();
+        for (const f of sph.F) { const [x,y,z] = f.map(i => P[i]); if (len(cross(sub(y, x), sub(z, x))) < 1e-9) continue;
+          for (const i of f) { const k = r(P[i]); if (!ids.has(k)) { ids.set(k, verts.length); verts.push(P[i]); } tri.push(ids.get(k)); } } return tri.length; };
+      const time = fn => { fn(); const t = performance.now(); let n = 0; do { fn(); n++; } while (performance.now() - t < 300); return +((performance.now()-t)/n).toFixed(4); };
+      out[name] = { directions: sph.V.length, resampleMs: time(resample), resampleAndIndexMs: time(() => index(resample())) };
+    }
+    mode = keep; return out;
+  }
+
+  // ========================================================== narrow phase on the GPU
+  let narrowPipe;
+  async function narrowSetup(pairs) {
+    narrowPipe ??= await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: NARROW }) } });
+    const parts = packParts(pairs.flatMap(p => [p.A, p.B])), pb = buf(parts.byteLength, ST), ub = buf(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const size = pairs.length*48, out = buf(size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC), read = buf(size, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const u = new Float32Array(24); u[18] = pairs.length; device.queue.writeBuffer(ub, 0, u);
+    const bind = device.createBindGroup({ layout: narrowPipe.getBindGroupLayout(0), entries: [[0, ub], [1, pb], [2, mbo], [4, out]].map(([i, b]) => ({ binding: i, resource: { buffer: b } })) });
+    const run = async timed => {
+      const t0 = performance.now(); device.queue.writeBuffer(pb, 0, parts);
+      const enc = device.createCommandEncoder(), c = enc.beginComputePass(timed ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : {});
+      c.setPipeline(narrowPipe); c.setBindGroup(0, bind); c.dispatchWorkgroups(Math.ceil(pairs.length/64)); c.end();
+      if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
+      enc.copyBufferToBuffer(out, 0, read, 0, size); device.queue.submit([enc.finish()]);
+      await read.mapAsync(GPUMapMode.READ); const data = new Float32Array(read.getMappedRange().slice(0)); read.unmap(); const wall = performance.now() - t0;
+      let gpu = null; if (timed) { await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap(); gpu = Number(q[1]-q[0])/1e6; }
+      return { data, wall, gpu };
+    };
+    return { run, destroy: () => [pb, ub, out, read].forEach(b => b.destroy()) };
+  }
+  async function gpuNarrow(n = 4096, sd = 41) {
+    const keep = mode; mode = 'map'; seed = sd; const pairs = [];
+    for (let i = 0; i < n; i++) pairs.push(place(randomPair(), -.15 + rnd()*.18, 'map'));
+    // agreement
+    const g = await narrowSetup(pairs), { data } = await g.run(false); g.destroy();
+    const dSep = [], ang = [], dPoint = [], overlapGap = []; let flips = 0, noTet = 0, overlapping = 0;
+    pairs.forEach((p, i) => { const sep = data[i*12+3], N = [data[i*12], data[i*12+1], data[i*12+2]], e = sep - p.c.sep;
+      dSep.push(e); if ((sep < 0) !== (p.c.sep < 0) && Math.abs(e) > 1e-3) flips++; if (data[i*12+7] < 0) noTet++;
+      if (p.c.sep < -.002) { overlapping++; ang.push(Math.acos(Math.max(-1, Math.min(1, dot(N, p.c.n))))*180/Math.PI);
+        // how much overlap the two disagree about when each normal is judged by the support functions themselves
+        const h = d => dot(sub(support(p.A, d), support(p.B, mul(d, -1))), d); overlapGap.push(h(N) - h(p.c.n)); }
+      dPoint.push(len(sub([data[i*12+4], data[i*12+5], data[i*12+6]], p.c.pa))); });
+    const out = { pairs: n, sepDifference: stats(dSep), over001: dSep.filter(e => Math.abs(e) > .001).length, over01: dSep.filter(e => Math.abs(e) > .01).length,
+      touchingDisagreements: flips, epaGaveUp: noTet, overlappingPairs: overlapping, normalDegrees: stats(ang), depthAlongNormalGpuVsCpu: stats(overlapGap), pointOnA: stats(dPoint), speed: {} };
+    // speed: the same pairs in batches, GPU timestamps and wall clock to have the numbers back on the CPU
+    for (const m of [64, 128, 512, 4096, 16384]) {
+      const batch = Array.from({ length: m }, (_, i) => pairs[i % n]), b = await narrowSetup(batch), gpu = [], wall = [];
+      let answered = 0;
+      for (let i = 0; i < 23; i++) { const r = await b.run(true); answered = 0; for (let k = 0; k < m; k++) if (Math.hypot(r.data[k*12], r.data[k*12+1], r.data[k*12+2]) > .9) answered++; if (i >= 3) { gpu.push(r.gpu); wall.push(r.wall); } } b.destroy();
+      const med = v => +v.sort((a, b) => a - b)[v.length >> 1].toFixed(3);
+      let t = performance.now(), reps = 0; do { for (const p of batch) collide(p.A, p.B); reps++; } while (performance.now() - t < 300);
+      const cpu = +((performance.now()-t)/reps).toFixed(3), G = med(gpu), W = med(wall);
+      out.speed[m] = { answered, gpuMs: G, roundTripMs: W, cpuMs: cpu, gpuPairsPerMs: Math.round(m/G), roundTripPairsPerMs: Math.round(m/W), cpuPairsPerMs: Math.round(m/cpu) };
+    }
+    mode = keep; return out;
+  }
+
+  // ========================================================== app
+  $('proxy').addEventListener('change', e => { mode = e.target.value; reset(); });
+  $('drop').addEventListener('click', () => reset());
+  let drag;
+  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; });
+  canvas.addEventListener('pointermove', e => { if (!drag) return; cam.yaw -= (e.clientX-drag[0])*.006; cam.pitch = Math.max(.05, Math.min(1.45, cam.pitch + (e.clientY-drag[1])*.006)); drag = [e.clientX, e.clientY]; });
+  for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => drag = null);
+  canvas.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(.35, Math.min(2.2, cam.zoom*Math.exp(e.deltaY*.001))); }, { passive: false });
+
+  reset(); let last = performance.now(), acc = 0, avg = 16, statAt = 0, physMs = 0, nc = 0, busy = false;
+  function loop(ms) {
+    requestAnimationFrame(loop); const dt = Math.min(ms-last, 50); last = ms; avg += (dt-avg)*.05; if (busy) return;
+    if ($('run').checked) { acc += dt/1000; const t = performance.now(); let k = 0; while (acc >= DT && k < 4) { nc = step().length; acc -= DT; k++; } if (k === 4) acc = 0; if (k) physMs += (performance.now()-t - physMs)*.05; }
+    frame();
+    if (ms > statAt) { statAt = ms+500; $('stats').textContent = `${Math.round(1000/avg)} frames per second\n${world.length} bodies, ${nc} contacts\ncollision and response ${physMs.toFixed(1)} ms a frame (runs on the CPU)\nOrange bodies change shape while they move.`; }
+  }
+  const quiet = f => async (...a) => { busy = true; try { return await f(...a); } finally { busy = false; } };
+  window.col = { gpuNarrow: quiet(gpuNarrow), diagnose: quiet(diagnose), agreement: quiet(agreement), proxies: quiet(async (...a) => proxies(...a)), scene: quiet(scene), pairCost: quiet(async (...a) => pairCost(...a)),
+    frameCost: quiet(async (...a) => frameCost(...a)), rebuildCost: quiet(async () => rebuildCost()), gpuTime: quiet(gpuTime), reset, step, counters, stamps,
+    run: n => { for (let i = 0; i < n; i++) step(); }, get world() { return world; }, adapter };
+  requestAnimationFrame(loop);
+}
+start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
+</script>
+</body>
+</html>
