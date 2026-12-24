@@ -138,3 +138,9 @@ bounced part is not yet checked against a reference.
 Update, later the same day: the running average is gone. 1,024 gathering places (the file's first packets), 64
 fixed rays each, spread to all packets; 0.48 ms; 94% settled after one frame, 99.7% after four; glowing
 objects now light their surroundings. Sky part: correlation 0.98 (knot), 0.96 (figure).
+
+Support maps speed, 2026-12-24: drawing each part through a 42-plane proxy with a hidden-part pass and normals
+from the portal loop brings the gap to triangles (5,120 a shape) from 6.6 to 57 times down to about 3 to 9 times
+(car 0.085 against 0.013 ms; 100 shapes 0.161 against 0.023; 1280 by 800, no shadows; side agent's measurement,
+not re-run). The earlier "14 to 25 times" understated the 100-shape case (about 50 times). Open: a thin arc of
+wrong pixels close to the camera among 100 shapes.
