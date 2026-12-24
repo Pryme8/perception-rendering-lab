@@ -384,6 +384,33 @@ view, 20,000 rays: 0.000% missing, 0.13% extra, RMS 0.0015%).
 Untested ideas noted from the owner: plasma and lightning as glowing packets whose phases wander (hard core where
 they agree, halo where they do not); one bounce of light by treating each lit packet as a small light.
 
+## Plasma ball (2026-12-24)
+
+A new built-in scene ("Plasma ball"): a see-through shell, a glowing electrode, and eight arcs between them.
+Checked by eye only.
+
+- The shell and electrode are ordinary packets; the shell uses the see-through mechanism and the electrode is a
+  second object.
+- An arc is a chain of 420 small packets made afresh each frame in the vertex shader. They are not stored in the
+  packet buffer or file. Each packet jumps about its place on the arc 24 times a second, little at the electrode
+  and far towards the shell, and its phase is 1.3 radians per packet width of jump: the same rule as a surface
+  packet, whose phase is how far it sits off the surface.
+- One extra pass adds the arc packets into a picture holding the wave sum and the plain strength. Arcs give off
+  light, so adding is the right way to combine them and no layer bookkeeping is needed.
+- The final pass adds a violet halo from the plain strength and a white core from the part that agrees in phase
+  (length of the sum times the square of its share of the strength). Near the electrode the packets agree and
+  the arc is a tight white line; towards the shell they scatter and it breaks into violet haze.
+
+What this shows: the split into core and halo comes from phase agreement, not from two hand-drawn layers. What
+it does not show: that this looks better than ordinary glow sprites, which were not built for comparison. The
+arc paths themselves are sums of sines, not a physical discharge.
+
+Limits: arcs are not hidden by the electrode when they pass behind it; they do not light the shell, the
+electrode or anything else; no branching.
+
+GPU time at 777×949, one run: arc pass 0.028 ms; final pass with the see-through shell 0.146 ms; all passes
+0.83 ms.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit
