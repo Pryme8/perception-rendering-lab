@@ -45,6 +45,15 @@ Measured (NVIDIA GPU, Chrome WebGPU):
 - GPU time per frame (timer resolution about 0.07 ms): packets 0.13 to 0.20 ms at 1080p, 0.46 to 0.85 ms at 4K, independent of packet count.
   Triangles: under 0.07 ms for 12k to 200k; 1.1 ms for 2M. Field re-sum after a change: 0.3 to 0.9 ms. Field memory 47 MB.
 
+Second render path, packets drawing themselves (built 2026-12-23; details and tables in `resonant/CONCEPT.md`):
+- Disc pass for a first depth, additive complex wave sum at that depth, one phase step, then a confirm round.
+- Against a CPU march of the exact field on the same rays: median depth difference 0.001 to 0.006% of model size;
+  RMS 0.26% figure, 0.014% knot, 0.03% cube; missing pixels 0.5 to 2.8%, extra 0 to 0.5%.
+- GPU time, all passes: 0.38 ms (figure) and 0.82 ms (knot) at 1080p; 1.33 and 2.89 ms at 4K. 4 to 7 times slower than
+  marching the baked grid for a still model; cheaper than grid march plus re-sum at 1080p while the surface changes.
+- No grid, but 141 MB of screen buffers at 1080p; one surface per pixel.
+- Derivation to write: the phase-step formula and its error term; why a test at the first guess admits edge overhang.
+
 Known limits: surfaces closer than about half a wavelength fuse; coarse detail levels need a longer wavelength; fixed grid bounds scene size;
 a pit where an inward corner meets an outward one; glTF import untested.
 
@@ -74,4 +83,4 @@ Convex parts only. No renderer built this way found in 13 searches (summaries on
 - Re-run every number on a clean machine with nothing else using the GPU.
 - Compare against real baselines, not only triangles: implicit MLS, surfel splatting, SDF sphere tracing.
 - Full-paper read of each prior-art item; novelty claims limited to what survives that.
-- Ideas still to test: packets drawing themselves (no rays, no grid); two wavelengths (coarse plus fine).
+- Ideas still to test: two wavelengths (coarse plus fine); echo view and a second surface layer in the self-drawn path.
