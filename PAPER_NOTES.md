@@ -91,4 +91,5 @@ Convex parts only. No renderer built this way found in 13 searches (summaries on
 - Re-run every number on a clean machine with nothing else using the GPU.
 - Compare against real baselines, not only triangles: implicit MLS, surfel splatting, SDF sphere tracing.
 - Full-paper read of each prior-art item; novelty claims limited to what survives that.
-- Ideas still to test: two-wave agreement in place of the confirm round; echo view and a second surface layer in the self-drawn path.
+- Negative result (2026-12-24): two-wave agreement cannot replace the confirm round. One round + agreement gives the same error as one round alone (cube RMS 0.092% vs 0.033% with confirm; worst 3.5% vs 0.63%); tightened, it removes good pixels first. Both waves share packets, weights and displacements, so they err together (inferred). Table in resonant/CONCEPT.md.
+- Ideas still to test: echo view and a second surface layer in the self-drawn path.

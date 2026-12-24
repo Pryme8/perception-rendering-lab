@@ -365,8 +365,11 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   // (packets too sparse for it, or losing coherence) the long wave answers alone.
   var e = th1 / K; var len = length(A.xy);
   if (fine && two && s2 >= uniforms.test.x) { e += 6.28318 / K * round((th2 / K2 - e) * K / 6.28318); }
+  // Optional test: where both waves are strong, their two readings of the depth must match to within size.z radians
+  // of the short wave. Tried as a cheaper stand-in for the confirm round.
+  let agree = uniforms.size.z <= 0. || !(fine && two && s2 >= uniforms.test.x) || abs(th2 / K2 - e) * K <= uniforms.size.z;
   if (!fine && coarse) { e = th2 / K2; len = length(w2); }
-  let ok = t0 < 1e3 && (fine || coarse) && dot(rd, n) <= -uniforms.test.y;
+  let ok = t0 < 1e3 && (fine || coarse) && agree && dot(rd, n) <= -uniforms.test.y;
   // Each packet's phase changes by K (rd . n_i) per unit of depth; the sum's phase changes by their weighted mean
   // over the sum's own length, so e over that rate is the step to where the phase is zero.
   let lim = 3.14159 / select(K, K2, two);
@@ -685,12 +688,12 @@ async function start() {
   const vis = depthTarget('firstDepth', discs, true), field = sumTarget('waveSum', prints), step = depthTarget('correctedDepth', stepBox, false), field2 = sumTarget('waveSum2', prints2);
   const probe = new BABYLON.RenderTargetTexture('probe', rtSize, scene, { generateMipMaps: false, type: C.TEXTURETYPE_FLOAT, samplingMode: NEAR, generateDepthBuffer: false });
   probe.clearColor = new BABYLON.Color4(0, 0, 0, 0); probe.renderList = [probeBox];
-  let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2;
+  let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2, MATCH = 0;   // MATCH: two-wave agreement limit in radians, 0 = off
   const useSplat = () => P.splat && P.mode === 1, splatTargets = () => ROUNDS > 1 ? [vis, field, step, field2] : [vis, field];
   function setSplatUniforms(w, h) {
     if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe]) t.resize({ width: w, height: h });
     const e = eye(), inv = BABYLON.Matrix.Invert(cam.getViewMatrix()).m, K = 2 * Math.PI / P.lambda;
-    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
+    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), sizeLast = new BABYLON.Vector4(1 / w, 1 / h, MATCH, 0), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
     visMat.setVector4('info', info); visMat.setVector3('camPos', e);
     for (const [m, depth] of [[fieldMat, vis], [field2Mat, step]]) { m.setVector4('info', info); m.setVector3('camPos', e); m.setVector4('size', size); m.setVector4('wave', wave);
       m.setVector3('camRight', new BABYLON.Vector3(inv[0], inv[1], inv[2])); m.setVector3('camUp', new BABYLON.Vector3(inv[4], inv[5], inv[6])); m.setTexture('t0Tex', depth); }
@@ -698,7 +701,7 @@ async function start() {
     const loose = new BABYLON.Vector4(.5 * THR, .5 * GRAZE, 3.2, 3.2), strict = new BABYLON.Vector4(THR, GRAZE, ROUNDS > 1 ? AGREE : 1, ROUNDS > 1 ? AGREE : 1);
     const last = ROUNDS > 1 ? [step, field2] : [vis, field];
     for (const [m, test, [depth, sums]] of [[stepMat, loose, [vis, field]], [drawMat, strict, last], [probeMat, strict, last]]) {
-      m.setVector3('camPos', e); m.setVector4('size', size); m.setVector4('wave', wave2); m.setVector4('test', test);
+      m.setVector3('camPos', e); m.setVector4('size', m === stepMat ? size : sizeLast); m.setVector4('wave', wave2); m.setVector4('test', test);
       m.setTexture('tTex', depth); m.setTexture('sumA', sums.textures[0]); m.setTexture('sumB', sums.textures[1]); m.setTexture('sumC', sums.textures[2]); }
   }
   const triMat = new BABYLON.StandardMaterial('tri', scene); triMat.backFaceCulling = false; triMat.specularColor = new BABYLON.Color3(.12, .12, .12);
@@ -874,7 +877,7 @@ async function start() {
     return { rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
   }
   let PROBE_FLIP = true;    // read-back rows run bottom to top
-  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
   await setModel(BUILT_IN.figure(scene), 'figure');
 }
