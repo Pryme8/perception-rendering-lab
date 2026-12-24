@@ -182,3 +182,10 @@ texture memory; mean neighbour brightness step 28.1 to 33.0. No textured-triangl
 taps), +0.02 ms; by eye only. Haze and smoke still use the hard test.
 Proposed for support maps (owner asked how to get past the 41,074 patches): seal each building into a closed solid
 (voxels, flood fill from outside), then the existing splitter; detail as texture. Not built.
+
+Build on the GPU, 2026-12-25 (resonant): sharpness, clip faces and phase lock as compute passes over a hashed grid
+sorted on the CPU; `?cpu` in the address turns it off. Agreement with the CPU build: sharpness 2e-6, clip faces
+identical, phases 0.0005 rad at the 99th centile (worst 0.05, showcase). Times (wall clock, one run): figure 417 to
+24 ms, knot 1,005 to 47, showcase 3,165 to 77, Hill Valley at 345,451 packets 22.3 s to 0.24 s. Packet choosing
+with typed arrays: 12.7 s to 3.5 s, same packets. Ripple links are now made on the first strike. Left on the CPU:
+reading the scene (6 s for the town), choosing packets, coarse cell lists.
