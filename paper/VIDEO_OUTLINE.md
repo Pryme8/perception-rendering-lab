@@ -150,3 +150,13 @@ Decided: one film of about 12 minutes. Tools are the ones in `Z:/Work/gitHub/FLM
 ## Overlays
 
 Built in MusicMachine by `paper/video/overlays.py` (project `paper/video/m2/overlays.json`, tempo 60 so a beat is a second). Done: all 20 recorded 3D shots with overlays (12 resonant surfaces, 6 support maps including collision, the thread winding and the streaming shot), plus the 5 explainer clips (x1 to x4, t1) placed in film order with no overlay because they carry their own labels. 452.1 s end to end.
+
+## First full cut (2026-12-24)
+
+`paper/video/film.py` builds the whole film in MusicMachine: 12:47 (766.6 s). Cut list in `paper/video/m2/cut.txt`.
+
+- Voice: `paper/video/voice.py`, the local Kokoro model, an even blend of af_heart and am_michael at speed 0.94 (the earlier film's voice). 162 lines, 600 s of speech. Not Synthesizer V; `voice/narration.svp` is unused.
+- Bed: `paper/video/backing.py`, four slow chords in D, -26.6 LUFS, ducked 9 dB under each line.
+- Picture: each narration section lasts as long as its lines; its shots share that time and run between 0.5 and 1.6 times speed. Sections 1, 2, 3, 6d, 7, 8 and 9 are text cards whose lines come up as spoken.
+- Credits: 7 silent cards after the sign-off (credits, how this was done, 44 references in 5 pages read from PAPER.md).
+- Not done: explainer clips are only scaled to their section, not matched sentence by sentence; nothing exported.

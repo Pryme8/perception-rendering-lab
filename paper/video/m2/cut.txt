@@ -1,0 +1,39 @@
+L001    0.0-   7.3  r1-show-effects  x1.36
+L001    7.3-  13.2  w4-collide-drop  x1.36
+L001   13.2-  20.5  r7-city-orbit  x1.36
+L007   20.5-  46.5  card: How this was made
+L013   46.5-  82.4  card: How pictures are normally drawn
+L021   82.4- 100.7  card: A different question
+L026  100.7- 114.0  r2-figure-modes  x1.20
+L026  114.0- 122.3  r5-cube  x1.20
+L032  122.3- 175.4  x2-resonant-principle  x1.16
+L045  175.4- 198.6  x1-resonant-buffers  x0.68
+L050  198.6- 214.2  r1-show-effects  x1.60  cut at 25 of 26 s
+L050  214.2- 221.4  r3-figure-coarse-to-fine  x1.60  cut at 11 of 12 s
+L050  221.4- 227.4  r4-figure-coherence  x1.60  cut at 10 of 10 s
+L050  227.4- 233.4  r6-plasma  x1.60  cut at 10 of 10 s
+L050  233.4- 239.3  r6-drop  x1.60  cut at 10 of 10 s
+L060  239.3- 251.8  r6-artery  x0.95
+L060  251.8- 261.2  r6-scan  x0.95
+L060  261.2- 270.6  r6-c60  x0.95
+L060  270.6- 281.0  r6-liquid  x0.95
+L069  281.0- 305.1  r7-city-orbit  x0.58
+L069  305.1- 329.1  r7-city-orbit  x0.58
+L080  329.1- 339.3  w2-morph  x0.97
+L080  339.3- 349.4  w3-hundred-shapes  x0.97
+L085  349.4- 388.5  x3-support-principle  x1.48
+L085  388.5- 397.9  x4-support-stored-picture  x1.48
+L095  397.9- 415.9  w4-collide-drop  x0.88
+L099  415.9- 441.0  w1-car-soft-shadow  x0.55
+L104  441.0- 452.5  w5-town-patches  x1.03
+L104  452.5- 464.0  w6-town-sealed  x1.03
+L109  464.0- 480.4  t2-thread-winding  x0.85
+L113  480.4- 525.6  t1-compression-explainer  x0.88
+L123  525.6- 564.1  t1-compression-explainer  x0.50  held 14.7 s
+L131  564.1- 582.3  s1-town-streaming  x0.93
+L135  582.3- 622.0  card: Does it beat the tools people already use?
+L143  622.0- 652.3  card: The score
+L148  652.3- 689.8  card: What is not known
+L160  689.8- 704.6  card: Perception rendering lab
+credits 704.6-766.6: 7 cards, 44 references
+ends 766.6 s

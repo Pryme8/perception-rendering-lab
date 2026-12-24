@@ -177,4 +177,5 @@ def main():
         call("/api/video/frame", {"path": str(out / f"check-{i:02d}-{name}.png"), "seconds": t, "width": 960})
     print(call("/api/save", {"path": str(out / "overlays.json")}), f"{at:.1f} s, {len(frames)} check frames")
 
-main()
+if __name__ == "__main__":
+    main()
