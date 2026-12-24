@@ -66,6 +66,7 @@
     <label class="s">Roughness (when packets draw themselves)<output></output><input type="range" id="rough" min="0.06" max="1" step="0.01" value="0.45"></label>
     <label class="s">Metal<output></output><input type="range" id="metal" min="0" max="1" step="0.01" value="0"></label>
     <label class="s">Glow<output></output><input type="range" id="glow" min="0" max="3" step="0.05" value="0"></label>
+    <label class="s">Bounced light (needs shadows on)<output></output><input type="range" id="gi" min="0" max="2" step="0.05" value="0"></label>
     <label class="s">See-through<output></output><input type="range" id="clear" min="0" max="0.95" step="0.01" value="0"></label>
     <label class="s">Dissolve into smoke<output></output><input type="range" id="diss" min="0" max="1" step="0.01" value="0"></label>
     <label class="check"><input type="checkbox" id="single" checked>Smoke from the same wave sum (off: separate puffs)</label>
@@ -91,7 +92,7 @@
 const HALF = 1.5, DIM = 160, CD = DIM / 8, VOX = 2 * HALF / DIM, CELL = VOX * 8;   // field volume and its coarse cells
 const THR = .3, PING_SPEED = 3, MAXN = 40000, STRIDE = 24, MAXLIST = 5e6, FIT = 1.15;
 const $ = id => document.getElementById(id);
-const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false, shadow: false, hard: 2.5, dens: 2, rough: .45, metal: 0, glow: 0, fog: 0, clear: 0, diss: 0, single: true };
+const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false, shadow: false, hard: 2.5, dens: 2, rough: .45, metal: 0, glow: 0, fog: 0, clear: 0, diss: 0, single: true, gi: 0 };
 const RATIO = 2.5;   // the second wave is this many times longer
 const seeded = s => () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32);
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -557,6 +558,38 @@ fn shadowAt(p: vec3f, facing: f32) -> f32 {   // facing: how squarely the surfac
   let a2 = shadeTap(b + vec2f(0., s), d); let a3 = shadeTap(b + vec2f(s, s), d);
   return mix(mix(a, a1, f.x), mix(a2, a3, f.x), f.y);
 }
+// Bounced light. The light's own passes already hold, for every point the light reaches, where it is, which way it
+// faces and what colour it is. Each such point is a small lamp. A spiral of them around this point's place in the
+// light's picture is added up: how squarely the lamp is lit, how squarely it faces here, how squarely this surface
+// faces it, over the distance squared.
+uniform lightInv: mat4x4f;
+uniform gi: vec4f;          // strength of bounced light, how far round to look in the light's picture
+var lSumA: texture_2d<f32>;
+var lSumASampler: sampler;
+var lSumB: texture_2d<f32>;
+var lSumBSampler: sampler;
+var lSumC: texture_2d<f32>;
+var lSumCSampler: sampler;
+fn bounce(p: vec3f, n: vec3f) -> vec3f {
+  if (uniforms.gi.x <= 0. || uniforms.shadow.x < .5) { return vec3f(0.); }
+  let c = uniforms.lightVP * vec4f(p, 1.); let ndc = c.xy / c.w;
+  let rot = 6.28318 * fract(52.9829189 * fract(dot(fragmentInputs.position.xy, vec2f(.06711056, .00583715))));
+  var sum = vec3f(0.);
+  for (var i = 0; i < 20; i++) {
+    let f = (f32(i) + .5) / 20.; let ang = rot + f32(i) * 2.39996;
+    let q = ndc + uniforms.gi.y * f * vec2f(cos(ang), sin(ang));
+    if (abs(q.x) > .98 || abs(q.y) > .98) { continue; }
+    let uv = vec2f(q.x * .5 + .5, .5 - uniforms.shadow.y * q.y * .5);
+    let w = textureSampleLevel(lightTex, lightTexSampler, uv, 0.); let t = w.x + w.z;
+    if (t > 1e3) { continue; }
+    let far = uniforms.lightInv * vec4f(q, 1., 1.); let dir = normalize(far.xyz / far.w - uniforms.lightPos.xyz);
+    let xs = uniforms.lightPos.xyz + dir * t;
+    let A = textureSampleLevel(lSumA, lSumASampler, uv, 0.); let B = textureSampleLevel(lSumB, lSumBSampler, uv, 0.); let Cc = textureSampleLevel(lSumC, lSumCSampler, uv, 0.);
+    let ns = normalize(B.xyz + vec3f(1e-12)); let v = xs - p; let d2 = dot(v, v) + .02; let to = v / sqrt(d2);
+    sum += Cc.rgb / max(A.z, 1e-20) * (max(dot(ns, -dir), 0.) * max(dot(ns, -to), 0.) * max(dot(n, to), 0.) / d2 * f);
+  }
+  return sum * uniforms.gi.x * uniforms.gi.y * uniforms.gi.y;
+}
 // The surface's own light: d is what a see-through surface lets the background replace, s is shine, which stays.
 fn shade(h: Hit, rd: vec3f) -> Lit {
   var n = h.n; let p = h.p; let base = h.base;
@@ -569,7 +602,7 @@ fn shade(h: Hit, rd: vec3f) -> Lit {
   let F0 = mix(vec3f(.04), base, metal);
   let spec = min(a2 / (3.14159 * dd * dd) / ((nl * (1. - k) + k) * (nv * (1. - k) + k) * 4. + 1e-4), 12.) * (F0 + (1. - F0) * pow(1. - vh, 5.));
   let mirror = sky(reflect(rd, n)) * (F0 + (max(vec3f(1. - rough), F0) - F0) * pow(1. - nv, 5.)) * (1. - .7 * rough);
-  return Lit(base * (1. - metal) * (.16 + lit * 1.15 * nl + .14 * max(n.y, 0.)) + base * M.z, lit * nl * spec + mirror);
+  return Lit(base * (1. - metal) * (vec3f(.16 + lit * 1.15 * nl + .14 * max(n.y, 0.)) + bounce(p, n)) + base * M.z, lit * nl * spec + mirror);
 }`}
 struct Hit {
   ok: bool,
@@ -1090,7 +1123,7 @@ async function start() {
   const fieldMat = sumMat('field'), field2Mat = sumMat('field2'), fieldMatL = sumMat('fieldL'), fieldMatL2 = sumMat('fieldL2');
   for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2]) { m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; }
   const resolveMat = kind => new BABYLON.ShaderMaterial(kind, scene, { vertex: 'resonant', fragment: 'rs' + kind }, { attributes: ['position'],
-    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'matC', 'glass', 'smokeCol', 'haze', 'plasma', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex', 'smokeTex', 'arcTex'], ...WGSL });
+    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'matC', 'glass', 'smokeCol', 'haze', 'plasma', 'lightInv', 'gi', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex', 'smokeTex', 'arcTex', 'lSumA', 'lSumB', 'lSumC'], ...WGSL });
   const stepMat = resolveMat('Step'), drawMat = resolveMat('Draw'), probeMat = resolveMat('Probe');
   const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: depth });
     t.clearColor = new BABYLON.Color4(6e4, 0, 0, 0); t.renderList = [mesh]; return t; };
@@ -1107,7 +1140,7 @@ async function start() {
   smokeMat.alphaMode = C.ALPHA_ONEONE_ONEONE; smokeMat.disableDepthWrite = true; smokeMat.depthFunction = C.ALWAYS; smokeMat.setStorageBuffer('packets', packetBuf); smokeMat.backFaceCulling = false;
   const puffs = quads('puffs'); puffs.material = smokeMat;
   const smoke = new BABYLON.RenderTargetTexture('smoke', rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
-  smoke.clearColor = new BABYLON.Color4(0, 0, 0, 0); smoke.renderList = [puffs]; let PUFF = .3, BEND = .12, HAZE = 5;
+  smoke.clearColor = new BABYLON.Color4(0, 0, 0, 0); smoke.renderList = [puffs]; let PUFF = .3, BEND = .12, HAZE = 5, GI_GAIN = 12, GI_R = .35;
   const arcMat = new BABYLON.ShaderMaterial('arc', scene, { vertex: 'rsArc', fragment: 'rsArc' }, { attributes: ['position'],
     uniforms: ['viewProjection', 'camRight', 'camUp', 'arc', 'arc2', 'arc3'], needAlphaBlending: true, ...WGSL });
   arcMat.alphaMode = C.ALPHA_ONEONE_ONEONE; arcMat.disableDepthWrite = true; arcMat.depthFunction = C.ALWAYS; arcMat.backFaceCulling = false;
@@ -1167,6 +1200,9 @@ async function start() {
     const chosen = new BABYLON.Vector4(P.rough, P.metal, P.glow, 0), matt = new BABYLON.Vector4(.9, 0, 0, 0);
     for (const m of [drawMat, probeMat]) { m.setVector4('matA', model.name === 'drop' ? matt : chosen); m.setVector4('matB', plasma ? new BABYLON.Vector4(.35, .6, 1.6, 0) : chosen); m.setVector4('matC', new BABYLON.Vector4(.3, 0, 0, 0)); }
     const lightVP = lightCam.getViewMatrix().multiply(lightCam.getProjectionMatrix());
+    const lightInv = BABYLON.Matrix.Invert(lightVP), lsum = LREFINE && LCONFIRM ? fieldL2 : fieldL;
+    for (const m of [drawMat, probeMat]) { m.setMatrix('lightInv', lightInv); m.setVector4('gi', new BABYLON.Vector4(P.gi * GI_GAIN, GI_R, 0, 0));
+      m.setTexture('lSumA', lsum.textures[0]); m.setTexture('lSumB', lsum.textures[1]); m.setTexture('lSumC', lsum.textures[2]); }
     for (const m of [drawMat, probeMat]) { m.setMatrix('lightVP', lightVP); m.setVector4('lightPos', new BABYLON.Vector4(lightPos.x, lightPos.y, lightPos.z, BIAS));
       m.setVector4('shadow', new BABYLON.Vector4(P.shadow ? 1 : 0, LFLIP, 1 / SHRES, SLOPE)); m.setTexture('lightTex', LREFINE ? (LCONFIRM ? stepL2 : stepL) : visL); }
   }
@@ -1235,9 +1271,9 @@ async function start() {
   canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
   canvas.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && P.mode !== 3) { const r = canvas.getBoundingClientRect(), h = pick((e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height); if (h) strike(h.i); } down = null; });
   addEventListener('keydown', e => { if (e.code === 'Space' && !e.target.closest?.('button,summary,input,select')) { e.preventDefault(); ping(); } });
-  const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%', rough: v => v.toFixed(2), metal: v => v.toFixed(2), glow: v => v.toFixed(2), fog: v => v.toFixed(2), clear: v => Math.round(v * 100) + '%', diss: v => Math.round(v * 100) + '%', hard: v => Math.round(10 ** v), dens: v => v.toFixed(1) };
+  const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%', rough: v => v.toFixed(2), metal: v => v.toFixed(2), glow: v => v.toFixed(2), fog: v => v.toFixed(2), gi: v => v.toFixed(2), clear: v => Math.round(v * 100) + '%', diss: v => Math.round(v * 100) + '%', hard: v => Math.round(10 ** v), dens: v => v.toFixed(1) };
   for (const id in show) { const el = $(id), out = el.previousElementSibling, sync = () => { P[id] = +el.value; out.textContent = show[id](P[id]); };
-    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog', 'clear', 'diss'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else rebuild(); }); }
+    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog', 'clear', 'diss', 'gi'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else rebuild(); }); }
   $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.mode = +b.dataset.mode; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('path').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.splat = b.dataset.splat === '1'; for (const x of $('path').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('two').addEventListener('change', e => { P.two = e.target.checked; });
@@ -1362,7 +1398,7 @@ async function start() {
     return { whyHole, holeList, inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
   }
   let SHEPS = .01; let PROBE_FLIP = true;    // read-back rows run bottom to top
-  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO, STRANDS, GLOW] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, set giTune(v) { [GI_GAIN, GI_R] = v; }, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO, STRANDS, GLOW] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
   await setModel(BUILT_IN.figure(scene), 'figure');
 }
