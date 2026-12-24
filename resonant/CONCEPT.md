@@ -142,6 +142,42 @@ Prior work (from memory, not searched): choosing the fringe of a short wavelengt
 in two-wavelength interferometry and in multi-frequency phase unwrapping for depth cameras. Its use to keep a
 packet-defined surface whole at coarse detail was not found in the earlier searches, which did not target it.
 
+## Production gaps: first trims and soft outlines (2026-12-24)
+
+Self-drawn path, two waves on, confirm round on. Small samples (400 to 2,400 surface rays); GPU times vary by
+about a fifth between runs.
+
+**Skipping packets that face away from the eye in the wave sum** (`rs.cull`, cosine limit; off by default).
+GPU time for all passes at 1280×800, and error against the exact field:
+
+| Model | Off | Limit 0.3 | Effect on accuracy |
+|---|---|---|---|
+| Figure | 0.34 ms | 0.21 ms | RMS 0.14% to 0.20%, worst 1.4% to 2.9% |
+| Knot | 0.50 ms | 0.40 ms | none measurable |
+| Cube | 1.16 ms | 0.87 ms | extra pixels 0.25% to 2.5%, RMS 0.03% to 0.08% |
+
+Left off by default because of the cube: the skipped packets were helping reject overhang at edges.
+
+**Depth buffers** now single channel: 68 to 56 bytes a pixel (141 MB to 116 MB at 1080p, computed, not read back).
+
+**Soft outlines** (`rs.soft`, on by default). The final pass reads how comfortably each pixel passes the surface
+test (strength, phase, grazing angle) at the pixel and its four neighbours, places the outline between pixel
+centres by linear interpolation, and writes that as coverage. No extra pass; main-pass GPU time 0.008 ms with
+and without. It can only act where the neighbour across the outline has wave data. Share of outline pixels
+softened, 777×949 picture:
+
+| Model | Inside pixels | Outside pixels |
+|---|---|---|
+| Cube | 958 of 1,938 | 626 of 1,901 |
+| Figure | 377 of 2,738 | 371 of 2,672 |
+| Knot | 230 of 3,099 | 413 of 2,747 |
+| Figure, discs 1.5 times wider | 1,033 of 2,719 | 811 of 2,674 |
+| Knot, discs 1.5 times wider | 1,450 of 3,575 | 1,161 of 3,128 |
+
+No pixel away from an outline changed. The rest of the outline is set by where the first-pass discs end, which
+is still a hard edge; closing that needs coverage from the disc pass. Quality was judged by these counts only,
+not by eye or against a supersampled reference.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit

@@ -93,3 +93,13 @@ Convex parts only. No renderer built this way found in 13 searches (summaries on
 - Full-paper read of each prior-art item; novelty claims limited to what survives that.
 - Negative result (2026-12-24): two-wave agreement cannot replace the confirm round. One round + agreement gives the same error as one round alone (cube RMS 0.092% vs 0.033% with confirm; worst 3.5% vs 0.63%); tightened, it removes good pixels first. Both waves share packets, weights and displacements, so they err together (inferred). Table in resonant/CONCEPT.md.
 - Ideas still to test: echo view and a second surface layer in the self-drawn path.
+
+## Production gaps (owner asked 2026-12-24 to start closing them)
+
+Done so far, resonant self-drawn path: optional back-facing skip (0.34 to 0.21 ms figure, costs accuracy on the cube), single-channel depth buffers (141 to 116 MB at 1080p), soft outlines from the surface-test margin (softens about half the cube's outline, 7 to 15% of curved outlines, about 40% with wider discs). Tables in resonant/CONCEPT.md.
+
+Open, in rough order of value:
+- Resonant: real model import (glTF untested); many objects with their own transforms; outline coverage from the disc pass; memory still 116 MB at 1080p; cost 2 to 6 times the grid path.
+- Materials and light (all untested ideas): shadows from a wave sum taken from the light; reflections from a sum along the mirrored ray; translucency from partial strength; per-packet roughness and emission in the file.
+- One thread: use as the packet file order (expected about 4 bytes a sample against 16).
+- Support maps: automatic split into convex parts; a spatial index; comparison with triangles; orchestrator check of the agent's numbers.
