@@ -150,3 +150,5 @@ agree to 0.00012 units at the median over 2,990 pairs (worst 0.063). Stand-ins a
 96% of contacts, 42-vertex hull 36%, 162-vertex 1.8%, 642-vertex 0%. So the gain over a fine hull is one data
 for both jobs, not accuracy. GPU narrow phase (same GJK and EPA in a compute shader): 4,096 pairs in 2.3 ms
 against 66 ms on the CPU, but 3.8 ms with readback, and slower than the CPU at 64 pairs.
+
+Technical report written 2026-12-24: paper/PAPER.md (11 propositions with proofs, tables from these notes, five figures). Gathered light: still-scene change between frames measured as 0 on the knot; back-facing edge-on discs no longer block (knot 0.982, figure 0.962).

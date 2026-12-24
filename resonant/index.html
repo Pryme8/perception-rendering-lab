@@ -510,6 +510,10 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
       // surface (close by and facing much the same way) are left out so it does not shade itself.
       let own = e.p - k.p;
       if (dot(e.n, k.n) > .3 && dot(own, own) < 6.25 * R2) { continue; }
+      // On an outward-curving surface a ray leaving low passes through the backs of neighbouring discs that poke
+      // out. A disc seen from behind and nearly edge-on from here is that case, not a real blocker.
+      let rel = o - e.p; let behind = dot(rel, e.n);
+      if (dn > 0. && behind * behind < .0625 * dot(rel, rel)) { continue; }
       let t = dot(e.p - o, e.n) / dn;
       if (t <= 1e-3 || t >= best) { continue; }
       let q = o + dir * t - e.p;

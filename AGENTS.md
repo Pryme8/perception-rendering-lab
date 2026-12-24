@@ -46,6 +46,8 @@ the closest prior work with links, what failed, and what is unverified.
 
 ## Status
 
+Technical report: `paper/PAPER.md`, figures in `paper/figures/` (captured from the demos at 1280 by 800). Keep its numbers in step with PAPER_NOTES.md.
+
 | Method | State | Next |
 |---|---|---|
 | Resonant surfaces | Babylon.js port, model converter, packet file, triangle comparison, second render path (packets draw themselves), two wavelengths, first trims, edge-disc cut, shadows, collision query, dropping-ball scene, first materials, mist, see-through, smoke (puffs and single-sum), plasma ball scene (hollow glass, stem, strand tendrils), light gathered per packet (sky, occlusion, bounces) done | Real model import; many objects with transforms; error on rays skimming a face; figure's missing pixels; per-packet soft body; reflections; prior-art search on complex surface splatting and two-wavelength unwrapping; showcase scene |
