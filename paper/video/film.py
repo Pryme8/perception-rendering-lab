@@ -38,7 +38,7 @@ PLAN = [
     (104, [C("w5-town-patches"), C("w6-town-sealed")]),
     (109, [C("t2-thread-winding")]),
     (113, [C("t1-compression-explainer", 0, 40)]),
-    (123, [C("t1-compression-explainer", 40, None)]),
+    (123, [C("t1-compression-explainer", 30, None)]),                          # from the histograms on, so nothing has to be held
     (131, [C("s1-town-streaming")]),
     (135, ("Does it beat the tools people already use?", [(136, "Mostly, no"), (137, "Our own packets: a clear gain"), (138, "Gaussian splats: 2% over the Hilbert curve, 4.5% when the thread follows colour"),
            (139, "Laser scans already in scanner order: no gain, the standard format wins"), (140, "Triangle models: no gain, existing packers are far smaller")])),

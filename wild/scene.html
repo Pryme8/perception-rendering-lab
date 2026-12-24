@@ -29,8 +29,14 @@
   <button id="measure" disabled>Measure speed and error</button>
   <div id="stats">Pick a file or load the town. Each part gets one flat colour (sampled from its texture); no textures, shadows, transparency or animation.</div>
 </div>
-<script src="../node_modules/babylonjs/babylon.js"></script>
-<script src="../node_modules/babylonjs-loaders/babylonjs.loaders.min.js"></script>
+<script>
+// Babylon.js from node_modules on the local dev server, from a pinned CDN copy on the published site.
+(function () {
+  var local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  var base = local ? '../node_modules/' : 'https://cdn.jsdelivr.net/npm/', v = local ? '' : '@9.40.0';
+  document.write('<script src="' + base + 'babylonjs' + v + '/babylon.js"><\/script><script src="' + base + 'babylonjs-loaders' + v + '/babylonjs.loaders.min.js"><\/script>');
+})();
+</script>
 <script type="module">
 import { icosphere, staticMesh, polytope } from './mesh.js';
 import { WGSL, SHADE, PROXY } from './support-shaders.js';

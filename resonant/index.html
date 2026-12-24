@@ -93,8 +93,14 @@
 <div id="hint">Click the surface to strike it. Drag to orbit, scroll to zoom, Space to ping.</div>
 <div id="error" role="alert"></div>
 
-<script src="../node_modules/babylonjs/babylon.js"></script>
-<script src="../node_modules/babylonjs-loaders/babylonjs.loaders.min.js"></script>
+<script>
+// Babylon.js from node_modules on the local dev server, from a pinned CDN copy on the published site.
+(function () {
+  var local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  var base = local ? '../node_modules/' : 'https://cdn.jsdelivr.net/npm/', v = local ? '' : '@9.40.0';
+  document.write('<script src="' + base + 'babylonjs' + v + '/babylon.js"><\/script><script src="' + base + 'babylonjs-loaders' + v + '/babylonjs.loaders.min.js"><\/script>');
+})();
+</script>
 <script type="module">
 // ---------------------------------------------------------------- constants
 const HALF = 1.5, DIM = 160, CD = DIM / 8, VOX = 2 * HALF / DIM, CELL = VOX * 8;   // field volume and its coarse cells
