@@ -144,3 +144,9 @@ from the portal loop brings the gap to triangles (5,120 a shape) from 6.6 to 57 
 (car 0.085 against 0.013 ms; 100 shapes 0.161 against 0.023; 1280 by 800, no shadows; side agent's measurement,
 not re-run). The earlier "14 to 25 times" understated the 100-shape case (about 50 times). Open: a thin arc of
 wrong pixels close to the camera among 100 shapes.
+
+Support maps collision, 2026-12-24 (side agent's measurements, not re-run): the drawn surface and the collider
+agree to 0.00012 units at the median over 2,990 pairs (worst 0.063). Stand-ins at "just touching": box wrong in
+96% of contacts, 42-vertex hull 36%, 162-vertex 1.8%, 642-vertex 0%. So the gain over a fine hull is one data
+for both jobs, not accuracy. GPU narrow phase (same GJK and EPA in a compute shader): 4,096 pairs in 2.3 ms
+against 66 ms on the CPU, but 3.8 ms with readback, and slower than the CPU at 64 pairs.
