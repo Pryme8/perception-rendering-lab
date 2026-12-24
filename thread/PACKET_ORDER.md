@@ -191,3 +191,20 @@ rotation 3.38 to 3.34. Letting the thread also prefer a like-coloured neighbour 
 - **Exact KD-tree walk (`thread/fast_thread.mjs`):** Replaced the uniform spatial grid with a balanced median-split KD-tree (3-way partition + in-leaf swap-removal). Verified against brute-force nearest-unvisited on 6 cases (uniform, clustered, duplicates, colour-weighted, n=17, n=2) with 0 wrong steps. Walk time dropped from 28.96 s to 259 ms (112×) on the 243,775-point simulated scan, 846 → 87 ms on `autzen_trim.laz`, and 1,075 → 319 ms on `Halo_Believe.splat`.
 - **3D Hilbert curve baseline (Skilling 2004, verified 512/512 unit steps):** Added alongside Morton order in `packet_order.mjs`, `codec_compare.mjs`, and `splat_compare.mjs`. Thread order remains smaller than 3D Hilbert across packets (`levels + Hilbert` 8.84 → `thread` 8.52 → `farthest levels + walk` 8.51 B/packet), 200k knot pos+RGB (Hilbert 4.89 → thread 4.41; Draco sequential + thread 4.18), and real splats (`gs_Skull`: Hilbert 15.21 → thread 14.91 / colour-weighted 14.51; `Halo_Believe`: Hilbert 14.90 → thread 14.56 / colour-weighted 14.22).
 - **Second-order linear position prediction (`packet_order.mjs`):** Negative result (8.52 B/packet at `alpha = 0.5`, 8.60 at `alpha = 1.0`, vs 8.52 first-order delta).
+
+## Relational anchors, branching MST, integer spectral lifting, and rigid-transform instancing (2026-12-24)
+
+Measured losslessly (`node thread/relational_compare.mjs`; every codec decodes and verifies bit-exact multiset equality against the quantized input records, using the same byte-plane zigzag + zlib level 9 deflate backend):
+
+| Dataset | Raw B | 1 Global Ref | 3D Hilbert | One Thread | Anchor Hub (C=32) | MST Tree (res+topo) | Anchor PCA+Haar | Anchor PCA+Chain | Rigid Dict (KD C=32) | Rigid Dict (Component) |
+|---|---:|---:|---:|---:|---:|---|---:|---:|---|---|
+| `sphere` (12k pkts) | 13 | 12.80 | 10.01 | 9.48 | 10.58 | **9.32** (9.05+0.27) | 10.41 | 10.02 | 9.95 (2/512) | — |
+| `cube` (12k pkts) | 13 | 6.59 | 3.85 | **3.64** | 4.09 | 3.77 (3.50+0.27) | 4.49 | 4.12 | 3.95 (153/512) | — |
+| `knot` (12k pkts) | 13 | 12.71 | 10.18 | 9.63 | 10.79 | **9.54** (9.27+0.27) | 10.71 | 10.22 | 10.15 (0/512) | — |
+| `arch` (8 rotated copies, 12k pkts) | 13 | 5.64 | 4.71 | 3.54 | 5.33 | 2.97 (2.93+0.04) | 6.41 | 5.38 | 4.73 (7/512) | **0.85** (7/8) |
+| `gs_Skull.splat` (32,768 splats) | 20 | 17.19 | 15.90 | **15.58** | 16.61 | 15.66 (15.40+0.26) | 16.26 | 16.30 | 15.94 (2/1024) | — |
+
+Takeaways:
+- **Branching MST baseline (Merry et al. 2006):** Across `sphere`/`cube`/`knot`, MST averages **7.54 B/pt** vs **7.58 B/pt** for whole-file `One Thread` (0.5% difference): eliminating dead-end chain jumps trims residuals by 0.14–0.43 B/pt, while storing the tree branching degree costs ~0.26–0.27 B/pt. On disconnected multi-object scenes (`arch`), MST wins by 16% (2.97 vs 3.54 B/pt).
+- **Single global reference, local hub-and-spoke anchors, and anchor PCA + integer Haar lifting:** All lose to `One Thread` on every tested dataset (full-object diameter entropy, $\sqrt{C/\pi}$ cluster-radius penalty, and 9-shear integer lifting rounding noise + chunk resets). Hub-and-spoke buys spatial random access, not compression ratio.
+- **Rigid-transform dictionary:** World-axis KD-tree chunking destroys rotational symmetry (matching only 7/512 chunks on `arch`). When the precursor scan segments natural connected components, rigid instancing (`(anchor_id, R, t)` + exact ±1 LSB quantization residuals) drops `arch` from 3.54 B/pt (`One Thread`) to **0.85 B/pt** (4.16× smaller), but offers no gain on unique non-repeating shapes (`sphere`, `knot`, `gs_Skull`).
