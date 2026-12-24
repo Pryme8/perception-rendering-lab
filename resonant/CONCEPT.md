@@ -275,6 +275,31 @@ ways). Figure not affected (creases off). GPU time not measurably changed (cube 
 phases while this path is showing, so they are slightly off near folds; not measured.
 Smooth fusion of touching parts of one object is lost at folds sharper than about 40 degrees.
 
+## Shared edges under ripples, cracks, and faces seen edge-on (2026-12-24)
+
+- **Faces keep their shared edge when struck.** With each face settled by its own packets, a ripple moved the two
+  faces apart at a fold. The edge cut now moves with the neighbouring packet's displacement, so the faces meet at
+  the intersection of the two displaced planes. Checked by eye on a dented cube corner (gap before, joined after);
+  no number.
+- **Cracks along creases.** Discs beside a fold are 1.6 times wider (they are cut at the fold anyway).
+- **Faces seen almost edge-on.** Discs are drawn down to a facing cosine of 0.004 (was 0.02) and flat-faced
+  built-in models use a grazing limit of 0.008 (was 0.08; curved models keep 0.08, since on the knot the lower
+  limit raised RMS error from 0.082% to 0.098%).
+
+Cube against the source mesh, 20,000 rays per view, ripples cleared:
+
+| View | Missing | Extra | Wrong layer | RMS error | Worst |
+|---|---|---|---|---|---|
+| Looking down at three faces | 0.000% | 0.13% | 0.000% | 0.0015% | under 0.01% |
+| Default camera, top face almost edge-on | 0.000% (was 1.19%) | 0.24% | 0.26% | 0.086% | 4.99% |
+| From above and behind | 0.000% | 0.26% | 0.000% | 0.039% | 3.15% |
+
+The large worst-case errors are along rays that skim a face. Lowering the smallest slope the depth step trusts
+(0.04 to 0.004) changed nothing, so the cause is not that floor; not diagnosed further. Presumed, not shown: a
+small error across the surface is stretched along a skimming ray. Knot (0.82% missing, RMS 0.082%) and figure
+(2.59% missing, RMS 0.197%) are unchanged by this round. Ripples in this path move the surface but do not change
+its shading, because normals come from the packets.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit
