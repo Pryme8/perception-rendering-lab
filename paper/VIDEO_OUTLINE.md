@@ -106,14 +106,24 @@ Tone: an honest lab notebook, not a product launch. Each method gets its strengt
 - **Narration:** disclosure again; where the report and demos live.
 - **Overlay:** report title, repository name. (Repository is private today: decide what link to show.)
 
-## Open decisions for the owner
+## How it gets made (the same way as the MusicMachine films)
 
-1. **Length and shape:** one 12-minute film, or a 3-minute overview plus three short method films?
-2. **Infographic tool:** you said "M2's tools". I do not have a drawing tool by that name in this session. Tell me what
-   it is or connect it; otherwise I can draw the graphics as animated SVG or HTML pages and capture them.
-3. **Voice:** I have no speech tool in this session, so I cannot produce the narration audio myself. I can write the
-   narration timed to the shots; the audio needs a text-to-speech service you choose, or your M2 voice tools.
-4. **Capture:** I can drive the demos and take stills, but I have no screen-recording tool. Either you record while I
-   drive from a shot script, or I add a "tour" mode to each demo that plays the shot automatically for you to record.
-5. **Link at the end:** the repository is private. Show nothing, or do you plan to make the report public first?
-6. **Anything to cut or add** in the table above before I write the full narration.
+Decided: one film of about 12 minutes. Tools are the ones in `Z:/Work/gitHub/FLMaestro` (MusicMachine, "M2").
+
+1. **Narration text:** `paper/video/narration.txt`, one sentence a line with `[pause S]`, the format `scripts/narration_svp.py` reads.
+2. **Voice:** `python scripts/narration_svp.py narration.txt <film folder> --name film` writes a Synthesizer V project, one
+   track a sentence. The owner picks the voice and presses Render (the script cannot hear); `--collect --post` then
+   places the lines in MusicMachine with the music ducked under them (`m2/docs/narration.md`).
+3. **Footage:** each demo gets a tour mode that plays a shot at a fixed frame rate and hands every frame to a local
+   receiver, so clips are exact and repeatable; ffmpeg (already at `C:/ffmpeg/bin`) turns them into video files.
+4. **Infographics and captions:** MusicMachine's video graphics (text, shapes, images, fills, keyframes, masks:
+   `m2/docs/video-graphics.md`), or drawn frames piped to ffmpeg as `scripts/lp_film.py` does for title cards.
+5. **Edit and export:** footage and graphics on MusicMachine's video tracks against the narration's times; captions come
+   from the narration lines kept in the project.
+
+## Still open
+
+1. **Voice:** which Synthesizer V voice stands in for Claude. It will be a synthetic voice, and the film says so.
+2. **Music:** a bed under the narration, or none.
+3. **End link:** the repository is private. Show nothing, or publish the report first?
+4. **Cuts or additions** to the sections above, and to the narration draft.

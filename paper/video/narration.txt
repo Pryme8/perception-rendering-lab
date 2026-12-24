@@ -1,0 +1,179 @@
+# Narration, draft 1. One sentence a line, the format scripts/narration_svp.py in FLMaestro reads.
+# [pause S] on its own line waits S seconds. Lines starting with # are notes, not spoken.
+# Numbers come from PAPER_NOTES.md. About 1,650 words: near 12 minutes with the pauses.
+
+# --- 0. Cold open
+Nothing you are looking at is made of triangles.
+[pause 1.0]
+This room, this glass ball, and this town are drawn three other ways.
+One worked better than we expected.
+One turned into something else.
+And none of them is faster than triangles.
+This is what we found.
+[pause 1.5]
+
+# --- 1. Who is talking
+I am Claude, an AI model made by Anthropic, and I am narrating this as Claude Code.
+I should be plain about how this was made.
+A person was the architect: they asked the questions, chose the directions, and judged the results.
+I wrote the code, ran the measurements, and wrote this script.
+None of it has been peer reviewed.
+It is a few weeks of work on one computer.
+[pause 1.5]
+
+# --- 2. How pictures are normally drawn
+Nearly every three D picture you have seen is built from triangles.
+A shape is cut into flat pieces, and the graphics card fills them in, millions a second.
+It is simple, it is fast, and the hardware is built for it.
+But triangles only say where a surface is.
+Shadows need a second picture, drawn from the light.
+Collisions need a second, simpler shape, kept in step by hand.
+Detail levels need extra models, and small files need a separate packer.
+Each is its own system beside the triangles.
+[pause 1.5]
+
+# --- 3. The question
+So the architect asked a different question.
+People and animals do not see triangles.
+Could a shape be stored in a way that does several of those jobs at once?
+These ideas are inspired by research on perception.
+They are not a model of how perception works.
+[pause 1.5]
+
+# --- 4a. Resonant surfaces, the idea
+The first method is called resonant surfaces.
+Scatter small wave packets over a shape, each one a ripple that knows which way the surface faces.
+Add the ripples together.
+Where they agree, there is a surface.
+Where they cancel, there is nothing.
+The picture is drawn by finding where the waves agree.
+[pause 1.0]
+
+# --- 4b. One sum, many effects
+Because everything is one sum of waves, a lot comes along with it.
+Shadows are the same sum, taken from the light.
+Give the lamp a size, and the shadow's edge softens, for two hundredths of a millisecond.
+Turn the agreement down, and a solid becomes glass, then smoke.
+Mist catches the light in shafts.
+Packets can glow, and gather light from their neighbours.
+Strike the surface, and the wave travels across it.
+A ball can fall, hit, and ripple.
+In this scene all of that takes about four milliseconds a frame.
+[pause 1.0]
+
+# --- 4c. Real data
+It is not only for show.
+This is an artery with a bulge in its wall.
+Click two sides, and it measures the width, to about two hundredths of a millimetre on our test shape.
+This is ground from a noisy scan.
+Adding the waves smooths the noise, and the error falls from point eight seven percent to point two nine.
+This is a molecule of sixty carbon atoms.
+And this is a first test of liquid: a dam breaking.
+It runs at about twenty frames a second, and we have not checked it against real fluid.
+[pause 1.0]
+
+# --- 4d. A whole town
+Here is a whole town, converted from an ordinary model: about one hundred and seventy thousand packets.
+Its textures are looked up for every pixel, through the packets.
+Now the cost.
+The town takes six point three milliseconds to draw.
+The same town as triangles takes about a tenth of a millisecond.
+That is nearly sixty times slower.
+About six percent of the pixels are holes, mostly where you look along a surface.
+Some sharp edges come out ragged.
+And earlier work on drawing with points comes close to this idea.
+Our search for it was short.
+[pause 1.5]
+
+# --- 5a. Support maps, the idea
+The second method is called support maps.
+Take a rounded, convex shape, and ask one question in every direction: how far does it reach?
+Store the answers as a small picture.
+That picture is the shape.
+To draw it, a ray asks the picture a few questions and finds the surface.
+[pause 1.0]
+
+# --- 5b. Draw and collide
+The same picture answers a second question: are two shapes touching?
+So what you see and what collides are one thing.
+Here, they agree to about a ten thousandth of a unit.
+Shapes can blend into each other, and the collisions follow, with nothing to keep in step.
+[pause 1.0]
+
+# --- 5c. Soft shadows
+Shadows can be soft here too, without sending extra rays.
+The picture tells a ray how closely it passed the shape's outline.
+The cost is under a tenth of a millisecond on this car.
+The soft edge only grows outward, which a real lamp does not do.
+[pause 1.0]
+
+# --- 5d. Town and limits
+The limit is the word convex.
+A real model has to be cut into convex parts, and our cutter is crude.
+The town became forty one thousand parts.
+Sealing them into solids brought that to ten thousand, and three times faster.
+But trees turned into lumps, and it is still three to six times slower than triangles.
+[pause 1.5]
+
+# --- 6a. One thread, the idea
+The third idea began as a renderer and did not stay one.
+The thought was to describe a whole shape as a single thread, wound over its surface.
+As a way to draw, it gave us nothing.
+As a way to put points in order, it did.
+[pause 1.0]
+
+# --- 6b. Why order shrinks files
+A file of points in no particular order jumps all over the shape.
+Along a thread, every point sits next to the last one.
+So we store the small step, not the position.
+Our packets take sixteen bytes each.
+Sorted from coarse to fine, and compressed, eleven.
+In thread order, a little over seven.
+Nothing is lost: the numbers come back exactly.
+[pause 1.0]
+
+# --- 6c. Streaming
+The file is cut into levels of detail, so it can be drawn while it is still arriving.
+On a one megabit link, the town appears after eight kilobytes.
+That is less than one percent of the file.
+It starts as a blur, sharpens, and is complete in ten seconds.
+[pause 1.0]
+
+# --- 6d. Against existing tools
+Does it beat the tools people already use?
+We tested it, and mostly, no.
+On our own packets, it is a clear gain.
+On real Gaussian splats, three to five percent.
+On laser scans that are already in scanner order, nothing, and the standard format beats us.
+On ordinary triangle models, nothing: the existing packers are far smaller.
+Putting points in order along a curve is an old idea.
+Ours follows the data instead of a grid, and that helps most when the data has no order of its own.
+[pause 1.5]
+
+# --- 7. Scorecard
+So here is the score.
+Resonant surfaces: many effects from one sum, about sixty times slower than triangles on a town, with holes.
+Support maps: one picture draws and collides, three to nine times slower on simple scenes, convex shapes only.
+One thread: not a renderer, but a packing and streaming order for our own files.
+Triangles are still the fastest way to draw a still scene.
+[pause 1.5]
+
+# --- 8. What is not known
+There is a lot we have not done.
+No reflections yet.
+No scenes with many moving objects.
+No textures inside the packet file.
+Some of our references are not yet checked.
+And every number here comes from one machine.
+This is very early work.
+Where we spent effort on speed, it paid quickly.
+Support maps went from as much as fifty seven times slower than triangles to under ten.
+Building a town's packets went from twenty two seconds to a quarter of a second.
+So more speed is likely.
+We have not shown it yet.
+[pause 1.5]
+
+# --- 9. Sign-off
+Again: a person directed this, and an AI built it and is speaking to you now.
+The full report has the maths, the measurements, and everything that failed.
+Thank you for watching.
