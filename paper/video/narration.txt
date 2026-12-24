@@ -64,8 +64,9 @@ When nothing moves, the shadows and gathered light are kept from the last frame,
 
 # --- 4c. Real data
 It is not only for show.
-This is an artery with a bulge in its wall.
-Click two sides, and it measures the width, to about two hundredths of a millimetre on our test shape.
+This is a model of an artery, with a bulge in its wall where it forks.
+Click it, and the same sum of waves measures the width.
+On this test shape it is right to within a hundredth of a millimetre half the time, and within half a millimetre nineteen times in twenty.
 This is ground from a noisy scan.
 Adding the waves smooths the noise, and the error falls from point eight seven percent to point two nine.
 This is a molecule of sixty carbon atoms.

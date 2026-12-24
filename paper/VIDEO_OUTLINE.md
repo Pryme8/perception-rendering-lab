@@ -63,7 +63,7 @@ Tone: an honest lab notebook, not a product launch. Each method gets its strengt
 - **4b One sum, many effects (1:10).** Footage: `show` scene with each effect switched on in turn: shadows and soft
   shadows (lamp slider moving), see-through, smoke, mist with light shafts, glow and gathered light, plasma ball,
   dropping ball striking and rippling. Overlay per effect: its cost where measured. Whole scene 3.6 to 3.9 ms at 1080p with everything redrawn; still single shapes 0.55 to 1.26 ms with shadows and gathered light cached.
-- **4c Real data (0:50).** Footage: artery with click-to-measure (median width error 0.020 mm), noisy terrain scan
+- **4c Real data (0:50).** Footage: artery with click-to-measure (one blended surface, no tissue ball; median width error 0.006 mm, 95th centile 0.43 mm, 420 packets, widths 2.2 to 4.8 mm), noisy terrain scan
   cleaned (error 0.87% to 0.29%), C60 molecule, dam-break liquid (label: first test, about 20 frames a second, not validated).
 - **4d A whole town (0:40).** Footage: Hill Valley, textures switch on and off, compare-with-triangles panel.
   Overlay: 168,909 packets, 5.0 ms with every pass redrawn and 1.8 ms cached (1280 by 800; the old code read 5.2 ms in the same session); holes 3.9%, wrong layer 8.2%. Triangles read 0.11 ms earlier but 0.6 to 2.7 ms in this session on old and new code alike, so show no ratio on screen until that is re-run.
