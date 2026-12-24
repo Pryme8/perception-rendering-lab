@@ -50,6 +50,10 @@
       <button data-mode="2" aria-pressed="false">Slice</button>
       <button data-mode="3" aria-pressed="false">Triangles</button>
     </div>
+    <div class="seg" id="path" aria-label="How the Lit view is drawn">
+      <button data-splat="0" aria-pressed="true">Rays through a grid</button>
+      <button data-splat="1" aria-pressed="false">Packets draw themselves</button>
+    </div>
     <button id="ping">Send ping</button>
     <label class="check"><input type="checkbox" id="auto">Repeat ping every 5 seconds</label>
     <label class="s">Packets (detail)<output></output><input type="range" id="count" min="200" max="12000" step="1" value="12000"></label>
@@ -76,7 +80,7 @@
 const HALF = 1.5, DIM = 160, CD = DIM / 8, VOX = 2 * HALF / DIM, CELL = VOX * 8;   // field volume and its coarse cells
 const THR = .3, PING_SPEED = 3, MAXN = 40000, STRIDE = 16, MAXLIST = 5e6, FIT = 1.15;
 const $ = id => document.getElementById(id);
-const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1 };
+const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false };
 const seeded = s => () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32);
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -227,6 +231,144 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let clip = uniforms.viewProjection * vec4f(at, 1.);
   fragmentOutputs.color = finish(colour, fragmentInputs.position.xy);
   fragmentOutputs.fragDepth = clip.z / clip.w;
+}`;
+
+// ---- Packets drawing themselves: no rays through a volume and no 3D grid.
+// Pass 1: every packet draws a small disc on its own zero-phase plane; the nearest one gives a first depth per pixel.
+// Pass 2: every packet draws its footprint and adds its wave, evaluated at that depth, into the pixel (additive blending).
+// Pass 3: the summed wave's phase says how far that depth is from the true surface; one step puts it there.
+// Passes 2 and 3 then run once more at the corrected depth, which confirms the surface is really there.
+const PACKETS = /* wgsl */`
+struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32 };
+var<storage,read> packets : array<Packet>;
+uniform viewProjection: mat4x4f;
+uniform info: vec4f;       // packets in use, K, disc radius and footprint radius in units of the packet's width
+`;
+const VIS_VERT = /* wgsl */`
+attribute position: vec3f;   // corner x, corner y, packet number
+${PACKETS}
+varying vPos: vec3f;
+varying vC: vec4f;
+varying vN: vec3f;
+@vertex
+fn main(input: VertexInputs) -> FragmentInputs {
+  let k = packets[u32(vertexInputs.position.z)];
+  let c = k.p - k.n * (k.phase / uniforms.info.y);            // where this packet alone would put the surface
+  let a = select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(k.n.x) > .9);
+  let ex = normalize(cross(k.n, a)); let ey = cross(k.n, ex); let R = uniforms.info.z * k.st;
+  let wp = c + R * (vertexInputs.position.x * ex + vertexInputs.position.y * ey);
+  var clip = uniforms.viewProjection * vec4f(wp, 1.);
+  if (vertexInputs.position.z >= uniforms.info.x) { clip = vec4f(2., 2., 2., 1.); }
+  vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(c, R); vertexOutputs.vN = k.n;
+  vertexOutputs.position = clip;
+}`;
+const VIS_FRAG = /* wgsl */`
+varying vPos: vec3f;
+varying vC: vec4f;
+varying vN: vec3f;
+uniform camPos: vec3f;
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let v = fragmentInputs.vPos - uniforms.camPos; let t = length(v);
+  if (dot(fragmentInputs.vN, v) > -.02 * t || distance(fragmentInputs.vPos, fragmentInputs.vC.xyz) > fragmentInputs.vC.w) { discard; }
+  fragmentOutputs.color = vec4f(t, 0., 0., 1.);
+}`;
+const FIELD_VERT = /* wgsl */`
+attribute position: vec3f;
+${PACKETS}
+uniform camRight: vec3f;
+uniform camUp: vec3f;
+varying vPos: vec3f;
+varying vC: vec4f;
+varying vN: vec4f;
+varying vQ: vec4f;
+varying vCol: vec3f;
+@vertex
+fn main(input: VertexInputs) -> FragmentInputs {
+  let k = packets[u32(vertexInputs.position.z)];
+  let R = uniforms.info.w * k.st * 1.2;
+  let wp = k.p + R * (vertexInputs.position.x * uniforms.camRight + vertexInputs.position.y * uniforms.camUp);
+  var clip = uniforms.viewProjection * vec4f(wp, 1.);
+  if (vertexInputs.position.z >= uniforms.info.x) { clip = vec4f(2., 2., 2., 1.); }
+  vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(k.p, k.st); vertexOutputs.vN = vec4f(k.n, k.sn);
+  vertexOutputs.vQ = vec4f(k.phase, k.amp, k.sharp, k.mat); vertexOutputs.vCol = k.col;
+  vertexOutputs.position = clip;
+}`;
+const FIELD_FRAG = /* wgsl */`
+varying vPos: vec3f;
+varying vC: vec4f;
+varying vN: vec4f;
+varying vQ: vec4f;
+varying vCol: vec3f;
+uniform camPos: vec3f;
+uniform wave: vec4f;       // K, sharpness
+uniform size: vec4f;       // 1 / width, 1 / height
+var t0Tex: texture_2d<f32>;
+var t0TexSampler: sampler;
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let t0 = textureSampleLevel(t0Tex, t0TexSampler, fragmentInputs.position.xy * uniforms.size.xy, 0.).x;
+  let rd = normalize(fragmentInputs.vPos - uniforms.camPos);
+  let r = uniforms.camPos + rd * t0 - fragmentInputs.vC.xyz; let n = fragmentInputs.vN.xyz;
+  let dn = dot(r, n); let dt2 = max(dot(r, r) - dn * dn, 0.);
+  let st = fragmentInputs.vC.w; let sn = fragmentInputs.vN.w;
+  let a = fragmentInputs.vQ.y * exp(-.5 * (dt2 / (st * st) + dn * dn / (sn * sn)));
+  if (t0 > 1e3 || a < 1e-4) { discard; }
+  let g = a * exp(clamp(uniforms.wave.y * fragmentInputs.vQ.z * dn, -8., 8.));
+  let ph = uniforms.wave.x * dn + fragmentInputs.vQ.x;
+  fragmentOutputs.fragData0 = vec4f(g * cos(ph), g * sin(ph), g, a);
+  fragmentOutputs.fragData1 = vec4f(g * n, 0.);
+  fragmentOutputs.fragData2 = vec4f(g * fragmentInputs.vCol, g * fragmentInputs.vQ.w);
+}`;
+// One shader, three jobs. Each reads a depth and the waves summed there, and steps to where the summed phase is zero.
+// 'step' writes that corrected depth so the waves can be summed again at it; 'draw' shades it; 'probe' writes the
+// surface point so the result can be read back and checked. A pixel is kept only where the waves agree in strength,
+// their summed phase is within a limit of zero, and the ray is not sliding past the surface.
+const RESOLVE = kind => /* wgsl */`
+varying vPos: vec3f;
+uniform viewProjection: mat4x4f;
+uniform camPos: vec3f;
+uniform wave: vec4f;       // K
+uniform size: vec4f;
+uniform test: vec4f;       // strength threshold, grazing limit, largest phase accepted
+var tTex: texture_2d<f32>;
+var tTexSampler: sampler;
+var sumA: texture_2d<f32>;
+var sumASampler: sampler;
+var sumB: texture_2d<f32>;
+var sumBSampler: sampler;
+var sumC: texture_2d<f32>;
+var sumCSampler: sampler;
+fn finish(c: vec3f, px: vec2f) -> vec4f {
+  let n = fract(52.9829189 * fract(dot(px, vec2f(.06711056, .00583715)))) - .5;
+  return vec4f(pow(1. - exp(-max(c, vec3f(0.))), vec3f(1. / 2.2)) + n / 255., 1.);
+}
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let uv = fragmentInputs.position.xy * uniforms.size.xy;
+  let t0 = textureSampleLevel(tTex, tTexSampler, uv, 0.).x;
+  let A = textureSampleLevel(sumA, sumASampler, uv, 0.);
+  let B = textureSampleLevel(sumB, sumBSampler, uv, 0.);
+  let Cc = textureSampleLevel(sumC, sumCSampler, uv, 0.);
+  let ro = uniforms.camPos; let rd = normalize(fragmentInputs.vPos - ro);
+  let psi = A.xy * A.w / max(A.z, 1e-20); let ph = atan2(psi.y, psi.x);
+  var n = normalize(B.xyz + vec3f(1e-12));
+  let ok = t0 < 1e3 && length(psi) >= uniforms.test.x && abs(ph) <= uniforms.test.z && dot(rd, n) <= -uniforms.test.y;
+  // Each packet's phase changes by K (rd . n_i) per unit of depth; the sum's phase changes by their weighted mean
+  // over the sum's own length, so this is where it reaches zero.
+  let K = uniforms.wave.x; let lim = 3.14159 / K;
+  let slope = min(dot(rd, B.xyz) / max(length(A.xy), 1e-20), -.04);
+  let t = t0 - clamp(ph / (K * slope), -lim, lim);
+  let p = ro + rd * t;
+  ${kind === 'step' ? 'fragmentOutputs.color = vec4f(select(6e4, t, ok), 0., 0., 1.);' : kind === 'probe' ? 'if (!ok) { discard; }\n  fragmentOutputs.color = vec4f(p, 1.);' : `
+  if (!ok) { discard; }
+  let base = Cc.rgb / max(A.z, 1e-20); let m = clamp(Cc.a / max(A.z, 1e-20), 0., 1.);
+  if (dot(n, rd) > 0.) { n = -n; }
+  let L = normalize(vec3f(-.45, .8, -.4)); let hv = normalize(L - rd);
+  let colour = base * (.16 + 1.15 * max(dot(n, L), 0.) + .14 * max(n.y, 0.)) + vec3f(.25) * pow(max(dot(n, hv), 0.), 40.) * (1. - m);
+  let clip = uniforms.viewProjection * vec4f(p, 1.);
+  fragmentOutputs.color = finish(colour, fragmentInputs.position.xy);
+  fragmentOutputs.fragDepth = clip.z / clip.w;`}
 }`;
 
 // ---------------------------------------------------------------- geometry helpers
@@ -503,6 +645,49 @@ async function start() {
   mat.setTexture('vol', volTex); mat.setTexture('col', colTex); mat.backFaceCulling = false;
   const box = BABYLON.MeshBuilder.CreateBox('volume', { size: 2 * HALF, sideOrientation: BABYLON.Mesh.BACKSIDE }, scene); box.material = mat; box.isPickable = false;
   mat.backFaceCulling = true;
+  // Resources for packets drawing themselves: quads for discs and footprints, and the render targets they fill.
+  const W = BABYLON.ShaderStore.ShadersStoreWGSL;
+  W.rsVisVertexShader = VIS_VERT; W.rsVisFragmentShader = VIS_FRAG; W.rsFieldVertexShader = FIELD_VERT; W.rsFieldFragmentShader = FIELD_FRAG;
+  W.rsStepFragmentShader = RESOLVE('step'); W.rsDrawFragmentShader = RESOLVE('draw'); W.rsProbeFragmentShader = RESOLVE('probe');
+  const quads = name => { const m = new BABYLON.Mesh(name, scene), pos = new Float32Array(MAXN * 12), idx = new Uint32Array(MAXN * 6), vd = new BABYLON.VertexData();
+    for (let i = 0; i < MAXN; i++) { pos.set([-1, -1, i, 1, -1, i, 1, 1, i, -1, 1, i], i * 12); const o = i * 4; idx.set([o, o + 1, o + 2, o, o + 2, o + 3], i * 6); }
+    vd.positions = pos; vd.indices = idx; vd.applyToMesh(m); m.alwaysSelectAsActiveMesh = true; m.isPickable = false; scene.removeMesh(m); return m; };
+  const volume = name => { const m = BABYLON.MeshBuilder.CreateBox(name, { size: 2 * HALF, sideOrientation: BABYLON.Mesh.BACKSIDE }, scene); m.isPickable = false; scene.removeMesh(m); return m; };
+  const WGSL = { shaderLanguage: BABYLON.ShaderLanguage.WGSL }, HF = C.TEXTURETYPE_HALF_FLOAT, NEAR = C.TEXTURE_NEAREST_SAMPLINGMODE, rtSize = { width: 4, height: 4 };
+  const visMat = new BABYLON.ShaderMaterial('vis', scene, { vertex: 'rsVis', fragment: 'rsVis' }, { attributes: ['position'], uniforms: ['viewProjection', 'info', 'camPos'], storageBuffers: ['packets'], ...WGSL });
+  const sumMat = name => { const m = new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsField', fragment: 'rsField' }, { attributes: ['position'],
+      uniforms: ['viewProjection', 'info', 'camPos', 'camRight', 'camUp', 'wave', 'size'], samplers: ['t0Tex'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
+    m.alphaMode = C.ALPHA_ONEONE_ONEONE; m.disableDepthWrite = true; m.depthFunction = C.ALWAYS; return m; };
+  const fieldMat = sumMat('field'), field2Mat = sumMat('field2');
+  for (const m of [visMat, fieldMat, field2Mat]) { m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; }
+  const resolveMat = kind => new BABYLON.ShaderMaterial(kind, scene, { vertex: 'resonant', fragment: 'rs' + kind }, { attributes: ['position'],
+    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test'], samplers: ['tTex', 'sumA', 'sumB', 'sumC'], ...WGSL });
+  const stepMat = resolveMat('Step'), drawMat = resolveMat('Draw'), probeMat = resolveMat('Probe');
+  const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: depth });
+    t.clearColor = new BABYLON.Color4(6e4, 0, 0, 0); t.renderList = [mesh]; return t; };
+  const sumTarget = (name, mesh) => { const t = new BABYLON.MultiRenderTarget(name, rtSize, 3, scene, { generateMipMaps: false, generateDepthBuffer: false, types: [HF, HF, HF], samplingModes: [NEAR, NEAR, NEAR] });
+    t.clearColor = new BABYLON.Color4(0, 0, 0, 0); t.renderList = [mesh]; return t; };
+  const discs = quads('discs'), prints = quads('footprints'), prints2 = quads('footprints2'), stepBox = volume('stepVolume'), probeBox = volume('probeVolume');
+  discs.material = visMat; prints.material = fieldMat; prints2.material = field2Mat; stepBox.material = stepMat; probeBox.material = probeMat;
+  const vis = depthTarget('firstDepth', discs, true), field = sumTarget('waveSum', prints), step = depthTarget('correctedDepth', stepBox, false), field2 = sumTarget('waveSum2', prints2);
+  const probe = new BABYLON.RenderTargetTexture('probe', rtSize, scene, { generateMipMaps: false, type: C.TEXTURETYPE_FLOAT, samplingMode: NEAR, generateDepthBuffer: false });
+  probe.clearColor = new BABYLON.Color4(0, 0, 0, 0); probe.renderList = [probeBox];
+  let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2;
+  const useSplat = () => P.splat && P.mode === 1, splatTargets = () => ROUNDS > 1 ? [vis, field, step, field2] : [vis, field];
+  function setSplatUniforms(w, h) {
+    if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe]) t.resize({ width: w, height: h });
+    const e = eye(), inv = BABYLON.Matrix.Invert(cam.getViewMatrix()).m, K = 2 * Math.PI / P.lambda;
+    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), wave = new BABYLON.Vector4(K, P.sharp, 0, 0);
+    visMat.setVector4('info', info); visMat.setVector3('camPos', e);
+    for (const [m, depth] of [[fieldMat, vis], [field2Mat, step]]) { m.setVector4('info', info); m.setVector3('camPos', e); m.setVector4('size', size); m.setVector4('wave', wave);
+      m.setVector3('camRight', new BABYLON.Vector3(inv[0], inv[1], inv[2])); m.setVector3('camUp', new BABYLON.Vector3(inv[4], inv[5], inv[6])); m.setTexture('t0Tex', depth); }
+    // The first guess only has to be near enough to correct; the corrected depth has to pass the real test.
+    const loose = new BABYLON.Vector4(.5 * THR, .5 * GRAZE, 3.2, 0), strict = new BABYLON.Vector4(THR, GRAZE, ROUNDS > 1 ? AGREE : 1, 0);
+    const last = ROUNDS > 1 ? [step, field2] : [vis, field];
+    for (const [m, test, [depth, sums]] of [[stepMat, loose, [vis, field]], [drawMat, strict, last], [probeMat, strict, last]]) {
+      m.setVector3('camPos', e); m.setVector4('size', size); m.setVector4('wave', wave); m.setVector4('test', test);
+      m.setTexture('tTex', depth); m.setTexture('sumA', sums.textures[0]); m.setTexture('sumB', sums.textures[1]); m.setTexture('sumC', sums.textures[2]); }
+  }
   const triMat = new BABYLON.StandardMaterial('tri', scene); triMat.backFaceCulling = false; triMat.specularColor = new BABYLON.Color3(.12, .12, .12);
   let triMesh = null;
 
@@ -544,7 +729,8 @@ async function start() {
     const l = $('lambda'); l.value = P.lambda = def.lambda ?? .2; l.previousElementSibling.textContent = P.lambda.toFixed(2);
     rebuild(); applyMode(); $('cmp').innerHTML = ''; $('model').value = BUILT_IN[name] ? name : 'file';
   }
-  function applyMode() { const tri = P.mode === 3 && triMesh; box.setEnabled(!tri); triMesh?.setEnabled(!!tri); }
+  function applyMode() { const tri = P.mode === 3 && triMesh; box.setEnabled(!tri); triMesh?.setEnabled(!!tri);
+    box.material = useSplat() ? drawMat : mat; scene.customRenderTargets = useSplat() ? splatTargets() : []; dirty = true; }
 
   // ---- input
   let pings = [], lastPing = -1e9, now = 0, dirty = true, metric = null, metricAt = 0, buildMs = 0;
@@ -563,6 +749,7 @@ async function start() {
   for (const id in show) { const el = $(id), out = el.previousElementSibling, sync = () => { P[id] = +el.value; out.textContent = show[id](P[id]); };
     sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (id === 'pen') return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else rebuild(); }); }
   $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.mode = +b.dataset.mode; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
+  $('path').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.splat = b.dataset.splat === '1'; for (const x of $('path').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('ping').addEventListener('click', ping);
   $('model').addEventListener('change', e => setModel(BUILT_IN[e.target.value](scene), e.target.value));
   $('save').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([encode(model.pts, G.n, model)])); a.download = model.name + '.rsp'; a.click(); URL.revokeObjectURL(a.href); });
@@ -596,7 +783,8 @@ async function start() {
     if ($('auto').checked && now - lastPing > 5) ping();
     if (awake) { acc += dt; let e = 1; const sub = Math.min(1 / 240, .3 * G.h / (1.7 - .8 * model.mat));   // small packets need small steps to stay stable
       while (acc > sub) { e = stepWaves(sub); acc -= sub; } dirty = true; if (e < 2e-4) { awake = false; G.u.fill(0); G.v.fill(0); } }
-    if (dirty || bakeEveryFrame) { dirty = false; runBake(); }
+    if (dirty || bakeEveryFrame) { dirty = false; if (useSplat()) uploadPackets(); else runBake(); }   // drawing themselves, packets need no field re-sum
+    if (useSplat()) setSplatUniforms(engine.getRenderWidth(), engine.getRenderHeight());
     if (metricAt && ms > metricAt) { metricAt = 0; refreshPhase(); metric = measure(); }
     setUniforms(engine.getRenderWidth(), engine.getRenderHeight()); scene.render();
     if (ms > statAt) { statAt = ms + 500; const pct = v => isNaN(v) ? 'no surface' : v < .01 ? 'under 0.01%' : v.toFixed(2) + '%', m = metric;
@@ -608,26 +796,56 @@ async function start() {
 
   // ---- comparison against the same model drawn as ordinary triangles
   // GPU time per frame comes from the graphics card's own timers, averaged over real frames.
-  const gpuMs = (counter, frames = 45, skip = 12) => new Promise(done => { const got = []; let seen = 0;
-    const ob = scene.onAfterRenderObservable.add(() => { if (++seen > skip) got.push(counter().counter.current / 1e6);
-      if (got.length >= frames) { scene.onAfterRenderObservable.remove(ob); got.sort((x, y) => x - y); done(got[got.length >> 1]); } }); });
+  const gpuMs = (counter, frames = 150, skip = 12) => new Promise(done => { const got = []; let seen = 0;
+    const ob = scene.onAfterRenderObservable.add(() => { if (++seen > skip) got.push([counter()].flat().reduce((a, c) => a + c.counter.current, 0) / 1e6);
+      if (got.length >= frames) { scene.onAfterRenderObservable.remove(ob); done(got.reduce((a, b) => a + b, 0) / got.length); } }); });
   let benchSize = null, bakeEveryFrame = false;
   async function compare(w = 1920, h = 1080) {
-    if (!triMesh) return null; const keep = P.mode, out = { w, h, packets: G.n, tris: model.soup.nT };
+    if (!triMesh) return null; const keep = P.mode, keepSplat = P.splat, out = { w, h, packets: G.n, tris: model.soup.nT };
     benchSize = [w, h]; engine.setSize(w, h);
+    P.splat = false;
     for (const [key, mode] of [['lit', 1], ['echo', 0], ['tri', 3]]) { P.mode = mode; applyMode(); if (mode === 0) pings = [{ t0: now - 2.5 }]; out[key] = await gpuMs(() => engine.gpuTimeInFrameForMainPass); }
+    P.mode = 1; P.splat = true; applyMode(); await gpuMs(() => engine.gpuTimeInFrameForMainPass, 30, 0);   // let the new passes settle
+    out.splatParts = []; for (const t of splatTargets()) out.splatParts.push(await gpuMs(() => t.renderTarget.gpuTimeInFrame, 90, 4)); out.splatParts.push(await gpuMs(() => engine.gpuTimeInFrameForMainPass, 90, 4)); out.splat = out.splatParts.reduce((a, b) => a + b, 0); P.splat = keepSplat;
     P.mode = 1; applyMode(); bakeEveryFrame = true; out.bake = await gpuMs(() => bake.gpuTimeInFrame); bakeEveryFrame = false;
     out.packetBytes = G.n * 16; out.meshBytes = model.soup.nT * 3 * 27;      // position + normal as floats, colour as bytes, per corner
-    out.fieldBytes = DIM ** 3 * 12; out.buildMs = buildMs;
-    P.mode = keep; applyMode(); benchSize = null; engine.resize(); return out;
+    out.fieldBytes = DIM ** 3 * 12; out.targetBytes = w * h * (8 * 8 + 4);   // eight half-float targets and one depth buffer out.buildMs = buildMs;
+    P.mode = keep; P.splat = keepSplat; applyMode(); benchSize = null; engine.resize(); return out;
   }
   $('bench').addEventListener('click', async () => {
     $('cmp').textContent = 'Measuring…'; const r = await compare(); if (!r) { $('cmp').textContent = 'No triangle version of this model to compare with.'; return; }
     const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`, ms = v => v.toFixed(2) + ' ms', kb = v => v > 2e6 ? (v / 1048576).toFixed(1) + ' MB' : (v / 1024).toFixed(0) + ' KB';
-    $('cmp').innerHTML = `At ${r.w}×${r.h}, per frame:<table>${row('Packets, lit', ms(r.lit))}${row('Packets, echo', ms(r.echo))}${row(`Triangles (${r.tris.toLocaleString()})`, ms(r.tri))}${row('Re-sum field after a change', ms(r.bake))}${row('Packet file', kb(r.packetBytes))}${row('Triangle data', kb(r.meshBytes))}${row('Field in GPU memory', kb(r.fieldBytes))}</table>`;
+    $('cmp').innerHTML = `At ${r.w}×${r.h}, per frame:<table>${row('Packets, rays through a grid', ms(r.lit))}${row('Packets drawing themselves', ms(r.splat))}${row('Packets, echo', ms(r.echo))}${row(`Triangles (${r.tris.toLocaleString()})`, ms(r.tri))}${row('Re-sum grid after a change (rays only)', ms(r.bake))}${row('Packet file', kb(r.packetBytes))}${row('Triangle data', kb(r.meshBytes))}${row('Field grid in GPU memory', kb(r.fieldBytes))}${row('Screen buffers, drawing themselves', kb(r.targetBytes))}</table>`;
   });
 
-  window.rs = { P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+  // ---- checking the packets-draw-themselves picture against the exact field, ray by ray, on the CPU
+  function marchCPU(o, d) {
+    const K = 2 * Math.PI / P.lambda; let t = 0, end = 1e9;
+    for (const [a, b] of [[o.x, d.x], [o.y, d.y], [o.z, d.z]]) { const t1 = (-HALF - a) / b, t2 = (HALF - a) / b; t = Math.max(t, Math.min(t1, t2)); end = Math.min(end, Math.max(t1, t2)); }
+    const at = t => psi(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t); let prev = null;
+    for (let i = 0; i < 4000 && t < end; i++) { const f = at(t);
+      if (prev && (prev.f[1] >= 0) !== (f[1] >= 0)) { const k = prev.f[1] / (prev.f[1] - f[1]);
+        if (prev.f[0] + (f[0] - prev.f[0]) * k > THR) { let a = prev.t, fa = prev.f[1], b = t, fb = f[1];
+          for (let q = 0; q < 5; q++) { const m = a + (b - a) * fa / (fa - fb), fm = at(m)[1]; if ((fm >= 0) === (fa >= 0)) { a = m; fa = fm; } else { b = m; fb = fm; } }
+          return a + (b - a) * fa / (fa - fb); } }
+      prev = { t, f }; t += Math.hypot(f[0], f[1]) > .15 ? Math.max(Math.abs(Math.atan2(f[1], f[0])) / K * .7, .002) : P.lambda / 8; }
+    return null;
+  }
+  async function measureSplat(rays = 20000) {
+    const keep = [P.mode, P.splat]; P.mode = 1; P.splat = true; applyMode(); scene.customRenderTargets = [...splatTargets(), probe];
+    for (let i = 0; i < 3; i++) await new Promise(done => scene.onAfterRenderObservable.addOnce(done));
+    const px = await probe.readPixels(), { width: w, height: h } = probe.getSize(); [P.mode, P.splat] = keep; applyMode();
+    const rnd = seeded(5), I = BABYLON.Matrix.Identity(); let both = 0, holes = 0, extra = 0, sq = 0, worst = 0, off = 0; const errs = [];
+    for (let s = 0; s < rays; s++) { const x = Math.floor(rnd() * w), y = Math.floor(rnd() * h), ray = scene.createPickingRay(x + .5, y + .5, I, cam), o = ray.origin, d = ray.direction;
+      const ref = marchCPU(o, d), q = 4 * (x + w * (PROBE_FLIP ? h - 1 - y : y)), hit = px[q + 3] > .5;
+      if (ref !== null && hit) { const e = Math.hypot(px[q] - o.x - d.x * ref, px[q+1] - o.y - d.y * ref, px[q+2] - o.z - d.z * ref);
+        if (e > .5 * P.lambda) off++; else { both++; sq += e * e; worst = Math.max(worst, e); errs.push(e); } }
+      else if (ref !== null) holes++; else if (hit) extra++; }
+    const on = both + off + holes; errs.sort((a, b) => a - b);
+    return { rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
+  }
+  let PROBE_FLIP = true;    // read-back rows run bottom to top
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
   await setModel(BUILT_IN.figure(scene), 'figure');
 }
