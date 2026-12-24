@@ -66,7 +66,7 @@
     <label class="s">Roughness (when packets draw themselves)<output></output><input type="range" id="rough" min="0.06" max="1" step="0.01" value="0.45"></label>
     <label class="s">Metal<output></output><input type="range" id="metal" min="0" max="1" step="0.01" value="0"></label>
     <label class="s">Glow<output></output><input type="range" id="glow" min="0" max="3" step="0.05" value="0"></label>
-    <label class="s">Bounced light (needs shadows on)<output></output><input type="range" id="gi" min="0" max="2" step="0.05" value="0"></label>
+    <label class="s">Sky and bounced light, gathered by the packets (0 = flat stand-in)<output></output><input type="range" id="gi" min="0" max="2" step="0.05" value="0"></label>
     <label class="s">See-through<output></output><input type="range" id="clear" min="0" max="0.95" step="0.01" value="0"></label>
     <label class="s">Dissolve into smoke<output></output><input type="range" id="diss" min="0" max="1" step="0.01" value="0"></label>
     <label class="check"><input type="checkbox" id="single" checked>Smoke from the same wave sum (off: separate puffs)</label>
@@ -343,9 +343,15 @@ varying vN: vec4f;
 varying vQ: vec4f;
 varying vCol: vec3f;
 varying vId: f32;
+varying vGi: vec3f;
+uniform gi: vec4f;         // x: width of the picture that holds each packet's gathered light
+var giTex: texture_2d<f32>;
+var giTexSampler: sampler;
 @vertex
 fn main(input: VertexInputs) -> FragmentInputs {
   let k = packets[u32(vertexInputs.position.z)];
+  let row = floor(vertexInputs.position.z / uniforms.gi.x);
+  vertexOutputs.vGi = textureSampleLevel(giTex, giTexSampler, (vec2f(vertexInputs.position.z - row * uniforms.gi.x, row) + .5) / uniforms.gi.x, 0.).rgb;
   // A freed packet stays in the same sum: same phase and normal, but moved, wider and weaker.
   let s = looseness(k, vertexInputs.position.z); let on = s > 0. && uniforms.loose.x > .5;
   let grow = select(1., 1. + 4. * s, on); let st = k.st * grow; let pp = select(k.p, drift(k, vertexInputs.position.z, s), on);
@@ -365,6 +371,7 @@ varying vN: vec4f;
 varying vQ: vec4f;
 varying vCol: vec3f;
 varying vId: f32;
+varying vGi: vec3f;
 uniform camPos: vec3f;
 uniform wave: vec4f;       // K, sharpness, second wave's K as a fraction of the first
 uniform size: vec4f;       // 1 / width, 1 / height, back-facing limit
@@ -395,6 +402,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   fragmentOutputs.fragData0 = vec4f(g * cos(ph), g * sin(ph), g, a);
   fragmentOutputs.fragData1 = vec4f(g * n, g * cos(ph2));
   fragmentOutputs.fragData2 = vec4f(g * fragmentInputs.vCol, g * sin(ph2));
+  fragmentOutputs.fragData3 = vec4f(g * fragmentInputs.vGi, 0.);   // each packet's gathered light, blended like its colour
 }`;
 // Smoke: packets that have left the surface are drawn as soft round puffs that only add up. The picture holds how
 // much smoke lies along each pixel's ray and, weighted by that, how far away it is.
@@ -434,6 +442,83 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let soft = clamp((first.x - fragmentInputs.vT.x) / fragmentInputs.vT.y + .5, 0., 1.);
   let a = fragmentInputs.vQ.z * exp(-3.5 * r2) * (1. - r2) * soft;
   fragmentOutputs.color = vec4f(a, a * fragmentInputs.vT.x, 0., 0.);
+}`;
+// Gathered light. One texel for each packet. Every round each packet sends four rays over its own side and tests
+// them against a coarse set of packets (the first few hundred in the file, which are spread evenly) drawn as discs.
+// A ray that gets away sees the sky. A ray that hits a disc from the front picks up what that packet gives off: its
+// colour times the light it gets from the lamp and the light it has itself gathered so far, so each round adds a
+// bounce. A ray that hits a disc from behind picks up nothing. The result is blended slowly into the running value.
+const GATHER_VERT = /* wgsl */`
+attribute position: vec3f;
+@vertex
+fn main(input: VertexInputs) -> FragmentInputs {
+  vertexOutputs.position = vec4f(vertexInputs.position.xy, .5, 1.);
+}`;
+const GATHER_FRAG = /* wgsl */`
+struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f };
+var<storage,read> packets : array<Packet>;
+uniform gather: vec4f;     // packets in use, coarse packets tested against, their disc radius, round number
+uniform gather3: vec4f;    // 1 when this picture does the work this frame; the two take turns
+uniform gather2: vec4f;    // width of this picture, share of the new sample, sky brightness, 1 = hits give light (0 = sky only)
+uniform lightVP: mat4x4f;
+uniform lightPos: vec4f;
+uniform shadow: vec4f;
+var prevTex: texture_2d<f32>;
+var prevTexSampler: sampler;
+var lightTex: texture_2d<f32>;
+var lightTexSampler: sampler;
+fn sky(d: vec3f) -> vec3f {
+  return mix(vec3f(.04, .045, .06), vec3f(.35, .45, .65), smoothstep(-.3, .7, d.y));
+}
+fn rnd(a: f32) -> f32 {
+  return fract(sin(a) * 43758.5453);
+}
+// Light straight from the lamp on a packet, with one look at the lamp's picture for shadow.
+fn fromLamp(p: vec3f, n: vec3f) -> f32 {
+  if (uniforms.shadow.x < .5) { return 1.15 * max(dot(n, normalize(vec3f(-.45, .8, -.4))), 0.); }
+  let L = normalize(uniforms.lightPos.xyz - p); let c = uniforms.lightVP * vec4f(p, 1.); let ndc = c.xyz / c.w;
+  var lit = 1.;
+  if (abs(ndc.x) < .99 && abs(ndc.y) < .99) {
+    let w = textureSampleLevel(lightTex, lightTexSampler, vec2f(ndc.x * .5 + .5, .5 - uniforms.shadow.y * ndc.y * .5), 0.);
+    lit = f32(w.x + w.z >= distance(p, uniforms.lightPos.xyz) - uniforms.lightPos.w);
+  }
+  return 1.15 * max(dot(n, L), 0.) * lit;
+}
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let W = uniforms.gather2.x; let px = floor(fragmentInputs.position.xy); let i = px.y * W + px.x;
+  if (i >= uniforms.gather.x) { fragmentOutputs.color = vec4f(0.); return fragmentOutputs; }
+  let k = packets[u32(i)]; let prev = textureSampleLevel(prevTex, prevTexSampler, (px + .5) / W, 0.).rgb;
+  if (uniforms.gather3.x < .5) { fragmentOutputs.color = vec4f(prev, 1.); return fragmentOutputs; }   // this picture's turn to rest: keep the other's result
+  let a = select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(k.n.x) > .9); let ex = normalize(cross(k.n, a)); let ey = cross(k.n, ex);
+  let o = k.p + k.n * (.5 * k.st); let M = u32(uniforms.gather.y); let R2 = uniforms.gather.z * uniforms.gather.z;
+  var sum = vec3f(0.);
+  for (var r = 0; r < 4; r++) {
+    let seed = i * 12.9898 + uniforms.gather.w * 78.233 + f32(r) * 37.719;
+    let phi = 6.28318 * rnd(seed); let u = rnd(seed + 4.123); let sn = sqrt(u);
+    let dir = normalize((ex * cos(phi) + ey * sin(phi)) * sn + k.n * sqrt(1. - u));   // more rays near straight out, fewer along the surface
+    var best = 1e9; var hit = -1; var back = false;
+    for (var j = 0u; j < M; j++) {
+      let e = packets[j]; let dn = dot(dir, e.n);
+      if (abs(dn) < 1e-4) { continue; }
+      // A flat disc on a rounded surface pokes out past its neighbours. Discs of this packet's own stretch of
+      // surface (close by and facing much the same way) are left out so it does not shade itself.
+      let own = e.p - k.p;
+      if (dot(e.n, k.n) > .3 && dot(own, own) < 6.25 * R2) { continue; }
+      let t = dot(e.p - o, e.n) / dn;
+      if (t <= 1e-3 || t >= best) { continue; }
+      let q = o + dir * t - e.p;
+      if (dot(q, q) > R2) { continue; }
+      best = t; hit = i32(j); back = dn > 0.;
+    }
+    if (hit < 0) { sum += sky(dir) * uniforms.gather2.z; }
+    else if (!back && uniforms.gather2.w > .5) {
+      let e = packets[u32(hit)]; let row = floor(f32(hit) / W);
+      let got = textureSampleLevel(prevTex, prevTexSampler, (vec2f(f32(hit) - row * W, row) + .5) / W, 0.).rgb;
+      sum += e.col * (vec3f(fromLamp(e.p, e.n)) + got);
+    }
+  }
+  fragmentOutputs.color = vec4f(mix(prev, sum * .25, uniforms.gather2.y), 1.);
 }`;
 // Arcs: a plasma tendril is a bundle of a few fine strands, each a smooth chain of small packets made afresh every
 // frame, not stored. The strands run together at the electrode and fan apart towards the glass. A packet's phase is
@@ -558,38 +643,9 @@ fn shadowAt(p: vec3f, facing: f32) -> f32 {   // facing: how squarely the surfac
   let a2 = shadeTap(b + vec2f(0., s), d); let a3 = shadeTap(b + vec2f(s, s), d);
   return mix(mix(a, a1, f.x), mix(a2, a3, f.x), f.y);
 }
-// Bounced light. The light's own passes already hold, for every point the light reaches, where it is, which way it
-// faces and what colour it is. Each such point is a small lamp. A spiral of them around this point's place in the
-// light's picture is added up: how squarely the lamp is lit, how squarely it faces here, how squarely this surface
-// faces it, over the distance squared.
-uniform lightInv: mat4x4f;
-uniform gi: vec4f;          // strength of bounced light, how far round to look in the light's picture
-var lSumA: texture_2d<f32>;
-var lSumASampler: sampler;
-var lSumB: texture_2d<f32>;
-var lSumBSampler: sampler;
-var lSumC: texture_2d<f32>;
-var lSumCSampler: sampler;
-fn bounce(p: vec3f, n: vec3f) -> vec3f {
-  if (uniforms.gi.x <= 0. || uniforms.shadow.x < .5) { return vec3f(0.); }
-  let c = uniforms.lightVP * vec4f(p, 1.); let ndc = c.xy / c.w;
-  let rot = 6.28318 * fract(52.9829189 * fract(dot(fragmentInputs.position.xy, vec2f(.06711056, .00583715))));
-  var sum = vec3f(0.);
-  for (var i = 0; i < 20; i++) {
-    let f = (f32(i) + .5) / 20.; let ang = rot + f32(i) * 2.39996;
-    let q = ndc + uniforms.gi.y * f * vec2f(cos(ang), sin(ang));
-    if (abs(q.x) > .98 || abs(q.y) > .98) { continue; }
-    let uv = vec2f(q.x * .5 + .5, .5 - uniforms.shadow.y * q.y * .5);
-    let w = textureSampleLevel(lightTex, lightTexSampler, uv, 0.); let t = w.x + w.z;
-    if (t > 1e3) { continue; }
-    let far = uniforms.lightInv * vec4f(q, 1., 1.); let dir = normalize(far.xyz / far.w - uniforms.lightPos.xyz);
-    let xs = uniforms.lightPos.xyz + dir * t;
-    let A = textureSampleLevel(lSumA, lSumASampler, uv, 0.); let B = textureSampleLevel(lSumB, lSumBSampler, uv, 0.); let Cc = textureSampleLevel(lSumC, lSumCSampler, uv, 0.);
-    let ns = normalize(B.xyz + vec3f(1e-12)); let v = xs - p; let d2 = dot(v, v) + .02; let to = v / sqrt(d2);
-    sum += Cc.rgb / max(A.z, 1e-20) * (max(dot(ns, -dir), 0.) * max(dot(ns, -to), 0.) * max(dot(n, to), 0.) / d2 * f);
-  }
-  return sum * uniforms.gi.x * uniforms.gi.y * uniforms.gi.y;
-}
+uniform gi: vec4f;          // strength of gathered light, 0 = the flat stand-in
+var sumD: texture_2d<f32>;
+var sumDSampler: sampler;
 // The surface's own light: d is what a see-through surface lets the background replace, s is shine, which stays.
 fn shade(h: Hit, rd: vec3f) -> Lit {
   var n = h.n; let p = h.p; let base = h.base;
@@ -602,7 +658,9 @@ fn shade(h: Hit, rd: vec3f) -> Lit {
   let F0 = mix(vec3f(.04), base, metal);
   let spec = min(a2 / (3.14159 * dd * dd) / ((nl * (1. - k) + k) * (nv * (1. - k) + k) * 4. + 1e-4), 12.) * (F0 + (1. - F0) * pow(1. - vh, 5.));
   let mirror = sky(reflect(rd, n)) * (F0 + (max(vec3f(1. - rough), F0) - F0) * pow(1. - nv, 5.)) * (1. - .7 * rough);
-  return Lit(base * (1. - metal) * (vec3f(.16 + lit * 1.15 * nl + .14 * max(n.y, 0.)) + bounce(p, n)) + base * M.z, lit * nl * spec + mirror);
+  // Light that does not come straight from the lamp: gathered by the packets (sky and bounces), or a flat stand-in.
+  let around = select(vec3f(.16 + .14 * max(n.y, 0.)), h.gi * uniforms.gi.x, uniforms.gi.x > 0.);
+  return Lit(base * (1. - metal) * (vec3f(lit * 1.15 * nl) + around) + base * M.z, lit * nl * spec + mirror);
 }`}
 struct Hit {
   ok: bool,
@@ -614,6 +672,7 @@ struct Hit {
   s1: f32,
   th1: f32,
   amt: f32,
+  gi: vec3f,
 }
 // What one pixel's sums say: whether there is a surface on this ray, and where, facing which way, in what colour.
 fn resolve(uv: vec2f, ro: vec3f, rd: vec3f) -> Hit {
@@ -643,7 +702,7 @@ fn resolve(uv: vec2f, ro: vec3f, rd: vec3f) -> Hit {
   let slope = min(dot(rd, B.xyz) / max(len, 1e-20), -uniforms.tune.x);   // the shallowest angle the step is trusted at
   let t = t0 - clamp(e / slope, -lim, lim);
   let p = ro + rd * t;
-  return Hit(ok, t, p, n, Cc.rgb / max(A.z, 1e-20), first, s1, th1, A.w);
+  return Hit(ok, t, p, n, Cc.rgb / max(A.z, 1e-20), first, s1, th1, A.w, ${kind === 'step' ? 'vec3f(0.)' : 'textureSampleLevel(sumD, sumDSampler, uv, 0.).rgb / max(A.z, 1e-20)'});
 }
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
@@ -683,18 +742,18 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     // pixel and its four neighbours between them carry both layers. The front layer is averaged from those of the
     // five that belong to the object, the back layer from those that do not.
     var taps: array<Hit, 5>; var rays: array<vec3f, 5>;
-    var gp = vec3f(0.); var gn = vec3f(0.); var gb = vec3f(0.); var gc = 0.;
+    var gp = vec3f(0.); var gn = vec3f(0.); var gb = vec3f(0.); var gg = vec3f(0.); var gc = 0.;
     for (var i = 0; i < 5; i++) {
       let o = OFFS[i]; let r = normalize(fragmentInputs.vPos + stepX * o.x + stepY * o.y - ro);
       let k = resolve(uv + o * uniforms.size.xy, ro, r); taps[i] = k; rays[i] = r;
-      if (k.ok && abs(k.first.y - gid) < .5) { gp += k.p; gn += select(k.n, -k.n, dot(k.n, r) > 0.); gb += k.base; gc += 1.; }
+      if (k.ok && abs(k.first.y - gid) < .5) { gp += k.p; gn += select(k.n, -k.n, dot(k.n, r) > 0.); gb += k.base; gg += k.gi; gc += 1.; }
     }
     let selfFront = ok && abs(first.y - gid) < .5;
     if (!selfFront && gc < 1.5) {
       if (ok) { let l = shade(h, rd); colour = l.d + l.s; let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t; drawn = true; }
     } else {
       let fp = gp / gc; let fn_ = normalize(gn); let ft = distance(fp, ro);
-      let front = shade(Hit(true, ft, fp, fn_, gb / gc, vec4f(ft, gid, 0., 0.), 1., 0., 1.), rd);
+      let front = shade(Hit(true, ft, fp, fn_, gb / gc, vec4f(ft, gid, 0., 0.), 1., 0., 1., gg / gc), rd);
       // What is seen through a curved surface is shifted: look a few pixels to the side, by how far the surface
       // is turned from the eye. The shift keeps to the pixels that hold the back layer.
       let side = fn_ - rd * dot(fn_, rd); let scale = ft / max(length(fragmentInputs.vPos - ro), 1e-3);
@@ -1108,7 +1167,7 @@ async function start() {
   // Resources for packets drawing themselves: quads for discs and footprints, and the render targets they fill.
   const W = BABYLON.ShaderStore.ShadersStoreWGSL;
   W.rsVisVertexShader = VIS_VERT; W.rsVisFragmentShader = VIS_FRAG; W.rsFieldVertexShader = FIELD_VERT; W.rsFieldFragmentShader = FIELD_FRAG;
-  W.rsArcVertexShader = ARC_VERT; W.rsArcFragmentShader = ARC_FRAG; W.rsSmokeVertexShader = SMOKE_VERT; W.rsSmokeFragmentShader = SMOKE_FRAG;
+  W.rsGatherVertexShader = GATHER_VERT; W.rsGatherFragmentShader = GATHER_FRAG; W.rsArcVertexShader = ARC_VERT; W.rsArcFragmentShader = ARC_FRAG; W.rsSmokeVertexShader = SMOKE_VERT; W.rsSmokeFragmentShader = SMOKE_FRAG;
   W.rsStepFragmentShader = RESOLVE('step'); W.rsDrawFragmentShader = RESOLVE('draw'); W.rsProbeFragmentShader = RESOLVE('probe');
   const quads = name => { const m = new BABYLON.Mesh(name, scene), pos = new Float32Array(MAXN * 12), idx = new Uint32Array(MAXN * 6), vd = new BABYLON.VertexData();
     for (let i = 0; i < MAXN; i++) { pos.set([-1, -1, i, 1, -1, i, 1, 1, i, -1, 1, i], i * 12); const o = i * 4; idx.set([o, o + 1, o + 2, o, o + 2, o + 3], i * 6); }
@@ -1118,16 +1177,16 @@ async function start() {
   const disMat = name => new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsVis', fragment: 'rsVis' }, { attributes: ['position'], uniforms: ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'tune'], storageBuffers: ['packets'], ...WGSL });
   const visMat = disMat('vis'), visMatL = disMat('visL');
   const sumMat = name => { const m = new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsField', fragment: 'rsField' }, { attributes: ['position'],
-      uniforms: ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'camRight', 'camUp', 'wave', 'size'], samplers: ['t0Tex'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
+      uniforms: ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'camRight', 'camUp', 'wave', 'size', 'gi'], samplers: ['t0Tex', 'giTex'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
     m.alphaMode = C.ALPHA_ONEONE_ONEONE; m.disableDepthWrite = true; m.depthFunction = C.ALWAYS; return m; };
   const fieldMat = sumMat('field'), field2Mat = sumMat('field2'), fieldMatL = sumMat('fieldL'), fieldMatL2 = sumMat('fieldL2');
   for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2]) { m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; }
   const resolveMat = kind => new BABYLON.ShaderMaterial(kind, scene, { vertex: 'resonant', fragment: 'rs' + kind }, { attributes: ['position'],
-    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'matC', 'glass', 'smokeCol', 'haze', 'plasma', 'lightInv', 'gi', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex', 'smokeTex', 'arcTex', 'lSumA', 'lSumB', 'lSumC'], ...WGSL });
+    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'matC', 'glass', 'smokeCol', 'haze', 'plasma', 'gi', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex', 'smokeTex', 'arcTex', 'sumD'], ...WGSL });
   const stepMat = resolveMat('Step'), drawMat = resolveMat('Draw'), probeMat = resolveMat('Probe');
   const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: depth });
     t.clearColor = new BABYLON.Color4(6e4, 0, 0, 0); t.renderList = [mesh]; return t; };
-  const sumTarget = (name, mesh) => { const t = new BABYLON.MultiRenderTarget(name, rtSize, 3, scene, { generateMipMaps: false, generateDepthBuffer: false, types: [HF, HF, HF], samplingModes: [NEAR, NEAR, NEAR] });
+  const sumTarget = (name, mesh) => { const t = new BABYLON.MultiRenderTarget(name, rtSize, 4, scene, { generateMipMaps: false, generateDepthBuffer: false, types: [HF, HF, HF, HF], samplingModes: [NEAR, NEAR, NEAR, NEAR] });
     t.clearColor = new BABYLON.Color4(0, 0, 0, 0); t.renderList = [mesh]; return t; };
   const discs = quads('discs'), prints = quads('footprints'), prints2 = quads('footprints2'), stepBox = volume('stepVolume'), probeBox = volume('probeVolume');
   discs.material = visMat; prints.material = fieldMat; prints2.material = field2Mat; stepBox.material = stepMat; probeBox.material = probeMat;
@@ -1140,7 +1199,19 @@ async function start() {
   smokeMat.alphaMode = C.ALPHA_ONEONE_ONEONE; smokeMat.disableDepthWrite = true; smokeMat.depthFunction = C.ALWAYS; smokeMat.setStorageBuffer('packets', packetBuf); smokeMat.backFaceCulling = false;
   const puffs = quads('puffs'); puffs.material = smokeMat;
   const smoke = new BABYLON.RenderTargetTexture('smoke', rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
-  smoke.clearColor = new BABYLON.Color4(0, 0, 0, 0); smoke.renderList = [puffs]; let PUFF = .3, BEND = .12, HAZE = 5, GI_GAIN = 12, GI_R = .35;
+  smoke.clearColor = new BABYLON.Color4(0, 0, 0, 0); smoke.renderList = [puffs]; let PUFF = .3, BEND = .12, HAZE = 5;
+  // Gathered light: one texel a packet, two pictures that feed each other, taking turns, so each frame does one round.
+  const GIW = Math.ceil(Math.sqrt(MAXN)), flat = new BABYLON.Mesh('flat', scene), fv = new BABYLON.VertexData();
+  fv.positions = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]; fv.indices = [0, 1, 2, 0, 2, 3]; fv.applyToMesh(flat); flat.isPickable = false; flat.alwaysSelectAsActiveMesh = true; scene.removeMesh(flat);
+  const flat2 = flat.clone('flat2'); scene.removeMesh(flat2);
+  const gatherMat = name => { const m = new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsGather', fragment: 'rsGather' }, { attributes: ['position'],
+    uniforms: ['gather', 'gather2', 'gather3', 'lightVP', 'lightPos', 'shadow'], samplers: ['prevTex', 'lightTex'], storageBuffers: ['packets'], ...WGSL });
+    m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; m.disableDepthWrite = true; m.depthFunction = C.ALWAYS; return m; };
+  const gathA = gatherMat('gatherA'), gathB = gatherMat('gatherB'); flat.material = gathA; flat2.material = gathB;
+  const giTarget = (name, mesh) => { const t = new BABYLON.RenderTargetTexture(name, GIW, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
+    t.clearColor = new BABYLON.Color4(0, 0, 0, 0); t.renderList = [mesh]; return t; };
+  const giA = giTarget('gatheredA', flat), giB = giTarget('gatheredB', flat2);
+  let GI_M = 384, GI_DISC = .8, GI_RATE = .03, GI_SKY = .45, GI_BOUNCE = 1, frame = 0;   // coarse packets rays are tested against; their disc radius in units of their spacing; how fast new samples replace old; sky brightness; 0 = sky only
   const arcMat = new BABYLON.ShaderMaterial('arc', scene, { vertex: 'rsArc', fragment: 'rsArc' }, { attributes: ['position'],
     uniforms: ['viewProjection', 'camRight', 'camUp', 'arc', 'arc2', 'arc3'], needAlphaBlending: true, ...WGSL });
   arcMat.alphaMode = C.ALPHA_ONEONE_ONEONE; arcMat.disableDepthWrite = true; arcMat.depthFunction = C.ALWAYS; arcMat.backFaceCulling = false;
@@ -1158,7 +1229,7 @@ async function start() {
   for (const t of [visL, fieldL, stepL, fieldL2, stepL2]) { t.resize({ width: SHRES, height: SHRES }); t.activeCamera = lightCam; }
   let BIAS = .02, LFLIP = -1, LREFINE = true, SLOPE = 1, LCONFIRM = true;   // LCONFIRM: sum the waves again at the corrected light depth and keep only what passes the full test   // shadow margin; row direction of the light's picture; use the phase-corrected light depth or the discs alone
   let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2, MATCH = 0, CULL = 2, GATE = true, FACING = .004, STEEP = null;   // FACING: discs turned further from the eye than this cosine are not drawn   // CULL: cosine past which back-facing packets are skipped in the wave sum, 2 = never;   // MATCH: two-wave agreement limit in radians, 0 = off
-  const useSplat = () => P.splat && P.mode === 1, splatTargets = () => [...(P.shadow ? (LREFINE ? (LCONFIRM ? [visL, fieldL, stepL, fieldL2, stepL2] : [visL, fieldL, stepL]) : [visL]) : []), ...(ROUNDS > 1 ? [vis, field, step, field2] : [vis, field]), smoke, arcs];
+  const useSplat = () => P.splat && P.mode === 1, splatTargets = () => [...(P.shadow ? (LREFINE ? (LCONFIRM ? [visL, fieldL, stepL, fieldL2, stepL2] : [visL, fieldL, stepL]) : [visL]) : []), ...(P.gi > 0 ? [giA, giB] : []), ...(ROUNDS > 1 ? [vis, field, step, field2] : [vis, field]), smoke, arcs];
   function setSplatUniforms(w, h) {
     if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe, smoke, arcs]) t.resize({ width: w, height: h });
     const e = eye(), inv = BABYLON.Matrix.Invert(cam.getViewMatrix()).m, K = 2 * Math.PI / P.lambda;
@@ -1184,7 +1255,7 @@ async function start() {
     const last = ROUNDS > 1 ? [step, field2] : [vis, field];
     for (const [m, test, [depth, sums]] of [[stepMat, loose, [vis, field]], [drawMat, strict, last], [probeMat, strict, last]]) {
       m.setVector3('camPos', e); m.setVector4('size', m === stepMat ? size : sizeLast); m.setVector4('wave', wave2); m.setVector4('test', test);
-      m.setTexture('tTex', depth); m.setTexture('sumA', sums.textures[0]); m.setTexture('sumB', sums.textures[1]); m.setTexture('sumC', sums.textures[2]); }
+      m.setTexture('tTex', depth); m.setTexture('sumA', sums.textures[0]); m.setTexture('sumB', sums.textures[1]); m.setTexture('sumC', sums.textures[2]); if (m !== stepMat) m.setTexture('sumD', sums.textures[3]); }
     const invL = BABYLON.Matrix.Invert(lightCam.getViewMatrix()).m, sizeL = new BABYLON.Vector4(1 / SHRES, 1 / SHRES, CULL, GATE && model.crease > 0 ? .77 : -2);
     visMatL.setVector4('info', info); visMatL.setVector4('tune', new BABYLON.Vector4(FACING, -1, -1, 0)); visMatL.setVector3('camPos', lightPos);
     fieldMatL.setVector4('info', info); fieldMatL.setVector3('camPos', lightPos); fieldMatL.setVector4('size', sizeL); fieldMatL.setVector4('wave', wave);
@@ -1200,9 +1271,12 @@ async function start() {
     const chosen = new BABYLON.Vector4(P.rough, P.metal, P.glow, 0), matt = new BABYLON.Vector4(.9, 0, 0, 0);
     for (const m of [drawMat, probeMat]) { m.setVector4('matA', model.name === 'drop' ? matt : chosen); m.setVector4('matB', plasma ? new BABYLON.Vector4(.35, .6, 1.6, 0) : chosen); m.setVector4('matC', new BABYLON.Vector4(.3, 0, 0, 0)); }
     const lightVP = lightCam.getViewMatrix().multiply(lightCam.getProjectionMatrix());
-    const lightInv = BABYLON.Matrix.Invert(lightVP), lsum = LREFINE && LCONFIRM ? fieldL2 : fieldL;
-    for (const m of [drawMat, probeMat]) { m.setMatrix('lightInv', lightInv); m.setVector4('gi', new BABYLON.Vector4(P.gi * GI_GAIN, GI_R, 0, 0));
-      m.setTexture('lSumA', lsum.textures[0]); m.setTexture('lSumB', lsum.textures[1]); m.setTexture('lSumC', lsum.textures[2]); }
+    const on = P.gi > 0 ? 1 : 0, Rc = GI_DISC * G.h * Math.sqrt(G.n / Math.min(GI_M, G.n)); frame = (frame + 1) % 4096;
+    for (const [m, prev, f] of [[gathA, giB, frame], [gathB, giA, frame + .5]]) { m.setMatrix('lightVP', lightVP); m.setVector4('lightPos', new BABYLON.Vector4(lightPos.x, lightPos.y, lightPos.z, 2.5 * BIAS));
+      m.setVector4('shadow', new BABYLON.Vector4(P.shadow ? 1 : 0, LFLIP, 1 / SHRES, SLOPE)); m.setTexture('lightTex', LREFINE ? (LCONFIRM ? stepL2 : stepL) : visL); m.setTexture('prevTex', prev);
+      m.setVector4('gather', new BABYLON.Vector4(on ? G.n : 0, Math.min(GI_M, G.n), Rc, f)); m.setVector4('gather2', new BABYLON.Vector4(GIW, GI_RATE, GI_SKY, GI_BOUNCE)); m.setVector4('gather3', new BABYLON.Vector4((m === gathA) === (frame % 2 === 0) ? 1 : 0, 0, 0, 0)); }
+    for (const m of [fieldMat, field2Mat, fieldMatL, fieldMatL2]) { m.setTexture('giTex', giB); m.setVector4('gi', new BABYLON.Vector4(GIW, 0, 0, 0)); }
+    for (const m of [drawMat, probeMat]) m.setVector4('gi', new BABYLON.Vector4(P.gi, 0, 0, 0));
     for (const m of [drawMat, probeMat]) { m.setMatrix('lightVP', lightVP); m.setVector4('lightPos', new BABYLON.Vector4(lightPos.x, lightPos.y, lightPos.z, BIAS));
       m.setVector4('shadow', new BABYLON.Vector4(P.shadow ? 1 : 0, LFLIP, 1 / SHRES, SLOPE)); m.setTexture('lightTex', LREFINE ? (LCONFIRM ? stepL2 : stepL) : visL); }
   }
@@ -1279,6 +1353,7 @@ async function start() {
   $('two').addEventListener('change', e => { P.two = e.target.checked; });
   $('shadow').addEventListener('change', e => { P.shadow = e.target.checked; applyMode(); });
   $('single').addEventListener('change', e => { P.single = e.target.checked; });
+  $('gi').addEventListener('input', () => applyMode());
   $('ping').addEventListener('click', ping);
   $('model').addEventListener('change', e => setModel(BUILT_IN[e.target.value](scene), e.target.value));
   $('save').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([encode(model.pts, G.n, model)])); a.download = model.name + '.rsp'; a.click(); URL.revokeObjectURL(a.href); });
@@ -1398,7 +1473,7 @@ async function start() {
     return { whyHole, holeList, inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
   }
   let SHEPS = .01; let PROBE_FLIP = true;    // read-back rows run bottom to top
-  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, set giTune(v) { [GI_GAIN, GI_R] = v; }, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO, STRANDS, GLOW] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, set giTune(v) { [GI_M, GI_DISC, GI_RATE, GI_SKY, GI_BOUNCE] = v; }, giB, meshRay, GIW, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO, STRANDS, GLOW] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
   await setModel(BUILT_IN.figure(scene), 'figure');
 }

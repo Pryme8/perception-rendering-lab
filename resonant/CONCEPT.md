@@ -459,6 +459,50 @@ GPU time at 777×949, ball scene, one run: final pass 0.015 ms without, 0.272 ms
 Owner's request (2026-12-24): try bounced light in the other two methods as well. Not started: support maps
 (its files are in use by two side agents) and one thread (no renderer of its own).
 
+## Light gathered by the packets: sky, occlusion, many bounces (2026-12-24)
+
+Replaces the per-pixel bounce above, after the owner asked for more bounces, blocking, better accuracy and lower
+cost. Self-drawn path, "Sky and bounced light" slider (0 keeps the old flat stand-in).
+
+- **Where it is worked out.** Per packet, not per pixel. A small picture holds one texel for each packet. Each
+  frame every packet sends 4 rays over its own side (more near straight out) and tests them against the first
+  384 packets of the file drawn as discs. Those are spread evenly because of the file's progressive order, so the
+  file's level of detail doubles as the scene the rays see.
+- **What a ray returns.** Nothing hit: the sky. A disc hit from the front: that packet's colour times the light it
+  gets from the lamp (one look at the lamp's picture for shadow) plus the light it has itself gathered so far. A
+  disc hit from behind: nothing. So bounced light is blocked by whatever is in the way, and each frame adds one
+  more bounce to what is already there.
+- **Running average.** Each frame's result replaces 3% of the stored value. Two pictures feed each other and take
+  turns, one round a frame.
+- **To the pixels.** The wave sum carries each packet's gathered light in a fourth output, blended exactly as it
+  blends colour, so pixels get a smooth value with no per-pixel sampling.
+- **Own surface.** Flat discs on a rounded surface poke out past their neighbours; discs close by and facing much
+  the same way as the sending packet are left out. Without this the knot got about half the sky light it should.
+
+Checked against rays traced on the source mesh (sky only, bounces off; 70 packets, 160 rays each, which itself
+has noise of about 0.01):
+
+| Model | Mean, reference | Mean, gathered | RMS difference | Correlation | Gather pass |
+|---|---|---|---|---|---|
+| Torus knot, 15,928 packets | 0.0664 | 0.0626 | 0.0087 | 0.98 | 0.25 ms |
+| Figure, 11,047 packets | 0.0819 | 0.0794 | 0.0101 | 0.965 | 0.30 ms |
+
+With 1,024 coarse packets instead of 384 the knot's RMS was 0.0072 for three times the cost (two rounds a frame:
+1.88 ms against 0.59), so 384 is kept. The earlier per-pixel bounce cost 0.27 ms with one unblocked bounce.
+Seen on the ball scene: the ball's underside is lit warm from the slab, its shadow is filled with blue sky
+light, and there is a faint warm patch on the slab under the ball. With 8% blending the result was blotchy;
+with 3% it is smooth.
+
+Not checked: the bounced part against a reference (only the sky part was), so "many bounces" is by eye. The
+cube's missing pixels are still 0.000% with the fourth output added; the view differed from earlier runs, so the
+other numbers are not comparable.
+
+Limits: thin parts are coarse at 384 discs; contact shadows closer than about 2.5 disc radii between surfaces
+facing the same way are lost; a change in the scene takes about a second to settle; shine does not use the
+gathered light; one lamp. This is surfel-based light gathering, a known family (Bunnell 2005; surfel GI in
+games); nothing is claimed as new beyond the packets, their file order and the wave sum already supplying the
+parts. No prior-art search was made.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit
