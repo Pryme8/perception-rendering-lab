@@ -158,7 +158,7 @@ GPU time for all passes at 1280×800, and error against the exact field:
 
 Left off by default because of the cube: the skipped packets were helping reject overhang at edges.
 
-**Depth buffers** now single channel: 68 to 56 bytes a pixel (141 MB to 116 MB at 1080p, computed, not read back).
+**Depth buffers** were briefly single channel (56 bytes a pixel); they are four channels again (68 bytes a pixel, 141 MB at 1080p, computed) because they now also carry the object number and the split light depth.
 
 **Soft outlines: tried and removed.** Coverage from the surface-test margin softened about half the cube's
 outline and 7 to 15% of curved outlines at no GPU cost, but the owner judged the edges worse; smoothing is left
@@ -233,6 +233,18 @@ settling). Smallest s on first impact, drop of about 1.26 units, ball radius 0.3
 
 This is a one-number squash, not per-packet soft-body physics: no bulge at the contact patch, no volume
 solver, no rotation or sideways motion. Moving packets work only in the self-drawn path, which needs no re-sum.
+
+## Separate objects and finer light depth (2026-12-24)
+
+- **Objects are summed apart.** Each packet carries an object number; the disc pass writes it beside the depth and
+  the wave sum skips packets of any other object. Where the ball rests on the slab the two no longer blend into
+  one surface (checked by eye on the dropping-ball scene only). Fusion is now a choice: give two things the same
+  number and they merge as before.
+- **Light depth split in two.** Half floats hold about three digits, so at a light distance of 6 the stored depth
+  stepped by 0.004 to 0.008. The final light pass now stores the depth as a multiple of 1/32 plus the remainder.
+  After both changes and the edge-disc cut, against the source mesh: cube (5,436 surface rays) 0.00% wrongly lit,
+  0.00% wrongly shadowed, 1.40% missing, 0.31% wrong layer; knot (1,027) 1.57% wrongly lit, 0.29% wrongly shadowed.
+  Whether the visible banding is gone was not checked against a reference picture.
 
 ## What is and is not new
 
