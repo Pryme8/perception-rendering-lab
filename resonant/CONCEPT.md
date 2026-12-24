@@ -577,7 +577,11 @@ every packet's own point, drops cut-out texels and can crop.
 
 ## Where it breaks
 
-- A packet in the city is 0.4 m across: thin parts and fine texture are lost. Colour is one value a packet.
+- A packet in the city is 0.4 m across: thin parts are lost. Texture is now looked up per pixel through each
+  packet's own UV and UV gradient (switch "Pictures looked up per pixel"), at about 170 MB of texture memory for
+  the town; saved packet files do not carry it yet.
+- Soft shadows ("Lamp size"): edge width from the blocker's distance, 32 taps, +0.02 ms; not checked against a
+  ray-traced area light, and haze still uses the hard test.
 - The one-time build is on the CPU: about 32 s for the city at 168,831 packets.
 - The liquid's flow is not validated, and its solver runs on the CPU.
 

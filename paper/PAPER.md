@@ -335,6 +335,26 @@ original by 0.4 of 255 a channel on average, with 0.45% of lit pixels differing 
 a level are now in a different order, which moves the gathering places of Section 3). The original scene file
 is 60.8 MB, but that includes full-size textures and the parts cropped away, so it is not a like-for-like figure.
 
+**Pictures looked up per pixel.** One colour a packet blurs a texture to the packet's size (0.4 m in the town).
+Each packet from a textured triangle now also carries its place in the picture and how that place changes along
+the surface: with $u_i$ the texture coordinate at the centre $c_i$ and $g_i$ its gradient in the triangle's plane,
+a pixel at $x$ takes the colour $T(u_i + g_i\cdot(x - c_i))$ from packet $i$, and the sum blends these with the
+same weights as before. Packets cut from one triangle give the same answer, so inside a triangle the blend is the
+texture itself; across a seam two textures cross-fade over a packet's width. This costs 12 more numbers a packet
+(36 against 24 on the GPU) and the textures themselves (122 layers at 512 by 512, about 170 MB with their smaller
+copies). GPU time for the town was 5.20 ms without and 5.24 ms with, which is inside the run-to-run spread. Mean
+brightness step between neighbouring pixels rose from 28.1 to 33.0 of 255; there is no textured-triangle reference
+in the demo yet, so sharpness is otherwise judged by eye (`figures/res-city-flat.png` against Figure 8). The
+packet files do not store this yet: a saved model falls back to one colour a packet.
+
+**Soft shadows.** The lamp can be given a size. For each pixel, 12 taps in the light's picture find the mean
+distance $d_b$ of whatever blocks the lamp; with the pixel at distance $d$ and lamp radius $r$ the shadow edge is
+given width $r\,(d - d_b)/d_b$ (similar triangles), and 20 taps average the shadow test over that width. The
+light's picture is the one already drawn for hard shadows, so nothing new is rendered. Measured extra GPU time:
+0.02 ms in the final pass (showcase scene at 777 by 949, 0.31 to 0.33 ms; the town at 1280 by 800 the same). Edges
+are sharp where a thing touches the ground and widen with distance, by eye; not compared with a ray-traced area
+light. `figures/res-city-soft.png`.
+
 ## 3. Light gathered by the packets
 
 Direct light and shadows are per pixel. Everything else (sky, bounces, light from glowing objects) is

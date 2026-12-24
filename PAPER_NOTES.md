@@ -173,3 +173,12 @@ triangles (1280 by 800, no shadows; timings moved up to 2 times between runs) pl
 Against the triangles: 1.3 to 5.9% of pixels missing, 4.8 to 13.6% off in depth by more than 0.25% of the view
 range. About 9 triangles a part, so this is a loader that works, not a speed case. One flat colour a part; glass
 and wires skipped; no textures or shadows.
+
+Per-pixel pictures and soft shadows, 2026-12-25 (resonant, packets draw themselves): packets carry UV, UV gradient,
+texture layer and tint (stride 24 to 36 floats); the wave sum samples a 512-square texture array at each pixel's
+own place. Town: 160,703 of 168,909 packets textured; 5.20 ms without, 5.24 with (inside noise); about 170 MB of
+texture memory; mean neighbour brightness step 28.1 to 33.0. No textured-triangle reference yet. Packet files
+(.rsp, .rsz) do not carry UVs. Soft shadows: blocker search (12 taps) then a filter sized by similar triangles (20
+taps), +0.02 ms; by eye only. Haze and smoke still use the hard test.
+Proposed for support maps (owner asked how to get past the 41,074 patches): seal each building into a closed solid
+(voxels, flood fill from outside), then the existing splitter; detail as texture. Not built.
