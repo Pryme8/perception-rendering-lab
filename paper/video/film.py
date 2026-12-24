@@ -74,7 +74,7 @@ def main():
     at_line = {i + 1: l["start_seconds"] for i, l in enumerate(r["lines"])}
     end = r["lines"][-1]["end_seconds"] + 3.0
     # --- the bed
-    bed = HERE / "footage" / "backing.wav"
+    bed = HERE / "footage" / "backing2.wav"
     with wave.open(str(bed)) as w:
         seconds = w.getnframes() / w.getframerate()
     for i, t in reversed(list(enumerate(call("/api/project")["tracks"]))):
@@ -82,7 +82,7 @@ def main():
             call("/api/track/remove", {"track": i})
     call("/api/track", {"track": {"name": "Backing", "instrument": {"kind": "sampler", "path": str(bed), "params": {"gain": 0.0, "one_shot": 1.0, "pitched": 0.0, "root": 60.0}},
          "patterns": {"bed": {"length": seconds, "notes": [[0.0, seconds, 60, 127]]}}, "clips": [{"pattern": "bed", "start": 0.0}]}})
-    call("/api/narration", {"duck": {"depth_db": 9, "attack_ms": 150, "release_ms": 600}})
+    call("/api/narration", {"duck": {"depth_db": 6, "attack_ms": 150, "release_ms": 600}})
     # --- the picture
     for i in reversed(range(len(call("/api/video")["tracks"]))):
         call("/api/video/track", {"remove": i})
