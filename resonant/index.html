@@ -42,7 +42,7 @@
   <summary>Resonant surfaces</summary>
   <div class="body">
     <select id="model" aria-label="Model">
-      <option value="figure">Figure</option><option value="knot">Torus knot</option><option value="cube">Cube</option><option value="drop">Dropping ball</option><option value="file" hidden>Opened file</option>
+      <option value="figure">Figure</option><option value="knot">Torus knot</option><option value="cube">Cube</option><option value="drop">Dropping ball</option><option value="plasma">Plasma ball</option><option value="file" hidden>Opened file</option>
     </select>
     <div class="seg" id="modes">
       <button data-mode="1" aria-pressed="true">Lit</button>
@@ -434,6 +434,54 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let a = fragmentInputs.vQ.z * exp(-3.5 * r2) * (1. - r2) * soft;
   fragmentOutputs.color = vec4f(a, a * fragmentInputs.vT.x, 0., 0.);
 }`;
+// Arcs: a plasma filament is a chain of small packets made afresh every frame, not stored. Each one jumps about its
+// place on the filament, and its phase is how far it has jumped, in the same way a surface packet's phase is how far
+// it sits off the surface. The picture holds the wave sum (two numbers) and the plain strength. Where the packets
+// along a ray have jumped little they agree and the sum is long; where they have scattered it is short.
+const ARC_VERT = /* wgsl */`
+attribute position: vec3f;
+uniform viewProjection: mat4x4f;
+uniform camRight: vec3f;
+uniform camUp: vec3f;
+uniform arc: vec4f;        // time, shell radius, electrode radius, packets in one filament
+uniform arc2: vec4f;       // filaments, packet width, phase per unit of jump, strength of one packet
+varying vQ: vec3f;
+varying vPh: f32;
+fn hh(i: f32) -> f32 {
+  return fract(sin(i * 12.9898 + 1.3) * 43758.5453);
+}
+@vertex
+fn main(input: VertexInputs) -> FragmentInputs {
+  let i = vertexInputs.position.z; let M = uniforms.arc.w; let f = floor(i / M); let u = (i - f * M) / (M - 1.); let tm = uniforms.arc.x;
+  // Where this filament touches the shell wanders slowly.
+  let az = 6.28 * hh(f * 7.1 + .3) + tm * (.12 + .2 * hh(f * 3.3)) + .9 * sin(tm * .31 + f * 2.);
+  let y = clamp(.85 * sin(tm * (.13 + .09 * hh(f * 5.7)) + 6.28 * hh(f * 1.9)), -.9, .9); let q = sqrt(1. - y * y);
+  let d = vec3f(q * cos(az), y, q * sin(az));
+  let e1 = normalize(cross(d, vec3f(.31, .2, .93))); let e2 = cross(d, e1);
+  let env = pow(sin(3.14159 * u), .8) * .2 * uniforms.arc.y;
+  let w1 = .5 * sin(u * 9. + tm * 2.3 + f * 1.7) + .25 * sin(u * 21. - tm * 3.7 + f * 4.1) + .12 * sin(u * 47. + tm * 6.1 + f * 9.3);
+  let w2 = .5 * sin(u * 8. - tm * 1.9 + f * 3.1) + .25 * sin(u * 19. + tm * 4.3 + f * 6.7) + .12 * sin(u * 43. - tm * 5.3 + f * 2.9);
+  let st = uniforms.arc2.y; let tick = floor(tm * 24.);
+  // The jump: small at the electrode, large towards the shell, new every twenty-fourth of a second.
+  let jump = (vec3f(hh(i + tick * .37), hh(i * 1.3 + tick * .71), hh(i * 1.7 + tick * 1.13)) - .5) * 2. * st * (.25 + 2.4 * u);
+  let c = d * mix(uniforms.arc.z, uniforms.arc.y, u) + (e1 * w1 + e2 * w2) * env + jump;
+  let wp = c + 2.6 * st * (vertexInputs.position.x * uniforms.camRight + vertexInputs.position.y * uniforms.camUp);
+  var clip = uniforms.viewProjection * vec4f(wp, 1.);
+  if (f >= uniforms.arc2.x) { clip = vec4f(2., 2., 2., 1.); }
+  vertexOutputs.vQ = vec3f(vertexInputs.position.xy, uniforms.arc2.w * (1. + 2. * pow(u, 8.)));
+  vertexOutputs.vPh = uniforms.arc2.z * dot(jump, e1);
+  vertexOutputs.position = clip;
+}`;
+const ARC_FRAG = /* wgsl */`
+varying vQ: vec3f;
+varying vPh: f32;
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let r2 = dot(fragmentInputs.vQ.xy, fragmentInputs.vQ.xy);
+  if (r2 > 1.) { discard; }
+  let a = fragmentInputs.vQ.z * exp(-.5 * 6.76 * r2);
+  fragmentOutputs.color = vec4f(a * cos(fragmentInputs.vPh), a * sin(fragmentInputs.vPh), a, 0.);
+}`;
 // One shader, three jobs. Each reads a depth and the waves summed there, and steps to where the summed phase is zero.
 // 'step' writes that corrected depth so the waves can be summed again at it; 'draw' shades it; 'probe' writes the
 // surface point so the result can be read back and checked. A pixel is kept only where the waves agree in strength,
@@ -469,6 +517,9 @@ fn sky(d: vec3f) -> vec3f {
 }
 uniform glass: vec4f;       // see-through object: how solid it looks, its number, how dark its shadow is, how far it bends the view
 uniform smokeCol: vec4f;    // smoke colour, and 1 when there is smoke drawn as puffs
+uniform plasma: vec4f;      // 1 when there are arcs, brightness of the core, of the halo
+var arcTex: texture_2d<f32>;
+var arcTexSampler: sampler;
 uniform haze: vec4f;        // number given to freed packets in the sum or -1, how much one unit of strength hides
 var smokeTex: texture_2d<f32>;
 var smokeTexSampler: sampler;
@@ -635,6 +686,15 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     if (sm.x > 2e-3) {
       let ps = ro + rd * (sm.y / sm.x); let clear = exp(-sm.x);
       colour = colour * clear + uniforms.smokeCol.rgb * (.3 + .7 * (1. - shadowAt(ps, 1.))) * (.6 + .4 * clear) * (1. - clear); drawn = true;
+    }
+  }
+  // Arcs give off light, so they simply add. The halo follows the plain strength; the white core follows the part
+  // of it that agrees in phase.
+  if (uniforms.plasma.x > .5) {
+    let w = textureSampleLevel(arcTex, arcTexSampler, uv, 0.).xyz;
+    if (w.z > 2e-3) {
+      let agree = length(w.xy) / w.z;
+      colour += vec3f(.5, .22, 1.) * uniforms.plasma.z * w.z + vec3f(1., .85, 1.) * uniforms.plasma.y * length(w.xy) * agree * agree; drawn = true;
     }
   }
   if (!drawn && fog <= 0.) { discard; }
@@ -959,6 +1019,12 @@ const BUILT_IN = {
     const ball = BABYLON.MeshBuilder.CreateSphere('ball', { diameter: .6, segments: 32 }, scene); ball.position.y = .6;
     return { meshes: [paint(slab, (x, y, z) => (Math.floor(x * 2.5 + 50) + Math.floor(z * 2.5 + 50)) % 2 ? [.5, .52, .56] : [.3, .32, .36]), paint(ball, () => [.9, .4, .12])], mat: .3, crease: 1, target: 14000, lambda: .13, graze: .008 };
   },
+  // A plasma ball: a glass shell and an electrode at its centre. The arcs between them are not part of the model.
+  plasma(scene) {
+    const shell = BABYLON.MeshBuilder.CreateSphere('shell', { diameter: 2, segments: 48 }, scene);
+    const core = BABYLON.MeshBuilder.CreateSphere('core', { diameter: .36, segments: 24 }, scene);
+    return { meshes: [paint(shell, () => [.75, .8, .95]), paint(core, () => [.8, .55, 1])], mat: .3, crease: 0, target: 14000, lambda: .13 };
+  },
   cube(scene) {
     const m = BABYLON.MeshBuilder.CreateBox('b', { size: 1.5 }, scene);
     return { meshes: [paint(m, (x, y, z, nx, ny) => Math.abs(ny) > .5 ? [.85, .55, .25] : Math.abs(nx) > .5 ? [.7, .25, .2] : [.25, .45, .7])], mat: 0, crease: 1, target: 6000, graze: .008 };
@@ -998,7 +1064,7 @@ async function start() {
   // Resources for packets drawing themselves: quads for discs and footprints, and the render targets they fill.
   const W = BABYLON.ShaderStore.ShadersStoreWGSL;
   W.rsVisVertexShader = VIS_VERT; W.rsVisFragmentShader = VIS_FRAG; W.rsFieldVertexShader = FIELD_VERT; W.rsFieldFragmentShader = FIELD_FRAG;
-  W.rsSmokeVertexShader = SMOKE_VERT; W.rsSmokeFragmentShader = SMOKE_FRAG;
+  W.rsArcVertexShader = ARC_VERT; W.rsArcFragmentShader = ARC_FRAG; W.rsSmokeVertexShader = SMOKE_VERT; W.rsSmokeFragmentShader = SMOKE_FRAG;
   W.rsStepFragmentShader = RESOLVE('step'); W.rsDrawFragmentShader = RESOLVE('draw'); W.rsProbeFragmentShader = RESOLVE('probe');
   const quads = name => { const m = new BABYLON.Mesh(name, scene), pos = new Float32Array(MAXN * 12), idx = new Uint32Array(MAXN * 6), vd = new BABYLON.VertexData();
     for (let i = 0; i < MAXN; i++) { pos.set([-1, -1, i, 1, -1, i, 1, 1, i, -1, 1, i], i * 12); const o = i * 4; idx.set([o, o + 1, o + 2, o, o + 2, o + 3], i * 6); }
@@ -1013,7 +1079,7 @@ async function start() {
   const fieldMat = sumMat('field'), field2Mat = sumMat('field2'), fieldMatL = sumMat('fieldL'), fieldMatL2 = sumMat('fieldL2');
   for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2]) { m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; }
   const resolveMat = kind => new BABYLON.ShaderMaterial(kind, scene, { vertex: 'resonant', fragment: 'rs' + kind }, { attributes: ['position'],
-    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'glass', 'smokeCol', 'haze', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex', 'smokeTex'], ...WGSL });
+    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'glass', 'smokeCol', 'haze', 'plasma', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex', 'smokeTex', 'arcTex'], ...WGSL });
   const stepMat = resolveMat('Step'), drawMat = resolveMat('Draw'), probeMat = resolveMat('Probe');
   const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: depth });
     t.clearColor = new BABYLON.Color4(6e4, 0, 0, 0); t.renderList = [mesh]; return t; };
@@ -1031,6 +1097,13 @@ async function start() {
   const puffs = quads('puffs'); puffs.material = smokeMat;
   const smoke = new BABYLON.RenderTargetTexture('smoke', rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
   smoke.clearColor = new BABYLON.Color4(0, 0, 0, 0); smoke.renderList = [puffs]; let PUFF = .3, BEND = .12, HAZE = 5;
+  const arcMat = new BABYLON.ShaderMaterial('arc', scene, { vertex: 'rsArc', fragment: 'rsArc' }, { attributes: ['position'],
+    uniforms: ['viewProjection', 'camRight', 'camUp', 'arc', 'arc2'], needAlphaBlending: true, ...WGSL });
+  arcMat.alphaMode = C.ALPHA_ONEONE_ONEONE; arcMat.disableDepthWrite = true; arcMat.depthFunction = C.ALWAYS; arcMat.backFaceCulling = false;
+  const arcQuads = quads('arcs'); arcQuads.material = arcMat;
+  const arcs = new BABYLON.RenderTargetTexture('arcs', rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: false });
+  arcs.clearColor = new BABYLON.Color4(0, 0, 0, 0); arcs.renderList = [arcQuads];
+  let ARCS = 8, ARC_N = 420, ARC_W = .015, ARC_K = 1.3, CORE = 2.6, HALO = .5;
   // The same three passes once more, seen from the light: discs, wave sum, one phase step. Their result is the shadow picture.
   const SHRES = 1024, lightPos = new BABYLON.Vector3(-.45, .8, -.4).normalize().scale(6), lightCam = new BABYLON.FreeCamera('light', lightPos, scene);
   lightCam.setTarget(BABYLON.Vector3.Zero()); lightCam.freezeProjectionMatrix(BABYLON.Matrix.PerspectiveFovLH(.72, 1, .5, 14, engine.isNDCHalfZRange));
@@ -1041,9 +1114,9 @@ async function start() {
   for (const t of [visL, fieldL, stepL, fieldL2, stepL2]) { t.resize({ width: SHRES, height: SHRES }); t.activeCamera = lightCam; }
   let BIAS = .02, LFLIP = -1, LREFINE = true, SLOPE = 1, LCONFIRM = true;   // LCONFIRM: sum the waves again at the corrected light depth and keep only what passes the full test   // shadow margin; row direction of the light's picture; use the phase-corrected light depth or the discs alone
   let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2, MATCH = 0, CULL = 2, GATE = true, FACING = .004, STEEP = null;   // FACING: discs turned further from the eye than this cosine are not drawn   // CULL: cosine past which back-facing packets are skipped in the wave sum, 2 = never;   // MATCH: two-wave agreement limit in radians, 0 = off
-  const useSplat = () => P.splat && P.mode === 1, splatTargets = () => [...(P.shadow ? (LREFINE ? (LCONFIRM ? [visL, fieldL, stepL, fieldL2, stepL2] : [visL, fieldL, stepL]) : [visL]) : []), ...(ROUNDS > 1 ? [vis, field, step, field2] : [vis, field]), smoke];
+  const useSplat = () => P.splat && P.mode === 1, splatTargets = () => [...(P.shadow ? (LREFINE ? (LCONFIRM ? [visL, fieldL, stepL, fieldL2, stepL2] : [visL, fieldL, stepL]) : [visL]) : []), ...(ROUNDS > 1 ? [vis, field, step, field2] : [vis, field]), smoke, arcs];
   function setSplatUniforms(w, h) {
-    if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe, smoke]) t.resize({ width: w, height: h });
+    if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe, smoke, arcs]) t.resize({ width: w, height: h });
     const e = eye(), inv = BABYLON.Matrix.Invert(cam.getViewMatrix()).m, K = 2 * Math.PI / P.lambda;
     const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), sizeLast = new BABYLON.Vector4(1 / w, 1 / h, MATCH, 0), sizeSum = new BABYLON.Vector4(1 / w, 1 / h, CULL, GATE && model.crease > 0 ? .77 : -2), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
     // The see-through and dissolve sliders act on the ball in the ball scene and on the whole model otherwise.
@@ -1051,6 +1124,10 @@ async function start() {
     if (P.diss > 0) for (let i = 0; i < G.n; i++) if ((G.obj ? G.obj[i] : 0) === pick) { const y = G.pos[i*3+1]; lo = Math.min(lo, y); hi = Math.max(hi, y); cr += G.col[i*3]; cg += G.col[i*3+1]; cb += G.col[i*3+2]; cn++; }
     const diss = new BABYLON.Vector4(P.diss, lo, hi, pick), right = new BABYLON.Vector3(inv[0], inv[1], inv[2]), up = new BABYLON.Vector3(inv[4], inv[5], inv[6]);
     for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2, smokeMat]) { m.setVector4('diss', diss); m.setVector4('loose', new BABYLON.Vector4(one && m !== visMatL && m !== fieldMatL && m !== fieldMatL2 ? 1 : 0, now, 0, 0)); }
+    const plasma = model.name === 'plasma';
+    arcMat.setVector3('camRight', right); arcMat.setVector3('camUp', up); arcMat.setVector4('arc', new BABYLON.Vector4(now, FIT * .985, FIT * .19, ARC_N));
+    arcMat.setVector4('arc2', new BABYLON.Vector4(plasma ? ARCS : 0, ARC_W, ARC_K / ARC_W, (FIT * .8 / ARC_N) / (ARC_W * 2.5)));
+    for (const m of [drawMat, probeMat]) { m.setVector4('plasma', new BABYLON.Vector4(plasma ? 1 : 0, CORE, HALO, 0)); m.setTexture('arcTex', arcs); }
     smokeMat.setVector4('info', info); smokeMat.setVector3('camPos', e); smokeMat.setVector3('camRight', right); smokeMat.setVector3('camUp', up); smokeMat.setVector4('size', size);
     smokeMat.setVector4('puff', new BABYLON.Vector4(performance.now() / 1000 % 1000, PUFF, 0, 0)); smokeMat.setTexture('tTex', ROUNDS > 1 ? step : vis);
     for (const m of [drawMat, probeMat]) { m.setVector4('glass', new BABYLON.Vector4(solid, pick, .25 + .75 * solid, BEND)); m.setTexture('smokeTex', smoke); m.setVector4('haze', new BABYLON.Vector4(one ? pick + 2 : -1, HAZE, 0, 0));
@@ -1077,7 +1154,7 @@ async function start() {
     for (const m of [stepMat, drawMat, probeMat, stepMatL, stepMatL2]) m.setVector4('tune', new BABYLON.Vector4(STEEP ?? Math.min(.04, .5 * GRAZE), HALF, m === drawMat ? P.fog : 0, m === stepMat && P.single && P.diss > 0 ? (model.name === 'drop' ? 3 : 2) : -1));
     // The sliders set the ball in the ball scene and the whole model otherwise; the slab stays matt.
     const chosen = new BABYLON.Vector4(P.rough, P.metal, P.glow, 0), matt = new BABYLON.Vector4(.9, 0, 0, 0);
-    for (const m of [drawMat, probeMat]) { m.setVector4('matA', model.name === 'drop' ? matt : chosen); m.setVector4('matB', chosen); }
+    for (const m of [drawMat, probeMat]) { m.setVector4('matA', model.name === 'drop' ? matt : chosen); m.setVector4('matB', plasma ? new BABYLON.Vector4(.35, .6, 1.6, 0) : chosen); }
     const lightVP = lightCam.getViewMatrix().multiply(lightCam.getProjectionMatrix());
     for (const m of [drawMat, probeMat]) { m.setMatrix('lightVP', lightVP); m.setVector4('lightPos', new BABYLON.Vector4(lightPos.x, lightPos.y, lightPos.z, BIAS));
       m.setVector4('shadow', new BABYLON.Vector4(P.shadow ? 1 : 0, LFLIP, 1 / SHRES, SLOPE)); m.setTexture('lightTex', LREFINE ? (LCONFIRM ? stepL2 : stepL) : visL); }
@@ -1106,7 +1183,7 @@ async function start() {
   }
 
   async function setModel(def, name) {
-    let pts, soup = null; const was = model?.name === 'drop';
+    let pts, soup = null; const wasName = model?.name, was = wasName === 'drop' || wasName === 'plasma';
     if (def.pts) pts = def.pts;
     else {
       soup = await soupFromMeshes(def.meshes); def.meshes.forEach(m => m.dispose());
@@ -1124,8 +1201,11 @@ async function start() {
     const c = $('count'); c.max = pts.n; c.value = P.count = pts.n; c.previousElementSibling.textContent = pts.n;
     const l = $('lambda'); l.value = P.lambda = def.lambda ?? .2; l.previousElementSibling.textContent = P.lambda.toFixed(2);
     GRAZE = def.graze ?? .08;   // flat-faced models can be drawn at shallower angles than curved ones
-    const is = name === 'drop';   // the ball scene needs the path with no grid; leaving it puts things back
+    const is = name === 'drop' || name === 'plasma';   // these scenes need the path with no grid; leaving it puts things back
     if (was !== is) { P.splat = P.shadow = is; $('shadow').checked = is; for (const x of $('path').children) x.setAttribute('aria-pressed', (x.dataset.splat === '1') === is); }   // moving packets need the path with no grid to re-sum
+    if (is) { P.shadow = name === 'drop'; $('shadow').checked = P.shadow; }
+    const slide = (id, v) => { const el = $(id); el.value = v; el.dispatchEvent(new Event('input')); };
+    if ((name === 'plasma') !== (wasName === 'plasma')) { slide('clear', name === 'plasma' ? .93 : 0); slide('rough', name === 'plasma' ? .12 : .45); slide('diss', 0); }
     rebuild(); applyMode(); $('cmp').innerHTML = ''; $('model').value = BUILT_IN[name] ? name : 'file';
   }
   function applyMode() { const tri = P.mode === 3 && triMesh; box.setEnabled(!tri); triMesh?.setEnabled(!!tri);
@@ -1185,6 +1265,9 @@ async function start() {
     if ($('auto').checked && now - lastPing > 5) ping();
     if (OWN_FACE !== (useSplat() && GATE)) { OWN_FACE = useSplat() && GATE; dirty = true; }
     if (model.name === 'drop' && useSplat()) { stepDrop(dt); dirty = true; }
+    if (model.name === 'plasma' && !G.obj) {   // the electrode is object 1, so the shell can be see-through on its own
+      G.obj = new Uint8Array(G.n); for (let i = 0; i < G.n; i++) if (Math.hypot(G.pos[i*3], G.pos[i*3+1], G.pos[i*3+2]) < .6 * FIT) G.obj[i] = 1;
+      dirty = true; }
     if (awake) { acc += dt; let e = 1; const sub = Math.min(1 / 240, .3 * G.h / (1.7 - .8 * model.mat));   // small packets need small steps to stay stable
       while (acc > sub) { e = stepWaves(sub); acc -= sub; } dirty = true; if (e < 2e-4) { awake = false; G.u.fill(0); G.v.fill(0); } }
     if (dirty || bakeEveryFrame) { dirty = false; if (useSplat()) uploadPackets(); else runBake(); }   // drawing themselves, packets need no field re-sum
@@ -1268,7 +1351,7 @@ async function start() {
     return { whyHole, holeList, inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
   }
   let SHEPS = .01; let PROBE_FLIP = true;    // read-back rows run bottom to top
-  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set facing(v) { FACING = v; }, set puff(v) { PUFF = v; }, set haze(v) { HAZE = v; }, arcs, set arcTune(v) { [ARCS, ARC_N, ARC_W, ARC_K, CORE, HALO] = v; }, set bend(v) { BEND = v; }, smoke, set steep(v) { STEEP = v; }, set clip(v) { CLIP = v; dirty = true; }, set follow(v) { FOLLOW = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
   await setModel(BUILT_IN.figure(scene), 'figure');
 }
