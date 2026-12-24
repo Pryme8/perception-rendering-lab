@@ -275,6 +275,26 @@ As a specialised tool, plausibly yes. It is strongest where other methods are we
 
 The most interesting loose end is the Legendre-transform view. If a whole depth image can be produced by a fast transform of the map instead of a per-pixel search, that would be a different rendering algorithm, not just a different shape format.
 
+## Soft shadows from the outline (2026-12-24)
+
+In `index.html` and `collide.html` a "Lamp size" slider (0 = hard) gives shadows a soft edge with no extra rays.
+Seen along the ray to the lamp, a part's outline is its support map read in directions square to the ray. For a ray
+that misses the part, the clearance from that outline is the largest of dot(ray point - farthest point, direction)
+over those directions; seven lookups find it (two farthest points are kept and the next direction is square to the
+line between them, which settles on flat sides as well as curves). The lamp counts as hidden in proportion to
+clearance / (lamp size x distance to the blocker). The ordinary hit test still decides the fully dark middle.
+
+Measured (timestamp queries, 777x949, proxy renderer, lamp size 0.1 against 0): car 0.39 to 0.46 ms hard, 0.46 to
+0.52 ms soft; 100 shapes 0.79 ms hard, 1.25 ms soft. Page start-up is unchanged (6.5 s against 6.6 s, one run each).
+
+Limits:
+- The soft edge lies wholly outside the hard shadow, so shadows grow with the lamp; a real lamp also eats into the dark middle.
+- Parts are combined by taking the darkest, so two overlapping soft edges are too light.
+- Judged by eye on the test shapes, the car and the falling pile. No reference (many-ray) picture was compared.
+- An earlier version that also ramped inside the outline failed: the inside search climbed to the far side of the
+  outline and left rings and arcs. That is why the edge is one-sided.
+- `scene.html` has no shadows at all, so no soft ones either.
+
 ## Loading real scenes (2026-12-24)
 
 `scene.html` (`http://localhost:8123/wild/scene.html`) loads a .glb, .gltf, .obj or .babylon file with the Babylon.js loaders, or the Hill Valley town from babylonjs.com at run time (nothing is saved), and draws it as support-map parts next to the same source triangles. `support-shaders.js` is a line-range copy of the shader in `index.html`; `scene.html` changes two functions at load: the map lookup reads tiles of one 2D atlas (rgba16float, so the part count is not held to the texture-array layer limit), and lighting is flat with no fog, the same for both renderers.
@@ -315,3 +335,40 @@ Test models made in the page: an 8-vertex cube became 1 part (missing 0.01%, dep
 - 64² maps were not tried on the town; 41,000 tiles of 64² do not fit one atlas, so some parts would be dropped.
 - Only the cube and torus (OBJ, GLB) and the town were tested; no third-party GLB file, no .gltf with external buffers (the picker takes one file), no OBJ materials.
 - The town view was checked by eye at one close angle only, against the triangle view.
+
+## Sealed solids (2026-12-25)
+
+A third "Parts" choice in `scene.html` (`seal.js`) that makes fewer, bigger parts out of open shells.
+
+**Method**
+1. Objects: connected pieces (shared vertex positions, across meshes); two are merged when their boxes overlap by half of the smaller one and the union is under 2.5 units (of 20); anything longer is cut into 2.5-unit tiles. The town gives 1,008 objects.
+2. Voxels: 32 or 64 on the object's long side (16 also selectable; voxel never under 0.006 units). Each voxel keeps the exact pieces of the triangles clipped to it.
+3. Fill: flood from outside; whatever is not reached is solid. Option: also fill voxels from which 4 of the 6 axis directions hit surface.
+4. Split: greedy axis cuts as in `split.js`, rewritten here because `split.js` wants a cubic inside() test and builds its hulls from voxel stair-steps. A part is cut while the empty voxels in its hull exceed 5% of its voxels, up to 24 parts an object.
+5. A part is the hull of the clipped triangle pieces in its voxels, so faces lie on the real walls. One area-weighted colour a part. The same 5 see-through sub-meshes are skipped.
+
+**Flood fill alone seals very little.** At 32 voxels it added 15,967 filled voxels to 484,832 surface voxels: a missing floor or back wall lets the flood straight in. The 4-of-6 rule added 352,598 more, and gave fewer parts but clearly worse depth error (probably by filling under eaves and between walls; not checked).
+
+**Measured** 2026-12-24, Chrome, NVIDIA "blackwell" GPU, Hill Valley with the same crop, 1280×800, 32² maps, 24 portal steps, no shadows. Three views in the order wide / close / low (as above). GPU is the lowest of five timestamp-query medians; single medians rose to 1.8 ms (triangles to 2.5 ms) when the GPU was busy or clocked down. Errors are percentages of triangle-covered pixels, from the "Measure speed and error" code.
+
+| Parts | Count | Maps | Build | GPU ms | CPU ms | extra | missing | depth off > 0.05 | > 0.2 | > 1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Surface patches | 41,074 | 337 MB | 18 s | 0.82 / 1.13 / 0.88 | 3.1-3.3 | 0.47 / 0.24 / 0.09 | 3.40 / 1.26 / 5.86 | 5.7 / 4.8 / 13.6 | 3.6 / 3.2 / 8.0 | 1.6 / 1.7 / 1.3 |
+| Sealed, 32, flood | 10,096 | 83 MB | 30 s | 0.29 / 0.33 / 0.34 | 1.9-2.1 | 0.13 / 0.08 / 0.17 | 2.03 / 0.88 / 0.87 | 11.4 / 11.6 / 13.2 | 2.3 / 2.7 / 3.9 | 0.7 / 1.0 / 0.9 |
+| Sealed, 64, flood | 11,418 | 94 MB | 81 s | 0.28 / 0.41 / 0.38 | 2.2-2.6 | 0.09 / 0.04 / 0.18 | 2.97 / 1.21 / 1.07 | 8.4 / 8.7 / 11.1 | 2.0 / 2.3 / 3.5 | 0.6 / 0.8 / 0.7 |
+| Sealed, 32, 4 of 6 | 7,313 | 61 MB | 25 s | 0.20 / 0.28 / 0.28 | 1.6-1.8 | 0.14 / 0.09 / 0.18 | 1.82 / 0.81 / 0.97 | 14.4 / 15.1 / 21.4 | 4.9 / 5.6 / 10.7 | 1.9 / 2.6 / 2.2 |
+| Source triangles | 351,321 | | | 0.05-0.10 | | | | | | |
+
+"Build" is rebuild time with the model already loaded (splitting plus baking). A first load with fetch, at 32 voxels with the 4-of-6 rule, took 30 s once. The 64-voxel build took 125 s in one other run.
+
+Other settings tried: splitting threshold 1% instead of 5% (32, flood) gave 10,298 parts and nearly the same errors; 96 parts an object instead of 24 (32, 4 of 6) left the errors within 0.6 points; 16 voxels (4 of 6) used 37 MB but had 27 to 31% of pixels off by more than 0.05.
+
+**Where it breaks**
+- Small depth errors are about twice the patches' in the wide and close views (> 0.05 units): hulls bulge over recesses, window reveals and roof shapes up to the splitting tolerance.
+- Trees become solid lumps (seen by eye at one close view).
+- One colour a part now covers a whole wall or roof section, so window and trim colour is lost. Colour error was not measured.
+- The building-sized grouping is a heuristic on boxes and tiles; it was not checked object by object.
+- The missing pixels left (about 1 to 3%) were not diagnosed.
+- Only the town was tried; the cube and torus test models were not run through this path.
+
+**Verdict.** Better than surface patches on this town for speed and memory: a quarter of the parts and memory, GPU time down about 3 times, fewer missing and extra pixels, and fewer large depth errors; worse for small depth errors and colour detail. It is still 3 to 7 times slower than the triangles on the GPU. The gain comes from bigger hulls fitted to the real triangles more than from sealing, since the flood fill closes almost nothing on open shells.
