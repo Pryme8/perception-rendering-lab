@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Resonant surfaces</title>
+<style>
+  :root { color-scheme: dark; --ink:#ece7df; --dim:#a39d94; --line:#ffffff24; --hot:#f2a36b; }
+  * { box-sizing: border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#0b0b0e; color:var(--ink);
+    font:14px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; outline:none; }
+  #panel { position:fixed; left:16px; top:16px; width:280px; max-height:calc(100% - 32px); overflow:auto;
+    background:#131318e6; border:1px solid var(--line); border-radius:8px; }
+  summary { padding:10px 14px; font-weight:600; cursor:pointer; }
+  .body { padding:2px 14px 14px; display:grid; gap:11px; }
+  .seg { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  button, select { font:inherit; color:inherit; background:none; border:0; padding:7px 4px; cursor:pointer; }
+  .seg button[aria-pressed=true] { background:var(--ink); color:#131318; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .row button, select, .file { border:1px solid var(--line); border-radius:6px; text-align:center; padding:7px 4px; cursor:pointer; }
+  select { background:#131318; padding:7px 8px; width:100%; }
+  #ping { background:var(--hot); color:#1c1009; font-weight:600; border-radius:6px; }
+  label.s { display:grid; grid-template-columns:1fr auto; gap:2px 8px; }
+  label.s output { color:var(--dim); font-variant-numeric:tabular-nums; }
+  label.s input { grid-column:1/-1; width:100%; margin:0; accent-color:var(--hot); }
+  label.check { display:flex; gap:8px; align-items:center; }
+  .check input { accent-color:var(--hot); margin:0; }
+  .file input { display:none; }
+  #stats, #cmp { color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; border-top:1px solid var(--line); padding-top:10px; }
+  #cmp:empty { display:none; }
+  #cmp table { border-collapse:collapse; width:100%; } #cmp td { padding:1px 0; } #cmp td:last-child { text-align:right; color:var(--ink); }
+  #hint { position:fixed; right:16px; bottom:14px; color:var(--dim); font-size:13px; pointer-events:none; }
+  #error { position:fixed; inset:0; display:none; place-content:center; padding:24px; text-align:center; background:#0b0b0e; }
+  :focus-visible { outline:2px solid var(--hot); outline-offset:2px; }
+  @media (max-width:600px) { #hint { display:none; } #panel { max-height:55%; } }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="A model made of wave packets. Click to strike, drag to orbit."></canvas>
+<details id="panel" open>
+  <summary>Resonant surfaces</summary>
+  <div class="body">
+    <select id="model" aria-label="Model">
+      <option value="figure">Figure</option><option value="knot">Torus knot</option><option value="cube">Cube</option><option value="file" hidden>Opened file</option>
+    </select>
+    <div class="seg" id="modes">
+      <button data-mode="1" aria-pressed="true">Lit</button>
+      <button data-mode="0" aria-pressed="false">Echo</button>
+      <button data-mode="2" aria-pressed="false">Slice</button>
+      <button data-mode="3" aria-pressed="false">Triangles</button>
+    </div>
+    <button id="ping">Send ping</button>
+    <label class="check"><input type="checkbox" id="auto">Repeat ping every 5 seconds</label>
+    <label class="s">Packets (detail)<output></output><input type="range" id="count" min="200" max="12000" step="1" value="12000"></label>
+    <label class="s">Wavelength<output></output><input type="range" id="lambda" min="0.12" max="0.5" step="0.01" value="0.2"></label>
+    <label class="s">Phase coherence<output></output><input type="range" id="coh" min="0" max="1" step="0.01" value="1"></label>
+    <label class="s">Edge sharpness<output></output><input type="range" id="sharp" min="0" max="80" step="1" value="40"></label>
+    <label class="s">Penetration<output></output><input type="range" id="pen" min="0" max="0.9" step="0.01" value="0.35"></label>
+    <div class="row">
+      <label class="file">Open file<input type="file" id="file" accept=".rsp,.glb,.gltf,.obj,.stl"></label>
+      <button id="save">Save packets</button>
+    </div>
+    <div class="row" style="grid-template-columns:1fr"><button id="bench">Compare with triangles</button></div>
+    <div id="stats"></div>
+    <div id="cmp"></div>
+  </div>
+</details>
+<div id="hint">Click the surface to strike it. Drag to orbit, scroll to zoom, Space to ping.</div>
+<div id="error" role="alert"></div>
+
+<script src="../node_modules/babylonjs/babylon.js"></script>
+<script src="../node_modules/babylonjs-loaders/babylonjs.loaders.min.js"></script>
+<script type="module">
+// ---------------------------------------------------------------- constants
+const HALF = 1.5, DIM = 160, CD = DIM / 8, VOX = 2 * HALF / DIM, CELL = VOX * 8;   // field volume and its coarse cells
+const THR = .3, PING_SPEED = 3, MAXN = 40000, STRIDE = 16, MAXLIST = 5e6, FIT = 1.15;
+const $ = id => document.getElementById(id);
+const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1 };
+const seeded = s => () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32);
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// ---------------------------------------------------------------- shaders
+// Sums the packets near each voxel into a complex field, plus blended colour and material.
+const BAKE = /* wgsl */`
+struct Params { half: vec4f, wave: vec4f };   // wave = K, sharpness, voxel size, cells per axis
+struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32 };
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> packets: array<Packet>;
+@group(0) @binding(2) var<storage, read> cells: array<vec4u>;     // list offset, list length, distance to nearest occupied cell
+@group(0) @binding(3) var<storage, read> lists: array<u32>;
+@group(0) @binding(4) var dst: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(5) var dstCol: texture_storage_3d<rgba8unorm, write>;
+@compute @workgroup_size(4, 4, 4)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let vox = params.wave.z; let cd = u32(params.wave.w);
+  let x = (vec3f(id) + .5) * vox - params.half.xyz;
+  let c = id / 8u; let cell = cells[c.x + cd * (c.y + cd * c.z)];
+  var sum = vec2f(0.); var grown = 0.; var env = 0.; var col = vec3f(0.); var mat = 0.;
+  var safe = max(f32(cell.z) - 1., 0.) * 8. * vox + vox;
+  if (cell.y > 0u) { safe = 4. * vox; }
+  for (var j = 0u; j < cell.y; j++) {
+    let k = packets[lists[cell.x + j]];
+    let r = x - k.p; let dn = dot(r, k.n); let dt2 = max(dot(r, r) - dn * dn, 0.);
+    safe = min(safe, length(max(vec2f(sqrt(dt2) - 2. * k.st, abs(dn) - 1.5 * k.sn), vec2f(0.))));
+    let a = k.amp * exp(-.5 * (dt2 / (k.st * k.st) + dn * dn / (k.sn * k.sn)));
+    if (a < 1e-5) { continue; }
+    // e^(p d) grows outside the packet's face, so where faces overlap the outermost one sets the phase.
+    // p is per packet: positive on outward folds, negative on inward folds, zero on curved surface.
+    let g = a * exp(clamp(params.wave.y * k.sharp * dn, -40., 40.));
+    let ph = params.wave.x * dn + k.phase;
+    sum += g * vec2f(cos(ph), sin(ph)); grown += g; env += a; col += g * k.col; mat += g * k.mat;
+  }
+  let inv = 1. / max(grown, 1e-30);
+  textureStore(dst, id, vec4f(sum * env * inv, safe, mat * inv));
+  textureStore(dstCol, id, vec4f(col * inv, 1.));
+}`;
+
+const VERT = /* wgsl */`
+attribute position: vec3f;
+uniform world: mat4x4f;
+uniform viewProjection: mat4x4f;
+varying vPos: vec3f;
+@vertex
+fn main(input: VertexInputs) -> FragmentInputs {
+  let wp = uniforms.world * vec4f(vertexInputs.position, 1.);
+  vertexOutputs.vPos = wp.xyz;
+  vertexOutputs.position = uniforms.viewProjection * wp;
+}`;
+
+const FRAG = /* wgsl */`
+varying vPos: vec3f;
+uniform viewProjection: mat4x4f;
+uniform camPos: vec3f;
+uniform wave: vec4f;     // K, threshold, penetration, view mode
+uniform pings: vec4f;    // ages in seconds, negative = off
+uniform misc: vec4f;     // voxel size, ping speed, ambient echo, half size of the volume
+uniform screen: vec4f;   // angle covered by one pixel
+var vol: texture_3d<f32>;
+var volSampler: sampler;
+var col: texture_3d<f32>;
+var colSampler: sampler;
+
+fn field(p: vec3f) -> vec4f { return textureSampleLevel(vol, volSampler, p / (2. * uniforms.misc.w) + .5, 0.); }
+fn albedo(p: vec3f) -> vec3f { return textureSampleLevel(col, colSampler, p / (2. * uniforms.misc.w) + .5, 0.).rgb; }
+fn normalAt(p: vec3f) -> vec3f {              // gradient of Im(psi), i.e. of phase where phase = 0
+  let e = vec2f(1.5 * uniforms.misc.x, 0.);
+  return normalize(vec3f(field(p + e.xyy).y - field(p - e.xyy).y,
+    field(p + e.yxy).y - field(p - e.yxy).y, field(p + e.yyx).y - field(p - e.yyx).y) + 1e-9);
+}
+fn echoLevel(d: f32, m: f32) -> f32 {         // what the viewer has heard back from range d so far
+  var g = uniforms.misc.z;
+  for (var i = 0; i < 4; i++) {
+    let tau = uniforms.pings[i] - 2. * d / uniforms.misc.y;
+    if (uniforms.pings[i] < 0. || tau < 0.) { continue; }
+    let ring = 1. + mix(.3, .0, m) * cos(tau * 9.);
+    g += (1. - exp(-tau * 25.)) * (exp(-tau * mix(.75, 1.8, m)) * ring + .8 * exp(-tau * 9.));
+  }
+  return g;
+}
+fn finish(c: vec3f, px: vec2f) -> vec4f {
+  let n = fract(52.9829189 * fract(dot(px, vec2f(.06711056, .00583715)))) - .5;
+  return vec4f(pow(1. - exp(-max(c, vec3f(0.))), vec3f(1. / 2.2)) + n / 255., 1.);
+}
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let ro = uniforms.camPos; let rd = normalize(fragmentInputs.vPos - ro);
+  let K = uniforms.wave.x; let thr = uniforms.wave.y; let mode = uniforms.wave.w;
+  let vox = uniforms.misc.x; let h = uniforms.misc.w;
+  var colour = vec3f(0.); var at = fragmentInputs.vPos; var found = false;
+
+  if (mode > 1.5) {                                    // cut through the field at z = 0
+    let t = -ro.z / rd.z; let p = ro + rd * t;
+    if (t > 0. && all(abs(p) < vec3f(h))) {
+      let f = field(p); let a = length(f.xy); let ph = atan2(f.y, f.x);
+      let warm = vec3f(1., .42, .14); let cool = vec3f(.12, .42, .95);
+      colour = mix(cool, warm, .5 + .5 * sin(ph)) * (.35 + .65 * cos(ph) * cos(ph)) * a * 1.1;
+      let line = 1. - smoothstep(.2, .5, abs(ph) / K / vox);
+      colour = mix(colour, vec3f(3.), line * step(thr, f.x)) + vec3f(.004);
+      at = p; found = true;
+    }
+  } else {
+    let a = (vec3f(-h) - ro) / rd; let b = (vec3f(h) - ro) / rd;
+    let lo = min(a, b); let hi = max(a, b);
+    var t = max(max(lo.x, max(lo.y, lo.z)), 0.); let end = min(hi.x, min(hi.y, hi.z));
+    var prev = vec4f(0.); var tp = t; var carry = 1.; var hits = 0;
+    var re = vec3f(0.); var im = vec3f(0.); var sum = vec3f(0.); var fringe = 1.;
+    let kc = vec3f(40., 43.5, 47.);                    // the ping's three frequencies
+    for (var i = 0; i < 400 && t < end; i++) {
+      let f = field(ro + rd * t);
+      if ((prev.y >= 0.) != (f.y >= 0.) && hits < 4 && i > 0) {
+        let s = prev.y / (prev.y - f.y);
+        if (mix(prev.x, f.x, s) > thr) {               // phase crosses zero where waves agree
+          let d = mix(tp, t, s); let p = ro + rd * d;
+          var n = normalAt(p); let facing = abs(dot(n, rd)); let f2 = field(p); let m = clamp(f2.w, 0., 1.);
+          let base = albedo(p);
+          if (!found) { at = p; found = true; }
+          if (mode > .5) {
+            if (dot(n, rd) > 0.) { n = -n; }
+            let L = normalize(vec3f(-.45, .8, -.4));
+            let hv = normalize(L - rd);
+            colour = base * (.16 + 1.15 * max(dot(n, L), 0.) + .14 * max(n.y, 0.)) + vec3f(.25) * pow(max(dot(n, hv), 0.), 40.) * (1. - m);
+            break;
+          }
+          let refl = mix(.16 + .3 * facing + .75 * pow(facing, 7.), .1 + .55 * facing, m);
+          let amp = (base * .8 + .2) * refl * carry * echoLevel(d, m);
+          // fringes narrower than a pixel lose contrast instead of aliasing
+          let blur = 2. * kc.y * d * uniforms.screen.x * sqrt(1. - facing * facing) / max(facing, .05);
+          let keep = exp(-.35 * blur * blur);
+          if (hits == 0) { fringe = keep; }
+          re += amp * cos(2. * kc * d) * keep; im += amp * sin(2. * kc * d) * keep; sum += amp;
+          carry *= uniforms.wave.z; hits++;
+          if (carry < .02) { break; }
+        }
+      }
+      prev = f; tp = t;
+      if (length(f.xy) > .15) { t += max(abs(atan2(f.y, f.x)) / K * .7, .6 * vox); }
+      else { t += max(f.z, .75 * vox); }
+    }
+    if (mode < .5) {
+      // Echoes add as complex waves against a steady reference, so depth shows as interference.
+      let r = .55 * sum;
+      colour = ((re + r) * (re + r) + im * im + .25 * sum * sum * (1. - fringe)) * 1.5 + sum * .08;
+    }
+  }
+  if (!found) { discard; }
+  let clip = uniforms.viewProjection * vec4f(at, 1.);
+  fragmentOutputs.color = finish(colour, fragmentInputs.position.xy);
+  fragmentOutputs.fragDepth = clip.z / clip.w;
+}`;
+
+// ---------------------------------------------------------------- geometry helpers
+// Points within a fixed radius, found through a hash of grid cells the size of that radius.
+function hashGrid(pos, n, cell) {
+  const map = new Map(), inv = 1 / cell, key = (x, y, z) => x + 1024 * (y + 1024 * z);
+  const add = i => { const k = key(Math.floor((pos[i*3] + 2) * inv), Math.floor((pos[i*3+1] + 2) * inv), Math.floor((pos[i*3+2] + 2) * inv));
+    const a = map.get(k); a ? a.push(i) : map.set(k, [i]); };
+  for (let i = 0; i < n; i++) add(i);
+  return { add, near(x, y, z, r2, fn) {
+    const cx = Math.floor((x + 2) * inv), cy = Math.floor((y + 2) * inv), cz = Math.floor((z + 2) * inv);
+    for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const a = map.get(key(cx + dx, cy + dy, cz + dz)); if (!a) continue;
+      for (const j of a) { const d2 = (pos[j*3]-x)**2 + (pos[j*3+1]-y)**2 + (pos[j*3+2]-z)**2; if (d2 < r2) fn(j, d2); }
+    } } };
+}
+
+// Flattens Babylon meshes into one triangle list in world space, with a colour per corner.
+async function soupFromMeshes(meshes) {
+  const pos = [], nor = [], col = [];
+  for (const m of meshes) {
+    const p = m.getVerticesData('position'), idx = m.getIndices(); if (!p || !idx || !idx.length) continue;
+    const nn = m.getVerticesData('normal'), cc = m.getVerticesData('color'), uv = m.getVerticesData('uv');
+    const cs = cc ? cc.length / (p.length / 3) : 0, w = m.computeWorldMatrix(true).m, mt = m.material;
+    const base = mt?.albedoColor ?? mt?.diffuseColor ?? { r: 1, g: 1, b: 1 };
+    let tex = null; const t = mt?.albedoTexture ?? mt?.diffuseTexture;
+    if (t && uv) try { const s = t.getSize(), px = await t.readPixels(); if (px) tex = { px, w: s.width, h: s.height }; } catch (e) { console.warn('texture not readable', e); }
+    for (const i of idx) {
+      const x = p[i*3], y = p[i*3+1], z = p[i*3+2];
+      pos.push(x*w[0] + y*w[4] + z*w[8] + w[12], x*w[1] + y*w[5] + z*w[9] + w[13], x*w[2] + y*w[6] + z*w[10] + w[14]);
+      if (nn) { const a = nn[i*3], b = nn[i*3+1], c = nn[i*3+2]; nor.push(a*w[0] + b*w[4] + c*w[8], a*w[1] + b*w[5] + c*w[9], a*w[2] + b*w[6] + c*w[10]); } else nor.push(0, 0, 0);
+      let r = base.r, g = base.g, b = base.b;
+      if (cc) { r *= cc[i*cs]; g *= cc[i*cs+1]; b *= cc[i*cs+2]; }
+      if (tex) { const u = uv[i*2] - Math.floor(uv[i*2]), v = uv[i*2+1] - Math.floor(uv[i*2+1]);
+        const o = 4 * (Math.min(tex.w - 1, Math.floor(u * tex.w)) + tex.w * Math.min(tex.h - 1, Math.floor(v * tex.h))), lin = c => (c / 255) ** 2.2;
+        r *= lin(tex.px[o]); g *= lin(tex.px[o+1]); b *= lin(tex.px[o+2]); }
+      col.push(r, g, b);
+    }
+  }
+  const s = { pos: new Float32Array(pos), nor: new Float32Array(nor), col: new Float32Array(col), nT: pos.length / 9 };
+  // Centre it and scale it to fit the field volume.
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < s.pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], s.pos[i]); hi[i % 3] = Math.max(hi[i % 3], s.pos[i]); }
+  s.centre = lo.map((a, i) => (a + hi[i]) / 2); s.scale = FIT / Math.max(...hi.map((a, i) => (a - lo[i]) / 2));
+  for (let i = 0; i < s.pos.length; i++) s.pos[i] = (s.pos[i] - s.centre[i % 3]) * s.scale;
+  s.cum = new Float64Array(s.nT); let A = 0;
+  for (let t = 0; t < s.nT; t++) {
+    const q = s.pos.subarray(t * 9, t * 9 + 9), e1 = [q[3]-q[0], q[4]-q[1], q[5]-q[2]], e2 = [q[6]-q[0], q[7]-q[1], q[8]-q[2]];
+    const c = [e1[1]*e2[2] - e1[2]*e2[1], e1[2]*e2[0] - e1[0]*e2[2], e1[0]*e2[1] - e1[1]*e2[0]], l = Math.hypot(...c);
+    for (let k = 0; k < 3; k++) { const o = t * 9 + k * 3; let n = Math.hypot(s.nor[o], s.nor[o+1], s.nor[o+2]);
+      // Keep a smooth vertex normal only when it roughly agrees with the triangle itself; otherwise the
+      // file has hard edges with averaged normals, and the flat face is the truth.
+      const agree = n < 1e-6 || !l ? 0 : Math.abs(s.nor[o] * c[0] + s.nor[o+1] * c[1] + s.nor[o+2] * c[2]) / (n * l);
+      if (agree < .94) { const sg = n > 1e-6 && s.nor[o] * c[0] + s.nor[o+1] * c[1] + s.nor[o+2] * c[2] < 0 ? -1 : 1; s.nor[o] = sg * c[0] / (l || 1); s.nor[o+1] = sg * c[1] / (l || 1); s.nor[o+2] = sg * c[2] / (l || 1); }
+      else { s.nor[o] /= n; s.nor[o+1] /= n; s.nor[o+2] /= n; } }
+    A += l / 2; s.cum[t] = A;
+  }
+  s.area = A; return s;
+}
+
+// Random points on the triangles, weighted by area. inside(x, y, z) drops points buried in another part.
+function scatter(s, M, rnd, inside) {
+  const pos = new Float32Array(M * 3), nor = new Float32Array(M * 3), col = new Float32Array(M * 3); let n = 0;
+  for (let c = 0; c < M; c++) {
+    const a = rnd() * s.area; let lo = 0, hi = s.nT - 1; while (lo < hi) { const m = lo + hi >> 1; s.cum[m] < a ? lo = m + 1 : hi = m; }
+    const r1 = Math.sqrt(rnd()), r2 = rnd(), w = [1 - r1, r1 * (1 - r2), r1 * r2], o = lo * 9, v = [0,0,0], m = [0,0,0], k = [0,0,0];
+    for (let j = 0; j < 3; j++) for (let d = 0; d < 3; d++) { v[d] += w[j] * s.pos[o + j*3 + d]; m[d] += w[j] * s.nor[o + j*3 + d]; k[d] += w[j] * s.col[o + j*3 + d]; }
+    if (inside && inside(v[0] / s.scale + s.centre[0], v[1] / s.scale + s.centre[1], v[2] / s.scale + s.centre[2])) continue;
+    const l = Math.hypot(...m) || 1; pos.set(v, n * 3); nor.set(m.map(x => x / l), n * 3); col.set(k, n * 3); n++;
+  }
+  return { n, pos, nor, col, area: s.area * n / M };
+}
+
+// Picks N evenly spaced points, coarse spacing first, so any prefix of the result is an even, coarser set.
+function progressive(c, N) {
+  const order = [], taken = new Uint8Array(c.n), rFinal = Math.sqrt(.5 * c.area / N), L = 9;
+  const out = new Float32Array(c.n * 3);
+  for (let l = 0; l < L && order.length < N; l++) {
+    const r = rFinal * 2 ** ((L - 1 - l) / 2), grid = hashGrid(out, order.length, r);
+    for (let i = 0; i < c.n && order.length < N; i++) {
+      if (taken[i]) continue; let clash = false;
+      grid.near(c.pos[i*3], c.pos[i*3+1], c.pos[i*3+2], r * r, () => { clash = true; });
+      if (clash) continue;
+      out.set(c.pos.subarray(i * 3, i * 3 + 3), order.length * 3); grid.add(order.length); taken[i] = 1; order.push(i);
+    }
+  }
+  const n = order.length, pick = a => { const o = new Float32Array(n * 3); order.forEach((i, k) => o.set(a.subarray(i * 3, i * 3 + 3), k * 3)); return o; };
+  return { n, pos: out.slice(0, n * 3), nor: pick(c.nor), col: pick(c.col), area: c.area };
+}
+
+// ---------------------------------------------------------------- packet file: 16 bytes per packet
+function encode(pts, k, m) {
+  const buf = new ArrayBuffer(24 + k * 16), dv = new DataView(buf);
+  dv.setUint32(0, 0x31505352, true); dv.setUint32(4, k, true); dv.setFloat32(8, pts.area, true); dv.setFloat32(12, m.mat, true); dv.setFloat32(16, m.crease, true);
+  for (let i = 0; i < k; i++) { const o = 24 + i * 16;
+    for (let d = 0; d < 3; d++) { dv.setUint16(o + d * 2, Math.round((pts.pos[i*3+d] / HALF * .5 + .5) * 65535), true); dv.setUint8(o + 12 + d, Math.round(Math.min(1, Math.sqrt(pts.col[i*3+d])) * 255)); }
+    // normal as two 16-bit octahedral coordinates
+    const x = pts.nor[i*3], y = pts.nor[i*3+1], z = pts.nor[i*3+2], s = Math.abs(x) + Math.abs(y) + Math.abs(z); let u = x / s, v = y / s;
+    if (z < 0) { const a = u; u = (1 - Math.abs(v)) * Math.sign(a || 1); v = (1 - Math.abs(a)) * Math.sign(v || 1); }
+    dv.setInt16(o + 6, Math.round(u * 32767), true); dv.setInt16(o + 8, Math.round(v * 32767), true);
+  }
+  return buf;
+}
+function decode(buf) {
+  const dv = new DataView(buf); if (dv.getUint32(0, true) !== 0x31505352) throw new Error('Not a packet file');
+  const n = dv.getUint32(4, true), pts = { n, area: dv.getFloat32(8, true), pos: new Float32Array(n * 3), nor: new Float32Array(n * 3), col: new Float32Array(n * 3) };
+  for (let i = 0; i < n; i++) { const o = 24 + i * 16;
+    for (let d = 0; d < 3; d++) { pts.pos[i*3+d] = (dv.getUint16(o + d * 2, true) / 65535 * 2 - 1) * HALF; pts.col[i*3+d] = (dv.getUint8(o + 12 + d) / 255) ** 2; }
+    let u = dv.getInt16(o + 6, true) / 32767, v = dv.getInt16(o + 8, true) / 32767, z = 1 - Math.abs(u) - Math.abs(v);
+    if (z < 0) { const a = u; u = (1 - Math.abs(v)) * Math.sign(a || 1); v = (1 - Math.abs(a)) * Math.sign(v || 1); }
+    const l = Math.hypot(u, v, z); pts.nor.set([u / l, v / l, z / l], i * 3);
+  }
+  return { pts, mat: dv.getFloat32(12, true), crease: dv.getFloat32(16, true) };
+}
+
+// ---------------------------------------------------------------- building the packets for one level of detail
+let model = null, G = null, awake = false;
+function build() {
+  const pts = model.pts, n = Math.min(P.count, pts.n), h = Math.sqrt(pts.area / n), K = 2 * Math.PI / P.lambda;
+  const g = G = { n, pos: pts.pos, nor: pts.nor, col: pts.col, h, st: 1.1 * h, sn: Math.max(P.lambda / 4, 1.3 * VOX), amp: 1 / (2 * Math.PI * 1.21),
+    sharp: new Float32Array(n), phase: new Float32Array(n), eff: new Float32Array(n), u: new Float32Array(n), v: new Float32Array(n), acc: new Float32Array(n) };
+  // Per-packet sharpness: full on flat faces and folds, zero where the surface curves, negative on inward folds.
+  const reach = 2.6 * h, grid = hashGrid(g.pos, n, reach), A = [], B = [], W = []; let mean = 0;
+  for (let i = 0; i < n; i++) {
+    const x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2], nx = g.nor[i*3], ny = g.nor[i*3+1], nz = g.nor[i*3+2];
+    let fold = 0, side = 0, bend = 0, cnt = 0;
+    grid.near(x, y, z, reach * reach, (j, d2) => {
+      if (j === i) return;
+      const c = nx * g.nor[j*3] + ny * g.nor[j*3+1] + nz * g.nor[j*3+2];
+      if (c < .77) { fold++; side += (g.pos[j*3] - x) * nx + (g.pos[j*3+1] - y) * ny + (g.pos[j*3+2] - z) * nz > 0 ? -1 : 1; } else { bend += 1 - c; cnt++; }
+      if (j > i && d2 < (1.9 * h) ** 2) { const w = Math.exp(-d2 / (2 * h * h)); A.push(i); B.push(j); W.push(w); mean += 2 * w * d2 / n; }
+    });
+    const flat = 1 - smooth(.07, .24, Math.sqrt(2 * bend / Math.max(cnt, 1)));
+    g.sharp[i] = fold >= 2 ? model.crease * (side >= 0 ? 1 : -1) : flat;
+  }
+  g.a = Uint32Array.from(A); g.b = Uint32Array.from(B); g.w = Float32Array.from(W, w => w * 4 / mean);   // links that carry ripples
+  // Coarse cells: which packets can reach each one, and how far the empty ones are from anything.
+  const R = 3 * Math.max(g.st, g.sn), cnt = new Uint32Array(CD ** 3), cl = v => Math.max(0, Math.min(CD - 1, Math.floor((v + HALF) / CELL)));
+  const each = fn => { for (let i = 0; i < n; i++) { const x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2];
+    for (let cz = cl(z - R); cz <= cl(z + R); cz++) for (let cy = cl(y - R); cy <= cl(y + R); cy++) for (let cx = cl(x - R); cx <= cl(x + R); cx++) fn(cx + CD * (cy + CD * cz), i); } };
+  each(c => cnt[c]++);
+  const cells = g.cells = new Uint32Array(CD ** 3 * 4); let total = 0;
+  for (let c = 0; c < CD ** 3; c++) { cells[c*4] = total; total += cnt[c]; }
+  if (total > MAXLIST) throw new Error('Too many packet overlaps for the cell lists');
+  const lists = g.lists = new Uint32Array(total); each((c, i) => { lists[cells[c*4] + cells[c*4+1]++] = i; });
+  let frontier = []; for (let c = 0; c < CD ** 3; c++) if (cnt[c]) frontier.push(c);
+  for (let d = 1; frontier.length; d++) { const next = [];
+    for (const c of frontier) { const x = c % CD, y = Math.floor(c / CD) % CD, z = Math.floor(c / CD / CD);
+      for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = x + dx, Y = y + dy, Z = z + dz; if (X < 0 || Y < 0 || Z < 0 || X >= CD || Y >= CD || Z >= CD) continue;
+        const q = X + CD * (Y + CD * Z); if (!cnt[q] && !cells[q*4+2]) { cells[q*4+2] = d; next.push(q); } } }
+    frontier = next; }
+  // Phase lock: nudge each packet so the summed phase, not just its own, is zero at its centre.
+  for (let pass = 0; pass < 2; pass++) {
+    g.eff.set(g.phase); const fix = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const f = psi(g.pos[i*3], g.pos[i*3+1], g.pos[i*3+2]); fix[i] = Math.atan2(f[1], f[0]); }
+    for (let i = 0; i < n; i++) g.phase[i] -= fix[i];
+  }
+  refreshPhase(); return g;
+}
+const jitter = (() => { const r = seeded(7), a = new Float32Array(MAXN); for (let i = 0; i < MAXN; i++) a[i] = r() * 2 - 1; return a; })();
+// The phase each packet is drawn with. A ripple is only ever a phase shift: the packets never move.
+function refreshPhase() {
+  const g = G, K = 2 * Math.PI / P.lambda, lim = .3 * P.lambda, loss = (1 - P.coh) * Math.PI;
+  for (let i = 0; i < g.n; i++) g.eff[i] = g.phase[i] + loss * jitter[i] - K * lim * Math.tanh(g.u[i] / lim);
+}
+// The same sum the GPU does, on the CPU, for locking phases and for measuring.
+function psi(x, y, z) {
+  const g = G, K = 2 * Math.PI / P.lambda, cl = v => Math.floor((v + HALF) / CELL), cx = cl(x), cy = cl(y), cz = cl(z);
+  if (cx < 0 || cy < 0 || cz < 0 || cx >= CD || cy >= CD || cz >= CD) return [0, 0];
+  const c = 4 * (cx + CD * (cy + CD * cz)), i0 = g.cells[c], i1 = i0 + g.cells[c+1], it = 1 / (2 * g.st * g.st), inn = 1 / (2 * g.sn * g.sn);
+  let re = 0, im = 0, grown = 0, env = 0;
+  for (let q = i0; q < i1; q++) { const i = g.lists[q], j = i * 3, dx = x - g.pos[j], dy = y - g.pos[j+1], dz = z - g.pos[j+2];
+    const dn = dx * g.nor[j] + dy * g.nor[j+1] + dz * g.nor[j+2], a = g.amp * Math.exp(-(dx*dx + dy*dy + dz*dz - dn*dn) * it - dn * dn * inn);
+    if (a < 1e-5) continue;
+    const w = a * Math.exp(Math.max(-40, Math.min(40, P.sharp * g.sharp[i] * dn))), ph = K * dn + g.eff[i];
+    re += w * Math.cos(ph); im += w * Math.sin(ph); grown += w; env += a; }
+  const k = env / Math.max(grown, 1e-30); return [re * k, im * k];
+}
+// How far the wave surface sits from the true surface, at fresh points the packets were not built from.
+function measure() {
+  const pr = model.probe; if (!pr) return null;
+  const span = Math.min(.45 * P.lambda, .09), steps = 36; let miss = 0, sq = 0, hit = 0, worst = 0;
+  for (let i = 0; i < pr.n; i++) {
+    const x = pr.pos[i*3], y = pr.pos[i*3+1], z = pr.pos[i*3+2], nx = pr.nor[i*3], ny = pr.nor[i*3+1], nz = pr.nor[i*3+2]; let prev = null, found = null;
+    for (let s = 0; s <= steps; s++) { const o = span * (1 - 2 * s / steps), f = psi(x + nx * o, y + ny * o, z + nz * o);
+      if (prev && (prev.f[1] >= 0) !== (f[1] >= 0)) { const k = prev.f[1] / (prev.f[1] - f[1]); if (prev.f[0] + (f[0] - prev.f[0]) * k > THR) { found = prev.o + (o - prev.o) * k; break; } }
+      prev = { o, f }; }
+    if (found === null) miss++; else { hit++; sq += found * found; worst = Math.max(worst, Math.abs(found)); }
+  }
+  return { holes: miss / pr.n * 100, rms: hit ? Math.sqrt(sq / hit) / FIT * 100 : NaN, worst: worst / FIT * 100 };
+}
+
+function stepWaves(dt) {
+  const g = G, m = model.mat, c2 = (1.7 - .8 * m) ** 2, damp = .7 + 2.5 * m, spring = 5 + 7 * m, { u, v, acc, a, b, w } = g; let energy = 0;
+  acc.fill(0);
+  for (let e = 0; e < a.length; e++) { const f = w[e] * (u[b[e]] - u[a[e]]); acc[a[e]] += f; acc[b[e]] -= f; }
+  const k = Math.exp(-damp * dt);
+  for (let i = 0; i < g.n; i++) { v[i] = (v[i] + dt * (c2 * acc[i] - spring * u[i])) * k; u[i] += dt * v[i]; energy = Math.max(energy, Math.abs(u[i]), Math.abs(v[i]) * .1); }
+  return energy;
+}
+function strike(i, power = 1.6) {
+  const g = G, x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2], r = Math.max(.1, 2 * g.h);
+  for (let k = 0; k < g.n; k++) { const r2 = (g.pos[k*3]-x)**2 + (g.pos[k*3+1]-y)**2 + (g.pos[k*3+2]-z)**2; if (r2 < 9 * r * r) g.v[k] -= power * Math.exp(-r2 / (2 * r * r)); }
+  awake = true;
+}
+
+// ---------------------------------------------------------------- built-in models
+const hsv = (h, s, v) => [0, 2, 4].map(o => { const k = (o + h * 6) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); }).map((_, i, a) => [a[2], a[1], a[0]][i]);
+function paint(mesh, fn) {
+  const p = mesh.getVerticesData('position'), q = mesh.getVerticesData('normal'), c = new Float32Array(p.length / 3 * 4);
+  for (let i = 0; i < p.length / 3; i++) c.set([...fn(p[i*3], p[i*3+1], p[i*3+2], q[i*3], q[i*3+1], q[i*3+2]), 1], i * 4);
+  mesh.setVerticesData('color', c, false, 4); return mesh;
+}
+const BUILT_IN = {
+  figure(scene) {
+    const skin = [.8, .5, .34], top = [.08, .42, .47], legs = [.07, .1, .32], shoe = [.04, .04, .05], parts = [], caps = [];
+    const cap = (a, b, r, col) => { caps.push({ a, b, r });
+      const d = b.map((v, i) => v - a[i]), len = Math.hypot(...d);
+      const m = len < 1e-4 ? BABYLON.MeshBuilder.CreateSphere('p', { diameter: 2 * r, segments: 18 }, scene)
+        : BABYLON.MeshBuilder.CreateCapsule('p', { radius: r, height: len + 2 * r, tessellation: 22, capSubdivisions: 7 }, scene);
+      m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+      if (len >= 1e-4) { m.rotationQuaternion = new BABYLON.Quaternion(); BABYLON.Quaternion.FromUnitVectorsToRef(BABYLON.Vector3.Up(), new BABYLON.Vector3(d[0] / len, d[1] / len, d[2] / len), m.rotationQuaternion); }
+      parts.push(paint(m, () => col)); };
+    cap([0, 1.63, 0], [0, 1.63, 0], .19, skin); cap([0, 1.36, 0], [0, 1.46, 0], .07, skin);
+    cap([0, .98, 0], [0, 1.24, 0], .21, top); cap([-.09, .8, 0], [.09, .8, 0], .17, legs);
+    for (const s of [-1, 1]) {
+      cap([s * .3, 1.3, 0], [s * .5, 1.02, s > 0 ? .06 : -.02], .075, top); cap([s * .5, 1.02, s > 0 ? .06 : -.02], [s * .56, .74, s > 0 ? .26 : .1], .06, skin);
+      cap([s * .13, .74, 0], [s * .17, .4, s > 0 ? .1 : -.04], .105, legs); cap([s * .17, .4, s > 0 ? .1 : -.04], [s * .18, .04, s > 0 ? .02 : -.1], .08, legs);
+      cap([s * .18, .02, s > 0 ? .02 : -.1], [s * .19, .02, s > 0 ? .2 : .08], .07, shoe);
+    }
+    const sd = (c, x, y, z) => { const ab = c.b.map((v, i) => v - c.a[i]), l2 = ab[0]**2 + ab[1]**2 + ab[2]**2;
+      const t = l2 ? Math.max(0, Math.min(1, ((x - c.a[0]) * ab[0] + (y - c.a[1]) * ab[1] + (z - c.a[2]) * ab[2]) / l2)) : 0;
+      return Math.hypot(x - c.a[0] - ab[0] * t, y - c.a[1] - ab[1] * t, z - c.a[2] - ab[2] * t) - c.r; };
+    return { meshes: parts, inside: (x, y, z) => caps.some(c => sd(c, x, y, z) < -.012), mat: .75, crease: 0, target: 12000, lambda: .13 };   // short waves keep the arms from fusing to the body
+  },
+  knot(scene) {
+    const m = BABYLON.MeshBuilder.CreateTorusKnot('k', { radius: .7, tube: .2, radialSegments: 220, tubularSegments: 28, p: 2, q: 3 }, scene);
+    return { meshes: [paint(m, (x, y, z) => hsv((Math.atan2(z, x) / (2 * Math.PI) + 1) % 1, .75, Math.sin(18 * Math.atan2(y, Math.hypot(x, z) - .7)) > 0 ? .9 : .35))], mat: .1, crease: 1, target: 16000 };
+  },
+  cube(scene) {
+    const m = BABYLON.MeshBuilder.CreateBox('b', { size: 1.5 }, scene);
+    return { meshes: [paint(m, (x, y, z, nx, ny) => Math.abs(ny) > .5 ? [.85, .55, .25] : Math.abs(nx) > .5 ? [.7, .25, .2] : [.25, .45, .7])], mat: 0, crease: 1, target: 6000 };
+  },
+};
+
+// ---------------------------------------------------------------- app
+function fail(msg) { $('error').textContent = msg; $('error').style.display = 'grid'; }
+async function start() {
+  if (!navigator.gpu) return fail('This demo needs WebGPU, which this browser does not provide. Try a current version of Chrome or Edge.');
+  const canvas = $('c'), engine = new BABYLON.WebGPUEngine(canvas, { antialias: false, adaptToDeviceRatio: false, enableAllFeatures: true });
+  await engine.initAsync(); engine.enableGPUTimingMeasurements = true;
+  const scene = new BABYLON.Scene(engine); scene.clearColor = new BABYLON.Color4(.012, .012, .016, 1);
+  const cam = new BABYLON.ArcRotateCamera('cam', -Math.PI / 2 - .45, 1.3, 4.6, BABYLON.Vector3.Zero(), scene);
+  cam.attachControl(canvas, true); cam.minZ = .05; cam.maxZ = 50; cam.fov = .8; cam.lowerRadiusLimit = 2.2; cam.upperRadiusLimit = 9; cam.wheelPrecision = 80; cam.panningSensibility = 0;
+  new BABYLON.HemisphericLight('h', new BABYLON.Vector3(0, 1, 0), scene).intensity = .45;
+  new BABYLON.DirectionalLight('d', new BABYLON.Vector3(.45, -.8, .4), scene).intensity = .9;
+  const C = BABYLON.Constants;
+
+  // GPU resources for the field
+  const mk3d = type => { const t = new BABYLON.RawTexture3D(null, DIM, DIM, DIM, C.TEXTUREFORMAT_RGBA, scene, false, false, C.TEXTURE_BILINEAR_SAMPLINGMODE, type, C.TEXTURE_CREATIONFLAG_STORAGE);
+    t.wrapU = t.wrapV = t.wrapR = C.TEXTURE_CLAMP_ADDRESSMODE; return t; };
+  const volTex = mk3d(C.TEXTURETYPE_HALF_FLOAT), colTex = mk3d(C.TEXTURETYPE_UNSIGNED_BYTE);
+  const packetBuf = new BABYLON.StorageBuffer(engine, MAXN * STRIDE * 4), cellBuf = new BABYLON.StorageBuffer(engine, CD ** 3 * 16), listBuf = new BABYLON.StorageBuffer(engine, MAXLIST * 4);
+  const ubo = new BABYLON.UniformBuffer(engine, undefined, undefined, 'params'); ubo.addUniform('half', 4); ubo.addUniform('wave', 4);
+  const bake = new BABYLON.ComputeShader('bake', engine, { computeSource: BAKE }, { bindingsMapping: {
+    params: { group: 0, binding: 0 }, packets: { group: 0, binding: 1 }, cells: { group: 0, binding: 2 }, lists: { group: 0, binding: 3 }, dst: { group: 0, binding: 4 }, dstCol: { group: 0, binding: 5 } } });
+  bake.setUniformBuffer('params', ubo); bake.setStorageBuffer('packets', packetBuf); bake.setStorageBuffer('cells', cellBuf); bake.setStorageBuffer('lists', listBuf);
+  bake.setStorageTexture('dst', volTex); bake.setStorageTexture('dstCol', colTex);
+
+  BABYLON.ShaderStore.ShadersStoreWGSL.resonantVertexShader = VERT; BABYLON.ShaderStore.ShadersStoreWGSL.resonantFragmentShader = FRAG;
+  const mat = new BABYLON.ShaderMaterial('resonant', scene, { vertex: 'resonant', fragment: 'resonant' }, {
+    attributes: ['position'], uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'pings', 'misc', 'screen'], samplers: ['vol', 'col'], shaderLanguage: BABYLON.ShaderLanguage.WGSL });
+  mat.setTexture('vol', volTex); mat.setTexture('col', colTex); mat.backFaceCulling = false;
+  const box = BABYLON.MeshBuilder.CreateBox('volume', { size: 2 * HALF, sideOrientation: BABYLON.Mesh.BACKSIDE }, scene); box.material = mat; box.isPickable = false;
+  mat.backFaceCulling = true;
+  const triMat = new BABYLON.StandardMaterial('tri', scene); triMat.backFaceCulling = false; triMat.specularColor = new BABYLON.Color3(.12, .12, .12);
+  let triMesh = null;
+
+  const pdata = new Float32Array(MAXN * STRIDE);
+  function uploadPackets() {
+    const g = G; refreshPhase();
+    for (let i = 0, k = 0; i < g.n; i++, k += STRIDE) { const j = i * 3;
+      pdata[k] = g.pos[j]; pdata[k+1] = g.pos[j+1]; pdata[k+2] = g.pos[j+2]; pdata[k+3] = g.st;
+      pdata[k+4] = g.nor[j]; pdata[k+5] = g.nor[j+1]; pdata[k+6] = g.nor[j+2]; pdata[k+7] = g.sn;
+      pdata[k+8] = g.eff[i]; pdata[k+9] = g.amp; pdata[k+10] = g.sharp[i]; pdata[k+11] = model.mat;
+      pdata[k+12] = g.col[j]; pdata[k+13] = g.col[j+1]; pdata[k+14] = g.col[j+2]; }
+    packetBuf.update(pdata, 0, g.n * STRIDE * 4);
+    ubo.updateFloat4('half', HALF, HALF, HALF, g.n); ubo.updateFloat4('wave', 2 * Math.PI / P.lambda, P.sharp, VOX, CD); ubo.update();
+  }
+  let bakeReady = false;
+  async function runBake() { uploadPackets(); if (bakeReady) bake.dispatch(DIM / 4, DIM / 4, DIM / 4); else { await bake.dispatchWhenReady(DIM / 4, DIM / 4, DIM / 4); bakeReady = true; } }
+  function rebuild() {
+    const t = performance.now(); build(); buildMs = performance.now() - t;
+    cellBuf.update(G.cells); listBuf.update(G.lists, 0, G.lists.byteLength); dirty = true; metricAt = performance.now() + 150;
+  }
+
+  async function setModel(def, name) {
+    let pts, soup = null;
+    if (def.pts) pts = def.pts;
+    else {
+      soup = await soupFromMeshes(def.meshes); def.meshes.forEach(m => m.dispose());
+      if (!soup.nT) throw new Error('No triangles found in that file');
+      const target = Math.min(def.target ?? 16000, MAXN);
+      pts = progressive(scatter(soup, target * 6, seeded(11), def.inside), target);
+    }
+    model = { name, pts, soup, mat: def.mat ?? .3, crease: def.crease ?? 1, probe: soup ? scatter(soup, 500, seeded(99), def.inside) : null };
+    triMesh?.dispose(); triMesh = null;
+    if (soup) {
+      triMesh = new BABYLON.Mesh('triangles', scene); const vd = new BABYLON.VertexData(), nv = soup.nT * 3, rgba = new Float32Array(nv * 4);
+      for (let i = 0; i < nv; i++) rgba.set([soup.col[i*3] ** .4545, soup.col[i*3+1] ** .4545, soup.col[i*3+2] ** .4545, 1], i * 4);
+      vd.positions = soup.pos; vd.normals = soup.nor; vd.colors = rgba; vd.indices = Uint32Array.from({ length: nv }, (_, i) => i); vd.applyToMesh(triMesh); triMesh.material = triMat;
+    }
+    const c = $('count'); c.max = pts.n; c.value = P.count = pts.n; c.previousElementSibling.textContent = pts.n;
+    const l = $('lambda'); l.value = P.lambda = def.lambda ?? .2; l.previousElementSibling.textContent = P.lambda.toFixed(2);
+    rebuild(); applyMode(); $('cmp').innerHTML = ''; $('model').value = BUILT_IN[name] ? name : 'file';
+  }
+  function applyMode() { const tri = P.mode === 3 && triMesh; box.setEnabled(!tri); triMesh?.setEnabled(!!tri); }
+
+  // ---- input
+  let pings = [], lastPing = -1e9, now = 0, dirty = true, metric = null, metricAt = 0, buildMs = 0;
+  function ping() { lastPing = now; pings.push({ t0: now }); if (pings.length > 4) pings.shift(); }
+  function pick(x, y) {
+    const r = scene.createPickingRay(x, y, BABYLON.Matrix.Identity(), cam), o = r.origin, d = r.direction, g = G; let best = null;
+    for (let i = 0; i < g.n; i++) { const j = i * 3, rx = g.pos[j] - o.x, ry = g.pos[j+1] - o.y, rz = g.pos[j+2] - o.z, t = rx * d.x + ry * d.y + rz * d.z;
+      if (g.nor[j] * d.x + g.nor[j+1] * d.y + g.nor[j+2] * d.z < 0 && rx*rx + ry*ry + rz*rz - t * t < (1.3 * g.st) ** 2 && (!best || t < best.t)) best = { t, i }; }
+    return best;
+  }
+  let down = null;
+  canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+  canvas.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && P.mode !== 3) { const r = canvas.getBoundingClientRect(), h = pick((e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height); if (h) strike(h.i); } down = null; });
+  addEventListener('keydown', e => { if (e.code === 'Space' && !e.target.closest?.('button,summary,input,select')) { e.preventDefault(); ping(); } });
+  const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%' };
+  for (const id in show) { const el = $(id), out = el.previousElementSibling, sync = () => { P[id] = +el.value; out.textContent = show[id](P[id]); };
+    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (id === 'pen') return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else rebuild(); }); }
+  $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.mode = +b.dataset.mode; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
+  $('ping').addEventListener('click', ping);
+  $('model').addEventListener('change', e => setModel(BUILT_IN[e.target.value](scene), e.target.value));
+  $('save').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([encode(model.pts, G.n, model)])); a.download = model.name + '.rsp'; a.click(); URL.revokeObjectURL(a.href); });
+  async function openFile(file) {
+    try {
+      if (/\.rsp$/i.test(file.name)) { const d = decode(await file.arrayBuffer()); await setModel(d, file.name.replace(/\.rsp$/i, '')); return; }
+      const res = await BABYLON.SceneLoader.ImportMeshAsync('', '', file, scene), meshes = res.meshes.filter(m => m.getTotalVertices?.() > 0);
+      await setModel({ meshes, mat: .3, crease: 1, target: 16000 }, file.name.replace(/\.[^.]+$/, ''));
+      for (const m of res.meshes) m.dispose(); for (const t of res.transformNodes ?? []) t.dispose();
+    } catch (e) { console.error(e); $('stats').textContent = 'Could not open that file: ' + e.message; }
+  }
+  $('file').addEventListener('change', e => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ''; });
+  if (innerWidth < 600) $('panel').open = false;
+  const centre = () => { cam.targetScreenOffset.x = $('panel').open && innerWidth >= 600 ? -cam.radius * Math.tan(cam.fov / 2) * 300 / innerHeight : 0; };   // keep the model clear of the panel
+  $('panel').addEventListener('toggle', centre); scene.onBeforeRenderObservable.add(centre);
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // ---- frame
+  function setUniforms(w, h) {
+    const ages = [0, 1, 2, 3].map(i => pings[i] ? now - pings[i].t0 : -1);
+    mat.setVector3('camPos', eye()); mat.setVector4('wave', new BABYLON.Vector4(2 * Math.PI / P.lambda, THR, P.pen, P.mode));
+    mat.setVector4('pings', new BABYLON.Vector4(...ages)); mat.setVector4('misc', new BABYLON.Vector4(VOX, PING_SPEED, calm ? .7 : .28, HALF));
+    mat.setVector4('screen', new BABYLON.Vector4(2 * Math.tan(cam.fov / 2) / h, 0, 0, 0));
+  }
+  // The true eye point: the screen offset that clears the panel shifts it away from cam.position.
+  const eye = () => BABYLON.Matrix.Invert(cam.getViewMatrix()).getTranslation();
+  let last = performance.now(), acc = 0, avg = 16, statAt = 0;
+  engine.runRenderLoop(() => {
+    if (!model) return;
+    const ms = performance.now(), dt = Math.min((ms - last) / 1000, .05); avg += (Math.min(ms - last, 200) - avg) * .05; last = ms; now += dt;
+    if ($('auto').checked && now - lastPing > 5) ping();
+    if (awake) { acc += dt; let e = 1; const sub = Math.min(1 / 240, .3 * G.h / (1.7 - .8 * model.mat));   // small packets need small steps to stay stable
+      while (acc > sub) { e = stepWaves(sub); acc -= sub; } dirty = true; if (e < 2e-4) { awake = false; G.u.fill(0); G.v.fill(0); } }
+    if (dirty || bakeEveryFrame) { dirty = false; runBake(); }
+    if (metricAt && ms > metricAt) { metricAt = 0; refreshPhase(); metric = measure(); }
+    setUniforms(engine.getRenderWidth(), engine.getRenderHeight()); scene.render();
+    if (ms > statAt) { statAt = ms + 500; const pct = v => isNaN(v) ? 'no surface' : v < .01 ? 'under 0.01%' : v.toFixed(2) + '%', m = metric;
+      $('stats').innerHTML = [`${G.n.toLocaleString()} packets, ${(G.n * 16 / 1024).toFixed(0)} KB as a file`,
+        ...(m ? [`Holes: ${m.holes.toFixed(1)}%`, `Surface error: ${pct(m.rms)} of model size`] : [model.probe ? 'Measuring…' : 'Loaded from packets: no source mesh to measure against']),
+        `${Math.round(1000 / avg)} frames per second`].join('<br>'); }
+  });
+  addEventListener('resize', () => { if (!benchSize) engine.resize(); });
+
+  // ---- comparison against the same model drawn as ordinary triangles
+  // GPU time per frame comes from the graphics card's own timers, averaged over real frames.
+  const gpuMs = (counter, frames = 45, skip = 12) => new Promise(done => { const got = []; let seen = 0;
+    const ob = scene.onAfterRenderObservable.add(() => { if (++seen > skip) got.push(counter().counter.current / 1e6);
+      if (got.length >= frames) { scene.onAfterRenderObservable.remove(ob); got.sort((x, y) => x - y); done(got[got.length >> 1]); } }); });
+  let benchSize = null, bakeEveryFrame = false;
+  async function compare(w = 1920, h = 1080) {
+    if (!triMesh) return null; const keep = P.mode, out = { w, h, packets: G.n, tris: model.soup.nT };
+    benchSize = [w, h]; engine.setSize(w, h);
+    for (const [key, mode] of [['lit', 1], ['echo', 0], ['tri', 3]]) { P.mode = mode; applyMode(); if (mode === 0) pings = [{ t0: now - 2.5 }]; out[key] = await gpuMs(() => engine.gpuTimeInFrameForMainPass); }
+    P.mode = 1; applyMode(); bakeEveryFrame = true; out.bake = await gpuMs(() => bake.gpuTimeInFrame); bakeEveryFrame = false;
+    out.packetBytes = G.n * 16; out.meshBytes = model.soup.nT * 3 * 27;      // position + normal as floats, colour as bytes, per corner
+    out.fieldBytes = DIM ** 3 * 12; out.buildMs = buildMs;
+    P.mode = keep; applyMode(); benchSize = null; engine.resize(); return out;
+  }
+  $('bench').addEventListener('click', async () => {
+    $('cmp').textContent = 'Measuring…'; const r = await compare(); if (!r) { $('cmp').textContent = 'No triangle version of this model to compare with.'; return; }
+    const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`, ms = v => v.toFixed(2) + ' ms', kb = v => v > 2e6 ? (v / 1048576).toFixed(1) + ' MB' : (v / 1024).toFixed(0) + ' KB';
+    $('cmp').innerHTML = `At ${r.w}×${r.h}, per frame:<table>${row('Packets, lit', ms(r.lit))}${row('Packets, echo', ms(r.echo))}${row(`Triangles (${r.tris.toLocaleString()})`, ms(r.tri))}${row('Re-sum field after a change', ms(r.bake))}${row('Packet file', kb(r.packetBytes))}${row('Triangle data', kb(r.meshBytes))}${row('Field in GPU memory', kb(r.fieldBytes))}</table>`;
+  });
+
+  window.rs = { P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+    get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
+  await setModel(BUILT_IN.figure(scene), 'figure');
+}
+start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
+</script>
+</body>
+</html>

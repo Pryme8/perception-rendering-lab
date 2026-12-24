@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Resonant surfaces</title>
+<style>
+  :root { color-scheme: dark; --ink:#ece7df; --dim:#a39d94; --line:#ffffff24; --hot:#f2a36b; }
+  * { box-sizing: border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#0b0b0e; color:var(--ink);
+    font:14px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+  canvas:active { cursor:grabbing; }
+  #panel { position:fixed; left:16px; top:16px; width:264px; max-height:calc(100% - 32px); overflow:auto;
+    background:#131318e6; border:1px solid var(--line); border-radius:8px; }
+  summary { padding:10px 14px; font-weight:600; cursor:pointer; }
+  .body { padding:2px 14px 14px; display:grid; gap:12px; }
+  .modes { display:grid; grid-template-columns:repeat(3,1fr); border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  #shape { grid-template-columns:repeat(2,1fr); }
+  button { font:inherit; color:inherit; background:none; border:0; padding:7px 4px; cursor:pointer; }
+  .modes button[aria-pressed=true] { background:var(--ink); color:#131318; }
+  #ping { background:var(--hot); color:#1c1009; font-weight:600; border-radius:6px; }
+  label { display:grid; grid-template-columns:1fr auto; gap:2px 8px; }
+  label output { color:var(--dim); font-variant-numeric:tabular-nums; }
+  label input[type=range] { grid-column:1/-1; width:100%; margin:0; accent-color:var(--hot); }
+  label.check { grid-template-columns:auto 1fr; align-items:center; }
+  .check input { accent-color:var(--hot); margin:0; }
+  #stats { color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; border-top:1px solid var(--line); padding-top:10px; }
+  #hint { position:fixed; right:16px; bottom:14px; color:var(--dim); font-size:13px; pointer-events:none; }
+  #error { position:fixed; inset:0; display:none; place-content:center; padding:24px; text-align:center; background:#0b0b0e; }
+  :focus-visible { outline:2px solid var(--hot); outline-offset:2px; }
+  @media (max-width:600px) { #hint { display:none; } #panel { max-height:55%; } }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Two surfaces made of wave packets. Click to strike, drag to orbit."></canvas>
+<details id="panel" open>
+  <summary>Resonant surfaces</summary>
+  <div class="body">
+    <div class="modes" id="modes">
+      <button data-mode="0" aria-pressed="true">Echo</button>
+      <button data-mode="1" aria-pressed="false">Shape</button>
+      <button data-mode="2" aria-pressed="false">Wave slice</button>
+    </div>
+    <div class="modes" id="shape" role="group" aria-label="Left object">
+      <button data-shape="sphere" aria-pressed="false">Sphere</button>
+      <button data-shape="cube" aria-pressed="true">Cube</button>
+    </div>
+    <button id="ping">Send ping</button>
+    <label class="check"><input type="checkbox" id="auto" checked>Repeat every 5 seconds</label>
+    <label>Packets per object<output></output><input type="range" id="count" min="100" max="2400" step="50" value="1400"></label>
+    <label>Wavelength<output></output><input type="range" id="lambda" min="0.25" max="1" step="0.01" value="0.6"></label>
+    <label>Phase coherence<output></output><input type="range" id="coh" min="0" max="1" step="0.01" value="1"></label>
+    <label>Edge sharpness<output></output><input type="range" id="sharp" min="0" max="80" step="1" value="30"></label>
+    <label>Separation<output></output><input type="range" id="sep" min="0" max="1.25" step="0.01" value="1.2"></label>
+    <label>Penetration<output></output><input type="range" id="pen" min="0" max="0.9" step="0.01" value="0.35"></label>
+    <div id="stats"></div>
+  </div>
+</details>
+<div id="hint">Click a surface to strike it. Drag to orbit, scroll to zoom, Space to ping.</div>
+<div id="error" role="alert"></div>
+
+<script type="module">
+// ---------------------------------------------------------------- constants
+const DIM = [176, 104, 104], HALF = [2.6, 1.5, 1.5];
+const THR = 0.3, PING_SPEED = 3, MAX_N = 2400, STRIDE = 12;
+const MATERIAL = [               // surface-wave speed, damping, restoring spring
+  { c: 1.7, damp: 0.7, spring: 5 },   // bell: rings for a long time
+  { c: 0.9, damp: 3.2, spring: 12 },  // soft: absorbs
+];
+const $ = id => document.getElementById(id);
+const P = { count: 1400, lambda: .6, coh: 1, sep: 1.2, pen: .35, sharp: 30, mode: 0, shape: 'cube' };
+
+// ---------------------------------------------------------------- shaders
+const COMMON = /* wgsl */`
+struct U {
+  pos: vec4f, right: vec4f,   // pos.w = sideways shift that clears the panel
+  up: vec4f, fwd: vec4f,   // up.w = tan(fov/2), right.w = aspect * that, fwd.w = sharpness p
+  half: vec4f,                                       // w = packet count
+  wave: vec4f,                                       // K, threshold, penetration, mode
+  pings: vec4f,                                      // ages in seconds, negative = off
+  view: vec4f,                                       // width, height, ping speed, ambient
+};
+@group(0) @binding(0) var<uniform> u: U;`;
+
+// Sums every packet into a complex field, once per voxel.
+const BAKE = COMMON + /* wgsl */`
+struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, mat: f32, pad: f32 };
+@group(0) @binding(1) var<storage, read> packets: array<Packet>;
+@group(0) @binding(2) var dst: texture_storage_3d<rgba16float, write>;
+var<workgroup> list: array<u32, 256>;
+var<workgroup> count: atomic<u32>;
+var<workgroup> nearest: atomic<u32>;
+
+// Lower bound on the distance from x to the disc of surface this packet supports.
+fn discDistance(k: Packet, x: vec3f) -> vec3f {
+  let r = x - k.p; let dn = abs(dot(r, k.n)); let dt = sqrt(max(dot(r, r) - dn * dn, 0.));
+  return vec3f(length(max(vec2f(dt - 2. * k.st, dn - 1.5 * k.sn), vec2f(0.))), dt, dn);
+}
+@compute @workgroup_size(4, 4, 4)
+fn main(@builtin(workgroup_id) wid: vec3u, @builtin(global_invocation_id) id: vec3u,
+        @builtin(local_invocation_index) li: u32) {
+  let dim = vec3f(textureDimensions(dst));
+  let vox = 2. * u.half.xyz / dim;
+  let centre = (vec3f(wid) * 4. + 2.) * vox - u.half.xyz;
+  let br = length(vox) * 2.;
+  let n = u32(u.half.w);
+  if (li == 0u) { atomicStore(&nearest, 0xffffffffu); }
+  workgroupBarrier();
+  for (var i = li; i < n; i += 64u) {
+    let k = packets[i]; let d = discDistance(k, centre);
+    atomicMin(&nearest, u32(max(d.x - br, 0.) * 4096.));
+    if (d.y < 3. * k.st + br && d.z < 3. * k.sn + br) {
+      let s = atomicAdd(&count, 1u); if (s < 256u) { list[s] = i; }
+    }
+  }
+  workgroupBarrier();
+  let x = (vec3f(id) + .5) * vox - u.half.xyz;
+  let m = min(atomicLoad(&count), 256u);
+  // Each wave is e^((p + iK) d): it grows outside its face and fades inside, so where faces
+  // overlap the outermost one sets the phase. p = 0 is the plain symmetric wave.
+  // The growth is divided out again per object, leaving the envelopes to set the amplitude.
+  var sum: array<vec2f, 2>; var grown: array<f32, 2>; var env: array<f32, 2>;
+  var safe = f32(atomicLoad(&nearest)) / 4096.;
+  if (m > 0u) { safe = 1e3; }
+  for (var j = 0u; j < m; j++) {
+    let k = packets[list[j]]; let d = discDistance(k, x);
+    let a = k.amp * exp(-.5 * (d.y * d.y / (k.st * k.st) + d.z * d.z / (k.sn * k.sn)));
+    let dist = dot(x - k.p, k.n); let ph = u.wave.x * dist + k.phase;
+    let g = a * exp(clamp(u.fwd.w * dist, -60., 60.)); let o = u32(k.mat);
+    sum[o] += g * vec2f(cos(ph), sin(ph)); grown[o] += g; env[o] += a;
+    safe = min(safe, d.x);
+  }
+  let psi = sum[0] * env[0] / max(grown[0], 1e-30) + sum[1] * env[1] / max(grown[1], 1e-30);
+  textureStore(dst, id, vec4f(psi, safe, env[1] / max(env[0] + env[1], 1e-5)));
+}`;
+
+const DRAW = COMMON + /* wgsl */`
+@group(0) @binding(1) var vol: texture_3d<f32>;
+@group(0) @binding(2) var smp: sampler;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.);
+}
+fn field(p: vec3f) -> vec4f { return textureSampleLevel(vol, smp, p / (2. * u.half.xyz) + .5, 0.); }
+fn normalAt(p: vec3f) -> vec3f {              // gradient of Im(psi), i.e. of phase where phase = 0
+  let e = vec2f(.03, 0.);
+  return normalize(vec3f(field(p + e.xyy).y - field(p - e.xyy).y,
+    field(p + e.yxy).y - field(p - e.yxy).y, field(p + e.yyx).y - field(p - e.yyx).y) + 1e-9);
+}
+fn echoLevel(d: f32, mat: f32) -> f32 {       // what the viewer has heard back from range d so far
+  var g = u.view.w;
+  for (var i = 0; i < 4; i++) {
+    let tau = u.pings[i] - 2. * d / u.view.z;
+    if (u.pings[i] < 0. || tau < 0.) { continue; }
+    let ring = 1. + mix(.3, .0, mat) * cos(tau * 9.);
+    g += (1. - exp(-tau * 25.)) * (exp(-tau * mix(.75, 1.8, mat)) * ring + .8 * exp(-tau * 9.));
+  }
+  return g;
+}
+fn finish(c: vec3f, px: vec2f) -> vec4f {
+  let n = fract(52.9829189 * fract(dot(px, vec2f(.06711056, .00583715)))) - .5;
+  return vec4f(pow(1. - exp(-max(c, vec3f(0.))), vec3f(1. / 2.2)) + n / 255., 1.);
+}
+@fragment fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
+  let ro = u.pos.xyz;
+  let rd = normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz);
+  let bg = vec3f(.0036, .0034, .0046) * (1.3 - .5 * length(uv));
+  let K = u.wave.x; let thr = u.wave.y; let mode = u.wave.w;
+
+  if (mode > 1.5) {                                    // cut through the field at z = 0
+    let t = -ro.z / rd.z; let p = ro + rd * t;
+    if (t < 0. || any(abs(p) > u.half.xyz)) { return finish(bg, frag.xy); }
+    let f = field(p); let a = length(f.xy); let ph = atan2(f.y, f.x);
+    let warm = vec3f(1., .42, .14); let cool = vec3f(.12, .42, .95);
+    var c = mix(cool, warm, .5 + .5 * sin(ph)) * (.35 + .65 * cos(ph) * cos(ph)) * a * 1.1;
+    let line = 1. - smoothstep(.006, .014, abs(ph) / K);
+    c = mix(c, vec3f(3.), line * step(thr, f.x));
+    return finish(bg + c, frag.xy);
+  }
+
+  let a = (-u.half.xyz - ro) / rd; let b = (u.half.xyz - ro) / rd;
+  let lo = min(a, b); let hi = max(a, b);
+  var t = max(max(lo.x, max(lo.y, lo.z)), 0.); let end = min(hi.x, min(hi.y, hi.z));
+  var prev = vec4f(0.); var tp = t; var carry = 1.; var hits = 0;
+  var re = vec3f(0.); var im = vec3f(0.); var sum = vec3f(0.); var fringe = 1.;
+  let kc = vec3f(40., 43.5, 47.);                      // the ping's three frequencies
+  for (var i = 0; i < 260 && t < end; i++) {
+    let f = field(ro + rd * t);
+    if ((prev.y >= 0.) != (f.y >= 0.) && hits < 4) {
+      let s = prev.y / (prev.y - f.y);
+      if (mix(prev.x, f.x, s) > thr) {                 // phase crosses zero where waves agree
+        let d = mix(tp, t, s); let p = ro + rd * d;
+        var n = normalAt(p); let facing = abs(dot(n, rd)); let mat = clamp(field(p).w, 0., 1.);
+        if (mode > .5) {
+          if (dot(n, rd) > 0.) { n = -n; }
+          let base = mix(vec3f(.95, .52, .26), vec3f(.28, .55, .8), mat);
+          let l = max(dot(n, normalize(vec3f(-.4, .8, .5))), 0.);
+          return finish(base * (.12 + l * 1.1 + .15 * max(n.y, 0.)), frag.xy);
+        }
+        let tint = mix(vec3f(1., .6, .33), vec3f(.36, .72, 1.), mat);
+        let refl = mix(.16 + .3 * facing + .75 * pow(facing, 7.), .1 + .55 * facing, mat);
+        let amp = tint * refl * carry * echoLevel(d, mat);
+        // fringes narrower than a pixel lose contrast instead of aliasing
+        let blur = 2. * kc.y * d * 2. * u.up.w / u.view.y * sqrt(1. - facing * facing) / max(facing, .05);
+        let keep = exp(-.35 * blur * blur);
+        if (hits == 0) { fringe = keep; }
+        re += amp * cos(2. * kc * d) * keep; im += amp * sin(2. * kc * d) * keep; sum += amp;
+        carry *= u.wave.z; hits++;
+        if (carry < .02) { break; }
+      }
+    }
+    prev = f; tp = t;
+    if (length(f.xy) > .15) { t += max(abs(atan2(f.y, f.x)) / K * .7, .018); }
+    else { t += max(f.z, .025); }
+  }
+  // Echoes add as complex waves against a steady reference, so depth shows as interference.
+  let r = .55 * sum;
+  let I = (re + r) * (re + r) + im * im + .25 * sum * sum * (1. - fringe);
+  return finish(bg + I * 1.5 + sum * .08, frag.xy);
+}`;
+
+// ---------------------------------------------------------------- packets
+const blobR = (x, y, z) => .86 + .15 * Math.sin(2.6 * x + 1) * Math.cos(2.9 * y) + .12 * Math.sin(3.1 * z + 2 * y);
+const RADIUS = [() => .9, blobR];
+const norm = v => { const l = Math.hypot(...v) || 1; return v.map(a => a / l); };
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+function fib(i, n, twist = 0) {
+  const y = 1 - 2 * (i + .5) / n, r = Math.sqrt(1 - y * y), a = i * 2.399963229728653 + twist;
+  return [r * Math.cos(a), y, r * Math.sin(a)];
+}
+let objs = [], jitter = [];
+const seeded = s => () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32);
+{ const rnd = seeded(7); for (let i = 0; i < MAX_N * 2; i++) jitter.push(rnd() * 2 - 1); }
+
+const CUBE = .75;                 // half the cube's side
+function build(o) {
+  const cube = o === 0 && P.shape === 'cube', side = Math.round(Math.sqrt(P.count / 6));
+  const n = cube ? 6 * side * side : P.count, R = RADIUS[o], K = 2 * Math.PI / P.lambda;
+  const g = { n, pos: new Float64Array(n * 3), nor: new Float64Array(n * 3), st: new Float64Array(n),
+    phase: new Float64Array(n), u: new Float64Array(n), v: new Float64Array(n), acc: new Float64Array(n), sn: P.lambda * .25 };
+  const at = d => { const e = norm(d), r = R(...e); return e.map(a => a * r); };
+  if (cube) for (let i = 0; i < n; i++) {        // an even grid of packets on each face
+    const f = Math.floor(i / (side * side)), k = i % (side * side), ax = f >> 1, sg = f & 1 ? -1 : 1;
+    const j = i * 3; g.nor[j + ax] = sg; g.pos[j + ax] = sg * CUBE;
+    g.pos[j + (ax + 1) % 3] = ((k % side + .5) / side * 2 - 1) * CUBE;
+    g.pos[j + (ax + 2) % 3] = ((Math.floor(k / side) + .5) / side * 2 - 1) * CUBE;
+    g.st[i] = 1.1 * 2 * CUBE / side;
+  } else for (let i = 0; i < n; i++) {
+    const d = fib(i, n), p = at(d), t = norm(cross(d, Math.abs(d[1]) < .9 ? [0,1,0] : [1,0,0])), b = cross(d, t), h = 1e-3;
+    const diff = q => { const A = at(d.map((a, j) => a + h * q[j])), B = at(d.map((a, j) => a - h * q[j])); return A.map((a, j) => a - B[j]); };
+    let m = norm(cross(diff(t), diff(b))); if (dot(m, d) < 0) m = m.map(a => -a);
+    g.pos.set(p, i * 3); g.nor.set(m, i * 3);
+    g.st[i] = 1.1 * Math.hypot(...p) * Math.sqrt(4 * Math.PI / n / dot(m, d));
+  }
+  g.amp = 1 / (2 * Math.PI * 1.21);              // makes |psi| = 1 on a coherent surface
+  // Phase lock: nudge each packet so the summed phase, not just its own, is zero at its centre.
+  for (let pass = 0; pass < 2; pass++) {
+    const fix = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const f = psi(g, K, g.pos[i*3], g.pos[i*3+1], g.pos[i*3+2], 0); fix[i] = Math.atan2(f[1], f[0]); }
+    for (let i = 0; i < n; i++) g.phase[i] -= fix[i];
+  }
+  // Neighbour links carry ripples from packet to packet (a wave equation on the surface).
+  const h = g.st.reduce((a, b) => a + b) / n / 1.1, reach = 1.9 * h, A = [], B = [], W = []; let mean = 0;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const dx = g.pos[i*3]-g.pos[j*3], dy = g.pos[i*3+1]-g.pos[j*3+1], dz = g.pos[i*3+2]-g.pos[j*3+2], r2 = dx*dx+dy*dy+dz*dz;
+    if (r2 < reach * reach) { const w = Math.exp(-r2 / (2 * h * h)); A.push(i); B.push(j); W.push(w); mean += 2 * w * r2 / n; }
+  }
+  g.a = Uint16Array.from(A); g.b = Uint16Array.from(B); g.w = Float64Array.from(W, w => w * 4 / mean);
+  return g;
+}
+function psi(g, K, x, y, z, coherenceLoss, base = 0) {
+  let re = 0, im = 0, grown = 0, env = 0; const q = 1 / (2 * g.sn * g.sn);
+  for (let i = 0, j = 0; i < g.n; i++, j += 3) {
+    const dx = x - g.pos[j], dy = y - g.pos[j+1], dz = z - g.pos[j+2], r2 = dx*dx + dy*dy + dz*dz, s = g.st[i];
+    if (r2 > 9 * (s * s + g.sn * g.sn)) continue;
+    const dn = dx * g.nor[j] + dy * g.nor[j+1] + dz * g.nor[j+2];
+    const a = g.amp * Math.exp(-(r2 - dn * dn) / (2 * s * s) - dn * dn * q);
+    const ph = K * dn + g.phase[i] + coherenceLoss * Math.PI * jitter[base + i];
+    const w = a * Math.exp(Math.max(-60, Math.min(60, P.sharp * dn)));
+    re += w * Math.cos(ph); im += w * Math.sin(ph); grown += w; env += a;
+  }
+  const k = env / Math.max(grown, 1e-30); return [re * k, im * k];
+}
+// First zero-phase crossing met coming inward along direction d, as a viewer would see it.
+function surfaceAlong(d, ideal, span, steps) {
+  const K = 2 * Math.PI / P.lambda; let prev = null;
+  for (let s = 0; s <= steps; s++) {
+    const r = ideal + span * (1 - 2 * s / steps), f = psi(objs[0], K, d[0]*r, d[1]*r, d[2]*r, 1 - P.coh);
+    if (prev && prev.f[1] * f[1] < 0) {
+      const k = prev.f[1] / (prev.f[1] - f[1]);
+      if (prev.f[0] + (f[0] - prev.f[0]) * k > THR) return prev.r + (r - prev.r) * k;
+    }
+    prev = { r, f };
+  }
+  return null;
+}
+// Compares the resting left object with the ideal shape. Errors are % of radius or half-width.
+function measure() {
+  const rms = a => a.length ? Math.sqrt(a.reduce((x, y) => x + y * y, 0) / a.length) * 100 : NaN, rays = 240; let miss = 0;
+  if (P.shape === 'sphere') {
+    const err = [];
+    for (let i = 0; i < rays; i++) { const r = surfaceAlong(fib(i, rays, 1.234), .9, .3 * P.lambda, 24); r === null ? miss++ : err.push(r / .9 - 1); }
+    return { holes: miss / rays * 100, rms: rms(err) };
+  }
+  const box = p => { const q = p.map(a => Math.abs(a) - CUBE); return Math.hypot(...q.map(a => Math.max(a, 0))) + Math.min(Math.max(...q), 0); };
+  const face = [], edge = [];
+  for (let i = 0; i < rays; i++) {
+    const d = fib(i, rays, 1.234), a = d.map(Math.abs).sort((x, y) => y - x), ideal = CUBE / a[0], r = surfaceAlong(d, ideal, .35, 40);
+    if (r === null) { miss++; continue; }
+    (CUBE * (1 - a[1] / a[0]) < .1 ? edge : face).push(box(d.map(x => x * r)) / CUBE);   // edge = within 0.1 of one
+  }
+  // Straight at an edge (several places along it) and at a corner: positive = sticks out, negative = cut back.
+  const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length * 100 : NaN;
+  const tip = v => { const l = Math.hypot(...v) * CUBE, r = surfaceAlong(norm(v), l, .5, 80); return r === null ? null : (r - l) / CUBE; };
+  const along = [-.5, -.3, -.1, .1, .3, .5].flatMap(t => [tip([1, 1, t]), tip([t, 1, 1]), tip([1, t, 1])]).filter(x => x !== null);
+  const corner = tip([1, 1, 1]);
+  return { holes: miss / rays * 100, rms: rms(face), edge: rms(edge), ridge: mean(along), corner: corner === null ? NaN : corner * 100 };
+}
+const centreX = o => (o ? 1 : -1) * P.sep;
+
+function stepWaves(dt) {
+  let energy = 0;
+  objs.forEach((g, o) => {
+    const m = MATERIAL[o], c2 = m.c * m.c, { u, v, acc, a, b, w } = g;
+    acc.fill(0);
+    for (let e = 0; e < a.length; e++) { const f = w[e] * (u[b[e]] - u[a[e]]); acc[a[e]] += f; acc[b[e]] -= f; }
+    const k = Math.exp(-m.damp * dt);
+    for (let i = 0; i < g.n; i++) { v[i] = (v[i] + dt * (c2 * acc[i] - m.spring * u[i])) * k; u[i] += dt * v[i]; energy = Math.max(energy, Math.abs(u[i]), Math.abs(v[i]) * .1); }
+  });
+  return energy;
+}
+function strike(o, i, power = 2.6) {
+  const g = objs[o], x = g.pos[i*3], y = g.pos[i*3+1], z = g.pos[i*3+2];
+  for (let k = 0; k < g.n; k++) {
+    const r2 = (g.pos[k*3]-x)**2 + (g.pos[k*3+1]-y)**2 + (g.pos[k*3+2]-z)**2;
+    g.v[k] -= power * Math.exp(-r2 / (2 * .15 ** 2));
+  }
+  awake = true;
+}
+
+// ---------------------------------------------------------------- camera and input
+const canvas = $('c'), cam = { yaw: .25, pitch: .22, zoom: 1 };
+function camera() {
+  const aspect = innerWidth / innerHeight, tan = .42, shift = $('panel').open && innerWidth >= 600 ? 280 / innerWidth : 0;
+  const dist = Math.max(5.2, 2.3 / (tan * aspect * (1 - shift)) + 1) * cam.zoom;
+  const cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), Math.cos(cam.yaw) * cp];
+  const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)];
+  return { pos: back.map(a => a * dist), right, up: cross(back, right), fwd: back.map(a => -a), tan, aspect, shift };
+}
+function pick(px, py) {
+  const c = camera(), x = (px / innerWidth * 2 - 1 - c.shift) * c.tan * c.aspect, y = (1 - py / innerHeight * 2) * c.tan;
+  const d = norm(c.fwd.map((f, i) => f + x * c.right[i] + y * c.up[i])); let best = null;
+  objs.forEach((g, o) => { for (let i = 0; i < g.n; i++) {
+    const r = [g.pos[i*3] + centreX(o) - c.pos[0], g.pos[i*3+1] - c.pos[1], g.pos[i*3+2] - c.pos[2]], t = dot(r, d);
+    if (dot([...g.nor.subarray(i*3, i*3+3)], d) < 0 && dot(r, r) - t * t < (g.st[i] * 1.2) ** 2 && (!best || t < best.t)) best = { t, o, i };
+  }});
+  return best;
+}
+const pointers = new Map(); let moved = 0, pinch = 0;
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); if (!pointers.size) moved = 0; pointers.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0; });
+canvas.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p[0], dy = e.clientY - p[1]; pointers.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy);
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()], d = Math.hypot(a[0]-b[0], a[1]-b[1]); if (pinch) zoom(pinch / d); pinch = d;
+  } else if (moved > 5) { cam.yaw -= dx * .006; cam.pitch = Math.max(-1.4, Math.min(1.4, cam.pitch + dy * .006)); }
+});
+canvas.addEventListener('pointerup', e => { if (pointers.delete(e.pointerId) && moved <= 5) { const h = pick(e.clientX, e.clientY); if (h) strike(h.o, h.i); } });
+canvas.addEventListener('pointercancel', e => pointers.delete(e.pointerId));
+const zoom = f => cam.zoom = Math.max(.5, Math.min(2, cam.zoom * f));
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * .001)); }, { passive: false });
+addEventListener('keydown', e => { if (e.code === 'Space' && !e.target.closest?.('button,summary,input')) { e.preventDefault(); ping(); } });
+
+let pings = [], lastPing = -1e9, now = 0;
+function ping() {
+  const c = camera(); lastPing = now;
+  pings.push({ t0: now, from: c.pos, done: objs.map(g => new Uint8Array(g.n)) }); if (pings.length > 4) pings.shift();
+}
+function pushSurfaces() {         // the outgoing front physically nudges each packet as it passes
+  for (const p of pings) { const r = (now - p.t0) * PING_SPEED; if (r > 14) continue;
+    objs.forEach((g, o) => { const done = p.done[o]; if (done.length !== g.n) return;
+      for (let i = 0; i < g.n; i++) { if (done[i]) continue;
+        const d = [g.pos[i*3] + centreX(o) - p.from[0], g.pos[i*3+1] - p.from[1], g.pos[i*3+2] - p.from[2]], l = Math.hypot(...d);
+        if (l < r) { done[i] = 1; const f = dot(d, g.nor.subarray(i*3, i*3+3)) / l; if (f < 0) { g.v[i] += .35 * f; awake = true; } }
+      } }); }
+}
+
+let rebuild = true, dirty = true, awake = false, metric = null, metricAt = 0;
+const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, sep: v => v.toFixed(2), pen: v => Math.round(v * 100) + '%' };
+for (const id in show) {
+  const el = $(id), out = el.previousElementSibling, sync = () => { P[id] = +el.value; out.textContent = show[id](P[id]); };
+  sync(); el.addEventListener('input', () => { sync(); if (id === 'count' || id === 'lambda' || id === 'sharp') rebuild = true; dirty = true; if (id !== 'pen' && id !== 'sep') metricAt = performance.now() + 200; });
+}
+$('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.mode = +b.dataset.mode;
+  for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); });
+$('shape').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.shape = b.dataset.shape; rebuild = true;
+  metricAt = performance.now() + 200; for (const x of $('shape').children) x.setAttribute('aria-pressed', x === b); });
+$('ping').addEventListener('click', ping);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches; if (calm) $('auto').checked = false;
+if (innerWidth < 600) $('panel').open = false;
+
+// ---------------------------------------------------------------- GPU
+function fail(msg) { $('error').textContent = msg; $('error').style.display = 'grid'; }
+async function start() {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) return fail('This demo needs WebGPU, which this browser or graphics driver does not provide. Try a current version of Chrome or Edge.');
+  const device = await adapter.requestDevice();
+  device.lost.then(i => { if (i.reason !== 'destroyed') fail('The graphics device was lost. Reload the page to continue.'); });
+  device.addEventListener('uncapturederror', e => { console.error(e.error.message); });
+  const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
+  const ubo = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const pbo = device.createBuffer({ size: MAX_N * 2 * STRIDE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const tex = device.createTexture({ size: DIM, dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+  const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const bake = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: BAKE }) } });
+  const mod = device.createShaderModule({ code: DRAW });
+  const draw = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: mod }, fragment: { module: mod, targets: [{ format }] } });
+  const bind = (pipe, res) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: res.map((resource, binding) => ({ binding, resource })) });
+  const bakeBind = bind(bake, [{ buffer: ubo }, { buffer: pbo }, tex.createView()]);
+  const drawBind = bind(draw, [{ buffer: ubo }, tex.createView(), smp]);
+  const pdata = new Float32Array(MAX_N * 2 * STRIDE), udata = new Float32Array(32);
+
+  let last = performance.now(), acc = 0, scale = 1, avg = 16, statAt = 0, tuneAt = last + 3000, cap = 1, capUntil = 0;
+  function upload() {
+    const K = 2 * Math.PI / P.lambda, lim = .3 * P.lambda; let k = 0;
+    objs.forEach((g, o) => { const cx = centreX(o);
+      for (let i = 0, j = 0; i < g.n; i++, j += 3, k += STRIDE) {
+        pdata[k] = g.pos[j] + cx; pdata[k+1] = g.pos[j+1]; pdata[k+2] = g.pos[j+2]; pdata[k+3] = g.st[i];
+        pdata[k+4] = g.nor[j]; pdata[k+5] = g.nor[j+1]; pdata[k+6] = g.nor[j+2]; pdata[k+7] = g.sn;
+        // Displacement is only ever a phase shift. The packets themselves never move.
+        pdata[k+8] = g.phase[i] + (1 - P.coh) * Math.PI * jitter[o * MAX_N + i] - K * lim * Math.tanh(g.u[i] / lim);
+        pdata[k+9] = g.amp; pdata[k+10] = o;
+      } });
+    device.queue.writeBuffer(pbo, 0, pdata, 0, k);
+  }
+  function frame(ms) {
+    requestAnimationFrame(frame);
+    const dt = Math.min((ms - last) / 1000, .05); avg += (Math.min(ms - last, 200) - avg) * .05; last = ms; if (dt <= 0) return;
+    now += dt;
+    if (rebuild) { objs = [build(0), build(1)]; rebuild = false; dirty = true; metricAt ||= 1; }
+    if ($('auto').checked && now - lastPing > 5) ping();
+    pushSurfaces();
+    if (awake) { acc += dt; let e = 1; while (acc > 1 / 240) { e = stepWaves(1 / 240); acc -= 1 / 240; } dirty = true;
+      if (e < 2e-4) { awake = false; objs.forEach(g => { g.u.fill(0); g.v.fill(0); }); } }
+    if (metricAt && ms > metricAt) { metric = measure(); metricAt = 0; }
+
+    // Step resolution down when frames run long, then retry upward now and then.
+    if (ms > tuneAt) { tuneAt = ms + 1000;
+      if (avg > 22 && scale > .5) { cap = scale - .1; capUntil = ms + 20000; scale = cap; }
+      else if (avg < 18.5 && scale < (ms < capUntil ? cap : 1) - .01) scale = Math.min(1, scale + .1); }
+    const dpr = Math.min(devicePixelRatio, 1.5) * scale, w = Math.max(1, Math.round(innerWidth * dpr)), h = Math.max(1, Math.round(innerHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const c = camera(), ages = [0,1,2,3].map(i => pings[i] ? now - pings[i].t0 : -1);
+    udata.set([...c.pos, c.shift, ...c.right, c.tan * c.aspect, ...c.up, c.tan, ...c.fwd, P.sharp, ...HALF, objs[0].n + objs[1].n,
+      2 * Math.PI / P.lambda, THR, P.pen, P.mode, ...ages, w, h, PING_SPEED, calm ? .7 : .28]);
+    device.queue.writeBuffer(ubo, 0, udata);
+    const enc = device.createCommandEncoder();
+    if (dirty) { upload(); const p = enc.beginComputePass(); p.setPipeline(bake); p.setBindGroup(0, bakeBind); p.dispatchWorkgroups(...DIM.map(d => d / 4)); p.end(); dirty = false; }
+    const p = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] });
+    p.setPipeline(draw); p.setBindGroup(0, drawBind); p.draw(3); p.end(); device.queue.submit([enc.finish()]);
+    if (ms > statAt) { statAt = ms + 500;
+      const pct = v => isNaN(v) ? 'no surface' : Math.abs(v) < .01 ? 'under 0.01%' : Math.abs(v).toFixed(2) + '%';
+      const lean = v => pct(v) + (isNaN(v) ? '' : v > 0 ? ' too far out' : ' cut back');
+      const m = metric, rows = !m ? [] : m.edge === undefined ? [`Sphere holes: ${m.holes.toFixed(1)}%`, `Sphere error: ${pct(m.rms)} of radius`]
+        : [`Cube holes: ${m.holes.toFixed(1)}%`, `Face error: ${pct(m.rms)}`, `Error near edges: ${pct(m.edge)}`, `Edge line: ${lean(m.ridge)}`, `Corner: ${lean(m.corner)}`, 'Errors are % of half-width'];
+      $('stats').innerHTML = rows.map(r => r + '<br>').join('') + `${Math.round(1000 / avg)} frames per second`; }
+  }
+  window.demo = { P, strike, ping, measure, psi, pick, device, adapter, get objs() { return objs; }, get scale() { return scale; }, get avg() { return avg; } };
+  requestAnimationFrame(frame);
+}
+start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
+</script>
+</body>
+</html>
