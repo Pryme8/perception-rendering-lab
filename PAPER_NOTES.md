@@ -129,3 +129,8 @@ parts adds 5.8% volume. One GPU only.
 Resonant surfaces: one bounce from the light passes' existing position, normal and colour (a reflective shadow map
 with no extra pass); 20 samples in the final pass, 0.015 to 0.272 ms at 777×949, by eye only, uncalibrated, no
 occlusion of the bounce. Owner wants bounced light tried in all methods: support maps and one thread not started.
+
+Update, same day: the per-pixel bounce is replaced by light gathered per packet (4 rays a frame against the first
+384 packets as discs, running average, carried to pixels by the wave sum). Sky visibility against mesh ray
+tracing: correlation 0.98 (knot) and 0.965 (figure); 0.25 to 0.30 ms. Gives occlusion and many bounces; the
+bounced part is not yet checked against a reference.
