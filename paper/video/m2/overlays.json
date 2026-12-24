@@ -12743,7 +12743,7 @@
             "length": 9.6,
             "content": {
               "kind": "text",
-              "text": "Architect and director: Andrew V. Butt Sr., aka Pryme8 (pronounced \"Primate\")\nCode, measurements, script and narration: Claude, an AI model made by Anthropic, working as Claude Code\nOptimisation pass: a second Claude session, audited by the first\nVoice: the Kokoro speech model (Apache-2.0), run on the same computer\nOverlays, edit and music bed: MusicMachine\nTown scene: Hill Valley, the Babylon.js demo scene",
+              "text": "Architect and director: Andrew V. Butt Sr., aka Pryme8 (pronounced \"Primate\")\nCode, measurements, script and narration: Claude, an AI model made by Anthropic, working as Claude Code\nOptimisation pass: a second Claude session, audited by the first\nVoice: the Kokoro speech model (Apache-2.0), run on the same computer\nOverlays, edit and music bed: MusicMachine\nTown scene: Hill Valley, the Babylon.js demo scene\nCode, report and demos: github.com/Pryme8/perception-rendering-lab",
               "font": "Segoe UI",
               "size": 0.04,
               "colour": "#f1eee7",
@@ -14400,16 +14400,9 @@
           {
             "media": "t1-compression-explainer",
             "start": 525.615,
-            "length": 23.833,
-            "offset": 40.0,
-            "speed": 0.5
-          },
-          {
-            "media": "t1-compression-explainer",
-            "start": 549.448,
-            "length": 14.692,
-            "offset": 51.817,
-            "freeze": true
+            "length": 38.525,
+            "offset": 30.0,
+            "speed": 0.5689
           },
           {
             "media": "s1-town-streaming",

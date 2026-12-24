@@ -29,7 +29,7 @@ L104  441.0- 452.5  w5-town-patches  x1.03
 L104  452.5- 464.0  w6-town-sealed  x1.03
 L109  464.0- 480.4  t2-thread-winding  x0.85
 L113  480.4- 525.6  t1-compression-explainer  x0.88
-L123  525.6- 564.1  t1-compression-explainer  x0.50  held 14.7 s
+L123  525.6- 564.1  t1-compression-explainer  x0.57
 L131  564.1- 582.3  s1-town-streaming  x0.93
 L135  582.3- 622.0  card: Does it beat the tools people already use?
 L143  622.0- 652.3  card: The score
