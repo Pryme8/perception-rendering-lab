@@ -267,6 +267,74 @@ Surfaces closer than about $`\lambda/2`$ fuse. Rays skimming a flat face can be 
 loses 2.6% of its pixels. One surface per pixel. No imported real-world model has been tested; all models
 are generated in the demo or converted from simple meshes. No animation of characters.
 
+### 2.8 Demonstrations, uses and a whole scene (added 2026-12-24)
+
+All of these are scenes in the same demo (`resonant/?scene=<name>`), drawn by the path of Section 2.3 with the
+shadows and gathered light of Section 3. Measured at 1280 by 800 on the one machine of Section 9.
+
+| Scene (`name`) | What it shows | Measured |
+|---|---|---|
+| One sum, everything (`show`) | Curved and sharp-edged shapes, shadows, gathered light from a glowing ball, a glass ball, mist, and the ball finding the floor through the collision query, in one picture | 37,707 packets; all passes together 4.1 ms of GPU time (timestamp queries) |
+| Artery with an aneurysm (`artery`) | Vessels of 3.0 to 4.4 mm inside see-through tissue; a click measures the width of the vessel there by walking inwards and asking the same sum for the opposite wall | 610 packets tested away from forks: median error 0.020 mm, 90th centile 0.044 mm, 26 (4.3%) wrong by more than a tenth, 6 with no answer; packet spacing 0.43 mm |
+| Molecule C60 (`c60`) | Sixty overlapping spheres at the corners of a truncated icosahedron, fused by the sum | 35,715 packets; 3.8% of probe points have no surface (the inward seams between atoms); error 0.98% of size |
+| Terrain from a noisy scan (`scan`) | Packets made straight from 150,000 points with a direction each; no triangle and no meshing step | Input noise 0.87% of size (RMS); summed surface 0.29% with the phase lock off, 0.52% with it on |
+| Liquid (`liquid`) | 1,792 particles moved by a small fluid solver (double-density relaxation); those at the skin carry packets, and the sum makes one surface | About 20 frames a second, limited by the solver on the CPU. A first test: the flow is not validated against anything |
+| City (`city`) | The Hill Valley town that Babylon.js uses as a demo scene, fetched at run time, cropped to the town and converted | See below |
+
+![The showcase scene](figures/res-show.png)
+
+*Figure 6. One sum, everything: nothing in this picture is a triangle, a shadow volume, a light probe or a collision mesh.*
+
+![Artery, molecule, terrain and liquid](figures/res-artery.png)
+
+*Figure 7. The artery scene. Further captures: `figures/res-c60.png`, `figures/res-scan.png`, `figures/res-liquid.png`.*
+
+**The terrain result is Proposition 3 at work.** With the phase lock off the surface is the weighted average of
+the packets' planes, so independent noise is averaged down (here by a factor of 3.0). The lock makes the surface
+pass through every packet centre, noise included. Clean models want the lock; measured points do not.
+
+**A whole scene.** The town has 352,223 triangles and 122 textures after the crop (the file also holds a sky dome
+a kilometre across). Converted to 168,831 packets (a request for 200,000):
+
+| | Packets | Triangles (same geometry, one draw call, colours at the corners, no shadows) |
+|---|---|---|
+| GPU time per frame | 6.3 ms with shadows and gathered light | 0.11 ms |
+| Data | 2.70 MB as 16-byte packets; 1.21 MB packed (below) | 28.5 MB as position, normal and colour per corner |
+| Rays that should hit a surface and do not | 5.8% (1,500 rays against the triangles) | reference |
+| Rays that land on a different layer | 7.3% | reference |
+| Error where both agree | median 0.0005% of scene size, 95th centile 0.61% | reference |
+| One-time conversion | about 32 s on the CPU: 20 s reading and flattening the scene, 6 s choosing packets, 5 s building | none |
+
+So a whole scene loads, is recognisable and keeps its textures as packet colours, at about sixty times the GPU
+cost of plain triangles and with a twentieth of a perfect picture missing. A packet here is 0.4 m across: thin
+things (railings, wires, leaf cards) and texture detail finer than that are lost. At 345,445 packets the build
+took 15 s and the frame rate fell to about 25. Three things were learned on the way: a square root of a number
+rounded just below zero had been making some flat-ground packets' sharpness undefined, which blanked 38% of the
+picture until fixed (it may also lie behind the grazing error of Section 2.7; not re-measured); the phase lock
+makes this scene worse (median error 1.4% with, 0.0003% without, at 345,445 packets), because layers closer than
+a wavelength disturb it; and the build needs a neighbour search finer than the grid's cells at this size.
+
+![Hill Valley as packets](figures/res-city.png)
+
+*Figure 8. Hill Valley from 168,831 packets. `figures/res-city-tri.png` is the same view as triangles.*
+
+**The same scene packed in thread order (Section 5).** Inside each level of detail the packets are put in the
+order of a nearest-unvisited walk, each is written as its difference from the one before, and the bytes are
+deflated (`.rsz`, "Save packed" in the demo). Levels stay in order, so a prefix is still a coarser model.
+
+| Hill Valley, 168,831 packets | Bytes | Per packet |
+|---|---|---|
+| Plain 16-byte records (`.rsp`) | 2,701,320 | 16.0 |
+| The same, deflated | 1,816,358 | 10.8 |
+| Progressive order, differences, deflate | 1,855,912 | 11.0 |
+| Thread order, differences, deflate (`.rsz`) | 1,210,163 | 7.2 |
+
+Packing took 0.30 s and unpacking 0.03 s. After a round trip every position and colour is the same integer as
+before and normals differ by at most 0.02 degrees; the picture drawn from the unpacked file differs from the
+original by 0.4 of 255 a channel on average, with 0.45% of lit pixels differing by more than 60 (packets within
+a level are now in a different order, which moves the gathering places of Section 3). The original scene file
+is 60.8 MB, but that includes full-size textures and the parts cropped away, so it is not a like-for-like figure.
+
 ## 3. Light gathered by the packets
 
 Direct light and shadows are per pixel. Everything else (sky, bounces, light from glowing objects) is
