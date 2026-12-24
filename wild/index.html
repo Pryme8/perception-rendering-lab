@@ -42,7 +42,7 @@
       <option value="torus">Torus, split by code</option>
       <option value="test">Accuracy shapes</option>
       <option value="bench">100 shapes</option></select></label>
-    <label>Draw with<select id="renderer"><option value="support">Support maps</option><option value="tri">Triangle meshes</option></select></label>
+    <label>Draw with<select id="renderer"><option value="proxy">Support maps</option><option value="support">Support maps, every pixel asks every part</option><option value="tri">Triangle meshes</option></select></label>
     <label>Triangle detail<select id="detail"><option value="2">320 per curved shape</option><option value="3">1,280</option><option value="4" selected>5,120</option><option value="5">20,480</option></select></label>
     <label>View<select id="mode">
       <option value="0">Lit</option><option value="1">Normals</option>
@@ -62,7 +62,7 @@
 <div id="error" role="alert"></div>
 <script type="module">
 import { split } from './split.js';
-import { icosphere, staticMesh } from './mesh.js';
+import { icosphere, staticMesh, polytope } from './mesh.js';
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
 
@@ -148,11 +148,12 @@ function splitScene(name) {
 const SCENES = { car: carScene, morph: morphScene, test: testScene, bench: benchScene, lblock: () => splitScene('lblock'), torus: () => splitScene('torus') };
 
 // ------------------------------------------------------------ shader
-const WGSL = filterable => /* wgsl */`
+const WGSL = (filterable, count = false) => /* wgsl */`
 struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, opt: vec4f, sun: vec4f, dbg: vec4f };
 // m0..m2: rows of the world-to-local matrix, w = centre. a: bound radius, map A, map B, blend. k: kind, cutter 1, cutter 2, exact type.
 struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, col: vec4f, k: vec4f, dims: vec4f, mid: vec4f };
 struct Hit { t: f32, n: vec3f, ok: bool };
+var<private> nSup: u32; var<private> nBall: u32; var<private> nHit: u32; var<private> nPortal: u32; var<private> nPolish: u32;   // work counters, read only by the profiler
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> parts: array<Part>;
 @group(0) @binding(2) var maps: texture_2d_array<f32>;
@@ -173,7 +174,7 @@ fn smap(layer: i32, n: vec3f) -> vec3f {
 // Farthest point of part pi in unit direction n, relative to its inside point. Blending two maps is a Minkowski blend:
 // every in-between is a valid convex shape, and no correspondence between the two shapes is needed.
 fn sup(pi: i32, n: vec3f) -> vec3f {
-  let a = parts[pi].a; var x = smap(i32(a.y), n);
+  let a = parts[pi].a; var x = smap(i32(a.y), n); ${count ? 'nSup += select(1u, 2u, a.w > 0.);' : ''}
   if (a.w > 0.) { x = mix(x, smap(i32(a.z), n), a.w); }
   return x - parts[pi].mid.xyz;
 }
@@ -198,27 +199,29 @@ fn enter(pi: i32, oo: vec3f, d: vec3f) -> Hit {
   var r: Hit; r.ok = false; r.t = 1e9; r.n = vec3f(0., 1., 0.);
   let rb = parts[pi].a.x; let o = oo - parts[pi].mid.xyz; let bq = dot(o, d);
   if (dot(o, o) - bq * bq > rb * rb) { return r; }
+  ${count ? 'nBall += 1u;' : ''}
   let e1 = normalize(cross(d, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(d.x) > .7))); let e2 = cross(d, e1);
   var w = vec2f(dot(o, e1), dot(o, e2)); if (dot(w, w) < 1e-12) { w = vec2f(1., 0.); }
-  var A = sup(pi, normalize(w.x * e1 + w.y * e2)); var a = vec2f(dot(A - o, e1), dot(A - o, e2));
+  var dA = normalize(w.x * e1 + w.y * e2); var A = sup(pi, dA); var a = vec2f(dot(A - o, e1), dot(A - o, e2));
   if (dot(a, w) < 0.) { return r; }
   w = -a; if (dot(w, w) < 1e-14) { w = vec2f(1., 0.); }
-  var B = sup(pi, normalize(w.x * e1 + w.y * e2)); var b = vec2f(dot(B - o, e1), dot(B - o, e2));
+  var dB = normalize(w.x * e1 + w.y * e2); var B = sup(pi, dB); var b = vec2f(dot(B - o, e1), dot(B - o, e2));
   if (dot(b, w) < 0.) { return r; }
-  var C = A; var c = a; var found = false;
+  var C = A; var c = a; var dC = dA; var found = false;
   for (var k = 0; k < 12; k++) {
     w = perp(b - a); if (dot(w, a) > 0.) { w = -w; }
     if (dot(w, w) < 1e-16) { return r; }
-    C = sup(pi, normalize(w.x * e1 + w.y * e2)); c = vec2f(dot(C - o, e1), dot(C - o, e2));
+    dC = normalize(w.x * e1 + w.y * e2); C = sup(pi, dC); c = vec2f(dot(C - o, e1), dot(C - o, e2));
     if (dot(c, w) < 0.) { return r; }
     var q = perp(c - a); if (dot(q, b - a) > 0.) { q = -q; }
-    if (dot(q, a) < 0.) { b = c; B = C; continue; }
+    if (dot(q, a) < 0.) { b = c; B = C; dB = dC; continue; }
     q = perp(c - b); if (dot(q, a - b) > 0.) { q = -q; }
-    if (dot(q, b) < 0.) { a = c; A = C; continue; }
+    if (dot(q, b) < 0.) { a = c; A = C; dA = dC; continue; }
     found = true; break;
   }
   if (!found) { return r; }
-  var n = -d; let iters = i32(u.view.w); let tol = 1e-4 * rb;
+  if (u.dbg.z > .5) { return refine(pi, o, d, e1, e2, A, B, C, a, b, c, dA, dB, dC, rb); }
+  let s2 = nSup; var n = -d; let iters = i32(u.view.w); let tol = 1e-4 * rb;
   for (var it = 0; it <= iters; it++) {
     var m = cross(B - A, C - A); if (dot(m, d) > 0.) { m = -m; }
     let ml = length(m); if (ml < 1e-14) { break; }
@@ -227,6 +230,7 @@ fn enter(pi: i32, oo: vec3f, d: vec3f) -> Hit {
     let x = vec2f(dot(X - o, e1), dot(X - o, e2));
     if (inTri(x, a, b)) { C = X; c = x; } else if (inTri(x, b, c)) { A = X; a = x; } else { B = X; b = x; }
   }
+  nPortal += nSup - s2; let s3 = nSup; nHit += 1u;
   let cd = min(dot(n, d), -1e-6); let tp = dot(n, A - o) / cd;     // ray meets the portal: at or just inside the surface
   var tl = dot(n, sup(pi, n) - o) / cd;                             // ray meets the touching plane: at or just outside
   let pol = i32(u.dbg.y);
@@ -248,7 +252,32 @@ fn enter(pi: i32, oo: vec3f, d: vec3f) -> Hit {
   let tm = i32(u.dbg.x);
   // Portal (inside) and plane (outside) bracket the true distance. Average them when they agree; otherwise trust the portal.
   if (tm == 1) { r.t = tl; } else if (tm == 2 || tp - tl > 8. * tol / -cd) { r.t = tp; } else { r.t = .5 * (tp + tl); }
-  r.n = n; r.ok = true; return r;
+  r.n = n; r.ok = true; nPolish += nSup - s3; return r;
+}
+// The faster second half: the same portal loop without the finite-difference polish (which costs about as many reads
+// again). Two things replace it, both free: the loop keeps whichever direction asked gave the tightest touching plane,
+// and on curved parts the normal is blended from the portal's three corner directions, weighted by where the ray crosses.
+fn refine(pi: i32, o: vec3f, d: vec3f, e1: vec3f, e2: vec3f, A0: vec3f, B0: vec3f, C0: vec3f, a0: vec2f, b0: vec2f, c0: vec2f, dA0: vec3f, dB0: vec3f, dC0: vec3f, rb: f32) -> Hit {
+  var r: Hit; let s2 = nSup; nHit += 1u;
+  var A = A0; var B = B0; var C = C0; var a = a0; var b = b0; var c = c0; var dA = dA0; var dB = dB0; var dC = dC0;
+  var n = -d; var tl = -1e9; var tp = 1e9; let tol = 1e-4 * rb; let iters = i32(u.view.w);
+  for (var it = 0; it <= iters; it++) {
+    var m = cross(B - A, C - A); if (dot(m, d) > 0.) { m = -m; }
+    let ml = length(m); if (ml < 1e-14) { break; }
+    m /= ml; let md = min(dot(m, d), -1e-6); tp = dot(m, A - o) / md;      // ray meets the portal
+    if (it == iters && tl > -1e8) { break; }
+    let X = sup(pi, m); let F = dot(m, X - o) / md;                        // ray meets the touching plane
+    if (F > tl) { tl = F; n = m; }
+    if (dot(X - A, m) < tol || it == iters) { break; }
+    let x = vec2f(dot(X - o, e1), dot(X - o, e2));
+    if (inTri(x, a, b)) { C = X; c = x; dC = m; } else if (inTri(x, b, c)) { A = X; a = x; dA = m; } else { B = X; b = x; dB = m; }
+  }
+  if (u.dbg.y > .5 && min(min(dot(dA, dB), dot(dB, dC)), dot(dC, dA)) > .97 && tp - tl > 2e-5 * rb) {     // curved here, not a flat face
+    let q = (cr(b, c) * dA + cr(c, a) * dB + cr(a, b) * dC) * sign(cr(b, c) + cr(c, a) + cr(a, b));
+    if (dot(q, q) > 1e-30) { n = normalize(q); }
+  }
+  r.t = tp; if (tl > -1e8 && tp - tl < 8. * tol) { r.t = .5 * (tp + tl); }
+  r.n = n; r.ok = true; nPortal += nSup - s2; return r;
 }
 // Exact intersections, used only as the reference to measure against.
 fn exact(ty: i32, dm: vec3f, o: vec3f, d: vec3f) -> Hit {
@@ -291,23 +320,29 @@ fn partHit(pi: i32, o: vec3f, d: vec3f, rev: bool, useExact: bool) -> Hit {
   return h;
 }
 struct SHit { t: f32, n: vec3f, col: vec4f };
+// One drawn part, with its cutters subtracted. t = 1e9 means no hit nearer than "limit".
+fn traceOne(i: i32, o: vec3f, d: vec3f, useExact: bool, limit: f32) -> SHit {
+  var out: SHit; out.t = 1e9; out.n = vec3f(0., 1., 0.); let P = parts[i];
+  let h = partHit(i, o, d, false, useExact); if (!h.ok || h.t >= limit) { return out; }
+  var t = h.t; var n = h.n; var col = P.col;
+  if (P.k.y >= 0.) {                     // subtract cutters: slide along the ray out of any cutter the point sits in
+    let tout = partHit(i, o, d, true, useExact).t;
+    for (var rep = 0; rep < 2; rep++) { for (var c = 0; c < 2; c++) {
+      let ci = i32(select(P.k.y, P.k.z, c == 1)); if (ci < 0) { continue; }
+      let hc = partHit(ci, o, d, false, useExact); if (!hc.ok || hc.t > t + 1e-4) { continue; }
+      let ec = partHit(ci, o, d, true, useExact); if (ec.t > t) { t = ec.t; n = -ec.n; col = parts[ci].col; }
+    } }
+    if (t >= tout - 1e-4) { return out; }
+  }
+  if (t > 1e-3 && t < limit) { out.t = t; out.n = n; out.col = col; }
+  return out;
+}
 fn trace(o: vec3f, d: vec3f, useExact: bool) -> SHit {
   var best: SHit; best.t = 1e9; best.n = vec3f(0., 1., 0.); best.col = vec4f(0.);
   let np = i32(u.view.z);
   for (var i = 0; i < np; i++) {
-    let P = parts[i]; if (P.k.x > .5) { continue; }
-    let h = partHit(i, o, d, false, useExact); if (!h.ok || h.t >= best.t) { continue; }
-    var t = h.t; var n = h.n; var col = P.col;
-    if (P.k.y >= 0.) {                     // subtract cutters: slide along the ray out of any cutter the point sits in
-      let tout = partHit(i, o, d, true, useExact).t;
-      for (var rep = 0; rep < 2; rep++) { for (var c = 0; c < 2; c++) {
-        let ci = i32(select(P.k.y, P.k.z, c == 1)); if (ci < 0) { continue; }
-        let hc = partHit(ci, o, d, false, useExact); if (!hc.ok || hc.t > t + 1e-4) { continue; }
-        let ec = partHit(ci, o, d, true, useExact); if (ec.t > t) { t = ec.t; n = -ec.n; col = parts[ci].col; }
-      } }
-      if (t >= tout - 1e-4) { continue; }
-    }
-    if (t > 1e-3 && t < best.t) { best.t = t; best.n = n; best.col = col; }
+    if (parts[i].k.x > .5) { continue; }
+    let h = traceOne(i, o, d, useExact, best.t); if (h.t < best.t) { best = h; }
   }
   return best;
 }
@@ -403,6 +438,54 @@ fn surface(v: V, n: vec3f) -> vec4f {
     col = select(lit(p, n, groundAlb(p), .1, rd, max(dot(n, normalize(u.sun.xyz)), 0.)), n * .5 + .5, u.opt.x == 1.); }
   return tone(col, frag.xy);
 }`;
+// The proxy renderer: each part is drawn as a tight many-sided solid around it (the planes x.n <= h(n) for 42 directions
+// n), and only the pixels it covers search that one part. Before that, a
+// depth-only pass of the meshes inscribed in the shapes marks what is certainly hidden.
+const PROXY = profile => SHADE + /* wgsl */`
+@group(0) @binding(4) var hidden: texture_depth_2d;
+${profile ? '@group(0) @binding(5) var<storage, read_write> tot: array<atomic<u32>, 8>;' : ''}
+fn proj(p: vec3f) -> vec4f {
+  let r = p - u.pos.xyz; let z = dot(r, u.fwd.xyz);
+  return vec4f(dot(r, u.right.xyz) / u.right.w + u.pos.w * z, dot(r, u.up.xyz) / u.up.w, (z - .1) * 100. / 99.9, z);
+}
+fn toWorld(pi: u32, local: vec3f) -> vec3f {      // inverts the part's world-to-local rows
+  let P = parts[pi]; let a = P.m0.xyz; let b = P.m1.xyz; let c = P.m2.xyz;
+  return vec3f(P.m0.w, P.m1.w, P.m2.w) + (local.x * cross(b, c) + local.y * cross(c, a) + local.z * cross(a, b)) / dot(a, cross(b, c));
+}
+struct V { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) @interpolate(flat) pi: u32 };
+@vertex fn vsProxy(@location(0) p: vec3f, @builtin(instance_index) k: u32) -> V {
+  var o: V; o.p = toWorld(k, parts[k].mid.xyz + p); o.clip = proj(o.p); o.pi = k; return o;
+}
+@vertex fn vsInner(@location(0) p: vec3f, @builtin(instance_index) k: u32) -> @builtin(position) vec4f {
+  return proj(toWorld(k, parts[k].mid.xyz + (p - parts[k].mid.xyz) * .998));
+}
+struct Out { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 };
+fn shadePart(v: V, cull: bool) -> Out {
+  var o: Out;
+  ${profile ? 'atomicAdd(&tot[0], 1u);' : ''}
+  if (cull && v.clip.z > textureLoad(hidden, vec2i(v.clip.xy), 0)) { discard; return o; }
+  let ro = u.pos.xyz; let rd = normalize(v.p - ro);
+  let h = traceOne(i32(v.pi), ro, rd, false, 1e8);
+  ${profile ? 'atomicAdd(&tot[1], nHit); atomicAdd(&tot[2], nSup); atomicAdd(&tot[3], nPortal); atomicAdd(&tot[4], nPolish); atomicAdd(&tot[5], 1u);' : ''}
+  if (h.t >= 1e8) { discard; return o; }
+  let p = ro + h.t * rd; let z = dot(p - ro, u.fwd.xyz); o.depth = (z - .1) * 100. / 99.9 / z;
+  if (u.opt.x == 1.) { o.col = tone(h.n * .5 + .5, v.clip.xy); return o; }
+  let L = normalize(u.sun.xyz); var sun = max(dot(h.n, L), 0.);
+  if (u.opt.y > .5 && sun > 0. && shadowed(p + h.n * 4e-3, L, false)) { sun = 0.; }
+  o.col = tone(lit(p, h.n, h.col.rgb, h.col.a, rd, sun), v.clip.xy); return o;
+}
+@fragment fn fsProxy(v: V) -> Out { return shadePart(v, true); }
+// Camera inside the proxy: its far side is drawn, whose depth says nothing about where the shape starts.
+@fragment fn fsProxyInside(v: V) -> Out { return shadePart(v, false); }
+@vertex fn vsBack(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 1., 1.); }
+@fragment fn fsBack(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
+  let ro = u.pos.xyz; let rd = camRay(uv); var col = sky(rd);
+  if (rd.y < -1e-5) { let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.); var sun = max(dot(n, normalize(u.sun.xyz)), 0.);
+    if (u.opt.y > .5 && shadowed(p + n * 4e-3, normalize(u.sun.xyz), false)) { sun = 0.; }
+    col = select(lit(p, n, groundAlb(p), .1, rd, sun), n * .5 + .5, u.opt.x == 1.); }
+  return tone(col, frag.xy);
+}`;
 // Fires a 256x256 grid of camera rays at one part and writes: depth error along the ray, normal error (radians),
 // which method hit, and the same error measured square to the surface (so grazing rays are not over-counted).
 const MEASURE = /* wgsl */`
@@ -413,7 +496,19 @@ const MEASURE = /* wgsl */`
   outb[id.y * 256u + id.x] = vec4f(a.t - b.t, acos(clamp(dot(a.n, b.n), -1., 1.)), f32(a.ok) + 2. * f32(b.ok), (a.t - b.t) * abs(dot(b.n, rd)));
 }`;
 
+// Counts the work of the full-screen path: one thread per pixel, totals added up in atomics.
+const PROFILE = /* wgsl */`
+@group(0) @binding(4) var<storage, read_write> tot: array<atomic<u32>, 8>;
+@compute @workgroup_size(8, 8) fn cs(@builtin(global_invocation_id) id: vec3u) {
+  if (f32(id.x) >= u.view.x || f32(id.y) >= u.view.y) { return; }
+  let uv = ((vec2f(id.xy) + .5) / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
+  let h = trace(u.pos.xyz, camRay(uv), false);
+  atomicAdd(&tot[0], nBall); atomicAdd(&tot[1], nHit); atomicAdd(&tot[2], nSup); atomicAdd(&tot[3], nPortal); atomicAdd(&tot[4], nPolish);
+  atomicAdd(&tot[5], u32(h.t < 1e8)); atomicAdd(&tot[6], u32(nBall > 0u));
+}`;
+
 // ------------------------------------------------------------ app
+const opts = { solver: 1, hide: 1 };                 // switches for measuring each change
 const canvas = $('c'), cam = { yaw: .7, pitch: .32, zoom: 1 };
 let scene, device, time = 0; const dbg = { t: 0, pol: 3 };
 const norm = v => { const l = Math.hypot(...v) || 1; return v.map(a => a / l); };
@@ -502,9 +597,74 @@ async function start() {
       const e = dot3(f(n), n) - h; e2 += e * e; max = Math.max(max, Math.abs(e)); }
     return { rms: Math.sqrt(e2 / 4000) * 100, max: max * 100, triangles: mesh(name, level).n / 3 };
   }
-  let tex, drawBind, measBind;
+  let tex, drawBind, measBind, proxyBind, hideBind, proxies = {}, inners = {}, pdepth, hdepth, proxyPipes;
+  const outer = icosphere(1).V;                     // 42 directions, including the six axis directions
+  const reach = (f, m) => outer.map(n => dot3(f(n), n) - dot3(m, n) + 2e-4);
+  // Proxy of a part (or of a blend of two shapes: support values blend the same way the maps do). Rebuilt only when it changes.
+  function proxyOf(p) {
+    const A = LAYER[p.shape], B = p.to && p.blend > 0 ? LAYER[p.to] : A, s = B === A ? 0 : p.blend, key = A + '>' + B, c = proxies[key];
+    if (c && c.s === s) return c;
+    const m = mid[A].map((v, k) => v * (1 - s) + mid[B][k] * s), ha = reach(SHAPES[NAMES[A]], mid[A]), hb = s ? reach(SHAPES[NAMES[B]], mid[B]) : ha;
+    const verts = polytope(outer, ha.map((h, i) => h * (1 - s) + hb[i] * s), Math.max(bound[A], bound[B]) * 2);
+    if (!c) { const v = device.createBuffer({ size: 156 * 3 * 12, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(v, 0, verts);   // 156: most triangles 42 planes can give
+      return proxies[key] = { s, mid: m, v, n: verts.length / 3 }; }
+    device.queue.writeBuffer(c.v, 0, verts); c.s = s; c.n = verts.length / 3; return c;
+  }
+  // Mesh inscribed in a shape, for the depth-only pass. Parts with cutters are left out: cutting removes depth they would claim.
+  function innerOf(p) {
+    const morph = p.to && p.blend > 0, key = p.shape + (morph ? '>' + p.to : ''), level = 2;
+    if (morph) { const k = key + p.blend; if (inners[key]?.k === k) return inners[key];
+      const fa = SHAPES[p.shape], fb = SHAPES[p.to], v = new Float32Array(sphere(level).V.flatMap(n => { const a = fa(n), b = fb(n); return a.map((x, i) => x * (1 - p.blend) + b[i] * p.blend); }));
+      inners[key] ??= { v: buffer(v, GPUBufferUsage.VERTEX), i: morphIndex(level), n: sphere(level).F.length * 3, stride: 12 };
+      device.queue.writeBuffer(inners[key].v, 0, v); inners[key].k = k; return inners[key]; }
+    return inners[key] ??= (() => { const m = mesh(p.shape, level); return { v: m.v, i: m.i, n: m.n, stride: 24 }; })();
+  }
+  async function makeProxyPipes(profile) {
+    const mod = device.createShaderModule({ code: WGSL(filterable, profile) + PROXY(profile) }), F = GPUShaderStage.FRAGMENT, V = GPUShaderStage.VERTEX;
+    const bgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V | F, buffer: {} }, { binding: 1, visibility: V | F, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: F, texture: { viewDimension: '2d-array', sampleType: filterable ? 'float' : 'unfilterable-float' } }, ...(filterable ? [{ binding: 3, visibility: F, sampler: {} }] : []),
+      { binding: 4, visibility: F, texture: { sampleType: 'depth' } }, ...(profile ? [{ binding: 5, visibility: F, buffer: { type: 'storage' } }] : [])] });
+    const vbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V, buffer: {} }, { binding: 1, visibility: V, buffer: { type: 'read-only-storage' } }] });
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+    const pipe = (vs, fs, buffers, cullMode, compare, write) => device.createRenderPipelineAsync({ layout, vertex: { module: mod, entryPoint: vs, buffers }, fragment: { module: mod, entryPoint: fs, targets: [{ format }] },
+      primitive: { cullMode }, depthStencil: { format: 'depth32float', depthCompare: compare, depthWriteEnabled: write } });
+    const pbuf = [{ arrayStride: 12, attributes: [attr(0, 0)] }];
+    const hide = stride => device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [vbgl] }), vertex: { module: mod, entryPoint: 'vsInner', buffers: [{ arrayStride: stride, attributes: [attr(0, 0)] }] },
+      primitive: { cullMode: 'back' }, depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true } });
+    return { bgl, vbgl, outside: await pipe('vsProxy', 'fsProxy', pbuf, 'back', 'less', true), inside: await pipe('vsProxy', 'fsProxyInside', pbuf, 'front', 'less', true),
+      back: await pipe('vsBack', 'fsBack', [], 'none', 'less-equal', false), hide12: await hide(12), hide24: await hide(24) };
+  }
+  const proxyGroups = (P, extra = []) => [device.createBindGroup({ layout: P.bgl, entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }, { binding: 2, resource: tex.createView({ dimension: '2d-array' }) },
+      ...(filterable ? [{ binding: 3, resource: smp }] : []), { binding: 4, resource: hdepth.createView() }, ...extra] }),
+    device.createBindGroup({ layout: P.vbgl, entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }] })];
+  function proxyTargets(w, h) {
+    if (hdepth && hdepth.width === w && hdepth.height === h) return;
+    hdepth?.destroy(); pdepth?.destroy();
+    const make = () => device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    hdepth = make(); pdepth = make(); proxyBind = null;
+  }
+  // The two passes of the proxy renderer. Instance index = part index, so each part is one instanced draw of its shape's proxy.
+  function encodeProxy(enc, view, P, groups, cpos, stampA, stampB) {
+    const list = scene.parts.map((p, i) => ({ p, i })).filter(x => !x.p.kind);
+    const h = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: hdepth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...stampA });
+    h.setBindGroup(0, groups[1]);
+    if (opts.hide) for (const { p, i } of list) { if (p.cut[0] >= 0) continue; const m = innerOf(p); h.setPipeline(m.stride === 12 ? P.hide12 : P.hide24); h.setVertexBuffer(0, m.v); h.setIndexBuffer(m.i, 'uint32'); h.drawIndexed(m.n, 1, 0, 0, i); }
+    h.end();
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: pdepth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...stampB });
+    pass.setBindGroup(0, groups[0]);
+    for (const { p, i } of list) { const x = proxyOf(p), s = Array.isArray(p.s) ? p.s : [p.s, p.s, p.s], r = Math.max(bound[LAYER[p.shape]], bound[LAYER[p.to ?? p.shape]]) * 2 * Math.max(...s);
+      const near = Math.hypot(...cpos.map((v, k) => v - p.c[k])) < r + .2;
+      pass.setPipeline(near && insideProxy(p, x, cpos) ? P.inside : P.outside); pass.setVertexBuffer(0, x.v); pass.draw(x.n, 1, 0, i); }
+    pass.setPipeline(P.back); pass.draw(3); pass.end();
+  }
+  function insideProxy(p, x, cpos) {          // is the camera (nearly) inside this part's proxy?
+    const s = Array.isArray(p.s) ? p.s : [p.s, p.s, p.s], q = cpos.map((v, k) => v - p.c[k]);
+    const l = [0, 1, 2].map(j => (p.R[0][j] * q[0] + p.R[1][j] * q[1] + p.R[2][j] * q[2]) / s[j] - x.mid[j]);
+    const f = SHAPES[p.shape], g = SHAPES[p.to ?? p.shape];
+    return outer.every(n => dot3(l, n) <= (dot3(f(n), n) * (1 - p.blend) + dot3(g(n), n) * p.blend) - dot3(x.mid, n) + .15 / Math.min(...s));
+  }
   function upload() {
-    meshes = {};
+    meshes = {}; proxies = {}; inners = {}; proxyBind = null;
     bake(); tex?.destroy();
     tex = device.createTexture({ size: [S, S, NAMES.length], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: tex }, maps, { bytesPerRow: S * 16, rowsPerImage: S }, [S, S, NAMES.length]);
@@ -512,9 +672,10 @@ async function start() {
       ...(filterable ? [{ binding: 3, resource: smp }] : [])];
     drawBind = device.createBindGroup({ layout: draw.getBindGroupLayout(0), entries: ent(ubo, pbo) });
     measBind = device.createBindGroup({ layout: meas.getBindGroupLayout(0), entries: [...ent(mubo, mpbo), { binding: 4, resource: { buffer: outb } }] });
+    
   }
   const uni = (c, w, h, np, iters, mode, shadows, mpart = 0) => new Float32Array([...c.pos, c.shift, ...c.right, c.tan * c.aspect, ...c.up, c.tan, ...c.fwd, 0,
-    w, h, np, iters, mode, shadows, 2.5 / S, mpart, .45, .8, .35, 0, dbg.t, $('polish').checked ? dbg.pol : 0, 0, 0]);
+    w, h, np, iters, mode, shadows, 2.5 / S, mpart, .45, .8, .35, 0, dbg.t, $('polish').checked ? dbg.pol : 0, opts.solver, 0]);
   const useTris = () => $('renderer').value === 'tri';
   const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 2 });
   const qres = stamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
@@ -524,11 +685,16 @@ async function start() {
     const w = Math.max(1, Math.round(innerWidth * Math.min(devicePixelRatio, 1.5))), h = Math.max(1, Math.round(innerHeight * Math.min(devicePixelRatio, 1.5)));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     const tri = useTris(); let draws;
-    if (tri) { draws = drawList(); if (!depth || depth.width !== w || depth.height !== h) { depth?.destroy(); depth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); } }
+    const prox = $('renderer').value === 'proxy' && +$('mode').value < 2, cm = camera();
+    if (prox) { device.queue.writeBuffer(pbo, 0, packParts(scene.parts)); proxyTargets(w, h); proxyBind ??= proxyGroups(proxyPipes); }
+    else if (tri) { draws = drawList(); if (!depth || depth.width !== w || depth.height !== h) { depth?.destroy(); depth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); } }
     else device.queue.writeBuffer(pbo, 0, packParts(scene.parts));
-    device.queue.writeBuffer(ubo, 0, uni(camera(), w, h, scene.parts.length, +$('iters').value, +$('mode').value, $('shadows').checked ? 1 : 0));
+    device.queue.writeBuffer(ubo, 0, uni(cm, w, h, scene.parts.length, +$('iters').value, +$('mode').value, $('shadows').checked ? 1 : 0));
     const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
     for (let r = 0; r < repeat; r++) {
+      if (prox) { encodeProxy(enc, view, proxyPipes, proxyBind, cm.pos,
+          timed && r === 0 ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } } : {},
+          timed && r === repeat - 1 ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: 1 } } : {}); continue; }
       const stamp = timed && (r === 0 || r === repeat - 1) ? { timestampWrites: { querySet: qs, ...(r === 0 ? { beginningOfPassWriteIndex: 0 } : {}), ...(r === repeat - 1 ? { endOfPassWriteIndex: 1 } : {}) } } : {};
       const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], ...stamp,
         ...(tri ? { depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } } : {}) });
@@ -574,6 +740,27 @@ async function start() {
     return { surfRms: Math.sqrt(s2 / n) * 100, surfMax: smax * 100, depthRms: Math.sqrt(e2 / n) * 100, depthMax: emax * 100, normalMedian: ang[ang.length >> 1], normalP95: ang[Math.floor(ang.length * .95)],
       extra: extra / either * 100, missing: missing / either * 100, rays: either };
   }
+  async function profile() {
+    const pm = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL(filterable, true) + PROFILE }) } });
+    const out = device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC }), rd = device.createBuffer({ size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const w = canvas.width, h = canvas.height;
+    device.queue.writeBuffer(pbo, 0, packParts(scene.parts)); device.queue.writeBuffer(mubo, 0, uni(camera(), w, h, scene.parts.length, +$('iters').value, 0, 0));
+    const bind = device.createBindGroup({ layout: pm.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: mubo } }, { binding: 1, resource: { buffer: pbo } }, { binding: 2, resource: tex.createView({ dimension: '2d-array' }) },
+      ...(filterable ? [{ binding: 3, resource: smp }] : []), { binding: 4, resource: { buffer: out } }] });
+    const enc = device.createCommandEncoder(), p = enc.beginComputePass(); p.setPipeline(pm); p.setBindGroup(0, bind); p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); p.end();
+    enc.copyBufferToBuffer(out, 0, rd, 0, 32); device.queue.submit([enc.finish()]); await rd.mapAsync(GPUMapMode.READ); const d = new Uint32Array(rd.getMappedRange().slice(0)); rd.unmap(); out.destroy(); rd.destroy();
+    return { sphereTests: w * h * scene.parts.length, ballPasses: d[0], hits: d[1], reads: d[2], portalReads: d[3], polishReads: d[4], pixelsCovered: d[5], pixelsInAnyBall: d[6] };
+  }
+  let countPipes;
+  async function profileProxy() {
+    countPipes ??= await makeProxyPipes(true);
+    const out = device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC }), rd = device.createBuffer({ size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const w = canvas.width, h = canvas.height, c = camera(); proxyTargets(w, h);
+    device.queue.writeBuffer(pbo, 0, packParts(scene.parts)); device.queue.writeBuffer(ubo, 0, uni(c, w, h, scene.parts.length, +$('iters').value, 0, 0));
+    const enc = device.createCommandEncoder(); encodeProxy(enc, ctx.getCurrentTexture().createView(), countPipes, proxyGroups(countPipes, [{ binding: 5, resource: { buffer: out } }]), c.pos, {}, {});
+    enc.copyBufferToBuffer(out, 0, rd, 0, 32); device.queue.submit([enc.finish()]); await rd.mapAsync(GPUMapMode.READ); const d = new Uint32Array(rd.getMappedRange().slice(0)); rd.unmap(); out.destroy(); rd.destroy();
+    return { proxyFragments: d[0], searched: d[5], hits: d[1], reads: d[2] };
+  }
   function setScene(name) { scene = SCENES[name](); $('scene').value = name;
     for (const id of ['morphRow', 'autoRow']) $(id).style.display = name === 'morph' ? '' : 'none'; $('map').style.display = name === 'morph' ? 'flex' : 'none'; }
   function setSize(n) { S = n; $('size').value = n; upload(); }
@@ -581,10 +768,10 @@ async function start() {
     $('stats').textContent = 'Measuring…'; const rows = [];
     for (const [k, label] of [['tEll', 'Ellipsoid'], ['tBox', 'Box'], ['tCyl', 'Cylinder']]) { const a = await accuracy(k);
       rows.push(`<tr><td>${label}</td><td>${a.surfRms.toFixed(3)}</td><td>${a.normalMedian.toFixed(2)}°</td><td>${(a.extra + a.missing).toFixed(2)}</td></tr>`); }
-    const keep = $('scene').value, m = $('mode').value, r = $('renderer').value; $('renderer').value = 'support'; const ms = await bench();
-    setScene('bench'); $('mode').value = 0; const b1 = await bench(); $('mode').value = 3; const b2 = await bench(); $('mode').value = m; $('renderer').value = r; setScene(keep);
+    const keep = $('scene').value, m = $('mode').value, r = $('renderer').value; $('renderer').value = 'proxy'; const ms = await bench();
+    setScene('bench'); $('renderer').value = 'support'; $('mode').value = 0; const b1 = await bench(); $('mode').value = 3; const b2 = await bench(); $('mode').value = m; $('renderer').value = r; setScene(keep);
     $('stats').innerHTML = `<table><tr><th>${S}² map</th><th>surface %</th><th>normal</th><th>outline %</th></tr>${rows.join('')}</table>` +
-      `This scene: ${ms.toFixed(2)} ms a frame\n100 shapes: ${b1.toFixed(2)} ms, exact ray tracing ${b2.toFixed(2)} ms\n${canvas.width}×${canvas.height} pixels, ${(maps.byteLength / NAMES.length / 1024).toFixed(0)} KB a shape`;
+      `This scene: ${ms.toFixed(2)} ms a frame\n100 shapes, every pixel asks every part: ${b1.toFixed(2)} ms, exact ray tracing ${b2.toFixed(2)} ms\n${canvas.width}×${canvas.height} pixels, ${(maps.byteLength / NAMES.length / 1024).toFixed(0)} KB a shape`;
   }
   $('scene').addEventListener('change', e => setScene(e.target.value));
   $('size').addEventListener('change', e => setSize(+e.target.value));
@@ -600,6 +787,7 @@ async function start() {
   for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, e => ptr.delete(e.pointerId));
   canvas.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(.4, Math.min(2.5, cam.zoom * Math.exp(e.deltaY * .001))); }, { passive: false });
 
+  proxyPipes = await makeProxyPipes(false);
   upload(); setScene('car'); let last = performance.now(), avg = 16, statAt = 0;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches; if (calm) $('auto').checked = false;
   function loop(ms) {
@@ -614,7 +802,7 @@ async function start() {
       $('stats').textContent = `${Math.round(1000 / avg)} frames per second` + (useTris() ? `\n${tris.toLocaleString()} triangles, no shadows, no wheel-well cuts` : '') +
         (sp ? `\nSplit into ${sp.points.length} convex parts; they add ${sp.excess.toFixed(1)}% volume to the true solid and miss ${sp.missing.toFixed(1)}%` : ''); } }
   }
-  window.wild = { meshError, splits: SPLITS, splitMs, get triangles() { return tris; }, names: NAMES, dbg, stamps, bench, accuracy, measure, setScene, setSize, cam, filterable, get scene() { return scene; }, device, adapter };
+  window.wild = { frame, profile, profileProxy, opts, meshError, splits: SPLITS, splitMs, get triangles() { return tris; }, names: NAMES, dbg, stamps, bench, accuracy, measure, setScene, setSize, cam, filterable, get scene() { return scene; }, device, adapter };
   requestAnimationFrame(loop);
 }
 start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });

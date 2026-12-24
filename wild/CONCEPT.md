@@ -54,6 +54,8 @@ I checked this numerically for an ellipsoid at five ray positions (worst differe
 
 ## How the demo finds a hit
 
+(As first built. The default now draws proxies and skips step 3: see "Closing the gap to triangles".)
+
 Per pixel, per part, in three steps (`enter` in `index.html`):
 
 1. **Outline test.** Using only support points for directions square to the ray, walk a 2D triangle until it surrounds the ray. If some direction shows the shape does not reach the ray, it is a proven miss.
@@ -141,7 +143,7 @@ Settings: 1280×800, no anti-aliasing, no shadows in either path (the triangle p
 | L-block (2 parts) | 0.062 ms | 0.01 | 0.01 | 0.01 | 24 |
 | Torus (16 parts) | 0.31 ms | 0.01 | 0.01 | 0.01 | 3,697 / 5,965 / 6,212 |
 
-Triangles are about 14 to 25 times faster on the car, morph and 100 shapes. Values near 0.01 ms are close to the timer's resolution, so ratios involving them are rough. The morph figure for support maps once read 0.046 ms; it was 0.138 in the other rounds and in a separate run (cause not established; the morph blend being applied late is a guess).
+Triangles are about 14 to 25 times faster on the car, morph and 100 shapes (corrected above, and much narrowed since). Values near 0.01 ms are close to the timer's resolution, so ratios involving them are rough. The morph figure for support maps once read 0.046 ms; it was 0.138 in the other rounds and in a separate run (cause not established; the morph blend being applied late is a guess).
 
 Geometric accuracy of the meshes, as the shortfall of the mesh's support value against the true shape over 4,000 directions, percent of a unit (RMS / worst). This is not the same estimator as the ray test above, so compare only roughly.
 
@@ -181,6 +183,70 @@ Splitting took about 0.6 to 1.2 s on the CPU (node or the browser). Where it bre
 
 This is a basic version of approximate convex decomposition, a well studied problem (for example V-HACD and [CoACD](https://arxiv.org/abs/2205.02961)); no novelty is claimed and no comparison with those was made.
 
+## Closing the gap to triangles (2026-12-24)
+
+Same machine, 1280×800, device pixel ratio 1, map 128², 24 steps maximum, lit view, no shadows, wheel-well cuts removed, GPU timestamp queries, 20 identical passes per sample, median of 5 interleaved rounds of 9 samples. Another agent was using the same browser during some of this work; rounds agreed except for single outliers.
+
+### Where the time went
+
+The original renderer draws one full-screen triangle and, in every pixel, asks every part in turn. Work counted with atomics in a copy of that path:
+
+| Scene | Part tests | Pass the bounding sphere | Hits | Pixels covered | Map reads per hit |
+|---|---|---|---|---|---|
+| Car | 17.4 million | 724,000 | 255,000 | 124,000 | 27 |
+| 100 shapes | 102 million | 686,000 | 369,000 | 308,000 | 26 |
+
+Map reads include those spent on misses; a blended part costs two per step. On the car, 45% of reads were the normal polish (nine finite-difference samples per Newton step), 32% the portal loop, 23% finding the first portal. One read is one bilinear sample of an `rgba32float` texture.
+
+### What changed
+
+1. **Proxies.** Each part is drawn as the solid bounded by the planes `x·n ≤ h(n)` for 42 directions (at most 156 triangles, `polytope` in `mesh.js`), and only the pixels it covers search that one part. A depth-only pass of the meshes inscribed in the shapes runs first, and a fragment farther than it stops at once. The hit depth is written from the shader, so the ordinary depth buffer resolves visibility. WebGPU has no conservative depth here, so the pre-pass is read by hand.
+2. **No polish.** The gradient of the support function is the support point, so each portal step already gives a touching plane (a lower bound on distance) as well as a portal (an upper bound). The normal is the best plane's direction, or on curved parts a blend of the portal's three corner directions. Both are free.
+
+| Scene | Before | 1: proxies | 1 + 2: and no polish | 1 + 2 + hidden-part pass | Triangles (5,120) | Ratio before → now |
+|---|---|---|---|---|---|---|
+| Ground and sky only | 0.013 ms | 0.016 | 0.016 | 0.016 | 0.010 | |
+| Car | 0.334 | 0.141 | 0.105 | **0.085** | 0.013 | 26 → 6.5 |
+| Morph (halfway) | 0.138 | 0.115 | 0.085 | **0.085** | 0.010 | 14 → 8.5 |
+| 3 large shapes | 0.098 | 0.069 | 0.056 | **0.052** | 0.010 | 10 → 5 |
+| 100 shapes | 1.321 | 0.220 | 0.170 | **0.161** | 0.023 | 57 → 7 |
+| L-block | 0.066 | 0.043 | 0.029 | **0.029** | 0.010 | 6.6 → 3 |
+| Torus (16 parts) | 0.324 | 0.134 | 0.098 | **0.088** | 0.010 | 32 → 9 |
+
+Values near 0.01 ms are at the timer's resolution, so ratios against them are rough. The "14 to 25 times" stated below understated the 100-shape gap against the 5,120 mesh, which was about 50 times; 25 roughly matches the fine mesh.
+
+The solver change alone, on the full-screen path, saved less: car 0.334 → 0.295, 100 shapes 1.32 → 1.26, because there the loop over parts dominates.
+
+Map reads per hit on the proxy path fell from 24 to 12 (car), 23 to 12 (100 shapes), 25 to 13 (torus). On the car, 97% of the pixels that search now hit.
+
+With shadows on (full-screen path → new): car with wheel wells 0.82 → 0.45 ms, 100 shapes 2.17 → 1.09 ms. Without shadows, car with wheel wells 0.53 → 0.17 ms. There is no shadowed triangle path to compare with.
+
+While a morph is running, the CPU rebuilds its proxy and inscribed mesh each frame: the whole CPU side of a frame was 0.5 ms (`performance.now`, median of 40).
+
+### Accuracy after the change
+
+Same ray test as above (map 128²), before → after:
+
+| Shape | Surface RMS | Surface worst | Normal median | Normal 95th percentile | Outline missing |
+|---|---|---|---|---|---|
+| Ellipsoid | 0.015 → 0.015% | 0.035 → **0.053%** | 0.15 → 0.03° | 0.73 → 0.59° | 0.035% → same |
+| Box | 0.002 → 0.001% | 0.21 → 0.21% | 0.02 → 0.02° | 0.02 → 0.02° | 0.023% → same |
+| Cylinder | 0.055 → **0.062%** | 3.6 → 3.45% | 0.42 → 0.40° | 2.5 → **2.9°** | 0.09% → same |
+
+The cylinder is slightly worse, and so is the ellipsoid's worst distance. Proxy images were compared with full-screen images using the same solver (pixels differing by more than 48 of 255): 0 to 20 in a megapixel in the normal views of six scenes. With the camera low among the 100 shapes and zoomed right in, one of four views differed in 4,086 pixels (0.4%), a thin arc; **the cause was not found**.
+
+### What did not help
+
+- **A first guess from the proxy face.** In an offline model of the solver it saved under 7% of reads. Removed.
+- **The Legendre transform as the answer.** A depth image is the transform of the support function, and drawing the proxy computes exactly that transform on 42 samples (the largest of the plane distances). It is a mesh, though: on a ball its corners stick out up to 7.1% of the radius with 42 directions, 1.8% with 162 and 0.45% with 642 (computed). It bounds the search and does not replace it.
+- **Asking along blended or quasi-Newton directions** instead of the portal's normal (offline model, exact support functions): quicker on an ellipsoid, but it either used as many reads or failed to converge within 24 steps on parts with flat faces.
+- **A looser stopping tolerance** (offline): about 10% fewer reads for about four times the distance error.
+- **Smaller maps** do not speed it up: car 0.082 / 0.085 / 0.088 ms and 100 shapes 0.164 / 0.161 / 0.174 ms at 64² / 128² / 256² (one round each for 64² and 256²). Reading the texture is not the limit.
+
+### What remains
+
+About 3 to 9 times triangles on these scenes. The proxy is itself a small triangle mesh, and every hit pixel then takes about 12 map reads in a loop with branches, where a triangle pixel takes none. So this design cannot reach parity. Untried: coarser shading rate for the search, a compute pass that shares a portal between neighbouring pixels, and a hybrid that draws a mesh away from the outline and searches only at the rim.
+
 ## Where it breaks
 
 - **Convex parts only.** A dented or hollow object must be split into convex parts or carved with cutters. The splitter above is a first attempt with clear limits; the car was assembled by hand in code. A human figure would need a few dozen parts.
@@ -188,7 +254,8 @@ This is a basic version of approximate convex decomposition, a well studied prob
 - **Curved surfaces converge slowly.** Portal refinement is fast on flat-faced shapes and needs about 16 steps on curved ones. Below that, errors grow quickly (ellipsoid at 8 steps: 0.7% depth error, 9° at the 95th percentile).
 - **Thin curved features are the weak spot.** The cylinder's worst-case error (3.6%) is along its rim, where a flat cap meets the curved side.
 - **Outlines lose a sliver.** Bilinear sampling makes each shape very slightly smaller than the true one. Pixels are only ever missing, never extra.
-- **Every pixel tests every part.** There is no spatial index. 100 parts is fine; thousands would need one.
+- **One draw per part.** The proxy path makes a draw call and builds a proxy per part; thousands would need batching and culling. Shadow rays, and the full-screen path, still test every part.
+- **The near plane.** Proxies are clipped 0.1 units from the camera, unlike the full-screen path.
 - **Texture coordinates.** The normal cannot be used as a texture coordinate on flat faces, because a whole face shares one normal. Hit position would have to be used.
 
 ## Not verified
@@ -197,11 +264,12 @@ This is a basic version of approximate convex decomposition, a well studied prob
 - The triangle comparison is on one very fast GPU; the gap on integrated or mobile GPUs is unknown. No shadowed or anti-aliased comparison.
 - Morph accuracy is checked by eye only; there is no exact reference for blended shapes.
 - Shadows ignore the wheel-well cutters.
-- The whole-frame Legendre-transform idea is derived and spot-checked, not implemented.
+- The whole-frame Legendre-transform idea is derived and spot-checked. Only its coarse form (drawing the proxy) is implemented.
+- The proxy path on a GPU without filterable float textures, and with 32², 64² or 256² maps for accuracy.
 
 ## Is it worth pursuing?
 
-As a general renderer, no: the convex-only limit is fundamental, and triangles beat it by more than ten times on the scenes measured.
+As a general renderer, no: the convex-only limit is fundamental, and triangles still beat it by 3 to 9 times on the scenes measured.
 
 As a specialised tool, plausibly yes. It is strongest where other methods are weakest: shapes defined by Minkowski sums and blends, which are awkward for meshes and inexact for distance fields. Candidate uses are stylised worlds built from rounded, morphing solids, tool-path and clearance visualisation (offsets and swept shapes are Minkowski sums), and drawing exactly what a physics engine collides against, since it would share the same support maps.
 
