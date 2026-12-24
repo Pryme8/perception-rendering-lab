@@ -48,6 +48,6 @@ the closest prior work with links, what failed, and what is unverified.
 
 | Method | State | Next |
 |---|---|---|
-| Resonant surfaces | Babylon.js port, model converter, packet file, triangle comparison, second render path (packets draw themselves), two wavelengths, first trims, edge-disc cut, shadows, collision query, dropping-ball scene, first materials and mist done | Real model import; many objects with transforms; error on rays skimming a face; figure's missing pixels; per-packet soft body; reflections; prior-art search on complex surface splatting and two-wavelength unwrapping; showcase scene |
+| Resonant surfaces | Babylon.js port, model converter, packet file, triangle comparison, second render path (packets draw themselves), two wavelengths, first trims, edge-disc cut, shadows, collision query, dropping-ball scene, first materials, mist, see-through and smoke done | Real model import; many objects with transforms; error on rays skimming a face; figure's missing pixels; per-packet soft body; reflections; prior-art search on complex surface splatting and two-wavelength unwrapping; showcase scene |
 | One thread | Demo and write-up done; verdict: a storage order, not a renderer | Try as the packet file order for resonant surfaces |
 | Support maps | Demo and write-up done; convex parts only | Orchestrator to verify the numbers; compare with triangles |
