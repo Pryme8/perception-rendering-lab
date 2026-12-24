@@ -27,3 +27,33 @@ export function staticMesh(f, sphere, radius) {
   }
   return { verts: new Float32Array(verts), index: new Uint32Array(index) };
 }
+
+// The solid bounded by the planes x.n <= h for each direction n: a tight cover of the shape whose support values are h.
+// Made by cutting a big cube with one plane at a time. Returns triangle corner positions.
+export function polytope(dirs, hs, size) {
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  // Orders a flat convex polygon counter-clockwise around n: clipping relies on it, and so does back-face culling.
+  const ring = (n, P) => {
+    const c = [0, 1, 2].map(k => P.reduce((s, p) => s + p[k], 0) / P.length), e = P[0].map((v, k) => v - c[k]);
+    const g = [n[1] * e[2] - n[2] * e[1], n[2] * e[0] - n[0] * e[2], n[0] * e[1] - n[1] * e[0]];
+    return P.map(p => { const r = p.map((v, k) => v - c[k]); return [Math.atan2(dot(r, g), dot(r, e)), p]; }).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+  };
+  let faces = [];
+  for (let a = 0; a < 3; a++) for (const s of [-1, 1]) { const n = [0, 0, 0]; n[a] = s;
+    faces.push({ n, P: ring(n, [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => { const p = [0, 0, 0]; p[a] = s * size; p[(a + 1) % 3] = u * size; p[(a + 2) % 3] = v * size; return p; })) }); }
+  dirs.forEach((n, i) => {
+    const h = hs[i], cap = [], next = [];
+    for (const f of faces) { const P = [], d = f.P.map(p => dot(p, n) - h);
+      for (let k = 0; k < f.P.length; k++) { const j = (k + 1) % f.P.length, a = f.P[k], b = f.P[j];
+        if (d[k] <= 1e-9) P.push(a);
+        if (Math.abs(d[k]) <= 1e-9) cap.push(a);
+        if ((d[k] < -1e-9 && d[j] > 1e-9) || (d[k] > 1e-9 && d[j] < -1e-9)) { const t = d[k] / (d[k] - d[j]), x = a.map((v, c) => v + (b[c] - v) * t); P.push(x); cap.push(x); } }
+      if (P.length > 2) next.push({ n: f.n, P }); }
+    const u = []; for (const p of cap) if (!u.some(q => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1e-6)) u.push(p);
+    if (u.length > 2) next.push({ n, P: ring(n, u) });
+    faces = next;
+  });
+  const out = [];
+  for (const { P } of faces) for (let k = 1; k + 1 < P.length; k++) for (const p of [P[0], P[k], P[k + 1]]) out.push(...p);
+  return new Float32Array(out);
+}
