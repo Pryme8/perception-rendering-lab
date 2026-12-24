@@ -63,6 +63,10 @@
     <label class="s">Phase coherence<output></output><input type="range" id="coh" min="0" max="1" step="0.01" value="1"></label>
     <label class="s">Edge sharpness<output></output><input type="range" id="sharp" min="0" max="80" step="1" value="40"></label>
     <label class="s">Penetration<output></output><input type="range" id="pen" min="0" max="0.9" step="0.01" value="0.35"></label>
+    <label class="s">Roughness (when packets draw themselves)<output></output><input type="range" id="rough" min="0.06" max="1" step="0.01" value="0.45"></label>
+    <label class="s">Metal<output></output><input type="range" id="metal" min="0" max="1" step="0.01" value="0"></label>
+    <label class="s">Glow<output></output><input type="range" id="glow" min="0" max="3" step="0.05" value="0"></label>
+    <label class="s">Mist (with shadows on, shows light shafts)<output></output><input type="range" id="fog" min="0" max="1.2" step="0.01" value="0"></label>
     <label class="s">Ball hardness (Dropping ball)<output></output><input type="range" id="hard" min="1.6" max="3.8" step="0.05" value="2.5"></label>
     <label class="s">Ball density (Dropping ball)<output></output><input type="range" id="dens" min="0.5" max="8" step="0.1" value="2"></label>
     <div class="row">
@@ -84,7 +88,7 @@
 const HALF = 1.5, DIM = 160, CD = DIM / 8, VOX = 2 * HALF / DIM, CELL = VOX * 8;   // field volume and its coarse cells
 const THR = .3, PING_SPEED = 3, MAXN = 40000, STRIDE = 24, MAXLIST = 5e6, FIT = 1.15;
 const $ = id => document.getElementById(id);
-const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false, shadow: false, hard: 2.5, dens: 2 };
+const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false, shadow: false, hard: 2.5, dens: 2, rough: .45, metal: 0, glow: 0, fog: 0 };
 const RATIO = 2.5;   // the second wave is this many times longer
 const seeded = s => () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32);
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -367,7 +371,7 @@ uniform viewProjection: mat4x4f;
 uniform camPos: vec3f;
 uniform wave: vec4f;       // K, second wave's K as a fraction of it, 1 when the second wave is in use, material
 uniform size: vec4f;
-uniform tune: vec4f;       // x: shallowest slope used when stepping to the surface
+uniform tune: vec4f;       // x: shallowest slope used when stepping to the surface, y: half size of the volume, z: mist density
 uniform test: vec4f;       // strength threshold, grazing limit, largest phase accepted for the first and the second wave
 var tTex: texture_2d<f32>;
 var tTexSampler: sampler;
@@ -384,6 +388,12 @@ fn finish(c: vec3f, px: vec2f) -> vec4f {
 ${kind === 'step' ? '' : `
 // Shadows: the packets have also drawn themselves from the light, leaving the distance from the light to the first
 // surface along each of its rays. A point farther from the light than that is in shadow. Four taps, blended.
+uniform matA: vec4f;        // object 0: roughness, metal, glow
+uniform matB: vec4f;        // object 1
+// What shiny surfaces reflect: a plain sky, darker below the horizon.
+fn sky(d: vec3f) -> vec3f {
+  return mix(vec3f(.04, .045, .06), vec3f(.35, .45, .65), smoothstep(-.3, .7, d.y));
+}
 uniform lightVP: mat4x4f;
 uniform lightPos: vec4f;   // position, and how much farther counts as shadowed
 uniform shadow: vec4f;     // on or off, row direction of the light's picture, 1 / its size, most the margin may grow
@@ -431,15 +441,37 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let t = t0 - clamp(e / slope, -lim, lim);
   let p = ro + rd * t;
   ${kind === 'step' ? 'let whole = floor(t * 32.) / 32.;   // half floats hold about three digits: keep the remainder separately when asked (size.w)\n  fragmentOutputs.color = vec4f(select(6e4, select(t, whole, uniforms.size.w > .5), ok), first.y, select(first.z, t - whole, uniforms.size.w > .5), first.w);' : kind === 'probe' ? 'if (!ok) { fragmentOutputs.color = vec4f(t0, s1, th1, -1. - f32(dot(rd, n) > -uniforms.test.y)); } else {\n  fragmentOutputs.color = vec4f(p, 1. + shadowAt(p, dot(select(n, -n, dot(n, rd) > 0.), normalize(uniforms.lightPos.xyz - p)))); }' : `
-  if (!ok) { discard; }
-  let base = Cc.rgb / max(A.z, 1e-20); let m = uniforms.wave.w;
-  if (dot(n, rd) > 0.) { n = -n; }
-  let L = select(normalize(vec3f(-.45, .8, -.4)), normalize(uniforms.lightPos.xyz - p), uniforms.shadow.x > .5); let hv = normalize(L - rd);
-  let lit = 1. - shadowAt(p, dot(n, L));
-  let colour = base * (.16 + lit * 1.15 * max(dot(n, L), 0.) + .14 * max(n.y, 0.)) + lit * vec3f(.25) * pow(max(dot(n, hv), 0.), 40.) * (1. - m);
-  let clip = uniforms.viewProjection * vec4f(p, 1.);
+  let fog = uniforms.tune.z; var colour = vec3f(0.); var depth = .99999; var tEnd = length(fragmentInputs.vPos - ro);
+  if (ok) {
+    let base = Cc.rgb / max(A.z, 1e-20);
+    if (dot(n, rd) > 0.) { n = -n; }
+    let L = select(normalize(vec3f(-.45, .8, -.4)), normalize(uniforms.lightPos.xyz - p), uniforms.shadow.x > .5);
+    let lit = 1. - shadowAt(p, dot(n, L));
+    // Material of the object this pixel belongs to: roughness, metal, glow.
+    let M = select(uniforms.matA, uniforms.matB, first.y > .5); let rough = clamp(M.x, .06, 1.); let metal = M.y;
+    let V = -rd; let H = normalize(L + V); let nl = max(dot(n, L), 0.); let nv = max(dot(n, V), 1e-3); let nh = max(dot(n, H), 0.); let vh = max(dot(V, H), 0.);
+    let a2 = rough * rough * rough * rough; let dd = nh * nh * (a2 - 1.) + 1.; let k = rough * rough * .5;
+    let F0 = mix(vec3f(.04), base, metal);
+    let spec = min(a2 / (3.14159 * dd * dd) / ((nl * (1. - k) + k) * (nv * (1. - k) + k) * 4. + 1e-4), 12.) * (F0 + (1. - F0) * pow(1. - vh, 5.));
+    let mirror = sky(reflect(rd, n)) * (F0 + (max(vec3f(1. - rough), F0) - F0) * pow(1. - nv, 5.)) * (1. - .7 * rough);
+    colour = base * (1. - metal) * (.16 + lit * 1.15 * nl + .14 * max(n.y, 0.)) + lit * nl * spec + mirror + base * M.z;
+    let clip = uniforms.viewProjection * vec4f(p, 1.); depth = clip.z / clip.w; tEnd = t;
+  } else if (fog <= 0.) { discard; }
+  if (fog > 0.) {
+    // Mist: walk from where the ray enters the volume to the surface (or out the far side). Each step asks the
+    // light's picture whether that point of air is lit, so shadows show as dark shafts through the mist.
+    let h = uniforms.tune.y; let ia = (-h - ro) / rd; let ib = (h - ro) / rd; let lo = min(ia, ib);
+    let tIn = max(max(lo.x, lo.y), max(lo.z, 0.)); let dt = max(tEnd - tIn, 0.) / 24.;
+    let jit = fract(52.9829189 * fract(dot(fragmentInputs.position.xy, vec2f(.06711056, .00583715))));
+    var clear = 1.; var glow = 0.;
+    for (var i = 0; i < 24; i++) {
+      let q = ro + rd * (tIn + (f32(i) + jit) * dt); let dens = fog * smoothstep(h, .55 * h, length(q));
+      glow += clear * dens * dt * (.12 + 1. - shadowAt(q, 1.)); clear *= exp(-dens * dt);
+    }
+    colour = colour * clear + vec3f(.42, .39, .34) * glow;
+  }
   fragmentOutputs.color = finish(colour, fragmentInputs.position.xy);
-  fragmentOutputs.fragDepth = clip.z / clip.w;`}
+  fragmentOutputs.fragDepth = depth;`}
 }`;
 
 // ---------------------------------------------------------------- geometry helpers
@@ -799,7 +831,7 @@ async function start() {
   const fieldMat = sumMat('field'), field2Mat = sumMat('field2'), fieldMatL = sumMat('fieldL'), fieldMatL2 = sumMat('fieldL2');
   for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2]) { m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; }
   const resolveMat = kind => new BABYLON.ShaderMaterial(kind, scene, { vertex: 'resonant', fragment: 'rs' + kind }, { attributes: ['position'],
-    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex'], ...WGSL });
+    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex'], ...WGSL });
   const stepMat = resolveMat('Step'), drawMat = resolveMat('Draw'), probeMat = resolveMat('Probe');
   const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: depth });
     t.clearColor = new BABYLON.Color4(6e4, 0, 0, 0); t.renderList = [mesh]; return t; };
@@ -844,7 +876,10 @@ async function start() {
     stepMatL2.setTexture('tTex', stepL); stepMatL2.setTexture('sumA', fieldL2.textures[0]); stepMatL2.setTexture('sumB', fieldL2.textures[1]); stepMatL2.setTexture('sumC', fieldL2.textures[2]);
     stepMatL.setVector3('camPos', lightPos); stepMatL.setVector4('size', new BABYLON.Vector4(1 / SHRES, 1 / SHRES, 0, 0)); stepMatL.setVector4('wave', wave2); stepMatL.setVector4('test', loose);
     stepMatL.setTexture('tTex', visL); stepMatL.setTexture('sumA', fieldL.textures[0]); stepMatL.setTexture('sumB', fieldL.textures[1]); stepMatL.setTexture('sumC', fieldL.textures[2]);
-    for (const m of [stepMat, drawMat, probeMat, stepMatL, stepMatL2]) m.setVector4('tune', new BABYLON.Vector4(STEEP ?? Math.min(.04, .5 * GRAZE), 0, 0, 0));
+    for (const m of [stepMat, drawMat, probeMat, stepMatL, stepMatL2]) m.setVector4('tune', new BABYLON.Vector4(STEEP ?? Math.min(.04, .5 * GRAZE), HALF, m === drawMat ? P.fog : 0, 0));
+    // The sliders set the ball in the ball scene and the whole model otherwise; the slab stays matt.
+    const chosen = new BABYLON.Vector4(P.rough, P.metal, P.glow, 0), matt = new BABYLON.Vector4(.9, 0, 0, 0);
+    for (const m of [drawMat, probeMat]) { m.setVector4('matA', model.name === 'drop' ? matt : chosen); m.setVector4('matB', chosen); }
     const lightVP = lightCam.getViewMatrix().multiply(lightCam.getProjectionMatrix());
     for (const m of [drawMat, probeMat]) { m.setMatrix('lightVP', lightVP); m.setVector4('lightPos', new BABYLON.Vector4(lightPos.x, lightPos.y, lightPos.z, BIAS));
       m.setVector4('shadow', new BABYLON.Vector4(P.shadow ? 1 : 0, LFLIP, 1 / SHRES, SLOPE)); m.setTexture('lightTex', LREFINE ? (LCONFIRM ? stepL2 : stepL) : visL); }
@@ -911,9 +946,9 @@ async function start() {
   canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
   canvas.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && P.mode !== 3) { const r = canvas.getBoundingClientRect(), h = pick((e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height); if (h) strike(h.i); } down = null; });
   addEventListener('keydown', e => { if (e.code === 'Space' && !e.target.closest?.('button,summary,input,select')) { e.preventDefault(); ping(); } });
-  const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%', hard: v => Math.round(10 ** v), dens: v => v.toFixed(1) };
+  const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%', rough: v => v.toFixed(2), metal: v => v.toFixed(2), glow: v => v.toFixed(2), fog: v => v.toFixed(2), hard: v => Math.round(10 ** v), dens: v => v.toFixed(1) };
   for (const id in show) { const el = $(id), out = el.previousElementSibling, sync = () => { P[id] = +el.value; out.textContent = show[id](P[id]); };
-    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (id === 'pen' || id === 'hard' || id === 'dens') return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else rebuild(); }); }
+    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else rebuild(); }); }
   $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.mode = +b.dataset.mode; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('path').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.splat = b.dataset.splat === '1'; for (const x of $('path').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('two').addEventListener('change', e => { P.two = e.target.checked; });
