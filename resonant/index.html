@@ -278,13 +278,22 @@ varying vA: vec4f;
 varying vB: vec4f;
 varying vId: f32;
 uniform camPos: vec3f;
+uniform viewProjection: mat4x4f;
+fn octEncode(n: vec3f) -> vec2f {     // a direction packed into two numbers
+  let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+  return select((1. - abs(p.yx)) * select(vec2f(-1.), vec2f(1.), p >= vec2f(0.)), p, n.z >= 0.);
+}
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
   let v = fragmentInputs.vPos - uniforms.camPos; let t = length(v);
   if (dot(fragmentInputs.vN, v) > -.02 * t || distance(fragmentInputs.vPos, fragmentInputs.vC.xyz) > fragmentInputs.vC.w) { discard; }
-  let slack = .1 * fragmentInputs.vC.w;   // past the face round the corner: this part of the disc would hang over the edge
-  if (dot(fragmentInputs.vPos, fragmentInputs.vA.xyz) - fragmentInputs.vA.w > slack || dot(fragmentInputs.vPos, fragmentInputs.vB.xyz) - fragmentInputs.vB.w > slack) { discard; }
-  fragmentOutputs.color = vec4f(t, fragmentInputs.vId, 0., 1.);   // depth, and which object this disc belongs to
+  // Past the face round the corner this disc would hang over the edge, so it is cut there. A thin strip is kept to
+  // close hairline cracks, but pushed back so that the other face wins wherever it has a disc of its own.
+  let slack = .06 * fragmentInputs.vC.w; let over = max(dot(fragmentInputs.vPos, fragmentInputs.vA.xyz) - fragmentInputs.vA.w, dot(fragmentInputs.vPos, fragmentInputs.vB.xyz) - fragmentInputs.vB.w);
+  if (over > slack) { discard; }
+  let clip = uniforms.viewProjection * vec4f(fragmentInputs.vPos + v / t * select(0., 4. * slack, over > 0.), 1.);
+  fragmentOutputs.fragDepth = clip.z / clip.w;
+  fragmentOutputs.color = vec4f(t, fragmentInputs.vId, octEncode(normalize(fragmentInputs.vN)));   // depth, which object, and which way the winning disc faces
 }`;
 const FIELD_VERT = /* wgsl */`
 attribute position: vec3f;
@@ -323,6 +332,10 @@ uniform wave: vec4f;       // K, sharpness, second wave's K as a fraction of the
 uniform size: vec4f;       // 1 / width, 1 / height, back-facing limit
 var t0Tex: texture_2d<f32>;
 var t0TexSampler: sampler;
+fn octDecode(e: vec2f) -> vec3f {
+  var v = vec3f(e, 1. - abs(e.x) - abs(e.y)); let t = max(-v.z, 0.);
+  v.x += select(t, -t, v.x >= 0.); v.y += select(t, -t, v.y >= 0.); return normalize(v);
+}
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
   let first = textureSampleLevel(t0Tex, t0TexSampler, fragmentInputs.position.xy * uniforms.size.xy, 0.); let t0 = first.x;
@@ -332,7 +345,10 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let st = fragmentInputs.vC.w; let sn = fragmentInputs.vN.w;
   let a = fragmentInputs.vQ.y * exp(-.5 * (dt2 / (st * st) + dn * dn / (sn * sn)));
   if (t0 > 1e3 || a < 1e-4 || abs(first.y - fragmentInputs.vId) > .5) { discard; }   // separate objects do not add into each other's surface
-  let g = a * exp(clamp(uniforms.wave.y * fragmentInputs.vQ.z * dn, -8., 8.));
+  // Across a fold, a packet still counts towards how solid this spot is, but not towards where the surface lies,
+  // which way it faces or its colour. Each face is then settled by its own packets, so the crease stays straight.
+  let same = dot(octDecode(first.zw), n) >= uniforms.size.w;
+  let g = select(0., a * exp(clamp(uniforms.wave.y * fragmentInputs.vQ.z * dn, -8., 8.)), same);
   let ph = uniforms.wave.x * dn + fragmentInputs.vQ.x;
   let ph2 = uniforms.wave.z * ph;                              // same packet, same displacement, longer wave
   fragmentOutputs.fragData0 = vec4f(g * cos(ph), g * sin(ph), g, a);
@@ -411,7 +427,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let slope = min(dot(rd, B.xyz) / max(len, 1e-20), -.04);
   let t = t0 - clamp(e / slope, -lim, lim);
   let p = ro + rd * t;
-  ${kind === 'step' ? 'let whole = floor(t * 32.) / 32.;   // half floats hold about three digits: keep the remainder separately when asked (size.w)\n  fragmentOutputs.color = vec4f(select(6e4, select(t, whole, uniforms.size.w > .5), ok), first.y, select(0., t - whole, uniforms.size.w > .5), 1.);' : kind === 'probe' ? 'if (!ok) { fragmentOutputs.color = vec4f(t0, s1, th1, -1. - f32(dot(rd, n) > -uniforms.test.y)); } else {\n  fragmentOutputs.color = vec4f(p, 1. + shadowAt(p, dot(select(n, -n, dot(n, rd) > 0.), normalize(uniforms.lightPos.xyz - p)))); }' : `
+  ${kind === 'step' ? 'let whole = floor(t * 32.) / 32.;   // half floats hold about three digits: keep the remainder separately when asked (size.w)\n  fragmentOutputs.color = vec4f(select(6e4, select(t, whole, uniforms.size.w > .5), ok), first.y, select(first.z, t - whole, uniforms.size.w > .5), first.w);' : kind === 'probe' ? 'if (!ok) { fragmentOutputs.color = vec4f(t0, s1, th1, -1. - f32(dot(rd, n) > -uniforms.test.y)); } else {\n  fragmentOutputs.color = vec4f(p, 1. + shadowAt(p, dot(select(n, -n, dot(n, rd) > 0.), normalize(uniforms.lightPos.xyz - p)))); }' : `
   if (!ok) { discard; }
   let base = Cc.rgb / max(A.z, 1e-20); let m = uniforms.wave.w;
   if (dot(n, rd) > 0.) { n = -n; }
@@ -537,7 +553,7 @@ function decode(buf) {
 }
 
 // ---------------------------------------------------------------- building the packets for one level of detail
-let model = null, G = null, awake = false, CLIP = true;
+let model = null, G = null, awake = false, CLIP = true, OWN_FACE = false;
 function build() {
   const pts = model.pts, n = Math.min(P.count, pts.n), h = Math.sqrt(pts.area / n), K = 2 * Math.PI / P.lambda;
   const g = G = { n, pos: pts.pos, nor: pts.nor, col: pts.col, h, st: 1.1 * h, sn: Math.max(P.lambda / 4, 1.3 * VOX), amp: 1 / (2 * Math.PI * 1.21),
@@ -584,16 +600,24 @@ function build() {
     for (let i = 0; i < n; i++) { const f = psi(g.pos[i*3], g.pos[i*3+1], g.pos[i*3+2]); fix[i] = Math.atan2(f[1], f[0]); }
     for (let i = 0; i < n; i++) g.phase[i] -= fix[i];
   }
+  // The same lock again for the sum that keeps each face to itself (used when packets draw themselves).
+  g.phaseOwn = new Float32Array(n);
+  if (model.crease > 0) for (let pass = 0; pass < 2; pass++) {
+    g.eff.set(g.phaseOwn); const fix = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const f = psi(g.pos[i*3], g.pos[i*3+1], g.pos[i*3+2], [g.nor[i*3], g.nor[i*3+1], g.nor[i*3+2]]); fix[i] = Math.atan2(f[1], f[0]); }
+    for (let i = 0; i < n; i++) g.phaseOwn[i] -= fix[i];
+  } else g.phaseOwn.set(g.phase);
   refreshPhase(); return g;
 }
 const jitter = (() => { const r = seeded(7), a = new Float32Array(MAXN); for (let i = 0; i < MAXN; i++) a[i] = r() * 2 - 1; return a; })();
 // The phase each packet is drawn with. A ripple is only ever a phase shift: the packets never move.
 function refreshPhase() {
   const g = G, K = 2 * Math.PI / P.lambda, lim = .3 * P.lambda, loss = (1 - P.coh) * Math.PI;
-  for (let i = 0; i < g.n; i++) g.eff[i] = g.phase[i] + loss * jitter[i] - K * lim * Math.tanh(g.u[i] / lim);
+  const base = OWN_FACE ? g.phaseOwn : g.phase;
+  for (let i = 0; i < g.n; i++) g.eff[i] = base[i] + loss * jitter[i] - K * lim * Math.tanh(g.u[i] / lim);
 }
 // The same sum the GPU does, on the CPU, for locking phases and for measuring.
-function psi(x, y, z) {
+function psi(x, y, z, face = null) {   // face: a normal; packets facing more than about 40 degrees away from it are left out
   const g = G, K = 2 * Math.PI / P.lambda, cl = v => Math.floor((v + HALF) / CELL), cx = cl(x), cy = cl(y), cz = cl(z);
   if (cx < 0 || cy < 0 || cz < 0 || cx >= CD || cy >= CD || cz >= CD) return [0, 0];
   const c = 4 * (cx + CD * (cy + CD * cz)), i0 = g.cells[c], i1 = i0 + g.cells[c+1], it = 1 / (2 * g.st * g.st), inn = 1 / (2 * g.sn * g.sn);
@@ -601,6 +625,7 @@ function psi(x, y, z) {
   for (let q = i0; q < i1; q++) { const i = g.lists[q], j = i * 3, dx = x - g.pos[j], dy = y - g.pos[j+1], dz = z - g.pos[j+2];
     const dn = dx * g.nor[j] + dy * g.nor[j+1] + dz * g.nor[j+2], a = g.amp * Math.exp(-(dx*dx + dy*dy + dz*dz - dn*dn) * it - dn * dn * inn);
     if (a < 1e-5) continue;
+    if (face && face[0] * g.nor[j] + face[1] * g.nor[j+1] + face[2] * g.nor[j+2] < .77) { env += a; continue; }
     const w = a * Math.exp(Math.max(-40, Math.min(40, P.sharp * g.sharp[i] * dn))), ph = K * dn + g.eff[i];
     re += w * Math.cos(ph); im += w * Math.sin(ph); grown += w; env += a; }
   const k = env / Math.max(grown, 1e-30); return [re * k, im * k];
@@ -791,12 +816,12 @@ async function start() {
   const visL = depthTarget('lightFirstDepth', discsL, true), fieldL = sumTarget('lightWaveSum', printsL), stepL = depthTarget('lightDepth', stepBoxL, false), fieldL2 = sumTarget('lightWaveSum2', printsL2), stepL2 = depthTarget('lightDepthConfirmed', stepBoxL2, false);
   for (const t of [visL, fieldL, stepL, fieldL2, stepL2]) { t.resize({ width: SHRES, height: SHRES }); t.activeCamera = lightCam; }
   let BIAS = .02, LFLIP = -1, LREFINE = true, SLOPE = 1, LCONFIRM = true;   // LCONFIRM: sum the waves again at the corrected light depth and keep only what passes the full test   // shadow margin; row direction of the light's picture; use the phase-corrected light depth or the discs alone
-  let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2, MATCH = 0, CULL = 2;   // CULL: cosine past which back-facing packets are skipped in the wave sum, 2 = never;   // MATCH: two-wave agreement limit in radians, 0 = off
+  let FOOT = 2.6, DISC = 1, GRAZE = .08, AGREE = .5, ROUNDS = 2, MATCH = 0, CULL = 2, GATE = true;   // CULL: cosine past which back-facing packets are skipped in the wave sum, 2 = never;   // MATCH: two-wave agreement limit in radians, 0 = off
   const useSplat = () => P.splat && P.mode === 1, splatTargets = () => [...(P.shadow ? (LREFINE ? (LCONFIRM ? [visL, fieldL, stepL, fieldL2, stepL2] : [visL, fieldL, stepL]) : [visL]) : []), ...(ROUNDS > 1 ? [vis, field, step, field2] : [vis, field])];
   function setSplatUniforms(w, h) {
     if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe]) t.resize({ width: w, height: h });
     const e = eye(), inv = BABYLON.Matrix.Invert(cam.getViewMatrix()).m, K = 2 * Math.PI / P.lambda;
-    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), sizeLast = new BABYLON.Vector4(1 / w, 1 / h, MATCH, 0), sizeSum = new BABYLON.Vector4(1 / w, 1 / h, CULL, 0), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
+    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), sizeLast = new BABYLON.Vector4(1 / w, 1 / h, MATCH, 0), sizeSum = new BABYLON.Vector4(1 / w, 1 / h, CULL, GATE && model.crease > 0 ? .77 : -2), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
     visMat.setVector4('info', info); visMat.setVector3('camPos', e);
     for (const [m, depth] of [[fieldMat, vis], [field2Mat, step]]) { m.setVector4('info', info); m.setVector3('camPos', e); m.setVector4('size', sizeSum); m.setVector4('wave', wave);
       m.setVector3('camRight', new BABYLON.Vector3(inv[0], inv[1], inv[2])); m.setVector3('camUp', new BABYLON.Vector3(inv[4], inv[5], inv[6])); m.setTexture('t0Tex', depth); }
@@ -806,7 +831,7 @@ async function start() {
     for (const [m, test, [depth, sums]] of [[stepMat, loose, [vis, field]], [drawMat, strict, last], [probeMat, strict, last]]) {
       m.setVector3('camPos', e); m.setVector4('size', m === stepMat ? size : sizeLast); m.setVector4('wave', wave2); m.setVector4('test', test);
       m.setTexture('tTex', depth); m.setTexture('sumA', sums.textures[0]); m.setTexture('sumB', sums.textures[1]); m.setTexture('sumC', sums.textures[2]); }
-    const invL = BABYLON.Matrix.Invert(lightCam.getViewMatrix()).m, sizeL = new BABYLON.Vector4(1 / SHRES, 1 / SHRES, CULL, 0);
+    const invL = BABYLON.Matrix.Invert(lightCam.getViewMatrix()).m, sizeL = new BABYLON.Vector4(1 / SHRES, 1 / SHRES, CULL, GATE && model.crease > 0 ? .77 : -2);
     visMatL.setVector4('info', info); visMatL.setVector3('camPos', lightPos);
     fieldMatL.setVector4('info', info); fieldMatL.setVector3('camPos', lightPos); fieldMatL.setVector4('size', sizeL); fieldMatL.setVector4('wave', wave);
     fieldMatL.setVector3('camRight', new BABYLON.Vector3(invL[0], invL[1], invL[2])); fieldMatL.setVector3('camUp', new BABYLON.Vector3(invL[4], invL[5], invL[6])); fieldMatL.setTexture('t0Tex', visL);
@@ -917,6 +942,7 @@ async function start() {
     if (!model) return;
     const ms = performance.now(), dt = Math.min((ms - last) / 1000, .05); avg += (Math.min(ms - last, 200) - avg) * .05; last = ms; now += dt;
     if ($('auto').checked && now - lastPing > 5) ping();
+    if (OWN_FACE !== (useSplat() && GATE)) { OWN_FACE = useSplat() && GATE; dirty = true; }
     if (model.name === 'drop' && useSplat()) { stepDrop(dt); dirty = true; }
     if (awake) { acc += dt; let e = 1; const sub = Math.min(1 / 240, .3 * G.h / (1.7 - .8 * model.mat));   // small packets need small steps to stay stable
       while (acc > sub) { e = stepWaves(sub); acc -= sub; } dirty = true; if (e < 2e-4) { awake = false; G.u.fill(0); G.v.fill(0); } }
@@ -987,7 +1013,7 @@ async function start() {
     const keep = [P.mode, P.splat]; P.mode = 1; P.splat = true; applyMode(); scene.customRenderTargets = [...splatTargets(), probe];
     for (let i = 0; i < 3; i++) await new Promise(done => scene.onAfterRenderObservable.addOnce(done));
     const px = await probe.readPixels(), { width: w, height: h } = probe.getSize(); [P.mode, P.splat] = keep; applyMode();
-    const rnd = seeded(5), I = BABYLON.Matrix.Identity(); let both = 0, holes = 0, extra = 0, sq = 0, worst = 0, off = 0, inShade = 0, falseLit = 0, falseShade = 0; const errs = [], whyHole = {};
+    const rnd = seeded(5), I = BABYLON.Matrix.Identity(); let both = 0, holes = 0, extra = 0, sq = 0, worst = 0, off = 0, inShade = 0, falseLit = 0, falseShade = 0; const errs = [], whyHole = {}, holeList = [];
     for (let s = 0; s < rays; s++) { const x = Math.floor(rnd() * w), y = Math.floor(rnd() * h), ray = scene.createPickingRay(x + .5, y + .5, I, cam), o = ray.origin, d = ray.direction;
       const ref = reference(o, d), q = 4 * (x + w * (PROBE_FLIP ? h - 1 - y : y)), hit = px[q + 3] > .5;
       if (ref !== null && hit) { const e = Math.hypot(px[q] - o.x - d.x * ref, px[q+1] - o.y - d.y * ref, px[q+2] - o.z - d.z * ref);
@@ -996,12 +1022,12 @@ async function start() {
             const sx = o.x + d.x * ref, sy = o.y + d.y * ref, sz = o.z + d.z * ref, lx = lightPos.x - sx, ly = lightPos.y - sy, lz = lightPos.z - sz, ll = Math.hypot(lx, ly, lz), ld = { x: lx / ll, y: ly / ll, z: lz / ll };
             const truth = meshRay({ x: sx + ld.x * SHEPS, y: sy + ld.y * SHEPS, z: sz + ld.z * SHEPS }, ld) !== null, drawn = px[q + 3] - 1;
             if (truth) inShade++; if (truth && drawn < .5) falseLit++; if (!truth && drawn >= .5) falseShade++; } } }
-      else if (ref !== null) { holes++; const a = px[q + 3], why = a > -.5 ? 'noData' : px[q] > 1e3 ? 'firstStageFailed' : px[q] < ref - .03 ? 'inFront' : px[q] > ref + .03 ? 'behind' : a < -1.5 ? 'grazing' : px[q + 1] < THR ? 'weak' : 'phase'; whyHole[why] = (whyHole[why] || 0) + 1; } else if (hit) extra++; }
+      else if (ref !== null) { holes++; const a = px[q + 3], why = a > -.5 ? 'noData' : px[q] > 1e3 ? 'firstStageFailed' : px[q] < ref - .03 ? 'inFront' : px[q] > ref + .03 ? 'behind' : a < -1.5 ? 'grazing' : px[q + 1] < THR ? 'weak' : 'phase'; whyHole[why] = (whyHole[why] || 0) + 1; if (holeList.length < 400) holeList.push([o.x + d.x * ref, o.y + d.y * ref, o.z + d.z * ref, px[q], px[q+1], px[q+2], a, x, y]); } else if (hit) extra++; }
     const on = both + off + holes; errs.sort((a, b) => a - b);
-    return { whyHole, inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
+    return { whyHole, holeList, inShade: inShade / both * 100, falseLit: falseLit / both * 100, falseShade: falseShade / both * 100, rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
   }
   let SHEPS = .01; let PROBE_FLIP = true;    // read-back rows run bottom to top
-  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set clip(v) { CLIP = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
+  window.rs = { measureSplat, marchCPU, vis, field, step, field2, probe, set foot(v) { FOOT = v; }, set disc(v) { DISC = v; }, set graze(v) { GRAZE = v; }, set agree(v) { AGREE = v; }, set rounds(v) { ROUNDS = v; applyMode(); }, set match(v) { MATCH = v; }, set cull(v) { CULL = v; }, set gate(v) { GATE = v; }, set clip(v) { CLIP = v; dirty = true; }, contact, get drop() { return drop; }, set bias(v) { BIAS = v; }, set slope(v) { SLOPE = v; }, set lconfirm(v) { LCONFIRM = v; applyMode(); }, fieldL2, stepL2, set lflip(v) { LFLIP = v; }, set lrefine(v) { LREFINE = v; applyMode(); }, set sheps(v) { SHEPS = v; }, visL, fieldL, stepL, gpuMs, splatTargets, P, engine, scene, cam, compare, measure, psi, strike, ping, pick, encode, decode, setModel, openFile, rebuild, BUILT_IN, soupFromMeshes,
     get G() { return G; }, get model() { return model; }, get metric() { return metric; }, get avg() { return avg; }, get buildMs() { return buildMs; } };
   await setModel(BUILT_IN.figure(scene), 'figure');
 }
