@@ -38,8 +38,12 @@
     <label>Scene<select id="scene">
       <option value="car">Car (19 convex parts)</option>
       <option value="morph">Morph (one part)</option>
+      <option value="lblock">L-block, split by code</option>
+      <option value="torus">Torus, split by code</option>
       <option value="test">Accuracy shapes</option>
       <option value="bench">100 shapes</option></select></label>
+    <label>Draw with<select id="renderer"><option value="support">Support maps</option><option value="tri">Triangle meshes</option></select></label>
+    <label>Triangle detail<select id="detail"><option value="2">320 per curved shape</option><option value="3">1,280</option><option value="4" selected>5,120</option><option value="5">20,480</option></select></label>
     <label>View<select id="mode">
       <option value="0">Lit</option><option value="1">Normals</option>
       <option value="2">Error vs exact ray tracing</option><option value="3">Exact ray tracing</option></select></label>
@@ -57,6 +61,8 @@
 <div id="hint">Drag to orbit, scroll to zoom.</div>
 <div id="error" role="alert"></div>
 <script type="module">
+import { split } from './split.js';
+import { icosphere, staticMesh } from './mesh.js';
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
 
@@ -85,6 +91,14 @@ const SHAPES = {
   wheel: sum(cylZ(.36, .1), sph(.06)), hub: sum(cylZ(.2, .02), sph(.02)),
   lamp: ell(.08, .1, .16), tail: ell(.06, .08, .18), bumper: sum(box(.03, .02, .7), sph(.07)),
 };
+// Non-convex solids, cut into convex parts by split.js. Each part is added to SHAPES like any other shape.
+const SPLITS = {
+  lblock: { inside: (x, y, z) => Math.abs(z) < .4 && ((x > -.8 && x < -.2 && Math.abs(y) < .8) || (x > -.2 && x < .8 && y > -.8 && y < -.2)), opt: { N: 24, maxParts: 6 } },
+  torus: { inside: (x, y, z) => Math.hypot(Math.hypot(x, z) - .75, y) < .3, opt: { N: 32, maxParts: 16 } },
+};
+const splitAt = performance.now();
+for (const [name, d] of Object.entries(SPLITS)) { Object.assign(d, split(d.inside, d.opt)); d.points.forEach((P, i) => SHAPES[name + i] = pts(P)); }
+const splitMs = performance.now() - splitAt;
 const NAMES = Object.keys(SHAPES), LAYER = Object.fromEntries(NAMES.map((n, i) => [n, i]));
 const MORPH = ['cube', 'ball', 'tetra', 'can', 'cone', 'octa', 'coin', 'egg'];
 const REF = { tEll: [1, 1, .6, .45], tBox: [2, .8, .55, .4], tCyl: [3, .6, .7, 0] };   // exact intersections exist for these
@@ -127,7 +141,11 @@ function benchScene() {
       { s: .42 + rnd() * .12, R: rot(rnd() * 6, rnd() * 6, rnd() * 6), gloss: rnd() })); }
   return { parts: p, target: [0, .4, 0], dist: 13 };
 }
-const SCENES = { car: carScene, morph: morphScene, test: testScene, bench: benchScene };
+function splitScene(name) {
+  const tint = i => [0, 1, 2].map(k => .16 + .6 * (.5 + .5 * Math.cos(i * 2.4 + k * 2.1)));
+  return { parts: SPLITS[name].points.map((_, i) => part(name + i, [0, name === 'torus' ? 1 : .82, 0], tint(i), { gloss: .4, R: name === 'torus' ? rot(.7, .3, 0) : rot(0, -.3, 0) })), target: [0, .9, 0], dist: 5 };
+}
+const SCENES = { car: carScene, morph: morphScene, test: testScene, bench: benchScene, lblock: () => splitScene('lblock'), torus: () => splitScene('torus') };
 
 // ------------------------------------------------------------ shader
 const WGSL = filterable => /* wgsl */`
@@ -303,9 +321,26 @@ fn shadowed(p: vec3f, l: vec3f, useExact: bool) -> bool {
 }
 fn camRay(uv: vec2f) -> vec3f { return normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); }
 `;
-const DRAW = /* wgsl */`
-@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.); }
+// Ground, sky and lighting are one piece of code, used by both renderers.
+const SHADE = /* wgsl */`
 fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(d.y * 1.4 + .15, 0., 1.)); }
+fn groundAlb(p: vec3f) -> vec3f {
+  let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
+  return mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch) * exp(-dot(p.xz, p.xz) * .004) + vec3f(.1) * (1. - exp(-dot(p.xz, p.xz) * .004));
+}
+fn tone(col: vec3f, frag: vec2f) -> vec4f {
+  let d = fract(52.9829189 * fract(dot(frag, vec2f(.06711056, .00583715)))) - .5;
+  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)) + d / 255., 1.);
+}
+fn lit(p: vec3f, n: vec3f, alb: vec3f, gloss: f32, rd: vec3f, sun: f32) -> vec3f {
+  let L = normalize(u.sun.xyz); let hv = normalize(L - rd); let spec = pow(max(dot(n, hv), 0.), 20. + 180. * gloss) * gloss * 1.6;
+  let fres = pow(1. - max(dot(n, -rd), 0.), 4.) * gloss * .5;
+  let col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec + fres * sky(reflect(rd, n));
+  return mix(col, sky(rd), 1. - exp(-max(length(p - u.pos.xyz) - 14., 0.) * .05));
+}
+`;
+const DRAW = SHADE + /* wgsl */`
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.); }
 @fragment fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
   let ro = u.pos.xyz; let rd = camRay(uv); let mode = i32(u.opt.x); let L = normalize(u.sun.xyz);
@@ -319,23 +354,54 @@ fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55),
   }
   var col: vec3f; var p: vec3f; var n: vec3f; var alb: vec3f; var gloss = .1; var hit = h.t < 1e8;
   let tg = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
-  if (tg < h.t) {
-    hit = true; p = ro + tg * rd; n = vec3f(0., 1., 0.);
-    let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
-    alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch) * exp(-dot(p.xz, p.xz) * .004) + vec3f(.1) * (1. - exp(-dot(p.xz, p.xz) * .004));
-  } else if (hit) { p = ro + h.t * rd; n = h.n; alb = h.col.rgb; gloss = h.col.a; }
+  if (tg < h.t) { hit = true; p = ro + tg * rd; n = vec3f(0., 1., 0.); alb = groundAlb(p); }
+  else if (hit) { p = ro + h.t * rd; n = h.n; alb = h.col.rgb; gloss = h.col.a; }
   if (!hit) { col = sky(rd); }
   else if (mode == 1) { col = n * .5 + .5; }
   else {
     var sun = max(dot(n, L), 0.);
     if (u.opt.y > .5 && sun > 0. && shadowed(p + n * 4e-3, L, mode == 3)) { sun = 0.; }
-    let hv = normalize(L - rd); let spec = pow(max(dot(n, hv), 0.), 20. + 180. * gloss) * gloss * 1.6;
-    let fres = pow(1. - max(dot(n, -rd), 0.), 4.) * gloss * .5;
-    col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec + fres * sky(reflect(rd, n));
-    col = mix(col, sky(rd), 1. - exp(-max(length(p - ro) - 14., 0.) * .05));
+    col = lit(p, n, alb, gloss, rd, sun);
   }
-  let d = fract(52.9829189 * fract(dot(frag.xy, vec2f(.06711056, .00583715)))) - .5;
-  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)) + d / 255., 1.);
+  return tone(col, frag.xy);
+}`;
+// The triangle renderer: instanced meshes with a depth buffer, then ground and sky where nothing was drawn. No shadows.
+const RASTER = /* wgsl */`
+struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, opt: vec4f, sun: vec4f, dbg: vec4f };
+struct Inst { m0: vec4f, m1: vec4f, m2: vec4f, col: vec4f, inv: vec4f };     // model rows, colour and gloss, 1/scale^2 and blend
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> inst: array<Inst>;
+fn camRay(uv: vec2f) -> vec3f { return normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); }
+` + SHADE + /* wgsl */`
+struct V { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) col: vec4f };
+fn place(k: u32, local: vec3f, n: vec3f) -> V {
+  let I = inst[k]; let q = vec4f(local, 1.); var o: V;
+  o.p = vec3f(dot(I.m0, q), dot(I.m1, q), dot(I.m2, q));
+  let ln = n * I.inv.xyz; o.n = vec3f(dot(I.m0.xyz, ln), dot(I.m1.xyz, ln), dot(I.m2.xyz, ln)); o.col = I.col;
+  let r = o.p - u.pos.xyz; let z = dot(r, u.fwd.xyz);
+  o.clip = vec4f(dot(r, u.right.xyz) / u.right.w + u.pos.w * z, dot(r, u.up.xyz) / u.up.w, (z - .1) * 100. / 99.9, z);
+  return o;
+}
+@vertex fn vsStatic(@builtin(instance_index) k: u32, @location(0) p: vec3f, @location(1) n: vec3f) -> V { return place(k, p, n); }
+// Morph: blending the two meshes' vertices is the same Minkowski blend, sampled at the vertices.
+@vertex fn vsMorph(@builtin(instance_index) k: u32, @location(0) a: vec3f, @location(1) b: vec3f) -> V { return place(k, mix(a, b, inst[k].inv.w), vec3f(0.)); }
+fn surface(v: V, n: vec3f) -> vec4f {
+  let rd = normalize(v.p - u.pos.xyz);
+  if (u.opt.x == 1.) { return tone(n * .5 + .5, v.clip.xy); }
+  return tone(lit(v.p, n, v.col.rgb, v.col.a, rd, max(dot(n, normalize(u.sun.xyz)), 0.)), v.clip.xy);
+}
+@fragment fn fsStatic(v: V) -> @location(0) vec4f { return surface(v, normalize(v.n)); }
+@fragment fn fsMorph(v: V) -> @location(0) vec4f {
+  var n = normalize(cross(dpdx(v.p), dpdy(v.p))); if (dot(n, v.p - u.pos.xyz) > 0.) { n = -n; }
+  return surface(v, n);
+}
+@vertex fn vsBack(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 1., 1.); }
+@fragment fn fsBack(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
+  let ro = u.pos.xyz; let rd = camRay(uv); var col = sky(rd);
+  if (rd.y < -1e-5) { let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.);
+    col = select(lit(p, n, groundAlb(p), .1, rd, max(dot(n, normalize(u.sun.xyz)), 0.)), n * .5 + .5, u.opt.x == 1.); }
+  return tone(col, frag.xy);
 }`;
 // Fires a 256x256 grid of camera rays at one part and writes: depth error along the ray, normal error (radians),
 // which method hit, and the same error measured square to the surface (so grazing rays are not over-counted).
@@ -395,8 +461,50 @@ async function start() {
   const outb = device.createBuffer({ size: 65536 * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   const readb = device.createBuffer({ size: 65536 * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  // ---- triangle path
+  const rmod = device.createShaderModule({ code: RASTER });
+  const rbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }, { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }] });
+  const rlayout = device.createPipelineLayout({ bindGroupLayouts: [rbgl] });
+  const attr = (loc, offset) => ({ shaderLocation: loc, offset, format: 'float32x3' });
+  const rpipe = (vs, fsName, buffers, compare, write) => device.createRenderPipelineAsync({ layout: rlayout, vertex: { module: rmod, entryPoint: vs, buffers }, fragment: { module: rmod, entryPoint: fsName, targets: [{ format }] },
+    primitive: { cullMode: buffers.length ? 'back' : 'none' }, depthStencil: { format: 'depth32float', depthCompare: compare, depthWriteEnabled: write } });
+  const rstatic = await rpipe('vsStatic', 'fsStatic', [{ arrayStride: 24, attributes: [attr(0, 0), attr(1, 12)] }], 'less', true);
+  const rmorph = await rpipe('vsMorph', 'fsMorph', [{ arrayStride: 12, attributes: [attr(0, 0)] }, { arrayStride: 12, attributes: [attr(1, 0)] }], 'less', true);
+  const rback = await rpipe('vsBack', 'fsBack', [], 'less-equal', false);
+  const ibuf = device.createBuffer({ size: 128 * 80, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const rbind = device.createBindGroup({ layout: rbgl, entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: ibuf } }] });
+  const buffer = (data, usage) => { const g = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(g, 0, data); return g; };
+  let spheres = {}, meshes = {}, depth;
+  const sphere = level => spheres[level] ??= icosphere(level);
+  function mesh(name, level) {          // built on first use
+    return meshes[name + level] ??= (() => { const m = staticMesh(SHAPES[name], sphere(level), bound[LAYER[name]] ?? 1);
+      return { v: buffer(m.verts, GPUBufferUsage.VERTEX), i: buffer(m.index, GPUBufferUsage.INDEX), n: m.index.length, verts: m.verts }; })();
+  }
+  function morphMesh(name, level) { return meshes['m' + name + level] ??= buffer(new Float32Array(sphere(level).V.flatMap(SHAPES[name])), GPUBufferUsage.VERTEX); }
+  function morphIndex(level) { return meshes['i' + level] ??= buffer(new Uint32Array(sphere(level).F.flat()), GPUBufferUsage.INDEX); }
+  let tris = 0;
+  function drawList() {                  // group parts by mesh, fill the instance buffer (cutters are not drawn)
+    const groups = new Map(); for (const p of scene.parts) if (!p.kind) { const k = p.shape + '>' + (p.to && p.blend > 0 ? p.to : ''); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
+    const d = new Float32Array(128 * 20), level = +$('detail').value, draws = []; let o = 0; tris = 0;
+    for (const list of groups.values()) { const first = o, p0 = list[0];
+      for (const p of list) { const s = Array.isArray(p.s) ? p.s : [p.s, p.s, p.s];
+        for (let r = 0; r < 3; r++) d.set([p.R[r][0] * s[0], p.R[r][1] * s[1], p.R[r][2] * s[2], p.c[r]], o * 20 + r * 4);
+        d.set([...p.col, p.gloss, 1 / s[0] ** 2, 1 / s[1] ** 2, 1 / s[2] ** 2, p.blend], o * 20 + 12); o++; }
+      const morph = p0.to && p0.blend > 0, m = morph ? { a: morphMesh(p0.shape, level), b: morphMesh(p0.to, level), i: morphIndex(level), n: sphere(level).F.length * 3 } : mesh(p0.shape, level);
+      draws.push({ morph, m, first, count: list.length }); tris += m.n / 3 * list.length; }
+    device.queue.writeBuffer(ibuf, 0, d); return draws;
+  }
+  // How far a static mesh falls short of the true shape: difference of their support values over 4,000 directions, percent of a unit.
+  function meshError(name, level) {
+    const f = SHAPES[name], v = mesh(name, level).verts; let e2 = 0, max = 0;
+    for (let i = 0; i < 4000; i++) { const y = 1 - (2 * i + 1) / 4000, r = Math.sqrt(1 - y * y), a = i * 2.399963, n = [r * Math.cos(a), y, r * Math.sin(a)];
+      let h = -1e9; for (let k = 0; k < v.length; k += 6) h = Math.max(h, n[0] * v[k] + n[1] * v[k + 1] + n[2] * v[k + 2]);
+      const e = dot3(f(n), n) - h; e2 += e * e; max = Math.max(max, Math.abs(e)); }
+    return { rms: Math.sqrt(e2 / 4000) * 100, max: max * 100, triangles: mesh(name, level).n / 3 };
+  }
   let tex, drawBind, measBind;
   function upload() {
+    meshes = {};
     bake(); tex?.destroy();
     tex = device.createTexture({ size: [S, S, NAMES.length], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: tex }, maps, { bytesPerRow: S * 16, rowsPerImage: S }, [S, S, NAMES.length]);
@@ -407,29 +515,45 @@ async function start() {
   }
   const uni = (c, w, h, np, iters, mode, shadows, mpart = 0) => new Float32Array([...c.pos, c.shift, ...c.right, c.tan * c.aspect, ...c.up, c.tan, ...c.fwd, 0,
     w, h, np, iters, mode, shadows, 2.5 / S, mpart, .45, .8, .35, 0, dbg.t, $('polish').checked ? dbg.pol : 0, 0, 0]);
+  const useTris = () => $('renderer').value === 'tri';
   const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 2 });
   const qres = stamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
   const qread = stamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-  function frame(timed = false) {
+  // One frame; with timed, the same pass is encoded "repeat" times and timestamped from the first to the last.
+  function frame(timed = false, repeat = 1) {
     const w = Math.max(1, Math.round(innerWidth * Math.min(devicePixelRatio, 1.5))), h = Math.max(1, Math.round(innerHeight * Math.min(devicePixelRatio, 1.5)));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    device.queue.writeBuffer(pbo, 0, packParts(scene.parts));
+    const tri = useTris(); let draws;
+    if (tri) { draws = drawList(); if (!depth || depth.width !== w || depth.height !== h) { depth?.destroy(); depth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); } }
+    else device.queue.writeBuffer(pbo, 0, packParts(scene.parts));
     device.queue.writeBuffer(ubo, 0, uni(camera(), w, h, scene.parts.length, +$('iters').value, +$('mode').value, $('shadows').checked ? 1 : 0));
-    const enc = device.createCommandEncoder();
-    const p = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }],
-      ...(timed ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : {}) });
-    p.setPipeline(draw); p.setBindGroup(0, drawBind); p.draw(3); p.end();
+    const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
+    for (let r = 0; r < repeat; r++) {
+      const stamp = timed && (r === 0 || r === repeat - 1) ? { timestampWrites: { querySet: qs, ...(r === 0 ? { beginningOfPassWriteIndex: 0 } : {}), ...(r === repeat - 1 ? { endOfPassWriteIndex: 1 } : {}) } } : {};
+      const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], ...stamp,
+        ...(tri ? { depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } } : {}) });
+      if (tri) {
+        p.setBindGroup(0, rbind);
+        for (const d of draws) {
+          p.setPipeline(d.morph ? rmorph : rstatic); p.setIndexBuffer(d.m.i, 'uint32');
+          if (d.morph) { p.setVertexBuffer(0, d.m.a); p.setVertexBuffer(1, d.m.b); } else p.setVertexBuffer(0, d.m.v);
+          p.drawIndexed(d.m.n, d.count, 0, 0, d.first);
+        }
+        p.setPipeline(rback); p.draw(3);
+      } else { p.setPipeline(draw); p.setBindGroup(0, drawBind); p.draw(3); }
+      p.end();
+    }
     if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
     device.queue.submit([enc.finish()]);
   }
-  // Average GPU time per frame: queue a batch of frames, then wait for the GPU to finish them all.
-  // GPU time of the render pass itself, from the GPU's own timestamps: median of n frames, in milliseconds.
-  async function bench(n = 25) {
+  // GPU time of the render pass itself, from the GPU's own timestamps: median of n samples, in milliseconds per pass.
+  // The browser rounds timestamps to 0.1 ms; repeating the pass inside a sample divides that step by "repeat".
+  async function bench(n = 25, repeat = 1) {
     if (!stamps) { frame(); await device.queue.onSubmittedWorkDone(); const t = performance.now(); for (let i = 0; i < 60; i++) frame();
       await device.queue.onSubmittedWorkDone(); return (performance.now() - t) / 60; }
     const v = [];
-    for (let i = 0; i < n + 3; i++) { frame(true); await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap();
-      if (i >= 3) v.push(Number(q[1] - q[0]) / 1e6); }
+    for (let i = 0; i < n + 3; i++) { frame(true, repeat); await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap();
+      if (i >= 3) v.push(Number(q[1] - q[0]) / 1e6 / repeat); }
     v.sort((a, b) => a - b); return v[v.length >> 1];
   }
   // Accuracy of one shape against its exact intersection, over rays from 8 viewpoints.
@@ -457,14 +581,15 @@ async function start() {
     $('stats').textContent = 'Measuring…'; const rows = [];
     for (const [k, label] of [['tEll', 'Ellipsoid'], ['tBox', 'Box'], ['tCyl', 'Cylinder']]) { const a = await accuracy(k);
       rows.push(`<tr><td>${label}</td><td>${a.surfRms.toFixed(3)}</td><td>${a.normalMedian.toFixed(2)}°</td><td>${(a.extra + a.missing).toFixed(2)}</td></tr>`); }
-    const keep = $('scene').value, m = $('mode').value; const ms = await bench();
-    setScene('bench'); $('mode').value = 0; const b1 = await bench(); $('mode').value = 3; const b2 = await bench(); $('mode').value = m; setScene(keep);
+    const keep = $('scene').value, m = $('mode').value, r = $('renderer').value; $('renderer').value = 'support'; const ms = await bench();
+    setScene('bench'); $('mode').value = 0; const b1 = await bench(); $('mode').value = 3; const b2 = await bench(); $('mode').value = m; $('renderer').value = r; setScene(keep);
     $('stats').innerHTML = `<table><tr><th>${S}² map</th><th>surface %</th><th>normal</th><th>outline %</th></tr>${rows.join('')}</table>` +
       `This scene: ${ms.toFixed(2)} ms a frame\n100 shapes: ${b1.toFixed(2)} ms, exact ray tracing ${b2.toFixed(2)} ms\n${canvas.width}×${canvas.height} pixels, ${(maps.byteLength / NAMES.length / 1024).toFixed(0)} KB a shape`;
   }
   $('scene').addEventListener('change', e => setScene(e.target.value));
   $('size').addEventListener('change', e => setSize(+e.target.value));
   $('measure').addEventListener('click', measure);
+  for (const id of ['renderer', 'detail', 'scene']) $(id).addEventListener('change', () => { $('stats').textContent = ''; statAt = 0; });
   for (const id of ['morph', 'iters']) { const el = $(id), sync = () => el.previousElementSibling.textContent = id === 'morph' ? `${MORPH[Math.floor(el.value) % 8]} → ${MORPH[(Math.floor(el.value) + 1) % 8]}` : el.value;
     el.addEventListener('input', () => { sync(); if (id === 'morph') $('auto').checked = false; }); sync(); }
   const ptr = new Map(); let pinch = 0;
@@ -485,9 +610,11 @@ async function start() {
       if (ms > statAt) drawMap();
     }
     frame();
-    if (ms > statAt) { statAt = ms + 500; if (!$('stats').innerHTML.includes('<table')) $('stats').textContent = `${Math.round(1000 / avg)} frames per second`; }
+    if (ms > statAt) { statAt = ms + 500; if (!$('stats').innerHTML.includes('<table')) { const sp = SPLITS[$('scene').value];
+      $('stats').textContent = `${Math.round(1000 / avg)} frames per second` + (useTris() ? `\n${tris.toLocaleString()} triangles, no shadows, no wheel-well cuts` : '') +
+        (sp ? `\nSplit into ${sp.points.length} convex parts; they add ${sp.excess.toFixed(1)}% volume to the true solid and miss ${sp.missing.toFixed(1)}%` : ''); } }
   }
-  window.wild = { dbg, stamps, bench, accuracy, measure, setScene, setSize, cam, filterable, get scene() { return scene; }, device, adapter };
+  window.wild = { meshError, splits: SPLITS, splitMs, get triangles() { return tris; }, names: NAMES, dbg, stamps, bench, accuracy, measure, setScene, setSize, cam, filterable, get scene() { return scene; }, device, adapter };
   requestAnimationFrame(loop);
 }
 start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
