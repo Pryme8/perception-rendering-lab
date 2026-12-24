@@ -177,6 +177,46 @@
         "width": 1920,
         "height": 1080,
         "fps": 30.0
+      },
+      {
+        "name": "x2-resonant-principle",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\x2-resonant-principle.mp4",
+        "seconds": 61.933333,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "x1-resonant-buffers",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\x1-resonant-buffers.mp4",
+        "seconds": 15.9,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "x3-support-principle",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\x3-support-principle.mp4",
+        "seconds": 57.933333,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "x4-support-stored-picture",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\x4-support-stored-picture.mp4",
+        "seconds": 13.933333,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
+      },
+      {
+        "name": "t1-compression-explainer",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\mp4\\t1-compression-explainer.mp4",
+        "seconds": 51.966667,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30.0
       }
     ],
     "tracks": [
@@ -305,7 +345,7 @@
           },
           {
             "media": "",
-            "start": 27.3,
+            "start": 105.03,
             "length": 10.5,
             "content": {
               "kind": "text",
@@ -365,7 +405,7 @@
           },
           {
             "media": "",
-            "start": 38.2,
+            "start": 115.93,
             "length": 13.2,
             "content": {
               "kind": "text",
@@ -425,7 +465,7 @@
           },
           {
             "media": "",
-            "start": 66.1,
+            "start": 143.82999999999998,
             "length": 4.5,
             "content": {
               "kind": "text",
@@ -485,7 +525,7 @@
           },
           {
             "media": "",
-            "start": 94.78,
+            "start": 172.50999999999996,
             "length": 10.1,
             "content": {
               "kind": "text",
@@ -545,7 +585,7 @@
           },
           {
             "media": "",
-            "start": 106.62999999999998,
+            "start": 184.35999999999996,
             "length": 7.2,
             "content": {
               "kind": "text",
@@ -605,7 +645,7 @@
           },
           {
             "media": "",
-            "start": 124.46999999999998,
+            "start": 202.19999999999993,
             "length": 8.1,
             "content": {
               "kind": "text",
@@ -665,7 +705,7 @@
           },
           {
             "media": "",
-            "start": 134.35,
+            "start": 212.07999999999993,
             "length": 5.7,
             "content": {
               "kind": "text",
@@ -725,7 +765,7 @@
           },
           {
             "media": "",
-            "start": 140.35,
+            "start": 218.07999999999993,
             "length": 6.1,
             "content": {
               "kind": "text",
@@ -785,7 +825,7 @@
           },
           {
             "media": "",
-            "start": 167.95999999999998,
+            "start": 317.44999999999993,
             "length": 14.1,
             "content": {
               "kind": "text",
@@ -845,7 +885,7 @@
           },
           {
             "media": "",
-            "start": 183.80999999999997,
+            "start": 333.29999999999995,
             "length": 5.5,
             "content": {
               "kind": "text",
@@ -905,7 +945,7 @@
           },
           {
             "media": "",
-            "start": 189.61,
+            "start": 339.09999999999997,
             "length": 6.3,
             "content": {
               "kind": "text",
@@ -965,7 +1005,7 @@
           },
           {
             "media": "",
-            "start": 197.65999999999997,
+            "start": 347.15,
             "length": 10.2,
             "content": {
               "kind": "text",
@@ -1025,7 +1065,7 @@
           },
           {
             "media": "",
-            "start": 209.50999999999996,
+            "start": 359.0,
             "length": 4.7,
             "content": {
               "kind": "text",
@@ -1085,7 +1125,7 @@
           },
           {
             "media": "",
-            "start": 214.50999999999996,
+            "start": 364.0,
             "length": 5.2,
             "content": {
               "kind": "text",
@@ -1145,7 +1185,7 @@
           },
           {
             "media": "",
-            "start": 221.38999999999996,
+            "start": 370.88,
             "length": 5.7,
             "content": {
               "kind": "text",
@@ -1205,7 +1245,7 @@
           },
           {
             "media": "",
-            "start": 227.38999999999996,
+            "start": 376.88,
             "length": 6.1,
             "content": {
               "kind": "text",
@@ -1265,7 +1305,7 @@
           },
           {
             "media": "",
-            "start": 235.33999999999995,
+            "start": 436.75000000000006,
             "length": 3.4,
             "content": {
               "kind": "text",
@@ -1325,7 +1365,7 @@
           },
           {
             "media": "",
-            "start": 239.13999999999996,
+            "start": 440.55,
             "length": 5.5,
             "content": {
               "kind": "text",
@@ -1385,7 +1425,7 @@
           },
           {
             "media": "",
-            "start": 245.03999999999996,
+            "start": 446.4500000000001,
             "length": 5.3,
             "content": {
               "kind": "text",
@@ -1510,7 +1550,7 @@
           },
           {
             "media": "",
-            "start": 16.22,
+            "start": 93.95,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -1570,7 +1610,7 @@
           },
           {
             "media": "",
-            "start": 26.1,
+            "start": 103.82999999999998,
             "length": 25.3,
             "content": {
               "kind": "text",
@@ -1630,7 +1670,7 @@
           },
           {
             "media": "",
-            "start": 52.02,
+            "start": 129.75,
             "length": 11.3,
             "content": {
               "kind": "text",
@@ -1690,7 +1730,7 @@
           },
           {
             "media": "",
-            "start": 63.9,
+            "start": 141.63,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -1750,7 +1790,7 @@
           },
           {
             "media": "",
-            "start": 73.82,
+            "start": 151.54999999999998,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -1810,7 +1850,7 @@
           },
           {
             "media": "",
-            "start": 83.69999999999999,
+            "start": 161.42999999999998,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -1870,7 +1910,7 @@
           },
           {
             "media": "",
-            "start": 93.57999999999998,
+            "start": 171.30999999999997,
             "length": 11.3,
             "content": {
               "kind": "text",
@@ -1930,7 +1970,7 @@
           },
           {
             "media": "",
-            "start": 105.42999999999998,
+            "start": 183.15999999999997,
             "length": 8.4,
             "content": {
               "kind": "text",
@@ -1990,7 +2030,7 @@
           },
           {
             "media": "",
-            "start": 114.34999999999998,
+            "start": 192.07999999999996,
             "length": 8.4,
             "content": {
               "kind": "text",
@@ -2050,7 +2090,7 @@
           },
           {
             "media": "",
-            "start": 123.26999999999998,
+            "start": 200.99999999999991,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -2110,7 +2150,7 @@
           },
           {
             "media": "",
-            "start": 133.15,
+            "start": 210.8799999999999,
             "length": 13.3,
             "content": {
               "kind": "text",
@@ -2170,7 +2210,7 @@
           },
           {
             "media": "",
-            "start": 147.03,
+            "start": 224.75999999999993,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -2230,7 +2270,7 @@
           },
           {
             "media": "",
-            "start": 156.91,
+            "start": 306.3999999999999,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -2290,7 +2330,7 @@
           },
           {
             "media": "",
-            "start": 166.76,
+            "start": 316.24999999999994,
             "length": 15.3,
             "content": {
               "kind": "text",
@@ -2350,7 +2390,7 @@
           },
           {
             "media": "",
-            "start": 182.61,
+            "start": 332.09999999999997,
             "length": 13.3,
             "content": {
               "kind": "text",
@@ -2410,7 +2450,7 @@
           },
           {
             "media": "",
-            "start": 196.46,
+            "start": 345.95,
             "length": 11.4,
             "content": {
               "kind": "text",
@@ -2470,7 +2510,7 @@
           },
           {
             "media": "",
-            "start": 208.30999999999997,
+            "start": 357.8,
             "length": 11.4,
             "content": {
               "kind": "text",
@@ -2530,7 +2570,7 @@
           },
           {
             "media": "",
-            "start": 220.18999999999997,
+            "start": 369.68,
             "length": 13.3,
             "content": {
               "kind": "text",
@@ -2590,7 +2630,7 @@
           },
           {
             "media": "",
-            "start": 234.03999999999996,
+            "start": 435.4500000000001,
             "length": 16.3,
             "content": {
               "kind": "text",
@@ -2714,7 +2754,7 @@
           },
           {
             "media": "",
-            "start": 16.22,
+            "start": 93.95,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -2773,7 +2813,7 @@
           },
           {
             "media": "",
-            "start": 26.1,
+            "start": 103.82999999999998,
             "length": 25.3,
             "content": {
               "kind": "text",
@@ -2832,7 +2872,7 @@
           },
           {
             "media": "",
-            "start": 52.02,
+            "start": 129.75,
             "length": 11.3,
             "content": {
               "kind": "text",
@@ -2891,7 +2931,7 @@
           },
           {
             "media": "",
-            "start": 63.9,
+            "start": 141.63,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -2950,7 +2990,7 @@
           },
           {
             "media": "",
-            "start": 73.82,
+            "start": 151.54999999999998,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -3009,7 +3049,7 @@
           },
           {
             "media": "",
-            "start": 83.69999999999999,
+            "start": 161.42999999999998,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -3068,7 +3108,7 @@
           },
           {
             "media": "",
-            "start": 93.57999999999998,
+            "start": 171.30999999999997,
             "length": 11.3,
             "content": {
               "kind": "text",
@@ -3127,7 +3167,7 @@
           },
           {
             "media": "",
-            "start": 105.42999999999998,
+            "start": 183.15999999999997,
             "length": 8.4,
             "content": {
               "kind": "text",
@@ -3186,7 +3226,7 @@
           },
           {
             "media": "",
-            "start": 114.34999999999998,
+            "start": 192.07999999999996,
             "length": 8.4,
             "content": {
               "kind": "text",
@@ -3245,7 +3285,7 @@
           },
           {
             "media": "",
-            "start": 123.26999999999998,
+            "start": 200.99999999999991,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -3304,7 +3344,7 @@
           },
           {
             "media": "",
-            "start": 133.15,
+            "start": 210.8799999999999,
             "length": 13.3,
             "content": {
               "kind": "text",
@@ -3363,7 +3403,7 @@
           },
           {
             "media": "",
-            "start": 147.03,
+            "start": 224.75999999999993,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -3422,7 +3462,7 @@
           },
           {
             "media": "",
-            "start": 156.91,
+            "start": 306.3999999999999,
             "length": 9.3,
             "content": {
               "kind": "text",
@@ -3481,7 +3521,7 @@
           },
           {
             "media": "",
-            "start": 166.76,
+            "start": 316.24999999999994,
             "length": 15.3,
             "content": {
               "kind": "text",
@@ -3540,7 +3580,7 @@
           },
           {
             "media": "",
-            "start": 182.61,
+            "start": 332.09999999999997,
             "length": 13.3,
             "content": {
               "kind": "text",
@@ -3599,7 +3639,7 @@
           },
           {
             "media": "",
-            "start": 196.46,
+            "start": 345.95,
             "length": 11.4,
             "content": {
               "kind": "text",
@@ -3658,7 +3698,7 @@
           },
           {
             "media": "",
-            "start": 208.30999999999997,
+            "start": 357.8,
             "length": 11.4,
             "content": {
               "kind": "text",
@@ -3717,7 +3757,7 @@
           },
           {
             "media": "",
-            "start": 220.18999999999997,
+            "start": 369.68,
             "length": 13.3,
             "content": {
               "kind": "text",
@@ -3776,7 +3816,7 @@
           },
           {
             "media": "",
-            "start": 234.03999999999996,
+            "start": 435.4500000000001,
             "length": 16.3,
             "content": {
               "kind": "text",
@@ -3890,7 +3930,7 @@
           },
           {
             "media": "",
-            "start": 16.22,
+            "start": 93.95,
             "length": 9.28,
             "content": {
               "kind": "shape",
@@ -3940,7 +3980,7 @@
           },
           {
             "media": "",
-            "start": 26.1,
+            "start": 103.82999999999998,
             "length": 25.32,
             "content": {
               "kind": "shape",
@@ -3990,7 +4030,7 @@
           },
           {
             "media": "",
-            "start": 52.02,
+            "start": 129.75,
             "length": 11.28,
             "content": {
               "kind": "shape",
@@ -4040,7 +4080,7 @@
           },
           {
             "media": "",
-            "start": 63.9,
+            "start": 141.63,
             "length": 9.32,
             "content": {
               "kind": "shape",
@@ -4090,7 +4130,7 @@
           },
           {
             "media": "",
-            "start": 73.82,
+            "start": 151.54999999999998,
             "length": 9.28,
             "content": {
               "kind": "shape",
@@ -4140,7 +4180,7 @@
           },
           {
             "media": "",
-            "start": 83.69999999999999,
+            "start": 161.42999999999998,
             "length": 9.28,
             "content": {
               "kind": "shape",
@@ -4190,7 +4230,7 @@
           },
           {
             "media": "",
-            "start": 93.57999999999998,
+            "start": 171.30999999999997,
             "length": 11.25,
             "content": {
               "kind": "shape",
@@ -4240,7 +4280,7 @@
           },
           {
             "media": "",
-            "start": 105.42999999999998,
+            "start": 183.15999999999997,
             "length": 8.32,
             "content": {
               "kind": "shape",
@@ -4290,7 +4330,7 @@
           },
           {
             "media": "",
-            "start": 114.34999999999998,
+            "start": 192.07999999999996,
             "length": 8.32,
             "content": {
               "kind": "shape",
@@ -4340,7 +4380,7 @@
           },
           {
             "media": "",
-            "start": 123.26999999999998,
+            "start": 200.99999999999991,
             "length": 9.28,
             "content": {
               "kind": "shape",
@@ -4390,7 +4430,7 @@
           },
           {
             "media": "",
-            "start": 133.15,
+            "start": 210.8799999999999,
             "length": 13.28,
             "content": {
               "kind": "shape",
@@ -4440,7 +4480,7 @@
           },
           {
             "media": "",
-            "start": 147.03,
+            "start": 224.75999999999993,
             "length": 9.28,
             "content": {
               "kind": "shape",
@@ -4490,7 +4530,7 @@
           },
           {
             "media": "",
-            "start": 156.91,
+            "start": 306.3999999999999,
             "length": 9.25,
             "content": {
               "kind": "shape",
@@ -4540,7 +4580,7 @@
           },
           {
             "media": "",
-            "start": 166.76,
+            "start": 316.24999999999994,
             "length": 15.25,
             "content": {
               "kind": "shape",
@@ -4590,7 +4630,7 @@
           },
           {
             "media": "",
-            "start": 182.61,
+            "start": 332.09999999999997,
             "length": 13.25,
             "content": {
               "kind": "shape",
@@ -4640,7 +4680,7 @@
           },
           {
             "media": "",
-            "start": 196.46,
+            "start": 345.95,
             "length": 11.25,
             "content": {
               "kind": "shape",
@@ -4690,7 +4730,7 @@
           },
           {
             "media": "",
-            "start": 208.30999999999997,
+            "start": 357.8,
             "length": 11.28,
             "content": {
               "kind": "shape",
@@ -4740,7 +4780,7 @@
           },
           {
             "media": "",
-            "start": 220.18999999999997,
+            "start": 369.68,
             "length": 13.25,
             "content": {
               "kind": "shape",
@@ -4790,7 +4830,7 @@
           },
           {
             "media": "",
-            "start": 234.03999999999996,
+            "start": 435.4500000000001,
             "length": 16.32,
             "content": {
               "kind": "shape",
@@ -4849,83 +4889,103 @@
             "length": 15.92
           },
           {
-            "media": "r5-cube",
+            "media": "x2-resonant-principle",
             "start": 15.92,
+            "length": 61.88
+          },
+          {
+            "media": "x1-resonant-buffers",
+            "start": 77.8,
+            "length": 15.85
+          },
+          {
+            "media": "r5-cube",
+            "start": 93.65,
             "length": 9.88
           },
           {
             "media": "r1-show-effects",
-            "start": 25.8,
+            "start": 103.53,
             "length": 25.92
           },
           {
             "media": "r3-figure-coarse-to-fine",
-            "start": 51.72,
+            "start": 129.45,
             "length": 11.88
           },
           {
             "media": "r4-figure-coherence",
-            "start": 63.6,
+            "start": 141.32999999999998,
             "length": 9.92
           },
           {
             "media": "r6-plasma",
-            "start": 73.52,
+            "start": 151.24999999999997,
             "length": 9.88
           },
           {
             "media": "r6-drop",
-            "start": 83.39999999999999,
+            "start": 161.12999999999997,
             "length": 9.88
           },
           {
             "media": "r6-artery",
-            "start": 93.28,
+            "start": 171.00999999999996,
             "length": 11.85
           },
           {
             "media": "r6-scan",
-            "start": 105.12999999999998,
+            "start": 182.85999999999996,
             "length": 8.92
           },
           {
             "media": "r6-c60",
-            "start": 114.04999999999998,
+            "start": 191.77999999999992,
             "length": 8.92
           },
           {
             "media": "r6-liquid",
-            "start": 122.96999999999998,
+            "start": 200.69999999999993,
             "length": 9.88
           },
           {
             "media": "r7-city-orbit",
-            "start": 132.85,
+            "start": 210.57999999999993,
             "length": 13.88
           },
           {
             "media": "w2-morph",
-            "start": 146.73,
+            "start": 224.45999999999992,
             "length": 9.88
           },
           {
+            "media": "x3-support-principle",
+            "start": 234.33999999999992,
+            "length": 57.88
+          },
+          {
+            "media": "x4-support-stored-picture",
+            "start": 292.2199999999999,
+            "length": 13.88
+          },
+          {
             "media": "w3-hundred-shapes",
-            "start": 156.61,
+            "start": 306.0999999999999,
             "length": 9.85
           },
           {
             "media": "w4-collide-drop",
-            "start": 166.45999999999998,
+            "start": 315.94999999999993,
             "length": 15.85
           },
           {
             "media": "w1-car-soft-shadow",
-            "start": 182.30999999999997,
+            "start": 331.79999999999995,
             "length": 13.85
           },
           {
             "media": "w5-town-patches",
-            "start": 196.15999999999997,
+            "start": 345.65,
             "length": 11.85,
             "transform": {
               "x": 0.5,
@@ -4946,7 +5006,7 @@
           },
           {
             "media": "w6-town-sealed",
-            "start": 208.00999999999996,
+            "start": 357.5,
             "length": 11.88,
             "transform": {
               "x": 0.5,
@@ -4967,12 +5027,17 @@
           },
           {
             "media": "t2-thread-winding",
-            "start": 219.88999999999996,
+            "start": 369.38,
             "length": 13.85
           },
           {
+            "media": "t1-compression-explainer",
+            "start": 383.23,
+            "length": 51.92
+          },
+          {
             "media": "s1-town-streaming",
-            "start": 233.73999999999995,
+            "start": 435.15,
             "length": 16.92
           }
         ]

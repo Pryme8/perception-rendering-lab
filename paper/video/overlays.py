@@ -30,6 +30,8 @@ SHOTS = [
         (5.0, 7.6, "card", "Echo view\nthe phase of the summed wave"),
         (9.0, 11.8, "card", "Slice view\nthe surface is the line\nwhere the phase is zero"),
     ]),
+    ("x2-resonant-principle", []),      # explainers carry their own labels
+    ("x1-resonant-buffers", []),
     ("r5-cube", [
         (0.3, 9.6, "title", "Flat faces and sharp edges"),
         (0.3, 9.6, "note", "Edges come from the source model: each packet is cut where its face ends."),
@@ -87,6 +89,8 @@ SHOTS = [
         (0.3, 9.6, "title", "One picture is the whole shape"),
         (0.3, 9.6, "note", "Blend two stored pictures and you get the shape in between, ready to draw."),
     ]),
+    ("x3-support-principle", []),
+    ("x4-support-stored-picture", []),
     ("w3-hundred-shapes", [
         (0.3, 9.6, "title", "Many shapes, no triangles"),
         (0.3, 9.6, "note", "Each one is drawn by asking its picture a few times along every ray."),
@@ -120,6 +124,7 @@ SHOTS = [
         (1.5, 7.2, "card", "It set out to be a renderer.\nIt turned out to be an order."),
         (7.5, 13.6, "card", "Bytes a packet, lossless\n16 as written\n11.1 coarse to fine\n8.5 in thread order"),       # thread/PACKET_ORDER.md
     ]),
+    ("t1-compression-explainer", []),
     ("s1-town-streaming", [
         (0.3, 16.6, "title", "A town sent at 1 megabit a second"),
         (0.3, 16.6, "note", "Hill Valley as 168,909 packets, in thread order, coarse levels first"),
@@ -149,7 +154,7 @@ def main():
         call("/api/video/clips", {"track": tracks["footage"], "clips": [dict({"media": m["name"], "start": at, "length": length, "offset": 0},
              **({"transform": {"scale": round((16 / 9) / (m["width"] / m["height"]), 4)}} if m["width"] * 9 != m["height"] * 16 else {}))]})  # 1280 by 800 pages fill the width
         # A dark panel behind the lower-left text, so it reads over any footage.
-        call("/api/video/graphic", {"track": tracks["shade"], "start": at + 0.3, "length": round(length - 0.6, 2),
+        marks and call("/api/video/graphic", {"track": tracks["shade"], "start": at + 0.3, "length": round(length - 0.6, 2),
              "content": {"kind": "shape", "shape": "rounded_rectangle", "width": 0.60, "height": 0.150, "radius": 0.012, "fill": BOX},
              "transform": {"x": 0.025, "y": 0.825, "anchor_x": 0, "anchor_y": 0},
              "animate": [{"preset": "fade_in", "beats": 0.4}, {"preset": "fade_out", "beats": 0.4}]})
