@@ -1,0 +1,77 @@
+# Article notes
+
+Running log of results for the eventual write-up. Add to it as each system matures.
+Every number here was measured in this project unless marked otherwise.
+
+## Thesis
+
+The unifying aim (user, 2026-12-23): rendering that comes closer to how humans or other animals actually perceive reality
+than existing methods do. Each system should be judged and presented against that aim.
+
+Candidate links to perception science. All from memory; verify each against sources before it goes in the article.
+- Gabor functions, our wave packets, are the standard model of simple-cell receptive fields in primary visual cortex.
+- Phase congruency / local energy models: features are perceived where frequency components agree in phase. Closest match to "a surface is where the waves agree".
+- Spatial-frequency channels and coarse-to-fine processing: matches coarse plus fine wavelengths and detail by dropping short waves.
+- Foveation and active sensing: only what is attended is resolved. Matches "compute only what is sensed".
+- Echolocation in bats and dolphins: range from echo delay. Matches the ping view.
+- Vision does not shoot rays outward; perception is inference from incoming signals. Our ray marching is an implementation detail, not part of the claim.
+
+Standard to hold: these are analogies until tested. "Perception-inspired" is defensible now; "how perception works" is not.
+A real test would be a perceptual study or an established perceptual metric, ideally with a vision scientist's review.
+
+## Authorship and disclosure
+
+- Human author and architect: the user. They set the direction, chose which ideas to pursue and are accountable for the work.
+- AI contribution (Claude, Anthropic): proposed most of the concepts, wrote the code, ran the measurements and the literature searches. State this plainly in a contributions or methods section.
+- Most venues do not accept an AI as a listed author; they ask for disclosure instead. Check the target venue's policy before submitting.
+
+## System 1: Resonant surfaces (wave packets, phase agreement defines the surface)
+
+Files: `resonant/index.html` (Babylon.js + WebGPU), `resonant/v1.html` (first raw WebGPU demo).
+
+Core definition: field `psi(x) = sum_i a_i(x) e^{p_i d_i(x)} e^{i(K d_i(x) + phi_i)}`, renormalised by envelope over growth,
+where `d_i` is signed distance to packet i's plane, `a_i` a Gaussian envelope, `p_i` per-packet sharpness.
+Surface: `Im psi = 0` with `Re psi > threshold`.
+
+Measured (NVIDIA GPU, Chrome WebGPU):
+- Sphere, 1,400 packets, wavelength 0.6: 0% holes, about 0.001% RMS radius error. 300 packets: 0.01%. 100 packets: 0.11%.
+- Coherence sweep (sphere): 40% coherence gives 1.7% holes and 3.8% error; 0% coherence gives 90% holes.
+- Cube edges, 1,400 packets, wavelength 0.6: edge cut back 4.8% at sharpness 0, 1.1% at 30, 0.4% at 50, 0.1% at 80 (% of half-width).
+- Global sharpness harms curved shapes: blob worst error 0.2% at 30, 9% at 80; 16% at 300 packets and sharpness 30. Hence per-packet sharpness.
+- Babylon version, 160^3 field: figure 11,047 packets 0.47% RMS error, 0 holes at wavelength 0.13 (2.6% holes at 0.20: armpits fuse).
+  Torus knot 15,928 packets 0.04%. Cube 5,964 packets 0.08%. L-block from OBJ: 0.24% at sharpness 0, 0.09% at 40.
+- Detail levels (knot, wavelength 0.2): 6,000 packets 0.05%; 3,000 0.18% (1% holes); 1,500 0.25%; 700 26% holes; 300 70% holes.
+- Packet file: 16 bytes per packet; round trip changed no measured figure (max position error 4e-5, normal 0.02 degrees).
+- GPU time per frame (timer resolution about 0.07 ms): packets 0.13 to 0.20 ms at 1080p, 0.46 to 0.85 ms at 4K, independent of packet count.
+  Triangles: under 0.07 ms for 12k to 200k; 1.1 ms for 2M. Field re-sum after a change: 0.3 to 0.9 ms. Field memory 47 MB.
+
+Known limits: surfaces closer than about half a wavelength fuse; coarse detail levels need a longer wavelength; fixed grid bounds scene size;
+a pit where an inward corner meets an outward one; glTF import untested.
+
+Closest prior work: procedural phasor noise (phase of summed Gabor kernels); implicit moving least squares and RIMLS;
+log-sum-exp smooth max; Gabor Fields, 3DGabSplat, 3D Gabor Splatting; transient rendering; complex-valued holographic radiance fields;
+Dirichlet splatting; PhaseSurf metric-phase fields. Links are in the conversation; re-verify each against the full paper before citing.
+
+Not found in searches so far: ripples as phase shifts of the geometry-defining packets; coherence as solidity; echo interference image from a wave-defined scene.
+
+Derivations still to write: small-angle limit reducing the zero-phase surface to implicit MLS; bound on edge rounding versus sharpness p;
+fusion distance versus wavelength.
+
+## System 2: One thread (`thread/`, side agent, not independently checked)
+
+One framed curve wound over the shape in doubling passes; any prefix is the whole shape at lower detail.
+Agent's figures: bunny error 9.2% at 81 samples, 0.15% at 9,163, 0.06% at 30,167; about 4.1 bytes per sample (entropy estimate, not a written file).
+Agent's verdict: point-based rendering with a clever ordering; best used as a storage and streaming order. See `thread/CONCEPT.md`.
+
+## System 3: Support maps (`wild/`, side agent, not independently checked)
+
+A convex shape stored as an image of its farthest point in each direction, drawn directly; sums give Minkowski sums, blends give valid morphs.
+Agent's figures: surface error 0.002% to 0.055% RMS; car of 19 parts about 0.8 ms; 100 shapes 2.0 ms against 1.57 ms for exact ray tracing.
+Convex parts only. No renderer built this way found in 13 searches (summaries only). See `wild/CONCEPT.md`.
+
+## Before submission
+
+- Re-run every number on a clean machine with nothing else using the GPU.
+- Compare against real baselines, not only triangles: implicit MLS, surfel splatting, SDF sphere tracing.
+- Full-paper read of each prior-art item; novelty claims limited to what survives that.
+- Ideas still to test: packets drawing themselves (no rays, no grid); two wavelengths (coarse plus fine).

@@ -1,0 +1,53 @@
+# Working agreement
+
+For every contributor to this repository, human or AI agent. The orchestrator (the main Claude session working
+with the owner) assigns work, merges branches and keeps this file and PAPER_NOTES.md current.
+
+## Aim
+
+Find rendering methods that come closer to how people and animals actually perceive reality than existing
+methods do, and document them well enough for a scientific article. Perception links are analogies until
+tested: write "perception-inspired", not "how perception works".
+
+## Branches and folders
+
+- One method, one folder, one branch: `method/<name>`. Work only in your method's folder on your method's branch.
+- Never edit another method's folder, `PAPER_NOTES.md`, `AGENTS.md`, `README.md`, `package.json` or `.claude/`.
+  Propose changes to those in your final report; the orchestrator applies them.
+- New method: the orchestrator creates the branch and folder and adds a row to the README table.
+- `main` is merged state only. Agents do not commit to `main` or push; the orchestrator merges and pushes.
+- Commit small and often on your branch, with messages that say what changed and why.
+
+## Every method folder contains
+
+- `index.html`: a working demo, served at `http://localhost:8123/<folder>/`. WebGPU needs that localhost URL.
+- `CONCEPT.md`: the method in plain words, the core maths, what is and is not novel with links to the closest
+  prior work, measured results, where it breaks, and an honest verdict.
+
+## Evidence
+
+- Measure, do not assert. Every number states what was measured, on what, and at what settings.
+- Mark anything inferred or untested as such. Say when a measurement is unreliable (background tab, timer resolution).
+- Compare against a reference: an exact shape for accuracy, conventional triangles or the closest prior method for speed.
+- GPU time comes from timestamp queries, not frame rate; other tabs using the GPU distort frame rate.
+- Prior-art search before claiming novelty, capped at about 15 searches. "Not found" is not "does not exist".
+
+## Shared machine
+
+- One dev server serves the repository root on port 8123. Do not start or stop servers.
+- Browser: open your own tab and pass its id to every call. Never navigate, resize or close another tab.
+- No downloads from the internet without the owner's say-so. Packages already in `node_modules` are fine.
+- Do not spawn further agents. Stay inside the token budget in your brief.
+
+## Reporting
+
+One page at most. Lead with the idea in two sentences and your verdict, then what the demo shows, the numbers,
+the closest prior work with links, what failed, and what is unverified.
+
+## Status
+
+| Method | State | Next |
+|---|---|---|
+| Resonant surfaces | Babylon.js port, model converter, packet file, triangle comparison done | Packets drawing themselves (no rays, no grid); two wavelengths |
+| One thread | Demo and write-up done; verdict: a storage order, not a renderer | Try as the packet file order for resonant surfaces |
+| Support maps | Demo and write-up done; convex parts only | Orchestrator to verify the numbers; compare with triangles |

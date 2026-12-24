@@ -1,0 +1,14 @@
+{
+  "name": "perception-rendering-lab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Experiments in perception-inspired 3D rendering methods",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "python -m http.server 8123 --bind 127.0.0.1"
+  },
+  "dependencies": {
+    "babylonjs": "^9.40.0",
+    "babylonjs-loaders": "^9.40.0"
+  }
+}
