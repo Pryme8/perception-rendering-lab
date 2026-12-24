@@ -411,6 +411,31 @@ electrode or anything else; no branching.
 GPU time at 777×949, one run: arc pass 0.028 ms; final pass with the see-through shell 0.146 ms; all passes
 0.83 ms.
 
+## Plasma ball, second round: hollow glass, stem, strands (2026-12-24)
+
+After the owner's review ("a sphere with tendrils going to it", "bulbous masses"). Checked by eye only.
+
+- **Hollow glass.** The glass has an inside wall: a second sphere at 0.92 of the outside radius whose packets
+  face the middle. Seen from outside, its far half shows through the see-through outer wall as the back layer,
+  with its own highlight. Its near half faces away from the eye and is not drawn, so the glass thickness shows
+  only at the rim. The two walls are separate objects and each is phase-locked from its own packets (crease
+  setting 1); locked together they broke each other up and the inside wall resolved only in patches.
+- **Stem.** A cylinder from the electrode down to just above the inside wall; same object as the electrode.
+- **Tendrils.** Each of the eight is now five smooth strands of 300 packets (12,000 in all) instead of one chain
+  of packets jumping at random. The strands run together at the electrode and fan out towards the glass; a
+  packet's phase is how far its strand lies off the middle of the bundle. Together they give a white line that
+  frays into fine violet feet. A wide soft glow is carried in a fourth channel. Tendrils end at 0.965 of the
+  inside radius.
+- **Back layer.** Averaged only over neighbours that resolved, which removes speckle at the rim.
+- Fixed in passing: object numbers 2 and 3 were treated as freed packets everywhere; freed packets now use +8.
+
+Limits: the near half of the inside wall is missing; the electrode, stem and far wall are rebuilt from every
+other pixel, so their outlines are slightly ragged; a dark band remains at the lower rim where the far wall is
+seen edge-on; tendrils are not bent by the glass, do not light anything, and are not hidden by the electrode.
+
+GPU time at 777×949, one run, before the stem was added: arc pass 0.161 ms (was 0.028; the wide glow makes each
+packet cover nine times the area), final pass 0.162 ms, all passes 1.74 ms with 22,000 packets.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit
