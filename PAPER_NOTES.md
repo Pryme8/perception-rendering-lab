@@ -114,3 +114,12 @@ against 11.1 for the current progressive order and 16 for today's fixed record; 
 of ideal. In the fixed 16-byte record the order changes nothing. Farthest-point order gives clearly more even
 prefixes (1.1 to 1.2 of ideal) than the current progressive order. Untested: how prefixes render, a browser
 decoder, real meshes, other packet counts.
+
+## Support maps against triangles (2026-12-24, side agent; timings not re-run by the orchestrator)
+
+wild/CONCEPT.md. At 1280×800, timestamp queries, no shadows or anti-aliasing in either path: car 0.33 ms against
+0.013 ms for 87,040 triangles; morph 0.14 against 0.01; 100 shapes 1.19 against 0.023 to 0.056; torus in 16 convex
+parts 0.31 against 0.01. Times near 0.01 ms are at the timer's resolution. Earlier accuracy and timing numbers
+were confirmed. Meshes sampled from the same support functions blend vertex by vertex into the same Minkowski
+blend, so "morphs and sums are unique to this method" does not hold. Splitter: axis-aligned cuts, torus in 16
+parts adds 5.8% volume. One GPU only.
