@@ -246,6 +246,35 @@ solver, no rotation or sideways motion. Moving packets work only in the self-dra
   0.00% wrongly shadowed, 1.40% missing, 0.31% wrong layer; knot (1,027) 1.57% wrongly lit, 0.29% wrongly shadowed.
   Whether the visible banding is gone was not checked against a reference picture.
 
+## Each face settled by its own packets (2026-12-24)
+
+Cause of the remaining wobble at box edges: near a fold the two faces' waves were summed together, which bent the
+crease line and smeared colour across it. Three changes, self-drawn path only, models with creases only:
+
+- The disc pass writes the winning disc's facing direction beside the depth. In the wave sum, a packet facing
+  more than about 40 degrees away (cosine under 0.77) still adds to the strength but not to the phase, normal
+  or colour.
+- A second phase lock is computed for that own-face sum (`phaseOwn`) and used when packets draw themselves.
+  Without it the error got slightly worse (RMS 0.14% to 0.15%), because the old lock compensated for the blend.
+- The strip of disc kept past a fold (0.06 disc radii) is pushed back in depth, so it only fills cracks.
+
+Cube against the source mesh, camera looking down at three faces, 15,000 rays (11,959 on the surface):
+
+| | Blended sum | Own-face sum |
+|---|---|---|
+| Missing pixels | 0.58% | 0.01% |
+| Extra pixels | 0.00% | 0.10% |
+| RMS error | 0.140% | 0.002% |
+| 95th percentile error | 0.269% | 0.003% |
+| Worst error | 1.52% | under 0.01% |
+
+From the default camera, where the top face is seen almost edge-on, the cube still loses 1.28% of its pixels and
+has a worst error of 2.5% (6,000 rays): the grazing-angle test drops that face. Knot unchanged (RMS 0.084% both
+ways). Figure not affected (creases off). GPU time not measurably changed (cube 1.32 ms for all passes at
+777×949, one run). The on-screen "surface error" readout and `contact()` use the blended sum with the own-face
+phases while this path is showing, so they are slightly off near folds; not measured.
+Smooth fusion of touching parts of one object is lost at folds sharper than about 40 degrees.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit
