@@ -539,6 +539,11 @@ shadows, thin parts); glow reaches other surfaces only through the 384 coarse di
 can be missed; one lamp. This layout is close to irradiance caching and surfel light gathering; nothing new is
 claimed beyond the file's first packets serving as both the cache and the scene. No prior-art search was made.
 
+Later the same day: a disc seen from behind and nearly edge-on from the gathering place is no longer counted
+as a blocker (rays leaving low over an outward-curving surface pass through the backs of neighbouring discs).
+Re-measured: knot correlation 0.982, RMS 0.0078, mean 0.0630 against 0.0664; figure 0.962, 0.0105, 0.0807
+against 0.0819. Still knot: the largest change in any packet's gathered light between two frames was 0.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit
