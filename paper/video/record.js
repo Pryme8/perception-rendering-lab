@@ -11,7 +11,7 @@ window.rec = async (name, seconds, drive, fps = 30, mbit = 24) => {
     try { drive?.(Math.min(1, t)); } catch (e) { console.error(e); }
     t < 1 ? requestAnimationFrame(tick) : end(); }; requestAnimationFrame(tick); });
   mr.stop(); await done; stream.getTracks().forEach(t => t.stop());
-  const blob = new Blob(parts, { type: 'video/webm' }), res = await fetch(`http://127.0.0.1:8124/save/${name}.webm`, { method: 'POST', body: blob });
+  const blob = new Blob(parts, { type: 'video/webm' }), res = await fetch(`http://127.0.0.1:8126/save/${name}.webm`, { method: 'POST', body: blob });
   return { name, seconds, frames, fps: +(frames / seconds).toFixed(1), bytes: blob.size, size: `${canvas.width}x${canvas.height}`, saved: res.ok, type };
 };
 

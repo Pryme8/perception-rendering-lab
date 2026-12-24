@@ -1812,18 +1812,26 @@ const BUILT_IN = {
   // A branching artery with a bulge at the fork, inside see-through tissue. Sizes are in millimetres. Clicking a vessel
   // measures its width there from the wave sum alone, the same query the bouncing ball uses to find the floor.
   artery(scene) {
-    const red = [.62, .07, .06], list = [
+    // ?tissue=0 draws the vessel alone, with bent, tapering branches instead of straight ones (used for the video).
+    const bare = new URLSearchParams(location.search).get('tissue') === '0';
+    const red = [.62, .07, .06], straight = [
       [[0, -20, 0], [0, -2, 0], 2.2, red], [[0, -2, 0], [-9, 10, 2], 1.7, red], [[-9, 10, 2], [-13, 19, 0], 1.5, red],
-      [[0, -2, 0], [8, 9, -2], 1.7, red], [[8, 9, -2], [15, 16, 1], 1.5, red], [[8, 9, -2], [6, 19, -5], 1.5, red],
-      [[-1.5, 1.5, -3.6], [-1.5, 1.5, -3.6], 4.2, [.95, .5, .12]]];
+      [[0, -2, 0], [8, 9, -2], 1.7, red], [[8, 9, -2], [15, 16, 1], 1.5, red], [[8, 9, -2], [6, 19, -5], 1.5, red]];
+    // bend(a, c, b, r0, r1): ten short pieces along the curve from a to b pulled toward c, narrowing from r0 to r1
+    const bend = (a, c, b, r0, r1, n = 10) => Array.from({ length: n }, (_, i) => { const at = u => [0, 1, 2].map(k => (1 - u) ** 2 * a[k] + 2 * u * (1 - u) * c[k] + u * u * b[k]);
+      return [at(i / n), at((i + 1) / n), r0 + (r1 - r0) * (i + .5) / n, [.62 - .05 * i / n, .07 + .02 * i / n, .06 + .02 * i / n]]; });
+    const bent = [...bend([2, -21, 1], [-2.5, -11, -1], [0, -2, 0], 2.4, 2.1), ...bend([0, -2, 0], [-3, 6, 3.5], [-9, 10, 2], 1.8, 1.55), ...bend([-9, 10, 2], [-14.5, 13, 1], [-13, 20, -1], 1.5, 1.2),
+      ...bend([0, -2, 0], [2.5, 6, -3.5], [8, 9, -2], 1.8, 1.55), ...bend([8, 9, -2], [13.5, 10.5, -1.5], [16, 17, 1.5], 1.45, 1.15), ...bend([8, 9, -2], [5, 13, -3], [7, 20, -5.5], 1.4, 1.1)];
+    const list = [...(bare ? bent : straight), [[-1.5, 1.5, -3.6], [-1.5, 1.5, -3.6], 4.2, bare ? [.72, .13, .1] : [.95, .5, .12]]], DOME = list.length - 1;
     const t = tubes(scene, list), tissue = BABYLON.MeshBuilder.CreateSphere('tissue', { diameterX: 54, diameterY: 52, diameterZ: 24, segments: 48 }, scene);
     const shell = (x, y, z) => (x / 27) ** 2 + (y / 26) ** 2 + (z / 12) ** 2;
     const truth = (x, y, z) => { let best = 0; for (let k = 1; k < list.length; k++) if (Math.abs(t.sd(k, x, y, z)) < Math.abs(t.sd(best, x, y, z))) best = k;
       const clear = list.every((_, k) => k === best || t.sd(k, x, y, z) > 2.5 * list[best][2]);   // far enough from every other part for the width to be the tube's own
-      return best === 6 ? { dome: true } : { width: 2 * list[best][2], clear }; };
-    return { meshes: [...t.parts, paint(tissue, () => [.9, .62, .56])], inside: (x, y, z) => shell(x, y, z) < .8 && t.buried(x, y, z, .25),
-      objOf: (x, y, z) => shell(x, y, z) > .8 ? 4 : 0, mat: .6, crease: 0, target: 38000, lambda: .08, fine: true, glassId: 4, mats: { A: [.32, 0, 0], C: [.55, 0, 0] },
-      preset: { shadow: true, clear: .82 }, cam: [-Math.PI / 2 - .25, 1.45, 3.6],
+      return best === DOME ? { dome: true } : { width: 2 * list[best][2], clear }; };
+    if (bare) tissue.dispose();
+    return { meshes: bare ? t.parts : [...t.parts, paint(tissue, () => [.9, .62, .56])], inside: (x, y, z) => (bare || shell(x, y, z) < .8) && t.buried(x, y, z, .25),
+      objOf: (x, y, z) => !bare && shell(x, y, z) > .8 ? 4 : 0, mat: .6, crease: 0, target: 38000, lambda: .08, fine: true, ...(bare ? {} : { glassId: 4 }), mats: { A: [.32, 0, 0], C: [.55, 0, 0] },
+      preset: bare ? { shadow: true, gi: 1, rough: .35 } : { shadow: true, clear: .82 }, cam: bare ? [-Math.PI / 2 - .35, 1.35, 3.3] : [-Math.PI / 2 - .25, 1.45, 3.6],
       measure: { truth, say: (w, p) => { const tr = truth(...p); return tr.dome ? `Across the bulge here: ${w.toFixed(1)} mm (its dome was built 8.4 mm across).` : `Width here: ${w.toFixed(2)} mm. The vessel was built ${tr.width.toFixed(1)} mm wide${tr.clear ? '' : ' (near a fork, so the two need not agree)'}.`; } },
       note: 'Click a vessel to measure its width from the wave sum. The bulge at the fork is the aneurysm.' };
   },
