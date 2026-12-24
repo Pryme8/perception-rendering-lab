@@ -56,6 +56,8 @@
     </div>
     <label class="check"><input type="checkbox" id="two">Second, longer wave (when packets draw themselves)</label>
     <label class="check"><input type="checkbox" id="shadow">Shadows (when packets draw themselves)</label>
+    <label class="s">Lamp size (0 = hard shadows; larger = softer the farther they fall)<output></output><input type="range" id="soft" min="0" max="0.4" step="0.01" value="0"></label>
+    <label class="check"><input type="checkbox" id="uvtex" checked>Pictures looked up per pixel (textured models)</label>
     <button id="ping">Send ping</button>
     <label class="check"><input type="checkbox" id="auto">Repeat ping every 5 seconds</label>
     <label class="s">Packets (detail)<output></output><input type="range" id="count" min="200" max="12000" step="1" value="12000"></label>
@@ -91,9 +93,9 @@
 <script type="module">
 // ---------------------------------------------------------------- constants
 const HALF = 1.5, DIM = 160, CD = DIM / 8, VOX = 2 * HALF / DIM, CELL = VOX * 8;   // field volume and its coarse cells
-const THR = .3, PING_SPEED = 3, MAXN = Math.max(40000, Math.min(400000, +new URLSearchParams(location.search).get('max') || 0)), STRIDE = 24, MAXLIST = 5e6, FIT = 1.15;
+const THR = .3, PING_SPEED = 3, MAXN = Math.max(40000, Math.min(400000, +new URLSearchParams(location.search).get('max') || 0)), STRIDE = 36, MAXLIST = 5e6, FIT = 1.15;
 const $ = id => document.getElementById(id);
-const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false, shadow: false, hard: 2.5, dens: 2, rough: .45, metal: 0, glow: 0, fog: 0, clear: 0, diss: 0, single: true, gi: 0 };
+const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false, shadow: false, hard: 2.5, dens: 2, soft: 0, uvtex: true, rough: .45, metal: 0, glow: 0, fog: 0, clear: 0, diss: 0, single: true, gi: 0 };
 const RATIO = 2.5;   // the second wave is this many times longer
 const seeded = s => () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32);
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -102,7 +104,7 @@ const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a
 // Sums the packets near each voxel into a complex field, plus blended colour and material.
 const BAKE = /* wgsl */`
 struct Params { half: vec4f, wave: vec4f };   // wave = K, sharpness, voxel size, cells per axis
-struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f };
+struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f, tu: vec4f, tv: vec4f, tx: vec4f };
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> packets: array<Packet>;
 @group(0) @binding(2) var<storage, read> cells: array<vec4u>;     // list offset, list length, distance to nearest occupied cell
@@ -253,7 +255,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
 // Pass 3: the summed wave's phase says how far that depth is from the true surface; one step puts it there.
 // Passes 2 and 3 then run once more at the corrected depth, which confirms the surface is really there.
 const PACKETS = /* wgsl */`
-struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f };
+struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f, tu: vec4f, tv: vec4f, tx: vec4f };
 var<storage,read> packets : array<Packet>;
 uniform viewProjection: mat4x4f;
 uniform info: vec4f;       // packets in use, K, disc radius and footprint radius in units of the packet's width
@@ -345,6 +347,9 @@ varying vQ: vec4f;
 varying vCol: vec3f;
 varying vId: f32;
 varying vGi: vec3f;
+varying vTu: vec4f;
+varying vTv: vec4f;
+varying vTx: vec4f;
 uniform gi: vec4f;         // x: width of the picture that holds each packet's gathered light
 var giTex: texture_2d<f32>;
 var giTexSampler: sampler;
@@ -363,6 +368,7 @@ fn main(input: VertexInputs) -> FragmentInputs {
   if (vertexInputs.position.z >= uniforms.info.x || (s > 0. && !on) || dot(k.n, away) > uniforms.size.z * length(away)) { clip = vec4f(2., 2., 2., 1.); }
   vertexOutputs.vPos = wp; vertexOutputs.vC = vec4f(pp, st); vertexOutputs.vN = vec4f(k.n, k.sn);
   vertexOutputs.vQ = vec4f(k.phase, k.amp * select(1., exp(-2. * s) / (grow * grow), on), k.sharp, k.mat); vertexOutputs.vCol = k.col; vertexOutputs.vId = k.pad + select(0., 8., on);
+  vertexOutputs.vTu = k.tu; vertexOutputs.vTv = k.tv; vertexOutputs.vTx = k.tx;
   vertexOutputs.position = clip;
 }`;
 const FIELD_FRAG = /* wgsl */`
@@ -373,6 +379,12 @@ varying vQ: vec4f;
 varying vCol: vec3f;
 varying vId: f32;
 varying vGi: vec3f;
+varying vTu: vec4f;
+varying vTv: vec4f;
+varying vTx: vec4f;
+uniform tex: vec4f;        // 1 when pictures are looked up here, texels across one pixel at distance 1 for a picture stretched over one unit
+var atlas: texture_2d_array<f32>;
+var atlasSampler: sampler;
 uniform camPos: vec3f;
 uniform wave: vec4f;       // K, sharpness, second wave's K as a fraction of the first
 uniform size: vec4f;       // 1 / width, 1 / height, back-facing limit
@@ -402,7 +414,16 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let ph2 = uniforms.wave.z * ph;                              // same packet, same displacement, longer wave
   fragmentOutputs.fragData0 = vec4f(g * cos(ph), g * sin(ph), g, a);
   fragmentOutputs.fragData1 = vec4f(g * n, g * cos(ph2));
-  fragmentOutputs.fragData2 = vec4f(g * fragmentInputs.vCol, g * sin(ph2));
+  // A packet from a textured triangle gives the picture's colour at this pixel's own place, not one colour for its
+  // whole disc: its flat map of the picture is followed from its centre to here. Neighbours from the same triangle
+  // agree exactly, so the blend is the picture itself; across a seam the two pictures cross-fade.
+  var c = fragmentInputs.vCol;
+  if (uniforms.tex.x > .5 && fragmentInputs.vTx.x > -.5) {
+    let uv = vec2f(fragmentInputs.vTu.w + dot(fragmentInputs.vTu.xyz, r), fragmentInputs.vTv.w + dot(fragmentInputs.vTv.xyz, r));
+    let lod = log2(max(max(length(fragmentInputs.vTu.xyz), length(fragmentInputs.vTv.xyz)) * t0 * uniforms.tex.y, 1.));
+    c = pow(textureSampleLevel(atlas, atlasSampler, uv, i32(fragmentInputs.vTx.x + .5), lod).rgb, vec3f(2.2)) * fragmentInputs.vTx.yzw;
+  }
+  fragmentOutputs.fragData2 = vec4f(g * c, g * sin(ph2));
   fragmentOutputs.fragData3 = vec4f(g * fragmentInputs.vGi, 0.);   // each packet's gathered light, blended like its colour
 }`;
 // Smoke: packets that have left the surface are drawn as soft round puffs that only add up. The picture holds how
@@ -458,7 +479,7 @@ fn main(input: VertexInputs) -> FragmentInputs {
   vertexOutputs.position = vec4f(vertexInputs.position.xy, .5, 1.);
 }`;
 const GATHER_FRAG = /* wgsl */`
-struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f };
+struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f, tu: vec4f, tv: vec4f, tx: vec4f };
 var<storage,read> packets : array<Packet>;
 uniform gather: vec4f;     // places that gather, discs tested against, disc radius, width of this picture
 uniform gather2: vec4f;    // rays (64), sky brightness, 1 = hits give light (0 = sky only)
@@ -546,7 +567,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
 // Spreading: every packet takes the light gathered at the gathering places near it that face much the same way,
 // nearer ones counting for more.
 const SPREAD_FRAG = /* wgsl */`
-struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f };
+struct Packet { p: vec3f, st: f32, n: vec3f, sn: f32, phase: f32, amp: f32, sharp: f32, mat: f32, col: vec3f, pad: f32, clipA: vec4f, clipB: vec4f, tu: vec4f, tv: vec4f, tx: vec4f };
 var<storage,read> packets : array<Packet>;
 uniform spread: vec4f;     // packets in use, places that gather, width of their picture, 1 / (reach squared)
 uniform spread2: vec4f;    // width of this picture
@@ -679,7 +700,7 @@ fn shadeTap(uv: vec2f, d: f32) -> f32 {
   let w = textureSampleLevel(lightTex, lightTexSampler, uv, 0.);
   return f32(w.x + w.z < d) * select(1., uniforms.glass.z, uniforms.glass.x < .999 && abs(w.y - uniforms.glass.y) < .5);
 }
-fn shadowAt(p: vec3f, facing: f32) -> f32 {   // facing: how squarely the surface faces the light
+fn shadowHard(p: vec3f, facing: f32) -> f32 {   // facing: how squarely the surface faces the light
   if (uniforms.shadow.x < .5) { return 0.; }
   let c = uniforms.lightVP * vec4f(p, 1.); let ndc = c.xyz / c.w;
   let uv = vec2f(ndc.x * .5 + .5, .5 - uniforms.shadow.y * ndc.y * .5);
@@ -689,6 +710,29 @@ fn shadowAt(p: vec3f, facing: f32) -> f32 {   // facing: how squarely the surfac
   let a = shadeTap(b, d); let a1 = shadeTap(b + vec2f(s, 0.), d);
   let a2 = shadeTap(b + vec2f(0., s), d); let a3 = shadeTap(b + vec2f(s, s), d);
   return mix(mix(a, a1, f.x), mix(a2, a3, f.x), f.y);
+}
+uniform soft: vec4f;        // lamp radius, width of the light's picture at distance 1
+// Soft shadows from a lamp with a size. First find how far away the things blocking this point are, on average,
+// within the patch of the light's picture the lamp could be hidden behind. The shadow's edge is then as wide as
+// similar triangles say: lamp width times (distance past the blocker) over (blocker's distance). Then average
+// that much of the picture. The taps sit on a spiral turned differently at every pixel.
+fn shadowAt(p: vec3f, facing: f32) -> f32 {
+  if (uniforms.shadow.x < .5) { return 0.; }
+  if (uniforms.soft.x <= 0.) { return shadowHard(p, facing); }
+  let c = uniforms.lightVP * vec4f(p, 1.); let ndc = c.xyz / c.w;
+  let uv = vec2f(ndc.x * .5 + .5, .5 - uniforms.shadow.y * ndc.y * .5);
+  if (abs(ndc.x) > .99 || abs(ndc.y) > .99) { return 0.; }
+  let far = distance(p, uniforms.lightPos.xyz); let d = far - uniforms.lightPos.w * min(1. / max(facing, 1e-3), uniforms.shadow.w);
+  let turn = 6.28318 * fract(52.9829189 * fract(dot(p.xy + p.zz, vec2f(127.1, 311.7))));
+  let search = uniforms.soft.x / (uniforms.soft.y * far) * .6 + uniforms.shadow.z;
+  var sum = 0.; var cnt = 0.;
+  for (var i = 0; i < 12; i++) { let a = turn + f32(i) * 2.39996; let q = uv + search * sqrt((f32(i) + .5) / 12.) * vec2f(cos(a), sin(a));
+    let w = textureSampleLevel(lightTex, lightTexSampler, q, 0.); let b = w.x + w.z; if (b < d) { sum += b; cnt += 1.; } }
+  if (cnt < .5) { return 0.; }
+  let block = sum / cnt; let width = max(uniforms.soft.x * (far - block) / max(block, 1e-3) / (uniforms.soft.y * far), uniforms.shadow.z);
+  var shade = 0.;
+  for (var i = 0; i < 20; i++) { let a = turn + f32(i) * 2.39996; shade += shadeTap(uv + width * sqrt((f32(i) + .5) / 20.) * vec2f(cos(a), sin(a)), d); }
+  return shade / 20.;
 }
 uniform gi: vec4f;          // strength of gathered light, 0 = the flat stand-in
 var sumD: texture_2d<f32>;
@@ -772,7 +816,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
       if (k.first.x < 1e3 && abs(k.first.y - sid) < .5) {
         var a = 1.; var c = vec3f(0.);
         if (k.ok) { let l = shade(k, r); c = l.d + l.s; }
-        else { a = 1. - exp(-uniforms.haze.y * k.amt); c = uniforms.smokeCol.rgb * (.3 + .7 * (1. - shadowAt(ro + r * k.first.x, 1.))); }
+        else { a = 1. - exp(-uniforms.haze.y * k.amt); c = uniforms.smokeCol.rgb * (.3 + .7 * (1. - shadowHard(ro + r * k.first.x, 1.))); }
         let w = select(.25, 1., i == 0); fa += w * a; fcol += w * a * c;
         if (a > .004) { drawn = true; }
       } else if (i == 0 || selfFront) {
@@ -830,7 +874,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     }
     if (sm.x > 2e-3) {
       let ps = ro + rd * (sm.y / sm.x); let clear = exp(-sm.x);
-      colour = colour * clear + uniforms.smokeCol.rgb * (.3 + .7 * (1. - shadowAt(ps, 1.))) * (.6 + .4 * clear) * (1. - clear); drawn = true;
+      colour = colour * clear + uniforms.smokeCol.rgb * (.3 + .7 * (1. - shadowHard(ps, 1.))) * (.6 + .4 * clear) * (1. - clear); drawn = true;
     }
   }
   // Arcs give off light, so they simply add. The halo follows the plain strength; the white core follows the part
@@ -852,7 +896,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     var clear = 1.; var glow = 0.;
     for (var i = 0; i < 24; i++) {
       let q = ro + rd * (tIn + (f32(i) + jit) * dt); let dens = fog * smoothstep(h, .55 * h, length(q));
-      glow += clear * dens * dt * (.12 + 1. - shadowAt(q, 1.)); clear *= exp(-dens * dt);
+      glow += clear * dens * dt * (.12 + 1. - shadowHard(q, 1.)); clear *= exp(-dens * dt);
     }
     colour = colour * clear + vec3f(.42, .39, .34) * glow;
   }
@@ -882,9 +926,9 @@ function texel(tex, u, v) { u = u * tex.us + tex.uo; v = v * tex.vs + tex.vo; u 
 // Flattens Babylon meshes into one triangle list in world space, with a colour per corner.
 async function soupFromMeshes(meshes, crop = null) {
   const pos = [], nor = [], col = [], plain = [], uvs = [], texOf = [], texs = [], seen = new Map();
-  // A texture is read once, at a size near 256 across: a packet is far larger than a texel of the full picture.
+  // A texture is read once, at a size near 512 across. The same pixels go to the graphics card for the per-pixel lookup.
   const read = async t => { if (seen.has(t)) return seen.get(t); let id = -1;
-    try { const s = t.getSize(), lv = t.noMipmap ? 0 : Math.max(0, Math.round(Math.log2(Math.max(s.width, s.height) / 256))), px = await t.readPixels(0, lv);
+    try { const s = t.getSize(), lv = t.noMipmap ? 0 : Math.max(0, Math.round(Math.log2(Math.max(s.width, s.height) / 512))), px = await t.readPixels(0, lv);
       if (px) { id = texs.length; texs.push({ px, w: Math.max(1, s.width >> lv), h: Math.max(1, s.height >> lv), us: t.uScale ?? 1, vs: t.vScale ?? 1, uo: t.uOffset ?? 0, vo: t.vOffset ?? 0, cut: !!t.hasAlpha }); } } catch (e) { console.warn('texture not readable', e); }
     seen.set(t, id); return id; };
   for (const m of meshes) {
@@ -935,7 +979,7 @@ async function soupFromMeshes(meshes, crop = null) {
 
 // Random points on the triangles, weighted by area. inside(x, y, z) drops points buried in another part.
 function scatter(s, M, rnd, inside) {
-  const pos = new Float32Array(M * 3), nor = new Float32Array(M * 3), col = new Float32Array(M * 3); let n = 0;
+  const pos = new Float32Array(M * 3), nor = new Float32Array(M * 3), col = new Float32Array(M * 3), uvf = new Float32Array(M * 8), tex = new Int16Array(M).fill(-1), tint = new Float32Array(M * 3); let n = 0;
   for (let c = 0; c < M; c++) {
     const a = rnd() * s.area; let lo = 0, hi = s.nT - 1; while (lo < hi) { const m = lo + hi >> 1; s.cum[m] < a ? lo = m + 1 : hi = m; }
     const r1 = Math.sqrt(rnd()), r2 = rnd(), w = [1 - r1, r1 * (1 - r2), r1 * r2], o = lo * 9, v = [0,0,0], m = [0,0,0], k = [0,0,0];
@@ -944,10 +988,19 @@ function scatter(s, M, rnd, inside) {
     // Where the triangle has a picture, the colour comes from the picture at this very point, and cut-out parts of it leave no packet.
     const tx = s.texOf ? s.texOf[lo] : -1; if (tx >= 0) { let u = 0, vv = 0; k[0] = k[1] = k[2] = 0;
       for (let j = 0; j < 3; j++) { u += w[j] * s.uv[lo*6 + j*2]; vv += w[j] * s.uv[lo*6 + j*2 + 1]; for (let d = 0; d < 3; d++) k[d] += w[j] * s.plain[o + j*3 + d]; }
-      const c = texel(s.texs[tx], u, vv); if (s.texs[tx].cut && c[3] < .4) continue; k[0] *= c[0]; k[1] *= c[1]; k[2] *= c[2]; }
+      const T = s.texs[tx], c = texel(T, u, vv); if (T.cut && c[3] < .4) continue;
+      // The picture's coordinates as a flat map around this point: value here, and change per unit length along the surface.
+      const q = s.pos.subarray(o, o + 9), e1 = [q[3]-q[0], q[4]-q[1], q[5]-q[2]], e2 = [q[6]-q[0], q[7]-q[1], q[8]-q[2]];
+      const nn = [e1[1]*e2[2] - e1[2]*e2[1], e1[2]*e2[0] - e1[0]*e2[2], e1[0]*e2[1] - e1[1]*e2[0]], n2 = nn[0]**2 + nn[1]**2 + nn[2]**2;
+      if (n2 > 1e-20 && tx < 256) { const cr = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]], A = cr(e2, nn), B = cr(nn, e1);
+        for (let f = 0; f < 2; f++) { const sc = f ? T.vs : T.us, d1 = s.uv[lo*6 + 2 + f] - s.uv[lo*6 + f], d2 = s.uv[lo*6 + 4 + f] - s.uv[lo*6 + f];
+          for (let d = 0; d < 3; d++) uvf[n*8 + f*4 + d] = sc * (d1 * A[d] + d2 * B[d]) / n2;
+          uvf[n*8 + f*4 + 3] = (f ? vv : u) * sc + (f ? T.vo : T.uo); }
+        tex[n] = tx; tint.set(k, n * 3); }
+      k[0] *= c[0]; k[1] *= c[1]; k[2] *= c[2]; }
     const l = Math.hypot(...m) || 1; pos.set(v, n * 3); nor.set(m.map(x => x / l), n * 3); col.set(k, n * 3); n++;
   }
-  return { n, pos, nor, col, area: s.area * n / M };
+  return { n, pos, nor, col, uvf, tex, tint, texs: s.texs, area: s.area * n / M };
 }
 
 // Picks N evenly spaced points, coarse spacing first, so any prefix of the result is an even, coarser set.
@@ -964,8 +1017,9 @@ function progressive(c, N) {
     }
     levels.push(order.length);
   }
-  const n = order.length, pick = a => { const o = new Float32Array(n * 3); order.forEach((i, k) => o.set(a.subarray(i * 3, i * 3 + 3), k * 3)); return o; };
-  return { n, pos: out.slice(0, n * 3), nor: pick(c.nor), col: pick(c.col), area: c.area, levels };
+  const n = order.length, pick = (a, w = 3) => { const o = new a.constructor(n * w); order.forEach((i, k) => o.set(a.subarray(i * w, i * w + w), k * w)); return o; };
+  const more = c.uvf && c.texs?.length ? { uvf: pick(c.uvf, 8), tex: pick(c.tex, 1), tint: pick(c.tint) } : {};
+  return { n, pos: out.slice(0, n * 3), nor: pick(c.nor), col: pick(c.col), area: c.area, levels, ...more };
 }
 
 // ---------------------------------------------------------------- packet file: 16 bytes per packet
@@ -1063,6 +1117,7 @@ function build() {
   const g = G = { n, pos: pts.pos, nor: pts.nor, col: pts.col, h, st: 1.1 * h, sn: model.fine ? P.lambda / 4 : Math.max(P.lambda / 4, 1.3 * VOX), amp: 1 / (2 * Math.PI * 1.21),
     sharp: new Float32Array(n), clip: new Float32Array(n * 8), clipOf: new Int32Array(n * 2).fill(-1), phase: new Float32Array(n), eff: new Float32Array(n), u: new Float32Array(n), v: new Float32Array(n), acc: new Float32Array(n) };
   if (model.obj) g.obj = model.obj;
+  if (pts.uvf) { g.uvf = pts.uvf; g.tex = pts.tex; g.tint = pts.tint; }
   if (n > 60000) { const r = Math.max(3.4 * g.st, 3 * g.sn); g.fineGrid = hashGrid(g.pos, n, r); g.fineR2 = r * r; }
   // Per-packet sharpness: full on flat faces and folds, zero where the surface curves, negative on inward folds.
   const reach = 2.6 * h, grid = hashGrid(g.pos, n, reach), A = [], B = [], W = []; let mean = 0;
@@ -1462,12 +1517,14 @@ async function start() {
   const disMat = name => new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsVis', fragment: 'rsVis' }, { attributes: ['position'], uniforms: ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'tune'], storageBuffers: ['packets'], ...WGSL });
   const visMat = disMat('vis'), visMatL = disMat('visL');
   const sumMat = name => { const m = new BABYLON.ShaderMaterial(name, scene, { vertex: 'rsField', fragment: 'rsField' }, { attributes: ['position'],
-      uniforms: ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'camRight', 'camUp', 'wave', 'size', 'gi'], samplers: ['t0Tex', 'giTex'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
+      uniforms: ['viewProjection', 'info', 'diss', 'loose', 'camPos', 'camRight', 'camUp', 'wave', 'size', 'gi', 'tex'], samplers: ['t0Tex', 'giTex', 'atlas'], storageBuffers: ['packets'], needAlphaBlending: true, ...WGSL });
     m.alphaMode = C.ALPHA_ONEONE_ONEONE; m.disableDepthWrite = true; m.depthFunction = C.ALWAYS; return m; };
   const fieldMat = sumMat('field'), field2Mat = sumMat('field2'), fieldMatL = sumMat('fieldL'), fieldMatL2 = sumMat('fieldL2');
+  const mkAtlas = (data, size, layers) => { const t = new BABYLON.RawTexture2DArray(data, size, size, layers, C.TEXTUREFORMAT_RGBA, scene, true, false, C.TEXTURE_TRILINEAR_SAMPLINGMODE); t.wrapU = t.wrapV = C.TEXTURE_WRAP_ADDRESSMODE; return t; };
+  const noAtlas = mkAtlas(new Uint8Array(4).fill(255), 1, 1); let atlas = null, ATLAS = 512;
   for (const m of [visMat, fieldMat, field2Mat, visMatL, fieldMatL, fieldMatL2]) { m.setStorageBuffer('packets', packetBuf); m.backFaceCulling = false; }
   const resolveMat = kind => new BABYLON.ShaderMaterial(kind, scene, { vertex: 'resonant', fragment: 'rs' + kind }, { attributes: ['position'],
-    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'matC', 'glass', 'smokeCol', 'haze', 'plasma', 'gi', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex', 'smokeTex', 'arcTex', 'sumD'], ...WGSL });
+    uniforms: ['world', 'viewProjection', 'camPos', 'wave', 'size', 'test', 'tune', 'matA', 'matB', 'matC', 'glass', 'smokeCol', 'haze', 'plasma', 'gi', 'soft', 'lightVP', 'lightPos', 'shadow'], samplers: ['tTex', 'sumA', 'sumB', 'sumC', 'lightTex', 'smokeTex', 'arcTex', 'sumD'], ...WGSL });
   const stepMat = resolveMat('Step'), drawMat = resolveMat('Draw'), probeMat = resolveMat('Probe');
   const depthTarget = (name, mesh, depth) => { const t = new BABYLON.RenderTargetTexture(name, rtSize, scene, { generateMipMaps: false, type: HF, samplingMode: NEAR, generateDepthBuffer: depth });
     t.clearColor = new BABYLON.Color4(6e4, 0, 0, 0); t.renderList = [mesh]; return t; };
@@ -1565,8 +1622,9 @@ async function start() {
     gath.setVector4('gather', new BABYLON.Vector4(NK, Math.min(GI_M, G.n), Rc, GATH_W)); gath.setVector4('gather2', new BABYLON.Vector4(64, GI_SKY, GI_BOUNCE, 0)); gath.setVector4('glows', new BABYLON.Vector4(...mats, 0));
     gsumMat.setTexture('raysTex', giR); gsumMat.setVector4('sum', new BABYLON.Vector4(GATH_W, 0, 0, 0));
     spreadMat.setTexture('gotTex', giA); spreadMat.setVector4('spread', new BABYLON.Vector4(G.n, NK, GATH_W, 1 / (sK * sK))); spreadMat.setVector4('spread2', new BABYLON.Vector4(GIW, 0, 0, 0));
-    for (const m of [fieldMat, field2Mat, fieldMatL, fieldMatL2]) { m.setTexture('giTex', giS); m.setVector4('gi', new BABYLON.Vector4(GIW, 0, 0, 0)); }
-    for (const m of [drawMat, probeMat]) m.setVector4('gi', new BABYLON.Vector4(P.gi, 0, 0, 0));
+    for (const m of [fieldMat, field2Mat, fieldMatL, fieldMatL2]) { m.setTexture('giTex', giS); m.setVector4('gi', new BABYLON.Vector4(GIW, 0, 0, 0)); m.setTexture('atlas', atlas ?? noAtlas);
+      m.setVector4('tex', new BABYLON.Vector4(atlas && P.uvtex && m === (ROUNDS > 1 ? field2Mat : fieldMat) ? 1 : 0, ATLAS * 2 * Math.tan(cam.fov / 2) / h, 0, 0)); }
+    for (const m of [drawMat, probeMat]) { m.setVector4('gi', new BABYLON.Vector4(P.gi, 0, 0, 0)); m.setVector4('soft', new BABYLON.Vector4(P.soft, 2 * Math.tan(.36), 0, 0)); }
     for (const m of [drawMat, probeMat]) { m.setMatrix('lightVP', lightVP); m.setVector4('lightPos', new BABYLON.Vector4(lightPos.x, lightPos.y, lightPos.z, BIAS));
       m.setVector4('shadow', new BABYLON.Vector4(P.shadow ? 1 : 0, LFLIP, 1 / SHRES, SLOPE)); m.setTexture('lightTex', LREFINE ? (LCONFIRM ? stepL2 : stepL) : visL); }
   }
@@ -1582,7 +1640,9 @@ async function start() {
       pdata[k+8] = g.eff[i]; pdata[k+9] = g.amp; pdata[k+10] = g.sharp[i]; pdata[k+11] = model.mat;
       pdata[k+12] = g.col[j]; pdata[k+13] = g.col[j+1]; pdata[k+14] = g.col[j+2]; pdata[k+15] = g.obj ? g.obj[i] : 0; for (let q = 0; q < 8; q++) pdata[k+16+q] = CLIP ? g.clip[i*8+q] : 0;
       // A ripple moves the face round the corner too, so the cut moves with it and the two faces keep sharing their edge.
-      if (CLIP && FOLLOW) for (let q = 0; q < 2; q++) { const o = g.clipOf[i*2+q]; if (o >= 0) pdata[k+19+q*4] += lim * Math.tanh(g.u[o] / lim); } }
+      if (CLIP && FOLLOW) for (let q = 0; q < 2; q++) { const o = g.clipOf[i*2+q]; if (o >= 0) pdata[k+19+q*4] += lim * Math.tanh(g.u[o] / lim); }
+      // Where the packet came from a textured triangle: its place in the picture, how that place changes along the surface, which picture, and a tint.
+      if (g.uvf && g.tex[i] >= 0) { for (let q = 0; q < 8; q++) pdata[k+24+q] = g.uvf[i*8+q]; pdata[k+32] = g.tex[i]; pdata[k+33] = g.tint[j]; pdata[k+34] = g.tint[j+1]; pdata[k+35] = g.tint[j+2]; } else pdata[k+32] = -1; }
     packetBuf.update(pdata, 0, g.n * STRIDE * 4);
     ubo.updateFloat4('half', HALF, HALF, HALF, g.n); ubo.updateFloat4('wave', 2 * Math.PI / P.lambda, P.sharp, VOX, CD); ubo.update();
   }
@@ -1604,6 +1664,10 @@ async function start() {
     }
     model = { name, pts, soup, mat: def.mat ?? .3, crease: def.crease ?? 1, probe: def.probe ?? (soup ? scatter(soup, 500, seeded(99), def.inside) : null),
       preset: def.preset, mats: def.mats, glassId: def.glassId, ball: name === 'drop' || !!def.ball, fine: !!def.fine, measure: def.measure, note: def.note, toSource: soup ? (x, y, z) => [x / soup.scale + soup.centre[0], y / soup.scale + soup.centre[1], z / soup.scale + soup.centre[2]] : (x, y, z) => [x, y, z], scale: soup ? soup.scale : 1 };
+    atlas?.dispose(); atlas = null;
+    if (soup && pts.uvf && soup.texs.length) { const L = Math.min(256, soup.texs.length); ATLAS = L > 180 ? 256 : 512; const data = new Uint8Array(ATLAS * ATLAS * 4 * L);
+      soup.texs.slice(0, L).forEach((t, l) => { for (let y = 0; y < ATLAS; y++) { const sy = Math.min(t.h - 1, Math.floor((y + .5) * t.h / ATLAS)); for (let x = 0; x < ATLAS; x++) { const sx = Math.min(t.w - 1, Math.floor((x + .5) * t.w / ATLAS)), a = 4 * (sx + t.w * sy), b = 4 * (x + ATLAS * (y + ATLAS * l)); data[b] = t.px[a]; data[b+1] = t.px[a+1]; data[b+2] = t.px[a+2]; data[b+3] = 255; } } });
+      atlas = mkAtlas(data, ATLAS, L); }
     if (def.objOf && soup) { model.obj = new Uint8Array(pts.n); for (let i = 0; i < pts.n; i++) model.obj[i] = def.objOf(...model.toSource(pts.pos[i*3], pts.pos[i*3+1], pts.pos[i*3+2])); }
     if (def.liquid && soup) {   // the liquid's packets go after the scene's own, as object 1
       const L = def.liquid, sc = soup.scale, d = L.d * sc, start = [], toField = (v, k) => (v - soup.centre[k]) * sc;
@@ -1653,15 +1717,16 @@ async function start() {
   canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
   canvas.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5 && P.mode !== 3) { const r = canvas.getBoundingClientRect(), h = pick((e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height); if (model.fluid) fluid = null; else if (h) { if (model.measure) { const m = calibre(h.i); $('hint').textContent = m === null ? 'No opposite wall found there. Click a vessel.' : model.measure.say(m / model.scale, model.toSource(G.pos[h.i*3], G.pos[h.i*3+1], G.pos[h.i*3+2])); strike(h.i, .5); } else strike(h.i); } } down = null; });
   addEventListener('keydown', e => { if (e.code === 'Space' && !e.target.closest?.('button,summary,input,select')) { e.preventDefault(); ping(); } });
-  const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%', rough: v => v.toFixed(2), metal: v => v.toFixed(2), glow: v => v.toFixed(2), fog: v => v.toFixed(2), gi: v => v.toFixed(2), clear: v => Math.round(v * 100) + '%', diss: v => Math.round(v * 100) + '%', hard: v => Math.round(10 ** v), dens: v => v.toFixed(1) };
+  const show = { count: v => v, lambda: v => v.toFixed(2), coh: v => Math.round(v * 100) + '%', sharp: v => v, pen: v => Math.round(v * 100) + '%', rough: v => v.toFixed(2), metal: v => v.toFixed(2), glow: v => v.toFixed(2), fog: v => v.toFixed(2), gi: v => v.toFixed(2), soft: v => v.toFixed(2), clear: v => Math.round(v * 100) + '%', diss: v => Math.round(v * 100) + '%', hard: v => Math.round(10 ** v), dens: v => v.toFixed(1) };
   for (const id in show) { const el = $(id), out = el.previousElementSibling, sync = () => { P[id] = +el.value; out.textContent = show[id](P[id]); };
-    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog', 'clear', 'diss', 'gi'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else if (model.pts.n <= 60000) rebuild(); });
+    sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (['pen', 'hard', 'dens', 'rough', 'metal', 'glow', 'fog', 'clear', 'diss', 'gi', 'soft'].includes(id)) return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else if (model.pts.n <= 60000) rebuild(); });
     el.addEventListener('change', () => { if (model && model.pts.n > 60000 && ['count', 'lambda', 'sharp'].includes(id)) { $('stats').textContent = 'Rebuilding…'; setTimeout(rebuild, 30); } }); }
   $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.mode = +b.dataset.mode; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('path').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.splat = b.dataset.splat === '1'; for (const x of $('path').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('two').addEventListener('change', e => { P.two = e.target.checked; });
   $('shadow').addEventListener('change', e => { P.shadow = e.target.checked; applyMode(); });
   $('single').addEventListener('change', e => { P.single = e.target.checked; });
+  $('uvtex').addEventListener('change', e => { P.uvtex = e.target.checked; });
   $('gi').addEventListener('input', () => applyMode());
   $('ping').addEventListener('click', ping);
   const choose = async name => { try { $('stats').textContent = 'Building ' + name + '…'; await new Promise(r => setTimeout(r, 30)); await setModel(await BUILT_IN[name](scene), name); } catch (e) { console.error(e); $('stats').textContent = 'Could not build that scene: ' + e.message; } };
