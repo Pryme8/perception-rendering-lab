@@ -82,6 +82,44 @@ exists, in place of averaged attributes. Complex-valued splats that add as waves
 (Complex-Valued Holographic Radiance Fields) and coherent sensors (Dirichlet Splatting); neither uses the sum to
 define an opaque surface. Not searched specifically yet.
 
+## Two wavelengths
+
+Switch: "Second, longer wave" in the demo; it acts in the packets-draw-themselves path only.
+
+Every packet emits a second wave 2.5 times longer, with the same envelope, the same weights and the same
+displacement (`theta2_i = theta_i / 2.5`). It rides in two spare channels of the wave sum, so it adds no pass and
+no target. With `e` the distance by which a depth sits outside the surface:
+
+- Short wave alone: `e = theta1 / K1`, known only up to a whole number of short wavelengths.
+- Both present: the long wave picks the whole number, `e = theta1/K1 + lambda1 round((theta2/K2 - theta1/K1) / lambda1)`.
+- Short wave broken up (packets too sparse for it): the long wave answers alone, `e = theta2 / K2`.
+
+Measured against the source triangles, ray by ray (5,000 random rays at 1280x800, of which about 660 hit the knot
+and 290 the figure, so percentages carry roughly 1 to 3 points of noise). "Stretched" is one wave at 2.5 times the
+length, which also thickens each packet's shell because thickness is tied to wavelength.
+
+| Missing pixels | One wave | Two waves | One wave, stretched |
+|---|---|---|---|
+| Knot, 15,928 to 1,500 packets | 0.3 to 1.7% | same | 50% at 1,500 |
+| Knot, 700 | 15.9% | 6.8% | 53% |
+| Knot, 300 | 62.7% | 29.5% | 93% |
+| Figure, 11,047 to 1,500 | 1.0 to 2.4% | same | 10% at 1,500 |
+| Figure, 700 | 12.2% | 1.0% | 8.7% |
+| Figure, 300 | 59.9% | 8.7% | 10.1% |
+
+- Where one wave already works, the second changes nothing: median distance to the mesh is the same to three figures.
+- At coarse levels it removes a half to nine tenths of the holes, and it beats simply stretching the wave,
+  because the long wave keeps the short wave's thin shell and so does not fuse neighbouring surfaces.
+- It costs extra pixels around outlines: 4.9% to 8.0% on the figure at 700 packets, 3.5% to 17.4% at 300.
+- GPU time is unchanged within noise (knot, 1080p: 0.81 ms with it, 0.82 ms without).
+
+Not tested: whether agreement between the two waves could replace the confirm round; ratios other than 2.5;
+the second wave in the grid path, where it would need a second 3D texture.
+
+Prior work (from memory, not searched): choosing the fringe of a short wavelength with a longer one is standard
+in two-wavelength interferometry and in multi-frequency phase unwrapping for depth cameras. Its use to keep a
+packet-defined surface whole at coarse detail was not found in the earlier searches, which did not target it.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit

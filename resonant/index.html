@@ -54,6 +54,7 @@
       <button data-splat="0" aria-pressed="true">Rays through a grid</button>
       <button data-splat="1" aria-pressed="false">Packets draw themselves</button>
     </div>
+    <label class="check"><input type="checkbox" id="two">Second, longer wave (when packets draw themselves)</label>
     <button id="ping">Send ping</button>
     <label class="check"><input type="checkbox" id="auto">Repeat ping every 5 seconds</label>
     <label class="s">Packets (detail)<output></output><input type="range" id="count" min="200" max="12000" step="1" value="12000"></label>
@@ -80,7 +81,8 @@
 const HALF = 1.5, DIM = 160, CD = DIM / 8, VOX = 2 * HALF / DIM, CELL = VOX * 8;   // field volume and its coarse cells
 const THR = .3, PING_SPEED = 3, MAXN = 40000, STRIDE = 16, MAXLIST = 5e6, FIT = 1.15;
 const $ = id => document.getElementById(id);
-const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false };
+const P = { count: 12000, lambda: .2, coh: 1, sharp: 40, pen: .35, mode: 1, splat: false, two: false };
+const RATIO = 2.5;   // the second wave is this many times longer
 const seeded = s => () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32);
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -301,7 +303,7 @@ varying vN: vec4f;
 varying vQ: vec4f;
 varying vCol: vec3f;
 uniform camPos: vec3f;
-uniform wave: vec4f;       // K, sharpness
+uniform wave: vec4f;       // K, sharpness, second wave's K as a fraction of the first
 uniform size: vec4f;       // 1 / width, 1 / height
 var t0Tex: texture_2d<f32>;
 var t0TexSampler: sampler;
@@ -316,9 +318,10 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   if (t0 > 1e3 || a < 1e-4) { discard; }
   let g = a * exp(clamp(uniforms.wave.y * fragmentInputs.vQ.z * dn, -8., 8.));
   let ph = uniforms.wave.x * dn + fragmentInputs.vQ.x;
+  let ph2 = uniforms.wave.z * ph;                              // same packet, same displacement, longer wave
   fragmentOutputs.fragData0 = vec4f(g * cos(ph), g * sin(ph), g, a);
-  fragmentOutputs.fragData1 = vec4f(g * n, 0.);
-  fragmentOutputs.fragData2 = vec4f(g * fragmentInputs.vCol, g * fragmentInputs.vQ.w);
+  fragmentOutputs.fragData1 = vec4f(g * n, g * cos(ph2));
+  fragmentOutputs.fragData2 = vec4f(g * fragmentInputs.vCol, g * sin(ph2));
 }`;
 // One shader, three jobs. Each reads a depth and the waves summed there, and steps to where the summed phase is zero.
 // 'step' writes that corrected depth so the waves can be summed again at it; 'draw' shades it; 'probe' writes the
@@ -328,9 +331,9 @@ const RESOLVE = kind => /* wgsl */`
 varying vPos: vec3f;
 uniform viewProjection: mat4x4f;
 uniform camPos: vec3f;
-uniform wave: vec4f;       // K
+uniform wave: vec4f;       // K, second wave's K as a fraction of it, 1 when the second wave is in use, material
 uniform size: vec4f;
-uniform test: vec4f;       // strength threshold, grazing limit, largest phase accepted
+uniform test: vec4f;       // strength threshold, grazing limit, largest phase accepted for the first and the second wave
 var tTex: texture_2d<f32>;
 var tTexSampler: sampler;
 var sumA: texture_2d<f32>;
@@ -351,18 +354,28 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let B = textureSampleLevel(sumB, sumBSampler, uv, 0.);
   let Cc = textureSampleLevel(sumC, sumCSampler, uv, 0.);
   let ro = uniforms.camPos; let rd = normalize(fragmentInputs.vPos - ro);
-  let psi = A.xy * A.w / max(A.z, 1e-20); let ph = atan2(psi.y, psi.x);
   var n = normalize(B.xyz + vec3f(1e-12));
-  let ok = t0 < 1e3 && length(psi) >= uniforms.test.x && abs(ph) <= uniforms.test.z && dot(rd, n) <= -uniforms.test.y;
+  let norm = A.w / max(A.z, 1e-20); let K = uniforms.wave.x; let K2 = K * uniforms.wave.y; let two = uniforms.wave.z > .5;
+  let w2 = vec2f(B.w, Cc.w);                                   // the longer wave's sum
+  let s1 = length(A.xy) * norm; let th1 = atan2(A.y, A.x); let s2 = length(w2) * norm; let th2 = atan2(w2.y, w2.x);
+  let fine = s1 >= uniforms.test.x && abs(th1) <= uniforms.test.z;
+  let coarse = two && s2 >= uniforms.test.x && abs(th2) <= uniforms.test.w;
+  // e is how far this depth sits outside the surface, along the normal. The short wave measures it finely but only
+  // up to a whole number of its wavelengths; the long wave says which. Where the short wave has broken up
+  // (packets too sparse for it, or losing coherence) the long wave answers alone.
+  var e = th1 / K; var len = length(A.xy);
+  if (fine && two && s2 >= uniforms.test.x) { e += 6.28318 / K * round((th2 / K2 - e) * K / 6.28318); }
+  if (!fine && coarse) { e = th2 / K2; len = length(w2); }
+  let ok = t0 < 1e3 && (fine || coarse) && dot(rd, n) <= -uniforms.test.y;
   // Each packet's phase changes by K (rd . n_i) per unit of depth; the sum's phase changes by their weighted mean
-  // over the sum's own length, so this is where it reaches zero.
-  let K = uniforms.wave.x; let lim = 3.14159 / K;
-  let slope = min(dot(rd, B.xyz) / max(length(A.xy), 1e-20), -.04);
-  let t = t0 - clamp(ph / (K * slope), -lim, lim);
+  // over the sum's own length, so e over that rate is the step to where the phase is zero.
+  let lim = 3.14159 / select(K, K2, two);
+  let slope = min(dot(rd, B.xyz) / max(len, 1e-20), -.04);
+  let t = t0 - clamp(e / slope, -lim, lim);
   let p = ro + rd * t;
   ${kind === 'step' ? 'fragmentOutputs.color = vec4f(select(6e4, t, ok), 0., 0., 1.);' : kind === 'probe' ? 'if (!ok) { discard; }\n  fragmentOutputs.color = vec4f(p, 1.);' : `
   if (!ok) { discard; }
-  let base = Cc.rgb / max(A.z, 1e-20); let m = clamp(Cc.a / max(A.z, 1e-20), 0., 1.);
+  let base = Cc.rgb / max(A.z, 1e-20); let m = uniforms.wave.w;
   if (dot(n, rd) > 0.) { n = -n; }
   let L = normalize(vec3f(-.45, .8, -.4)); let hv = normalize(L - rd);
   let colour = base * (.16 + 1.15 * max(dot(n, L), 0.) + .14 * max(n.y, 0.)) + vec3f(.25) * pow(max(dot(n, hv), 0.), 40.) * (1. - m);
@@ -677,15 +690,15 @@ async function start() {
   function setSplatUniforms(w, h) {
     if (vis.getSize().width !== w || vis.getSize().height !== h) for (const t of [vis, field, step, field2, probe]) t.resize({ width: w, height: h });
     const e = eye(), inv = BABYLON.Matrix.Invert(cam.getViewMatrix()).m, K = 2 * Math.PI / P.lambda;
-    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), wave = new BABYLON.Vector4(K, P.sharp, 0, 0);
+    const info = new BABYLON.Vector4(G.n, K, DISC, FOOT), size = new BABYLON.Vector4(1 / w, 1 / h, 0, 0), wave = new BABYLON.Vector4(K, P.sharp, 1 / RATIO, 0), wave2 = new BABYLON.Vector4(K, 1 / RATIO, P.two ? 1 : 0, model.mat);
     visMat.setVector4('info', info); visMat.setVector3('camPos', e);
     for (const [m, depth] of [[fieldMat, vis], [field2Mat, step]]) { m.setVector4('info', info); m.setVector3('camPos', e); m.setVector4('size', size); m.setVector4('wave', wave);
       m.setVector3('camRight', new BABYLON.Vector3(inv[0], inv[1], inv[2])); m.setVector3('camUp', new BABYLON.Vector3(inv[4], inv[5], inv[6])); m.setTexture('t0Tex', depth); }
     // The first guess only has to be near enough to correct; the corrected depth has to pass the real test.
-    const loose = new BABYLON.Vector4(.5 * THR, .5 * GRAZE, 3.2, 0), strict = new BABYLON.Vector4(THR, GRAZE, ROUNDS > 1 ? AGREE : 1, 0);
+    const loose = new BABYLON.Vector4(.5 * THR, .5 * GRAZE, 3.2, 3.2), strict = new BABYLON.Vector4(THR, GRAZE, ROUNDS > 1 ? AGREE : 1, ROUNDS > 1 ? AGREE : 1);
     const last = ROUNDS > 1 ? [step, field2] : [vis, field];
     for (const [m, test, [depth, sums]] of [[stepMat, loose, [vis, field]], [drawMat, strict, last], [probeMat, strict, last]]) {
-      m.setVector3('camPos', e); m.setVector4('size', size); m.setVector4('wave', wave); m.setVector4('test', test);
+      m.setVector3('camPos', e); m.setVector4('size', size); m.setVector4('wave', wave2); m.setVector4('test', test);
       m.setTexture('tTex', depth); m.setTexture('sumA', sums.textures[0]); m.setTexture('sumB', sums.textures[1]); m.setTexture('sumC', sums.textures[2]); }
   }
   const triMat = new BABYLON.StandardMaterial('tri', scene); triMat.backFaceCulling = false; triMat.specularColor = new BABYLON.Color3(.12, .12, .12);
@@ -750,6 +763,7 @@ async function start() {
     sync(); el.addEventListener('input', () => { sync(); if (!model) return; if (id === 'pen') return; if (id === 'coh') { dirty = true; metricAt = performance.now() + 150; } else rebuild(); }); }
   $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.mode = +b.dataset.mode; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
   $('path').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; P.splat = b.dataset.splat === '1'; for (const x of $('path').children) x.setAttribute('aria-pressed', x === b); applyMode(); });
+  $('two').addEventListener('change', e => { P.two = e.target.checked; });
   $('ping').addEventListener('click', ping);
   $('model').addEventListener('change', e => setModel(BUILT_IN[e.target.value](scene), e.target.value));
   $('save').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([encode(model.pts, G.n, model)])); a.download = model.name + '.rsp'; a.click(); URL.revokeObjectURL(a.href); });
@@ -831,15 +845,30 @@ async function start() {
       prev = { t, f }; t += Math.hypot(f[0], f[1]) > .15 ? Math.max(Math.abs(Math.atan2(f[1], f[0])) / K * .7, .002) : P.lambda / 8; }
     return null;
   }
-  async function measureSplat(rays = 20000) {
+  function meshRay(o, d) {
+    const q = model.soup.pos; let best = null;
+    const b = o.x * d.x + o.y * d.y + o.z * d.z; if (o.x * o.x + o.y * o.y + o.z * o.z - b * b > 3 * FIT * FIT) return null;
+    for (let i = 0; i < q.length; i += 9) {
+      const e1x = q[i+3] - q[i], e1y = q[i+4] - q[i+1], e1z = q[i+5] - q[i+2], e2x = q[i+6] - q[i], e2y = q[i+7] - q[i+1], e2z = q[i+8] - q[i+2];
+      const px = d.y * e2z - d.z * e2y, py = d.z * e2x - d.x * e2z, pz = d.x * e2y - d.y * e2x, det = e1x * px + e1y * py + e1z * pz;
+      if (Math.abs(det) < 1e-12) continue;
+      const inv = 1 / det, tx = o.x - q[i], ty = o.y - q[i+1], tz = o.z - q[i+2], u = (tx * px + ty * py + tz * pz) * inv; if (u < 0 || u > 1) continue;
+      const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x, v = (d.x * qx + d.y * qy + d.z * qz) * inv; if (v < 0 || u + v > 1) continue;
+      const t = (e2x * qx + e2y * qy + e2z * qz) * inv; if (t > 0 && (best === null || t < best)) best = t;
+    }
+    return best;
+  }
+  // against = 'mesh' compares the picture with the triangles the packets were made from; 'field' with the exact wave field.
+  async function measureSplat(rays = 20000, against = 'field') {
+    const reference = against === 'mesh' ? meshRay : marchCPU;
     const keep = [P.mode, P.splat]; P.mode = 1; P.splat = true; applyMode(); scene.customRenderTargets = [...splatTargets(), probe];
     for (let i = 0; i < 3; i++) await new Promise(done => scene.onAfterRenderObservable.addOnce(done));
     const px = await probe.readPixels(), { width: w, height: h } = probe.getSize(); [P.mode, P.splat] = keep; applyMode();
     const rnd = seeded(5), I = BABYLON.Matrix.Identity(); let both = 0, holes = 0, extra = 0, sq = 0, worst = 0, off = 0; const errs = [];
     for (let s = 0; s < rays; s++) { const x = Math.floor(rnd() * w), y = Math.floor(rnd() * h), ray = scene.createPickingRay(x + .5, y + .5, I, cam), o = ray.origin, d = ray.direction;
-      const ref = marchCPU(o, d), q = 4 * (x + w * (PROBE_FLIP ? h - 1 - y : y)), hit = px[q + 3] > .5;
+      const ref = reference(o, d), q = 4 * (x + w * (PROBE_FLIP ? h - 1 - y : y)), hit = px[q + 3] > .5;
       if (ref !== null && hit) { const e = Math.hypot(px[q] - o.x - d.x * ref, px[q+1] - o.y - d.y * ref, px[q+2] - o.z - d.z * ref);
-        if (e > .5 * P.lambda) off++; else { both++; sq += e * e; worst = Math.max(worst, e); errs.push(e); } }
+        if (e > .06) off++; else { both++; sq += e * e; worst = Math.max(worst, e); errs.push(e); } }
       else if (ref !== null) holes++; else if (hit) extra++; }
     const on = both + off + holes; errs.sort((a, b) => a - b);
     return { rays, onSurface: on, holes: holes / on * 100, extra: extra / on * 100, wrongLayer: off / on * 100, median: errs[errs.length >> 1] / FIT * 100, p95: errs[Math.floor(errs.length * .95)] / FIT * 100, rms: Math.sqrt(sq / both) / FIT * 100, worst: worst / FIT * 100 };
