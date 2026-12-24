@@ -113,8 +113,30 @@ length, which also thickens each packet's shell because thickness is tied to wav
 - It costs extra pixels around outlines: 4.9% to 8.0% on the figure at 700 packets, 3.5% to 17.4% at 300.
 - GPU time is unchanged within noise (knot, 1080p: 0.81 ms with it, 0.82 ms without).
 
-Not tested: whether agreement between the two waves could replace the confirm round; ratios other than 2.5;
+Not tested: ratios other than 2.5;
 the second wave in the grid path, where it would need a second 3D texture.
+
+### Can the two waves agreeing replace the confirm round? No (measured)
+
+Test added (`rs.match`, off by default): with one round only, where both waves are strong, reject the pixel unless
+the long wave's depth and the short wave's depth match to within a limit (radians of the short wave). Checked
+against the exact field, 7,000 rays at 1280×800, two waves on, full detail.
+
+| Model (rays on surface) | Confirm round | One round | One round + agreement, limit 0.3 to 1.0 |
+|---|---|---|---|
+| Figure (400): RMS / worst / extra | 0.14% / 1.4% / 0.75% | 0.30% / 2.5% / 1.75% | 0.30% / 2.5% / 1.5 to 1.75% |
+| Knot (932): RMS / worst | 0.014% / 0.37% | 0.048% / 1.29% | 0.048% / 1.29% |
+| Cube (2,391): RMS / worst / extra | 0.033% / 0.63% / 0.25% | 0.092% / 3.5% / 1.84% | 0.092% / 3.5% / 1.84% |
+
+At limits of 0.03 rad and above the test rejects nothing. Tightened further it removes good pixels first: on the
+cube, limit 0.003 gives 16% holes while the worst error stays 3.5% and extra pixels stay at 1.6%.
+
+Why (inferred from the construction, consistent with the numbers): both waves are summed from the same packets
+with the same weights and the same displacements, so at a wrong first guess they are wrong together. Their
+disagreement measures how incoherent the sum is, not how far the guess is from the surface. An independent check
+needs a second sample position, which is what the confirm round is. Adding the test on top of the confirm round
+changed nothing either.
+
 
 Prior work (from memory, not searched): choosing the fringe of a short wavelength with a longer one is standard
 in two-wavelength interferometry and in multi-frequency phase unwrapping for depth cameras. Its use to keep a
