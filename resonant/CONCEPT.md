@@ -300,6 +300,27 @@ small error across the surface is stretched along a skimming ray. Knot (0.82% mi
 (2.59% missing, RMS 0.197%) are unchanged by this round. Ripples in this path move the surface but do not change
 its shading, because normals come from the packets.
 
+## Materials, light and mist, first round (2026-12-24)
+
+Self-drawn path only; the grid path is unchanged. All of this is standard shading applied to the surface the waves
+resolve; none of it is claimed as new. The part specific to this renderer is that shadows and light shafts come
+from the packets' own light-view passes.
+
+- **Materials per object.** Roughness, metal and glow for objects 0 and 1, chosen by the object number carried
+  with the depth. Highlights use a microfacet (GGX) term; metals tint their reflection with their colour.
+- **Reflection.** A plain procedural sky, sharper on smooth surfaces. Objects do not reflect each other.
+- **Glow.** Adds the surface's own colour; it does not light anything else.
+- **Mist with light shafts.** The final pass walks 24 steps from where the ray enters the volume to the surface,
+  asking the light's depth picture at each step whether that point of air is lit. A shadowed object leaves a dark
+  shaft through the mist. Density fades to zero towards the volume's edge.
+
+Checked by eye on the dropping-ball scene (metal ball with highlight and sky tint; shaft from ball to ground).
+GPU time at 777×949, ball scene, shadows on, one run: final pass 0.013 ms without mist, 0.103 ms with mist at
+0.6; camera passes 0.61 ms; light passes 0.81 ms.
+
+Not built: see-through surfaces, reflections of the scene itself, more than one light, materials per packet
+or in the packet file, volumes made of packets, shading of ripples in this path.
+
 ## What is and is not new
 
 Not new: phase of summed Gabor kernels (procedural phasor noise); blending oriented points into an implicit

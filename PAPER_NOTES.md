@@ -102,6 +102,6 @@ Earlier, resonant self-drawn path: optional back-facing skip (0.34 to 0.21 ms fi
 
 Open, in rough order of value:
 - Resonant: real model import (glTF untested); many objects with their own transforms; outline coverage from the disc pass; memory still 116 MB at 1080p; cost 2 to 6 times the grid path.
-- Materials and light: shadows done (above). Untested ideas: reflections from a sum along the mirrored ray; translucency from partial strength; per-packet roughness and emission in the file.
+- Materials and light: shadows, per-object roughness/metal/glow, sky reflection and mist with shadowed light shafts done in the self-drawn path (standard shading, checked by eye; mist adds 0.09 ms to the final pass at 777×949). Not built: see-through surfaces, scene reflections, several lights, per-packet materials in the file. Untested ideas: reflections from a sum along the mirrored ray; translucency from partial strength; per-packet roughness and emission in the file.
 - One thread: use as the packet file order (expected about 4 bytes a sample against 16).
 - Support maps: automatic split into convex parts; a spatial index; comparison with triangles; orchestrator check of the agent's numbers.
