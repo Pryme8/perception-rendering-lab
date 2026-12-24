@@ -1,4 +1,4 @@
-// Copied by line range from wild/index.html (2026-12-24) so scene.html draws with the same shader. scene.html patches a few lines at load.
+// Shared support-map WGSL used by wild/index.html and wild/scene.html.
 export const WGSL = (filterable, count = false) => /* wgsl */`
 struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, opt: vec4f, sun: vec4f, dbg: vec4f };
 // m0..m2: rows of the world-to-local matrix, w = centre. a: bound radius, map A, map B, blend. k: kind, cutter 1, cutter 2, exact type.
@@ -45,11 +45,10 @@ fn inTri(a: vec2f, b: vec2f, c: vec2f) -> bool {          // is the ray (the 2D 
 //     Walk a triangle of them until it surrounds the ray, or until one direction proves the ray passes outside (exact miss).
 //  2. That triangle is a "portal" inside the shape that the ray passes through. Ask for the farthest point along the
 //     portal's normal and swap it in, which moves the portal out towards the surface. Stop when it cannot move further.
-//  3. Polish the normal with one step of the search described at fev. Portal and plane bracket the true distance.
-fn enter(pi: i32, oo: vec3f, d: vec3f) -> Hit {
+fn enter(pi: i32, oo: vec3f, d: vec3f, rev: bool) -> Hit {
   var r: Hit; r.ok = false; r.t = 1e9; r.n = vec3f(0., 1., 0.);
   let rb = parts[pi].a.x; let o = oo - parts[pi].mid.xyz; let bq = dot(o, d);
-  if (dot(o, o) - bq * bq > rb * rb) { return r; }
+  if ((!rev && bq > rb) || dot(o, o) - bq * bq > rb * rb) { return r; }
   ${count ? 'nBall += 1u;' : ''}
   let e1 = normalize(cross(d, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(d.x) > .7))); let e2 = cross(d, e1);
   var w = vec2f(dot(o, e1), dot(o, e2)); if (dot(w, w) < 1e-12) { w = vec2f(1., 0.); }
@@ -101,21 +100,18 @@ fn enter(pi: i32, oo: vec3f, d: vec3f) -> Hit {
     n = n2; tl = t2; if (len < .3) { break; }
   }
   let tm = i32(u.dbg.x);
-  // Portal (inside) and plane (outside) bracket the true distance. Average them when they agree; otherwise trust the portal.
   if (tm == 1) { r.t = tl; } else if (tm == 2 || tp - tl > 8. * tol / -cd) { r.t = tp; } else { r.t = .5 * (tp + tl); }
   r.n = n; r.ok = true; nPolish += nSup - s3; return r;
 }
-// The faster second half: the same portal loop without the finite-difference polish (which costs about as many reads
-// again). Two things replace it, both free: the loop keeps whichever direction asked gave the tightest touching plane,
-// and on curved parts the normal is blended from the portal's three corner directions, weighted by where the ray crosses.
+// Polish-free portal loop: keeps the tightest touching plane and blends curved normals from portal corner directions.
 fn refine(pi: i32, o: vec3f, d: vec3f, e1: vec3f, e2: vec3f, A0: vec3f, B0: vec3f, C0: vec3f, a0: vec2f, b0: vec2f, c0: vec2f, dA0: vec3f, dB0: vec3f, dC0: vec3f, rb: f32) -> Hit {
   var r: Hit; let s2 = nSup; nHit += 1u;
   var A = A0; var B = B0; var C = C0; var a = a0; var b = b0; var c = c0; var dA = dA0; var dB = dB0; var dC = dC0;
-  var n = -d; var tl = -1e9; var tp = 1e9; let tol = 1e-4 * rb; let iters = i32(u.view.w);
+  var n = -d; var tl = -1e9; var tp = 1e9; var lastMd = -1.; let tol = 1e-4 * rb; let iters = i32(u.view.w);
   for (var it = 0; it <= iters; it++) {
     var m = cross(B - A, C - A); if (dot(m, d) > 0.) { m = -m; }
     let ml = length(m); if (ml < 1e-14) { break; }
-    m /= ml; let md = min(dot(m, d), -1e-6); tp = dot(m, A - o) / md;      // ray meets the portal
+    m /= ml; let md = min(dot(m, d), -1e-6); lastMd = md; tp = dot(m, A - o) / md;      // ray meets the portal
     if (it == iters && tl > -1e8) { break; }
     let X = sup(pi, m); let F = dot(m, X - o) / md;                        // ray meets the touching plane
     if (F > tl) { tl = F; n = m; }
@@ -127,7 +123,8 @@ fn refine(pi: i32, o: vec3f, d: vec3f, e1: vec3f, e2: vec3f, A0: vec3f, B0: vec3
     let q = (cr(b, c) * dA + cr(c, a) * dB + cr(a, b) * dC) * sign(cr(b, c) + cr(c, a) + cr(a, b));
     if (dot(q, q) > 1e-30) { n = normalize(q); }
   }
-  r.t = tp; if (tl > -1e8 && tp - tl < 8. * tol) { r.t = .5 * (tp + tl); }
+  if (tp >= 1e8) { r.ok = false; r.t = 1e9; r.n = n; return r; }
+  r.t = tp; if (tl > -1e8 && tp - tl < 8. * tol / -lastMd) { r.t = .5 * (tp + tl); }
   r.n = n; r.ok = true; nPortal += nSup - s2; return r;
 }
 // Exact intersections, used only as the reference to measure against.
@@ -165,31 +162,31 @@ fn partHit(pi: i32, o: vec3f, d: vec3f, rev: bool, useExact: bool) -> Hit {
   let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
   var dl = vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d)); if (rev) { dl = -dl; }
   let len = length(dl); var h: Hit;
-  if (useExact && P.k.w > 0.) { h = exact(i32(P.k.w), P.dims.xyz, ol, dl / len); } else { h = enter(pi, ol, dl / len); }
+  if (useExact && P.k.w > 0.) { h = exact(i32(P.k.w), P.dims.xyz, ol, dl / len); } else { h = enter(pi, ol, dl / len, rev); }
   h.t = h.t / len; if (rev) { h.t = -h.t; }
   h.n = normalize(P.m0.xyz * h.n.x + P.m1.xyz * h.n.y + P.m2.xyz * h.n.z);
   return h;
 }
-struct SHit { t: f32, n: vec3f, col: vec4f };
+struct SHit { t: f32, n: vec3f, col: vec4f, id: f32 };
 // One drawn part, with its cutters subtracted. t = 1e9 means no hit nearer than "limit".
 fn traceOne(i: i32, o: vec3f, d: vec3f, useExact: bool, limit: f32) -> SHit {
-  var out: SHit; out.t = 1e9; out.n = vec3f(0., 1., 0.); let P = parts[i];
+  var out: SHit; out.t = 1e9; out.n = vec3f(0., 1., 0.); out.id = -1.; let P = parts[i];
   let h = partHit(i, o, d, false, useExact); if (!h.ok || h.t >= limit) { return out; }
-  var t = h.t; var n = h.n; var col = P.col;
+  var t = h.t; var n = h.n; var col = P.col; var id = f32(i);
   if (P.k.y >= 0.) {                     // subtract cutters: slide along the ray out of any cutter the point sits in
     let tout = partHit(i, o, d, true, useExact).t;
     for (var rep = 0; rep < 2; rep++) { for (var c = 0; c < 2; c++) {
       let ci = i32(select(P.k.y, P.k.z, c == 1)); if (ci < 0) { continue; }
       let hc = partHit(ci, o, d, false, useExact); if (!hc.ok || hc.t > t + 1e-4) { continue; }
-      let ec = partHit(ci, o, d, true, useExact); if (ec.t > t) { t = ec.t; n = -ec.n; col = parts[ci].col; }
+      let ec = partHit(ci, o, d, true, useExact); if (ec.t > t) { t = ec.t; n = -ec.n; col = parts[ci].col; id = -1.; }
     } }
     if (t >= tout - 1e-4) { return out; }
   }
-  if (t > 1e-3 && t < limit) { out.t = t; out.n = n; out.col = col; }
+  if (t > 1e-3 && t < limit) { out.t = t; out.n = n; out.col = col; out.id = id; }
   return out;
 }
 fn trace(o: vec3f, d: vec3f, useExact: bool) -> SHit {
-  var best: SHit; best.t = 1e9; best.n = vec3f(0., 1., 0.); best.col = vec4f(0.);
+  var best: SHit; best.t = 1e9; best.n = vec3f(0., 1., 0.); best.col = vec4f(0.); best.id = -1.;
   let np = i32(u.view.z);
   for (var i = 0; i < np; i++) {
     if (parts[i].k.x > .5) { continue; }
@@ -197,13 +194,129 @@ fn trace(o: vec3f, d: vec3f, useExact: bool) -> SHit {
   }
   return best;
 }
-fn shadowed(p: vec3f, l: vec3f, useExact: bool) -> bool {
-  let np = i32(u.view.z);
-  for (var i = 0; i < np; i++) {
-    if (parts[i].k.x > .5) { continue; }
-    let h = partHit(i, p, l, false, useExact); if (h.ok && h.t > 2e-3) { return true; }
+// Fast Step-1-only shadow test + exact two-sided centered soft shadows (2D EPA inside the silhouette, 2D GJK distance outside).
+// Skips 3D portal refinement completely for shadow rays whenever the part lies in front of the ray origin (bq < -rb),
+// and skips 2D EPA completely for pixels provably deep in the umbra.
+fn segDist(a: vec3f, b: vec3f) -> f32 { let ab = b - a; let t = clamp(dot(-a, ab) / max(dot(ab, ab), 1e-12), 0., 1.); let c = a + t * ab; return dot(c, c); }
+fn shadowPart(pi: i32, o: vec3f, dw: vec3f, amp: f32, useExact: bool) -> f32 {
+  let P = parts[pi]; let q = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
+  let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
+  let dl = vec3f(dot(P.m0.xyz, dw), dot(P.m1.xyz, dw), dot(P.m2.xyz, dw)); let len = length(dl); let d = dl / len;
+  if (useExact && P.k.w > 0.) { let h = exact(i32(P.k.w), P.dims.xyz, ol, d); return select(1., 0., h.ok && h.t / len > 2e-3); }
+  let rb = P.a.x; let oc = ol - P.mid.xyz; let bq = dot(oc, d);
+  if (bq > rb) { return 1.; }                                              // wholly behind the ray origin
+  let off2 = max(dot(oc, oc) - bq * bq, 0.);
+  let maxT = max(rb - bq, 0.);
+  let reach = rb + amp * maxT * 1.05;
+  if (off2 > reach * reach) { return 1.; }
+  // Step 1: 2D outline test perpendicular to d.
+  let e1 = normalize(cross(d, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(d.x) > .7))); let e2 = cross(d, e1);
+  var w = vec2f(dot(oc, e1), dot(oc, e2)); if (dot(w, w) < 1e-12) { w = vec2f(1., 0.); }
+  var A = sup(pi, normalize(w.x * e1 + w.y * e2)); var a = vec2f(dot(A - oc, e1), dot(A - oc, e2));
+  var hit2d = false; var B = A; var b = a; var C = A; var c = a;
+  if (dot(a, w) >= 0.) {
+    w = -a; if (dot(w, w) < 1e-14) { w = vec2f(1., 0.); }
+    B = sup(pi, normalize(w.x * e1 + w.y * e2)); b = vec2f(dot(B - oc, e1), dot(B - oc, e2));
+    if (dot(b, w) >= 0.) {
+      for (var k = 0; k < 12; k++) {
+        w = perp(b - a); if (dot(w, a) > 0.) { w = -w; }
+        if (dot(w, w) < 1e-16) { break; }
+        C = sup(pi, normalize(w.x * e1 + w.y * e2)); c = vec2f(dot(C - oc, e1), dot(C - oc, e2));
+        if (dot(c, w) < 0.) { break; }
+        var qq = perp(c - a); if (dot(qq, b - a) > 0.) { qq = -qq; }
+        if (dot(qq, a) < 0.) { b = c; B = C; continue; }
+        qq = perp(c - b); if (dot(qq, a - b) > 0.) { qq = -qq; }
+        if (dot(qq, b) < 0.) { a = c; A = C; continue; }
+        hit2d = true; break;
+      }
+    }
   }
-  return false;
+  if (hit2d) {
+    // Confirm the ray enters the part in front of the origin (t_in > 2e-3), matching hard-shadow partHit semantics
+    // so points inside a CSG cutout or overlapping sibling part do not self-shadow. Zero portal iterations when bq < -rb - 2e-3 * len.
+    var ahead = bq < -rb - 2e-3 * len;
+    if (!ahead) { let en = enter(pi, ol, d, false); ahead = en.ok && en.t > 2e-3 * len; }
+    if (!ahead) { return 1.; }
+    if (amp <= 0.) { return 0.; }
+    // Centered two-sided penumbra: 2D EPA from the enclosing outline triangle finds exact inward clearance to the nearest silhouette edge.
+    var poly: array<vec2f, 16>; var pt: array<f32, 16>;
+    if (cr(b - a, c - a) < 0.) { let tm = b; b = c; c = tm; let T = B; B = C; C = T; }   // ensure CCW winding
+    poly[0] = a; poly[1] = b; poly[2] = c;
+    pt[0] = dot(A - oc, d); pt[1] = dot(B - oc, d); pt[2] = dot(C - oc, d);
+    var nv = 3; var bestD = 1e9; var bestT = maxT; var finalD = 0.;
+    let umbraBound = amp * maxT;
+    for (var it = 0; it < 13; it++) {
+      var bi = 0; bestD = 1e9; var bn = vec2f(1., 0.);
+      for (var i = 0; i < nv; i++) {
+        let j = (i + 1) % nv; let ed = poly[j] - poly[i]; let el2 = dot(ed, ed);
+        if (el2 < 1e-14) { continue; }
+        let el = sqrt(el2); let nOut = vec2f(ed.y, -ed.x) / el; let dist = dot(nOut, poly[i]);
+        if (dist < bestD) {
+          bestD = dist; bi = i; bn = nOut;
+          let u = clamp(dot(-poly[i], ed) / el2, 0., 1.);
+          bestT = mix(pt[i], pt[j], u);
+        }
+      }
+      // Since poly is inscribed in the convex silhouette, bestD is a strict lower bound on inward clearance: skip EPA in deep umbra!
+      if (bestD >= umbraBound) { return 0.; }
+      let e3 = normalize(bn.x * e1 + bn.y * e2); let S = sup(pi, e3) - oc; let tf = dot(S, d);
+      let f2 = vec2f(dot(S, e1), dot(S, e2)); let sd = dot(bn, f2);
+      finalD = .5 * (bestD + max(sd, bestD));
+      if (sd - bestD < 2e-4 * rb || nv >= 16) { break; }
+      for (var m = nv; m > bi + 1; m--) { poly[m] = poly[m - 1]; pt[m] = pt[m - 1]; }
+      poly[bi + 1] = f2; pt[bi + 1] = tf; nv++;
+    }
+    let halfW = amp * max(bestT, 0.);
+    if (halfW <= 1e-5) { return 0.; }
+    return smoothstep(-halfW, halfW, -max(finalD, 0.));
+  }
+  if (amp <= 0.) { return 1.; }
+  // Ray misses the outline: exact 2D GJK distance to the convex silhouette (continuous tBest & zero corner degeneracy).
+  if (off2 <= 1e-12) { return 1.; }
+  var e = normalize(oc - bq * d);
+  var s = sup(pi, e) - oc; var ta = dot(s, d); var fa = s - ta * d;
+  var bestLo = dot(-fa, e);
+  var d0 = length(fa);
+  if (d0 <= 1e-6) { let hw = amp * max(ta, 0.); return select(1., .5, hw > 1e-5); }
+  e = -fa / d0;
+  s = sup(pi, e) - oc; var tb = dot(s, d); var fb = s - tb * d;
+  bestLo = max(bestLo, dot(-fb, e));
+  var best = d0; var tBest = ta;
+  for (var k = 0; k < 10; k++) {
+    let ab = fb - fa; let ab2 = dot(ab, ab);
+    let u = select(0., clamp(dot(-fa, ab) / max(ab2, 1e-14), 0., 1.), ab2 > 1e-14);
+    let cp = fa + u * ab; let tc0 = mix(ta, tb, u); let dUp = length(cp);
+    tBest = tc0;
+    if (dUp <= 1e-6) { best = 0.; break; }
+    e = -cp / dUp;
+    s = sup(pi, e) - oc; let tc = dot(s, d); let fc = s - tc * d;
+    let dLo = dot(-fc, e);
+    bestLo = max(bestLo, dLo);
+    if (dUp - dLo < 2e-4 * rb) { best = .5 * (dUp + max(dLo, 0.)); break; }
+    if (segDist(fa, fc) < segDist(fb, fc)) { fb = fc; tb = tc; } else { fa = fc; ta = tc; }
+    best = .5 * (dUp + max(bestLo, 0.));
+  }
+  let halfW = amp * max(tBest, 0.);
+  if (halfW <= 1e-5) { return 1.; }
+  return smoothstep(-halfW, halfW, max(best, 0.));
+}
+fn sunlight(p: vec3f, l: vec3f, useExact: bool, own: i32) -> f32 {
+  let np = i32(u.view.z); let amp = select(u.sun.w, 0., useExact);
+  if (amp <= 0.) {
+    for (var i = 0; i < np; i++) {
+      if (parts[i].k.x > .5 || i == own) { continue; }
+      let h = partHit(i, p, l, false, useExact);
+      if (h.ok && h.t > 2e-3) { return 0.; }
+    }
+    return 1.;
+  }
+  var vis = 1.;
+  for (var i = 0; i < np; i++) {
+    if (parts[i].k.x > .5 || i == own) { continue; }
+    vis = min(vis, shadowPart(i, p, l, amp, useExact));
+    if (vis <= 0.) { return 0.; }
+  }
+  return vis;
 }
 fn camRay(uv: vec2f) -> vec3f { return normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); }
 `;
@@ -254,7 +367,7 @@ fn shadePart(v: V, cull: bool) -> Out {
   let p = ro + h.t * rd; let z = dot(p - ro, u.fwd.xyz); o.depth = (z - .1) * 100. / 99.9 / z;
   if (u.opt.x == 1.) { o.col = tone(h.n * .5 + .5, v.clip.xy); return o; }
   let L = normalize(u.sun.xyz); var sun = max(dot(h.n, L), 0.);
-  if (u.opt.y > .5 && sun > 0. && shadowed(p + h.n * 4e-3, L, false)) { sun = 0.; }
+  if (u.opt.y > .5 && sun > 0.) { sun *= sunlight(p + h.n * 4e-3, L, false, i32(h.id)); }
   o.col = tone(lit(p, h.n, h.col.rgb, h.col.a, rd, sun), v.clip.xy); return o;
 }
 @fragment fn fsProxy(v: V) -> Out { return shadePart(v, true); }
@@ -265,7 +378,7 @@ fn shadePart(v: V, cull: bool) -> Out {
   let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
   let ro = u.pos.xyz; let rd = camRay(uv); var col = sky(rd);
   if (rd.y < -1e-5) { let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.); var sun = max(dot(n, normalize(u.sun.xyz)), 0.);
-    if (u.opt.y > .5 && shadowed(p + n * 4e-3, normalize(u.sun.xyz), false)) { sun = 0.; }
+    if (u.opt.y > .5) { sun *= sunlight(p + n * 4e-3, normalize(u.sun.xyz), false, -1); }
     col = select(lit(p, n, groundAlb(p), .1, rd, sun), n * .5 + .5, u.opt.x == 1.); }
   return tone(col, frag.xy);
 }`;

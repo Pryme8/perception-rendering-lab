@@ -36,6 +36,7 @@
 </div>
 <div id="error" role="alert"></div>
 <script type="module">
+import { icosphere, polytope } from './mesh.js';
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
 
@@ -257,7 +258,7 @@ function contactsOf() {
     const A = world[i], B = world[j], dx = A.pos[0]-B.pos[0], dy = A.pos[1]-B.pos[1], dz = A.pos[2]-B.pos[2], r = A.r + B.r + MARGIN;
     if (dx*dx + dy*dy + dz*dz > r*r) continue;
     const c = collide(A, B); if (c.sep > MARGIN) continue;
-    const key = i*256 + j, old = cache.get(key) || [], p = mul(add(c.pa, c.pb), .5), P = [];
+    const key = i*65536 + j, old = cache.get(key) || [], p = mul(add(c.pa, c.pb), .5), P = [];
     const fresh = { A, B, n: c.n, p, depth: -c.sep, jn: 0, jt: [0,0,0], la: toLocal(A, c.pa), lb: toLocal(B, c.pb), n0: c.n };
     let match = null; for (const q of old) if (len(sub(q.p, p)) < .06 && !match) match = q;
     if (match) { fresh.jn = match.jn; fresh.jt = match.jt; }
@@ -315,15 +316,15 @@ function step() {
   return C;
 }
 
-// ============================================================ drawing (the search is the one in index.html, reading the same maps)
-const WGSL = /* wgsl */`
+// ============================================================ drawing (polish-free refine + 42-plane proxy + 2-sided soft shadows)
+const WGSL_COMMON = useTex => /* wgsl */`
 struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, sun: vec4f };
 // m0..m2: rows of the world-to-local rotation, w = centre. a: bound radius, map A, map B. w: weight A, weight B.
 struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, w: vec4f, col: vec4f };
 struct Hit { t: f32, n: vec3f, ok: bool };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> parts: array<Part>;
-@group(0) @binding(2) var<storage, read> maps: array<vec4f>;
+${useTex ? '@group(0) @binding(2) var maps: texture_2d_array<f32>;\n@group(0) @binding(3) var smp: sampler;' : '@group(0) @binding(2) var<storage, read> maps: array<vec4f>;'}
 const S = ${S};
 fn octEnc(n: vec3f) -> vec2f {
   var p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
@@ -331,140 +332,230 @@ fn octEnc(n: vec3f) -> vec2f {
   return p * .5 + .5;
 }
 fn smap(layer: i32, n: vec3f) -> vec3f {
+  ${useTex ? 'let x = octEnc(n) * f32(S - 1); return textureSampleLevel(maps, smp, (x + .5) / f32(S), layer, 0.).xyz;' : `
   let x = octEnc(n) * f32(S - 1); let i = min(vec2i(floor(x)), vec2i(S - 2)); let f = x - vec2f(i); let k = (layer * S + i.y) * S + i.x;
-  return mix(mix(maps[k].xyz, maps[k + 1].xyz, f.x), mix(maps[k + S].xyz, maps[k + S + 1].xyz, f.x), f.y);
+  return mix(mix(maps[k].xyz, maps[k + 1].xyz, f.x), mix(maps[k + S].xyz, maps[k + S + 1].xyz, f.x), f.y);`}
 }
 fn sup(pi: i32, n: vec3f) -> vec3f {
   let a = parts[pi].a; let w = parts[pi].w; var x = smap(i32(a.y), n) * w.x;
   if (w.y > 0.) { x += smap(i32(a.z), n) * w.y; }
   return x;
 }
-fn fev(pi: i32, N: vec3f, o: vec3f, d: vec3f) -> f32 { let n = normalize(N); return dot(n, sup(pi, n) - o) / min(dot(n, d), -1e-6); }
 fn perp(v: vec2f) -> vec2f { return vec2f(-v.y, v.x); }
 fn cr(a: vec2f, b: vec2f) -> f32 { return a.x * b.y - a.y * b.x; }
 fn inTri(a: vec2f, b: vec2f, c: vec2f) -> bool {
   let s1 = cr(a, b); let s2 = cr(b, c); let s3 = cr(c, a);
   return (s1 >= 0. && s2 >= 0. && s3 >= 0.) || (s1 <= 0. && s2 <= 0. && s3 <= 0.);
 }
-fn enter(pi: i32, o: vec3f, d: vec3f) -> Hit {
+fn enter(pi: i32, o: vec3f, d: vec3f, rev: bool) -> Hit {
   var r: Hit; r.ok = false; r.t = 1e9; r.n = vec3f(0., 1., 0.);
   let rb = parts[pi].a.x; let bq = dot(o, d);
-  if (dot(o, o) - bq * bq > rb * rb) { return r; }
+  if ((!rev && bq > rb) || dot(o, o) - bq * bq > rb * rb) { return r; }
   let e1 = normalize(cross(d, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(d.x) > .7))); let e2 = cross(d, e1);
   var w = vec2f(dot(o, e1), dot(o, e2)); if (dot(w, w) < 1e-12) { w = vec2f(1., 0.); }
-  var A = sup(pi, normalize(w.x * e1 + w.y * e2)); var a = vec2f(dot(A - o, e1), dot(A - o, e2));
+  var dA = normalize(w.x * e1 + w.y * e2); var A = sup(pi, dA); var a = vec2f(dot(A - o, e1), dot(A - o, e2));
   if (dot(a, w) < 0.) { return r; }
   w = -a; if (dot(w, w) < 1e-14) { w = vec2f(1., 0.); }
-  var B = sup(pi, normalize(w.x * e1 + w.y * e2)); var b = vec2f(dot(B - o, e1), dot(B - o, e2));
+  var dB = normalize(w.x * e1 + w.y * e2); var B = sup(pi, dB); var b = vec2f(dot(B - o, e1), dot(B - o, e2));
   if (dot(b, w) < 0.) { return r; }
-  var C = A; var c = a; var found = false;
+  var C = A; var c = a; var dC = dA; var found = false;
   for (var k = 0; k < 12; k++) {
     w = perp(b - a); if (dot(w, a) > 0.) { w = -w; }
     if (dot(w, w) < 1e-16) { return r; }
-    C = sup(pi, normalize(w.x * e1 + w.y * e2)); c = vec2f(dot(C - o, e1), dot(C - o, e2));
+    dC = normalize(w.x * e1 + w.y * e2); C = sup(pi, dC); c = vec2f(dot(C - o, e1), dot(C - o, e2));
     if (dot(c, w) < 0.) { return r; }
     var q = perp(c - a); if (dot(q, b - a) > 0.) { q = -q; }
-    if (dot(q, a) < 0.) { b = c; B = C; continue; }
+    if (dot(q, a) < 0.) { b = c; B = C; dB = dC; continue; }
     q = perp(c - b); if (dot(q, a - b) > 0.) { q = -q; }
-    if (dot(q, b) < 0.) { a = c; A = C; continue; }
+    if (dot(q, b) < 0.) { a = c; A = C; dA = dC; continue; }
     found = true; break;
   }
   if (!found) { return r; }
-  var n = -d; let tol = 1e-4 * rb;
+  // Polish-free portal refinement: tracks tightest touching plane + blends corner normals on curved regions.
+  var n = -d; var tl = -1e9; var tp = 1e9; var lastMd = -1.; let tol = 1e-4 * rb;
   for (var it = 0; it <= 24; it++) {
     var m = cross(B - A, C - A); if (dot(m, d) > 0.) { m = -m; }
     let ml = length(m); if (ml < 1e-14) { break; }
-    n = m / ml; if (it == 24) { break; }
-    let X = sup(pi, n); if (dot(X - A, n) < tol) { break; }
+    m /= ml; let md = min(dot(m, d), -1e-6); lastMd = md; tp = dot(m, A - o) / md;
+    if (it == 24 && tl > -1e8) { break; }
+    let X = sup(pi, m); let F = dot(m, X - o) / md;
+    if (F > tl) { tl = F; n = m; }
+    if (dot(X - A, m) < tol || it == 24) { break; }
     let x = vec2f(dot(X - o, e1), dot(X - o, e2));
-    if (inTri(x, a, b)) { C = X; c = x; } else if (inTri(x, b, c)) { A = X; a = x; } else { B = X; b = x; }
+    if (inTri(x, a, b)) { C = X; c = x; dC = m; } else if (inTri(x, b, c)) { A = X; a = x; dA = m; } else { B = X; b = x; dB = m; }
   }
-  let cd = min(dot(n, d), -1e-6); let tp = dot(n, A - o) / cd;
-  var tl = dot(n, sup(pi, n) - o) / cd;
-  for (var k = 0; k < 3; k++) {
-    let cn = min(dot(n, d), -1e-6); let s = min(2.5 / f32(S), -.5 * cn);
-    let ta = normalize(cross(n, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(n.x) > .7))); let tb = cross(n, ta);
-    var f: array<f32, 9>;
-    for (var j = 0; j < 9; j++) { f[j] = fev(pi, n + s * (f32(j % 3 - 1) * ta + f32(j / 3 - 1) * tb), o, d); }
-    let g = vec2f(f[2] + f[5] + f[8] - f[0] - f[3] - f[6], f[6] + f[7] + f[8] - f[0] - f[1] - f[2]) / 6.;
-    let h11 = (f[0] + f[3] + f[6] + f[2] + f[5] + f[8] - 2. * (f[1] + f[4] + f[7])) / 3.;
-    let h22 = (f[0] + f[1] + f[2] + f[6] + f[7] + f[8] - 2. * (f[3] + f[4] + f[5])) / 3.;
-    let h12 = (f[8] - f[6] - f[2] + f[0]) / 4.; let det = h11 * h22 - h12 * h12;
-    if (!(h11 < 0. && det > 0.)) { break; }
-    var dl = -vec2f(h22 * g.x - h12 * g.y, h11 * g.y - h12 * g.x) / det; let l = length(dl); if (l > 2.) { dl *= 2. / l; }
-    let n2 = normalize(n + s * (dl.x * ta + dl.y * tb)); let t2 = fev(pi, n2, o, d);
-    if (!(t2 > tl && t2 <= tp + 2. * tol / -cd)) { break; }
-    n = n2; tl = t2; if (l < .3) { break; }
+  if (min(min(dot(dA, dB), dot(dB, dC)), dot(dC, dA)) > .97 && tp - tl > 2e-5 * rb) {
+    let q = (cr(b, c) * dA + cr(c, a) * dB + cr(a, b) * dC) * sign(cr(b, c) + cr(c, a) + cr(a, b));
+    if (dot(q, q) > 1e-30) { n = normalize(q); }
   }
-  if (tp - tl > 8. * tol / -cd) { r.t = tp; } else { r.t = .5 * (tp + tl); }
+  if (tp >= 1e8) { r.ok = false; r.t = 1e9; r.n = n; return r; }
+  r.t = tp; if (tl > -1e8 && tp - tl < 8. * tol / -lastMd) { r.t = .5 * (tp + tl); }
   r.n = n; r.ok = true; return r;
 }
 fn partHit(pi: i32, o: vec3f, d: vec3f) -> Hit {
   let P = parts[pi]; let q = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
-  var h = enter(pi, vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q)), normalize(vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d))));
+  var h = enter(pi, vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q)), normalize(vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d))), false);
   h.n = P.m0.xyz * h.n.x + P.m1.xyz * h.n.y + P.m2.xyz * h.n.z; return h;
 }
-// Soft shadows from a lamp with a size, with no extra rays. Looking along the ray to the lamp, a part's outline is
-// its support map read in directions square to the ray. How far a ray that misses the part clears that outline is
-// the largest of dot(ray point - farthest point, direction) over those directions. The search keeps two farthest
-// points and asks next in the direction square to the line between them, towards the ray, so it settles on a flat
-// side as well as on a curve. The lamp is counted as hidden in proportion to that clearance against the lamp's width
-// at the blocker's distance. The soft edge lies wholly outside the hard shadow, so shadows grow a little with the
-// lamp instead of keeping their middle line.
 fn segDist(a: vec3f, b: vec3f) -> f32 { let ab = b - a; let t = clamp(dot(-a, ab) / max(dot(ab, ab), 1e-12), 0., 1.); let c = a + t * ab; return dot(c, c); }
-fn softPart(pi: i32, o: vec3f, dw: vec3f, a: f32) -> f32 {
+fn shadowPart(pi: i32, o: vec3f, dw: vec3f, amp: f32) -> f32 {
   let P = parts[pi]; let q = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
   let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
-  let dl = vec3f(dot(P.m0.xyz, dw), dot(P.m1.xyz, dw), dot(P.m2.xyz, dw)); let d = normalize(dl);
-  let rb = P.a.x; let oc = ol; let bq = dot(oc, d);
-  let reach = rb + 2. * a * (rb - bq); let off = sqrt(max(dot(oc, oc) - bq * bq, 0.));
-  var vis = 1.;
-  // Only parts that are not wholly behind the point, and whose bound the ray passes near enough.
-  if (rb - bq > 0. && off <= reach && off > 1e-6) {
-    // Farthest points are kept as seen from the ray, flattened along it: fa and fb. ta and tb: how far along the ray they lie.
-    var e = normalize(oc - bq * d); var s = sup(pi, e) - oc; var ta = dot(s, d); var fa = s - ta * d;
-    var best = dot(-fa, e); var tBest = ta;
-    e = normalize(-fa + e * 1e-6); s = sup(pi, e) - oc; var tb = dot(s, d); var fb = s - tb * d;
-    var g = dot(-fb, e); if (g > best) { best = g; tBest = tb; }
-    for (var k = 0; k < 5; k++) {
-      var n = cross(d, fb - fa); if (dot(n, fa) > 0.) { n = -n; }
-      e = normalize(n + e * 1e-6); s = sup(pi, e) - oc; let tc = dot(s, d); let fc = s - tc * d;
-      g = dot(-fc, e); if (g > best) { best = g; tBest = tc; }
-      if (segDist(fa, fc) < segDist(fc, fb)) { fb = fc; tb = tc; } else { fa = fc; ta = tc; }
+  let d = normalize(vec3f(dot(P.m0.xyz, dw), dot(P.m1.xyz, dw), dot(P.m2.xyz, dw)));
+  let rb = P.a.x; let bq = dot(ol, d);
+  if (bq > rb) { return 1.; }
+  let off2 = max(dot(ol, ol) - bq * bq, 0.);
+  let maxT = max(rb - bq, 0.);
+  let reach = rb + amp * maxT * 1.05;
+  if (off2 > reach * reach) { return 1.; }
+  let e1 = normalize(cross(d, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(d.x) > .7))); let e2 = cross(d, e1);
+  var w = vec2f(dot(ol, e1), dot(ol, e2)); if (dot(w, w) < 1e-12) { w = vec2f(1., 0.); }
+  var A = sup(pi, normalize(w.x * e1 + w.y * e2)); var a = vec2f(dot(A - ol, e1), dot(A - ol, e2));
+  var hit2d = false; var B = A; var b = a; var C = A; var c = a;
+  if (dot(a, w) >= 0.) {
+    w = -a; if (dot(w, w) < 1e-14) { w = vec2f(1., 0.); }
+    B = sup(pi, normalize(w.x * e1 + w.y * e2)); b = vec2f(dot(B - ol, e1), dot(B - ol, e2));
+    if (dot(b, w) >= 0.) {
+      for (var k = 0; k < 12; k++) {
+        w = perp(b - a); if (dot(w, a) > 0.) { w = -w; }
+        if (dot(w, w) < 1e-16) { break; }
+        C = sup(pi, normalize(w.x * e1 + w.y * e2)); c = vec2f(dot(C - ol, e1), dot(C - ol, e2));
+        if (dot(c, w) < 0.) { break; }
+        var qq = perp(c - a); if (dot(qq, b - a) > 0.) { qq = -qq; }
+        if (dot(qq, a) < 0.) { b = c; B = C; continue; }
+        qq = perp(c - b); if (dot(qq, a - b) > 0.) { qq = -qq; }
+        if (dot(qq, b) < 0.) { a = c; A = C; continue; }
+        hit2d = true; break;
+      }
     }
-    let edge = smoothstep(mix(rb, reach, .5), reach, off);             // no step where the search stops looking
-    let t = clamp(best / max(2. * a * tBest, 1e-5), 0., 1.);
-    // The hit test and this search differ by a hair at the rim. A ray that misses but runs within that hair inside the
-    // outline counts as dark; deeper inside, the part is not in the way at all (it is behind the point, or wraps it).
-    let rim = smoothstep(.02, .05, -best / rb);
-    vis = mix(select(rim, t * t * (3. - 2. * t), best > 0.), 1., edge);
-    vis = select(vis, 1., tBest <= 0.);
+  }
+  if (hit2d) {
+    var ahead = bq < -rb - 2e-3;
+    if (!ahead) { let en = enter(pi, ol, d, false); ahead = en.ok && en.t > 2e-3; }
+    if (!ahead) { return 1.; }
+    if (amp <= 0.) { return 0.; }
+    var poly: array<vec2f, 16>; var pt: array<f32, 16>;
+    if (cr(b - a, c - a) < 0.) { let tm = b; b = c; c = tm; let T = B; B = C; C = T; }
+    poly[0] = a; poly[1] = b; poly[2] = c;
+    pt[0] = dot(A - ol, d); pt[1] = dot(B - ol, d); pt[2] = dot(C - ol, d);
+    var nv = 3; var bestD = 1e9; var bestT = maxT; var finalD = 0.;
+    let umbraBound = amp * maxT;
+    for (var it = 0; it < 13; it++) {
+      var bi = 0; bestD = 1e9; var bn = vec2f(1., 0.);
+      for (var i = 0; i < nv; i++) {
+        let j = (i + 1) % nv; let ed = poly[j] - poly[i]; let el2 = dot(ed, ed);
+        if (el2 < 1e-14) { continue; }
+        let el = sqrt(el2); let nOut = vec2f(ed.y, -ed.x) / el; let dist = dot(nOut, poly[i]);
+        if (dist < bestD) {
+          bestD = dist; bi = i; bn = nOut;
+          let u = clamp(dot(-poly[i], ed) / el2, 0., 1.);
+          bestT = mix(pt[i], pt[j], u);
+        }
+      }
+      if (bestD >= umbraBound) { return 0.; }
+      let e3 = normalize(bn.x * e1 + bn.y * e2); let S = sup(pi, e3) - ol; let tf = dot(S, d);
+      let f2 = vec2f(dot(S, e1), dot(S, e2)); let sd = dot(bn, f2);
+      finalD = .5 * (bestD + max(sd, bestD));
+      if (sd - bestD < 2e-4 * rb || nv >= 16) { break; }
+      for (var m = nv; m > bi + 1; m--) { poly[m] = poly[m - 1]; pt[m] = pt[m - 1]; }
+      poly[bi + 1] = f2; pt[bi + 1] = tf; nv++;
+    }
+    let halfW = amp * max(bestT, 0.);
+    if (halfW <= 1e-5) { return 0.; }
+    return smoothstep(-halfW, halfW, -max(finalD, 0.));
+  }
+  if (amp <= 0.) { return 1.; }
+  if (off2 <= 1e-12) { return 1.; }
+  var e = normalize(ol - bq * d);
+  var s = sup(pi, e) - ol; var ta = dot(s, d); var fa = s - ta * d;
+  var bestLo = dot(-fa, e);
+  var d0 = length(fa);
+  if (d0 <= 1e-6) { let hw = amp * max(ta, 0.); return select(1., .5, hw > 1e-5); }
+  e = -fa / d0;
+  s = sup(pi, e) - ol; var tb = dot(s, d); var fb = s - tb * d;
+  bestLo = max(bestLo, dot(-fb, e));
+  var best = d0; var tBest = ta;
+  for (var k = 0; k < 10; k++) {
+    let ab = fb - fa; let ab2 = dot(ab, ab);
+    let u = select(0., clamp(dot(-fa, ab) / max(ab2, 1e-14), 0., 1.), ab2 > 1e-14);
+    let cp = fa + u * ab; let tc0 = mix(ta, tb, u); let dUp = length(cp);
+    tBest = tc0;
+    if (dUp <= 1e-6) { best = 0.; break; }
+    e = -cp / dUp;
+    s = sup(pi, e) - ol; let tc = dot(s, d); let fc = s - tc * d;
+    let dLo = dot(-fc, e);
+    bestLo = max(bestLo, dLo);
+    if (dUp - dLo < 2e-4 * rb) { best = .5 * (dUp + max(dLo, 0.)); break; }
+    if (segDist(fa, fc) < segDist(fb, fc)) { fb = fc; tb = tc; } else { fa = fc; ta = tc; }
+    best = .5 * (dUp + max(bestLo, 0.));
+  }
+  let halfW = amp * max(tBest, 0.);
+  if (halfW <= 1e-5) { return 1.; }
+  return smoothstep(-halfW, halfW, max(best, 0.));
+}
+fn sunlight(p: vec3f, l: vec3f, own: i32) -> f32 {
+  let np = i32(u.view.z); let amp = u.fwd.w;
+  if (amp <= 0.) {
+    for (var i = 0; i < np; i++) {
+      if (i == own) { continue; }
+      let h = partHit(i, p, l);
+      if (h.ok && h.t > 2e-3) { return 0.; }
+    }
+    return 1.;
+  }
+  var vis = 1.;
+  for (var i = 0; i < np; i++) {
+    if (i == own) { continue; }
+    vis = min(vis, shadowPart(i, p, l, amp));
+    if (vis <= 0.) { return 0.; }
   }
   return vis;
 }
 `;
-const DRAW = WGSL + /* wgsl */`
+const WGSL = WGSL_COMMON(false);
+const PROXY_DRAW = useTex => WGSL_COMMON(useTex) + /* wgsl */`
 fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(d.y * 1.4 + .15, 0., 1.)); }
-@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.); }
-@fragment fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+fn proj(p: vec3f) -> vec4f {
+  let r = p - u.pos.xyz; let z = dot(r, u.fwd.xyz);
+  return vec4f(dot(r, u.right.xyz) / u.right.w + u.pos.w * z, dot(r, u.up.xyz) / u.up.w, (z - .1) * 100. / 99.9, z);
+}
+struct V { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) @interpolate(flat) pi: u32 };
+@vertex fn vsProxy(@location(0) local: vec3f, @builtin(instance_index) k: u32) -> V {
+  let P = parts[k];
+  let wp = P.m0.xyz * local.x + P.m1.xyz * local.y + P.m2.xyz * local.z + vec3f(P.m0.w, P.m1.w, P.m2.w);
+  var o: V; o.p = wp; o.clip = proj(wp); o.pi = k; return o;
+}
+struct Out { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 };
+@fragment fn fsProxy(v: V) -> Out {
+  var o: Out;
+  let ro = u.pos.xyz; let rd = normalize(v.p - ro); let pi = i32(v.pi);
+  let h = partHit(pi, ro, rd);
+  if (!h.ok || h.t <= 1e-3) { discard; return o; }
+  let p = ro + h.t * rd; let z = dot(p - ro, u.fwd.xyz); o.depth = (z - .1) * 100. / 99.9 / z;
+  let L = normalize(u.sun.xyz); var sun = max(dot(h.n, L), 0.);
+  if (u.view.w > .5 && sun > 0.) { sun *= sunlight(p + h.n * 4e-3, L, pi); }
+  let gloss = .35; let spec = pow(max(dot(h.n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
+  let col = parts[pi].col.rgb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * h.n.y) * vec3f(.5, .58, .7)) + sun * spec;
+  let d = fract(52.9829189 * fract(dot(v.clip.xy, vec2f(.06711056, .00583715)))) - .5;
+  o.col = vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)) + d / 255., 1.); return o;
+}
+@vertex fn vsBack(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 1., 1.); }
+@fragment fn fsBack(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
-  let ro = u.pos.xyz; let rd = normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); let np = i32(u.view.z);
-  var t = 1e9; var n = vec3f(0., 1., 0.); var alb = vec3f(0.); var gloss = .35; var own = -1;
-  for (var i = 0; i < np; i++) { let h = partHit(i, ro, rd); if (h.ok && h.t < t && h.t > 0.) { t = h.t; n = h.n; alb = parts[i].col.rgb; own = i; } }
-  let tg = select(1e9, -ro.y / rd.y, rd.y < -1e-5);
-  if (tg < t) { t = tg; own = -1; n = vec3f(0., 1., 0.); let p = ro + tg * rd; let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
-    alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch); if (max(abs(p.x), abs(p.z)) > u.sun.w) { alb *= .55; } gloss = .05; }
+  let ro = u.pos.xyz; let rd = normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz);
   var col = sky(rd);
-  if (t < 1e8) {
-    let p = ro + t * rd; let L = normalize(u.sun.xyz); var sun = max(dot(n, L), 0.);
-    if (u.view.w > .5 && sun > 0.) { let q = p + n * 4e-3; var hard = false; for (var i = 0; i < np; i++) { let h = partHit(i, q, L); if (h.ok && h.t > 2e-3) { hard = true; break; } }
-      // u.fwd.w: the lamp's size. A convex body cannot shade its own outside surface, so it is left out of the soft edge.
-      var vis = 1.; if (!hard && u.fwd.w > 0.) { for (var i = 0; i < np; i++) { if (i != own) { vis = min(vis, softPart(i, q, L, u.fwd.w)); } } }
-      if (hard || !(vis >= 0. && vis <= 1.)) { vis = 0.; } sun *= vis; }
-    let spec = pow(max(dot(n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
+  if (rd.y < -1e-5) {
+    let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.);
+    let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
+    var alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch);
+    if (max(abs(p.x), abs(p.z)) > u.sun.w) { alb *= .55; }
+    let L = normalize(u.sun.xyz); var sun = max(dot(n, L), 0.);
+    if (u.view.w > .5 && sun > 0.) { sun *= sunlight(p + n * 4e-3, L, -1); }
+    let gloss = .05; let spec = pow(max(dot(n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
     col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
   }
-  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)), 1.);
+  let d = fract(52.9829189 * fract(dot(frag.xy, vec2f(.06711056, .00583715)))) - .5;
+  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)) + d / 255., 1.);
 }`;
 // Measurement: the same partHit, fired along a contact normal at both bodies of a pair.
 const MEASURE = WGSL + /* wgsl */`
@@ -481,20 +572,17 @@ struct Q { o: vec4f, d: vec4f };
   outb[i] = vec4f(h.t, f32(h.ok), nudged, 0.);
 }`;
 
-// The narrow phase on the GPU: the same GJK and EPA as collide(), in f32, one invocation per pair, reading the same maps.
-// parts[2i] and parts[2i+1] are the two bodies of pair i; everything is computed relative to body A's centre.
-const NARROW = WGSL + /* wgsl */`
+// Two-pass GPU narrow phase: Pass 1 runs lightweight GJK (no 4.3 KB EPA arrays in private memory) and enqueues overlapping pairs;
+// Pass 2 runs EPA only on the overlapping pairs via indirect dispatch, with bit-packed Face indices.
+const NARROW_HEAD = WGSL + /* wgsl */`
 struct R { n: vec4f, pa: vec4f, pb: vec4f };      // normal and separation; point on A and EPA steps; point on B and GJK steps
-@group(0) @binding(4) var<storage, read_write> res: array<R>;
 struct V { p: vec3f, a: vec3f };                  // point of A minus B, and the point of A it came from
-struct Face { i: u32, j: u32, k: u32, n: vec3f, d: f32 };
-var<private> ia: i32; var<private> origin: vec3f; var<private> gs: array<V, 4>; var<private> gl: vec4f; var<private> gn: i32;
-var<private> ev: array<V, 40>; var<private> ef: array<Face, 80>; var<private> ee: array<vec2u, 64>;
-fn wsup(pi: i32, d: vec3f) -> vec3f {
+struct EpaJob { out: u32, gn: u32, gjkSteps: f32, pad: u32, p0: vec4f, a0: vec4f, p1: vec4f, a1: vec4f, p2: vec4f, a2: vec4f, p3: vec4f, a3: vec4f };
+fn wsup(pi: i32, origin: vec3f, d: vec3f) -> vec3f {
   let P = parts[pi]; let x = sup(pi, normalize(vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d))));
   return P.m0.xyz * x.x + P.m1.xyz * x.y + P.m2.xyz * x.z + (vec3f(P.m0.w, P.m1.w, P.m2.w) - origin);
 }
-fn mk(d: vec3f) -> V { let a = wsup(ia, d); return V(a - wsup(ia + 1, -d), a); }
+fn mkPair(ia: i32, origin: vec3f, d: vec3f) -> V { let a = wsup(ia, origin, d); return V(a - wsup(ia + 1, origin, -d), a); }
 fn closestTri(a: vec3f, b: vec3f, c: vec3f) -> vec3f {
   let ab = b - a; let ac = c - a; let d1 = -dot(ab, a); let d2 = -dot(ac, a); if (d1 <= 0. && d2 <= 0.) { return vec3f(1., 0., 0.); }
   let d3 = -dot(ab, b); let d4 = -dot(ac, b); if (d3 >= 0. && d4 <= d3) { return vec3f(0., 1., 0.); }
@@ -503,8 +591,12 @@ fn closestTri(a: vec3f, b: vec3f, c: vec3f) -> vec3f {
   let vb = d5 * d2 - d1 * d6; if (vb <= 0. && d2 >= 0. && d6 <= 0.) { let w = d2 / max(d2 - d6, 1e-20); return vec3f(1. - w, 0., w); }
   let va = d3 * d6 - d5 * d4; if (va <= 0. && d4 - d3 >= 0. && d5 - d6 >= 0.) { let w = (d4 - d3) / max((d4 - d3) + (d5 - d6), 1e-20); return vec3f(0., 1. - w, w); }
   let den = 1. / (va + vb + vc); return vec3f(va, vb, vc) * den;
-}
-// Nearest point of the simplex to the origin; drops the vertices that do not support it. False: the origin is inside.
+}`;
+const NARROW_GJK = NARROW_HEAD + /* wgsl */`
+@group(0) @binding(4) var<storage, read_write> res: array<R>;
+@group(0) @binding(5) var<storage, read_write> jobs: array<EpaJob>;
+@group(0) @binding(6) var<storage, read_write> epaCnt: atomic<u32>;
+var<private> gs: array<V, 4>; var<private> gl: vec4f; var<private> gn: i32;
 fn reduceS() -> bool {
   var l = vec4f(1., 0., 0., 0.);
   if (gn == 2) { let ab = gs[1].p - gs[0].p; let t = clamp(-dot(gs[0].p, ab) / max(dot(ab, ab), 1e-20), 0., 1.); l = vec4f(1. - t, t, 0., 0.); }
@@ -527,67 +619,25 @@ fn reduceS() -> bool {
 }
 fn combP() -> vec3f { var o = vec3f(0.); for (var i = 0; i < gn; i++) { o += gl[i] * gs[i].p; } return o; }
 fn combA() -> vec3f { var o = vec3f(0.); for (var i = 0; i < gn; i++) { o += gl[i] * gs[i].a; } return o; }
-fn span() -> f32 {
-  if (gn == 2) { return length(gs[1].p - gs[0].p); }
-  if (gn == 3) { return length(cross(gs[1].p - gs[0].p, gs[2].p - gs[0].p)); }
-  if (gn == 4) { return abs(dot(cross(gs[1].p - gs[0].p, gs[2].p - gs[0].p), gs[3].p - gs[0].p)); }
-  return 1.;
-}
-fn addFace(nf: ptr<function, u32>, i: u32, j0: u32, k0: u32, inside: vec3f) {
-  var j = j0; var k = k0; var n = cross(ev[j].p - ev[i].p, ev[k].p - ev[i].p); let l = length(n); if (l < 1e-9 || *nf >= 80u) { return; }
-  n /= l; if (dot(n, ev[i].p - inside) < 0.) { n = -n; j = k0; k = j0; }
-  ef[*nf] = Face(i, j, k, n, dot(n, ev[i].p)); *nf += 1u;
-}
-fn epa(out: u32, gjkSteps: f32) {
-  var dirs = array<vec3f, 8>(vec3f(1., 0., 0.), vec3f(-1., 0., 0.), vec3f(0., 1., 0.), vec3f(0., -1., 0.), vec3f(0., 0., 1.), vec3f(0., 0., -1.), vec3f(.577), vec3f(-.577));
-  loop { if (gn <= 1 || span() >= 1e-7) { break; } gn--; }
-  for (var k = 0; k < 30 && gn < 4; k++) {
-    var d = dirs[k % 8];
-    if (gn == 3) { d = normalize(cross(gs[1].p - gs[0].p, gs[2].p - gs[0].p)); if ((k & 1) == 1) { d = -d; } }
-    gs[gn] = mk(d); gn++; if (span() < 1e-7) { gn--; }
-  }
-  if (gn < 4) { res[out] = R(vec4f(normalize(vec3f(parts[ia+1].m0.w, parts[ia+1].m1.w, parts[ia+1].m2.w) - origin), 0.), vec4f(gs[0].a + origin, -1.), vec4f(gs[0].a - gs[0].p + origin, gjkSteps)); return; }
-  for (var i = 0; i < 4; i++) { ev[i] = gs[i]; }
-  let inside = (ev[0].p + ev[1].p + ev[2].p + ev[3].p) * .25;
-  var nv = 4u; var nf = 0u; addFace(&nf, 0u, 1u, 2u, inside); addFace(&nf, 0u, 3u, 1u, inside); addFace(&nf, 0u, 2u, 3u, inside); addFace(&nf, 1u, 3u, 2u, inside);
-  var best: Face; var steps = 0;
-  for (; steps < 36; steps++) {
-    best = ef[0]; for (var f = 1u; f < nf; f++) { if (ef[f].d < best.d) { best = ef[f]; } }
-    let w = mk(best.n); if (dot(w.p, best.n) - best.d < 3e-5) { break; }
-    ev[nv] = w; var ne = 0u; var keep = 0u;
-    for (var f = 0u; f < nf; f++) {
-      let F = ef[f];
-      if (dot(F.n, w.p - ev[F.i].p) > 1e-7) {
-        var ed = array<vec2u, 3>(vec2u(F.i, F.j), vec2u(F.j, F.k), vec2u(F.k, F.i));
-        for (var e = 0; e < 3; e++) {
-          var found = false;
-          for (var g = 0u; g < ne; g++) { if (ee[g].x == ed[e].y && ee[g].y == ed[e].x) { ee[g] = ee[ne - 1u]; ne--; found = true; break; } }
-          if (!found && ne < 64u) { ee[ne] = ed[e]; ne++; }
-        }
-      } else { ef[keep] = F; keep++; }
-    }
-    nf = keep; for (var g = 0u; g < ne; g++) { addFace(&nf, ee[g].x, ee[g].y, nv, inside); }
-    nv++; if (nf == 0u) { break; }
-  }
-  let a = ev[best.i]; let b = ev[best.j]; let c = ev[best.k]; let l = closestTri(a.p, b.p, c.p);
-  let pa = a.a * l.x + b.a * l.y + c.a * l.z; let p = a.p * l.x + b.p * l.y + c.p * l.z;
-  res[out] = R(vec4f(best.n, -max(best.d, 0.)), vec4f(pa + origin, f32(steps)), vec4f(pa - p + origin, gjkSteps));
+fn enqueue(out: u32, gjkSteps: f32) {
+  let slot = atomicAdd(&epaCnt, 1u);
+  jobs[slot] = EpaJob(out, u32(gn), gjkSteps, 0u, vec4f(gs[0].p, 0.), vec4f(gs[0].a, 0.), vec4f(gs[1].p, 0.), vec4f(gs[1].a, 0.), vec4f(gs[2].p, 0.), vec4f(gs[2].a, 0.), vec4f(gs[3].p, 0.), vec4f(gs[3].a, 0.));
 }
 @compute @workgroup_size(64) fn cs(@builtin(global_invocation_id) id: vec3u) {
   let out = id.x; if (out >= u32(u.view.z)) { return; }
-  ia = i32(out) * 2; origin = vec3f(parts[ia].m0.w, parts[ia].m1.w, parts[ia].m2.w);
+  let ia = i32(out) * 2; let origin = vec3f(parts[ia].m0.w, parts[ia].m1.w, parts[ia].m2.w);
   var v = origin - vec3f(parts[ia+1].m0.w, parts[ia+1].m1.w, parts[ia+1].m2.w); if (dot(v, v) < 1e-12) { v = vec3f(1., 0., 0.); }
-  gs[0] = mk(-normalize(v)); gn = 1; gl = vec4f(1., 0., 0., 0.); v = gs[0].p;
+  gs[0] = mkPair(ia, origin, -normalize(v)); gn = 1; gl = vec4f(1., 0., 0., 0.); v = gs[0].p;
   var it = 0;
   for (; it < 32; it++) {
     let d2 = dot(v, v); if (d2 < 1e-10) { break; }
-    let w = mk(-v / sqrt(d2));
+    let w = mkPair(ia, origin, -v / sqrt(d2));
     var done = d2 - dot(v, w.p) <= max(1e-6 * d2, 1e-10);
     for (var i = 0; i < gn; i++) { if (distance(gs[i].p, w.p) < 1e-6) { done = true; } }
     if (!done) {
       let keepS = gs; let keepN = gn; let keepL = gl;
       gs[gn] = w; gn++;
-      if (!reduceS()) { epa(out, f32(it)); return; }
+      if (!reduceS()) { enqueue(out, f32(it)); return; }
       let r = combP(); if (dot(r, r) < d2 * (1. - 1e-6)) { v = r; continue; }
       gs = keepS; gn = keepN; gl = keepL;
     }
@@ -595,7 +645,69 @@ fn epa(out: u32, gjkSteps: f32) {
     let sep = sqrt(d2); let pa = combA();
     res[out] = R(vec4f(-v / sep, sep), vec4f(pa + origin, 0.), vec4f(pa - v + origin, f32(it))); return;
   }
-  epa(out, f32(it));
+  enqueue(out, f32(it));
+}`;
+const PREP_EPA = /* wgsl */`
+@group(0) @binding(0) var<storage, read> epaCnt: u32;
+@group(0) @binding(1) var<storage, read_write> ind: array<u32, 3>;
+@compute @workgroup_size(1) fn cs() { ind[0] = (epaCnt + 63u) / 64u; ind[1] = 1u; ind[2] = 1u; }`;
+const NARROW_EPA = NARROW_HEAD + /* wgsl */`
+@group(0) @binding(4) var<storage, read_write> res: array<R>;
+@group(0) @binding(5) var<storage, read> jobs: array<EpaJob>;
+@group(0) @binding(6) var<storage, read> epaCnt: u32;
+struct Face { ijk: u32, d: f32, n: vec3f };
+var<private> ev: array<V, 40>; var<private> ef: array<Face, 80>; var<private> ee: array<u32, 64>;
+fn span(gn: i32) -> f32 {
+  if (gn == 2) { return length(ev[1].p - ev[0].p); }
+  if (gn == 3) { return length(cross(ev[1].p - ev[0].p, ev[2].p - ev[0].p)); }
+  if (gn == 4) { return abs(dot(cross(ev[1].p - ev[0].p, ev[2].p - ev[0].p), ev[3].p - ev[0].p)); }
+  return 1.;
+}
+fn addFace(nf: ptr<function, u32>, i: u32, j0: u32, k0: u32, inside: vec3f) {
+  var j = j0; var k = k0; var n = cross(ev[j].p - ev[i].p, ev[k].p - ev[i].p); let l = length(n); if (l < 1e-9 || *nf >= 80u) { return; }
+  n /= l; if (dot(n, ev[i].p - inside) < 0.) { n = -n; j = k0; k = j0; }
+  ef[*nf] = Face(i | (j << 8u) | (k << 16u), dot(n, ev[i].p), n); *nf += 1u;
+}
+@compute @workgroup_size(64) fn cs(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= epaCnt) { return; }
+  let job = jobs[id.x]; let out = job.out; let ia = i32(out) * 2;
+  let origin = vec3f(parts[ia].m0.w, parts[ia].m1.w, parts[ia].m2.w);
+  ev[0] = V(job.p0.xyz, job.a0.xyz); ev[1] = V(job.p1.xyz, job.a1.xyz); ev[2] = V(job.p2.xyz, job.a2.xyz); ev[3] = V(job.p3.xyz, job.a3.xyz);
+  var gn = i32(job.gn);
+  var dirs = array<vec3f, 8>(vec3f(1., 0., 0.), vec3f(-1., 0., 0.), vec3f(0., 1., 0.), vec3f(0., -1., 0.), vec3f(0., 0., 1.), vec3f(0., 0., -1.), vec3f(.577), vec3f(-.577));
+  loop { if (gn <= 1 || span(gn) >= 1e-7) { break; } gn--; }
+  for (var k = 0; k < 30 && gn < 4; k++) {
+    var d = dirs[k % 8];
+    if (gn == 3) { d = normalize(cross(ev[1].p - ev[0].p, ev[2].p - ev[0].p)); if ((k & 1) == 1) { d = -d; } }
+    ev[gn] = mkPair(ia, origin, d); gn++; if (span(gn) < 1e-7) { gn--; }
+  }
+  if (gn < 4) { res[out] = R(vec4f(normalize(vec3f(parts[ia+1].m0.w, parts[ia+1].m1.w, parts[ia+1].m2.w) - origin), 0.), vec4f(ev[0].a + origin, -1.), vec4f(ev[0].a - ev[0].p + origin, job.gjkSteps)); return; }
+  let inside = (ev[0].p + ev[1].p + ev[2].p + ev[3].p) * .25;
+  var nv = 4u; var nf = 0u; addFace(&nf, 0u, 1u, 2u, inside); addFace(&nf, 0u, 3u, 1u, inside); addFace(&nf, 0u, 2u, 3u, inside); addFace(&nf, 1u, 3u, 2u, inside);
+  var best: Face; var steps = 0;
+  for (; steps < 36; steps++) {
+    best = ef[0]; for (var f = 1u; f < nf; f++) { if (ef[f].d < best.d) { best = ef[f]; } }
+    let w = mkPair(ia, origin, best.n); if (dot(w.p, best.n) - best.d < 3e-5) { break; }
+    ev[nv] = w; var ne = 0u; var keep = 0u;
+    for (var f = 0u; f < nf; f++) {
+      let F = ef[f]; let fi = F.ijk & 255u; let fj = (F.ijk >> 8u) & 255u; let fk = (F.ijk >> 16u) & 255u;
+      if (dot(F.n, w.p - ev[fi].p) > 1e-7) {
+        var ed = array<vec2u, 3>(vec2u(fi, fj), vec2u(fj, fk), vec2u(fk, fi));
+        for (var e = 0; e < 3; e++) {
+          let rev = ed[e].y | (ed[e].x << 8u); let fwd = ed[e].x | (ed[e].y << 8u);
+          var found = false;
+          for (var g = 0u; g < ne; g++) { if (ee[g] == rev) { ee[g] = ee[ne - 1u]; ne--; found = true; break; } }
+          if (!found && ne < 64u) { ee[ne] = fwd; ne++; }
+        }
+      } else { ef[keep] = F; keep++; }
+    }
+    nf = keep; for (var g = 0u; g < ne; g++) { addFace(&nf, ee[g] & 255u, (ee[g] >> 8u) & 255u, nv, inside); }
+    nv++; if (nf == 0u) { break; }
+  }
+  let bi = best.ijk & 255u; let bj = (best.ijk >> 8u) & 255u; let bk = (best.ijk >> 16u) & 255u;
+  let a = ev[bi]; let b = ev[bj]; let c = ev[bk]; let l = closestTri(a.p, b.p, c.p);
+  let pa = a.a * l.x + b.a * l.y + c.a * l.z; let p = a.p * l.x + b.p * l.y + c.p * l.z;
+  res[out] = R(vec4f(best.n, -max(best.d, 0.)), vec4f(pa + origin, f32(steps)), vec4f(pa - p + origin, job.gjkSteps));
 }`;
 
 function packParts(list) {
@@ -611,32 +723,72 @@ async function start() {
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) return fail('This demo needs WebGPU. Open it from http://localhost:8123/wild/collide.html in a current Chrome or Edge.');
   const stamps = adapter.features.has('timestamp-query');
-  device = await adapter.requestDevice({ requiredFeatures: stamps ? ['timestamp-query'] : [] });
+  const filterable = adapter.features.has('float32-filterable');
+  device = await adapter.requestDevice({ requiredFeatures: [...(stamps ? ['timestamp-query'] : []), ...(filterable ? ['float32-filterable'] : [])] });
   device.addEventListener('uncapturederror', e => console.error(e.error.message));
   const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
-  const mod = device.createShaderModule({ code: DRAW });
-  const draw = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: mod }, fragment: { module: mod, targets: [{ format }] } });
+  const mod = device.createShaderModule({ code: PROXY_DRAW(filterable) });
+  const bgl = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
+    { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+    ...(filterable ? [{ binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } }, { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} }]
+      : [{ binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }]) ] });
+  const pl = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+  const depthCfg = (compare, write) => ({ format: 'depth32float', depthCompare: compare, depthWriteEnabled: write });
+  const pbuf = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }];
+  const drawOut = await device.createRenderPipelineAsync({ layout: pl, vertex: { module: mod, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: mod, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'back' }, depthStencil: depthCfg('less', true) });
+  const drawIn = await device.createRenderPipelineAsync({ layout: pl, vertex: { module: mod, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: mod, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'front' }, depthStencil: depthCfg('less', true) });
+  const drawBack = await device.createRenderPipelineAsync({ layout: pl, vertex: { module: mod, entryPoint: 'vsBack' }, fragment: { module: mod, entryPoint: 'fsBack', targets: [{ format }] }, primitive: { cullMode: 'none' }, depthStencil: depthCfg('less-equal', false) });
   const meas = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: MEASURE }) } });
   const buf = (size, usage) => device.createBuffer({ size, usage });
   const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
   const ubo = buf(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), pbo = buf(96*64, ST), mbo = buf(maps.byteLength, ST);
   device.queue.writeBuffer(mbo, 0, maps);
-  const drawBind = device.createBindGroup({ layout: draw.getBindGroupLayout(0), entries: [ubo, pbo, mbo].map((b, i) => ({ binding: i, resource: { buffer: b } })) });
+  let mtex = null;
+  if (filterable) {
+    mtex = device.createTexture({ size: [S, S, NAMES.length], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: mtex }, maps, { bytesPerRow: S * 16, rowsPerImage: S }, [S, S, NAMES.length]);
+  }
+  const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const drawBind = device.createBindGroup({ layout: bgl, entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } },
+    ...(filterable ? [{ binding: 2, resource: mtex.createView({ dimension: '2d-array' }) }, { binding: 3, resource: smp }] : [{ binding: 2, resource: { buffer: mbo } }])] });
+  // 42-plane proxies: cached per static kind, updated in place for morphing bodies.
+  const outer = icosphere(1).V;
+  const baseReach = NAMES.map((_, l) => outer.map(n => { const o = [0, 0, 0]; sample(l, n[0], n[1], n[2], 1, o); return dot(o, n); }));
+  const staticProxies = new Map(), dynProxies = new Map();
+  function proxyFor(b, bi) {
+    if (!changing(b) && staticProxies.has(b.kind)) return staticProxies.get(b.kind);
+    const hs = outer.map((_, k) => b.wa * baseReach[b.a][k] + b.wb * baseReach[b.b][k] + 2e-4);
+    const verts = polytope(outer, hs, b.r * 2);
+    if (!changing(b)) { const v = buf(verts.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST); device.queue.writeBuffer(v, 0, verts); const rec = { v, n: verts.length / 3, hs }; staticProxies.set(b.kind, rec); return rec; }
+    let rec = dynProxies.get(bi);
+    if (!rec || verts.byteLength > rec.cap) { rec?.v.destroy(); const cap = Math.max(verts.byteLength, 256 * 3 * 12); rec = { v: buf(cap, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST), cap, n: 0, hs }; dynProxies.set(bi, rec); }
+    device.queue.writeBuffer(rec.v, 0, verts); rec.n = verts.length / 3; rec.hs = hs; return rec;
+  }
+  let pdepth = null;
   const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 2 });
   const qres = buf(16, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC), qread = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
   function frame(timed = false, repeat = 1) {
     const w = Math.max(1, Math.round(innerWidth*Math.min(devicePixelRatio, 1.5))), h = Math.max(1, Math.round(innerHeight*Math.min(devicePixelRatio, 1.5)));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    if (!pdepth || pdepth.width !== w || pdepth.height !== h) { pdepth?.destroy(); pdepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); }
     const aspect = w/h, tan = .36, cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw)*cp, Math.sin(cam.pitch), Math.cos(cam.yaw)*cp];
     const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7, 0], mul(back, dist));
     device.queue.writeBuffer(pbo, 0, packParts(world));
     device.queue.writeBuffer(ubo, 0, new Float32Array([...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), +$('soft').value,
       w, h, world.length, $('shadows').checked ? 1 : 0, .45, .8, .35, HALF]));
-    const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
+    const proxies = world.map((b, bi) => proxyFor(b, bi));
+    const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView(), dview = pdepth.createView();
     for (let r = 0; r < repeat; r++) {
       const stamp = timed && (r === 0 || r === repeat-1) ? { timestampWrites: { querySet: qs, ...(r === 0 ? { beginningOfPassWriteIndex: 0 } : {}), ...(r === repeat-1 ? { endOfPassWriteIndex: 1 } : {}) } } : {};
-      const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], ...stamp });
-      p.setPipeline(draw); p.setBindGroup(0, drawBind); p.draw(3); p.end();
+      const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...stamp });
+      p.setBindGroup(0, drawBind);
+      for (let bi = 0; bi < world.length; bi++) {
+        const b = world[bi], x = proxies[bi], q = sub(pos, b.pos);
+        const near = len(q) < b.r * 2 + .24 && outer.every((n, k) => { const R = b.R; const lx = R[0]*q[0]+R[3]*q[1]+R[6]*q[2], ly = R[1]*q[0]+R[4]*q[1]+R[7]*q[2], lz = R[2]*q[0]+R[5]*q[1]+R[8]*q[2]; return lx*n[0]+ly*n[1]+lz*n[2] <= x.hs[k] + .24; });
+        p.setPipeline(near ? drawIn : drawOut); p.setVertexBuffer(0, x.v); p.draw(x.n, 1, 0, bi);
+      }
+      p.setPipeline(drawBack); p.draw(3); p.end();
     }
     if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
     device.queue.submit([enc.finish()]);
@@ -779,25 +931,37 @@ async function start() {
     mode = keep; return out;
   }
 
-  // ========================================================== narrow phase on the GPU
-  let narrowPipe;
+  // ========================================================== narrow phase on the GPU (2-pass GJK -> indirect EPA)
+  let gjkPipe, prepPipe, epaPipe;
   async function narrowSetup(pairs) {
-    narrowPipe ??= await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: NARROW }) } });
+    gjkPipe ??= await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: NARROW_GJK }) } });
+    prepPipe ??= await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: PREP_EPA }) } });
+    epaPipe ??= await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: NARROW_EPA }) } });
     const parts = packParts(pairs.flatMap(p => [p.A, p.B])), pb = buf(parts.byteLength, ST), ub = buf(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const size = pairs.length*48, out = buf(size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC), read = buf(size, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const jobsBuf = buf(Math.max(16, pairs.length * 144), GPUBufferUsage.STORAGE), cntBuf = buf(4, ST), indBuf = buf(12, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT);
+    const zero = new Uint32Array([0]);
     const u = new Float32Array(24); u[18] = pairs.length; device.queue.writeBuffer(ub, 0, u);
-    const bind = device.createBindGroup({ layout: narrowPipe.getBindGroupLayout(0), entries: [[0, ub], [1, pb], [2, mbo], [4, out]].map(([i, b]) => ({ binding: i, resource: { buffer: b } })) });
+    const gjkBind = device.createBindGroup({ layout: gjkPipe.getBindGroupLayout(0), entries: [[0, ub], [1, pb], [2, mbo], [4, out], [5, jobsBuf], [6, cntBuf]].map(([i, b]) => ({ binding: i, resource: { buffer: b } })) });
+    const prepBind = device.createBindGroup({ layout: prepPipe.getBindGroupLayout(0), entries: [[0, cntBuf], [1, indBuf]].map(([i, b]) => ({ binding: i, resource: { buffer: b } })) });
+    const epaBind = device.createBindGroup({ layout: epaPipe.getBindGroupLayout(0), entries: [[1, pb], [2, mbo], [4, out], [5, jobsBuf], [6, cntBuf]].map(([i, b]) => ({ binding: i, resource: { buffer: b } })) });
     const run = async timed => {
-      const t0 = performance.now(); device.queue.writeBuffer(pb, 0, parts);
-      const enc = device.createCommandEncoder(), c = enc.beginComputePass(timed ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : {});
-      c.setPipeline(narrowPipe); c.setBindGroup(0, bind); c.dispatchWorkgroups(Math.ceil(pairs.length/64)); c.end();
+      const t0 = performance.now(); device.queue.writeBuffer(pb, 0, parts); device.queue.writeBuffer(cntBuf, 0, zero);
+      const enc = device.createCommandEncoder();
+      const c1 = enc.beginComputePass(timed ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } } : {});
+      c1.setPipeline(gjkPipe); c1.setBindGroup(0, gjkBind); c1.dispatchWorkgroups(Math.ceil(pairs.length/64));
+      c1.setPipeline(prepPipe); c1.setBindGroup(0, prepBind); c1.dispatchWorkgroups(1);
+      c1.end();
+      const c2 = enc.beginComputePass(timed ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: 1 } } : {});
+      c2.setPipeline(epaPipe); c2.setBindGroup(0, epaBind); c2.dispatchWorkgroupsIndirect(indBuf, 0);
+      c2.end();
       if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
       enc.copyBufferToBuffer(out, 0, read, 0, size); device.queue.submit([enc.finish()]);
       await read.mapAsync(GPUMapMode.READ); const data = new Float32Array(read.getMappedRange().slice(0)); read.unmap(); const wall = performance.now() - t0;
       let gpu = null; if (timed) { await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap(); gpu = Number(q[1]-q[0])/1e6; }
       return { data, wall, gpu };
     };
-    return { run, destroy: () => [pb, ub, out, read].forEach(b => b.destroy()) };
+    return { run, destroy: () => [pb, ub, out, read, jobsBuf, cntBuf, indBuf].forEach(b => b.destroy()) };
   }
   async function gpuNarrow(n = 4096, sd = 41) {
     const keep = mode; mode = 'map'; seed = sd; const pairs = [];
@@ -847,6 +1011,23 @@ async function start() {
     frameCost: quiet(async (...a) => frameCost(...a)), rebuildCost: quiet(async () => rebuildCost()), gpuTime: quiet(gpuTime), reset, step, counters, stamps,
     run: n => { for (let i = 0; i < n; i++) step(); }, get world() { return world; }, adapter };
   requestAnimationFrame(loop);
+  if (new URLSearchParams(location.search).get('bench') === '1') {
+    const pre = document.createElement('pre'); pre.id = 'benchOut';
+    pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:540px;max-height:85vh;overflow:auto;background:#111e;color:#9f9;padding:8px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
+    pre.textContent = 'Running ?bench=1…'; document.body.appendChild(pre);
+    setTimeout(async () => {
+      $('run').checked = false;
+      for (let i = 0; i < 60; i++) step();
+      const out = { filterable, stamps };
+      $('shadows').checked = true; $('soft').value = '0.06'; out.gpuSoft = await window.col.gpuTime(25, 10);
+      $('soft').value = '0'; out.gpuHard = await window.col.gpuTime(25, 10);
+      $('shadows').checked = false; out.gpuNoShadow = await window.col.gpuTime(25, 10);
+      $('shadows').checked = true; $('soft').value = '0.06';
+      out.agreement = await window.col.agreement();
+      out.gpuNarrow = await window.col.gpuNarrow(4096);
+      pre.textContent = 'BENCH_DONE ' + JSON.stringify(out);
+    }, 300);
+  }
 }
 start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
 </script>

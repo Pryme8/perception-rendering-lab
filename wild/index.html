@@ -64,6 +64,7 @@
 <script type="module">
 import { split } from './split.js';
 import { icosphere, staticMesh, polytope } from './mesh.js';
+import { WGSL, SHADE, PROXY } from './support-shaders.js';
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
 
@@ -148,284 +149,7 @@ function splitScene(name) {
 }
 const SCENES = { car: carScene, morph: morphScene, test: testScene, bench: benchScene, lblock: () => splitScene('lblock'), torus: () => splitScene('torus') };
 
-// ------------------------------------------------------------ shader
-const WGSL = (filterable, count = false) => /* wgsl */`
-struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, opt: vec4f, sun: vec4f, dbg: vec4f };
-// m0..m2: rows of the world-to-local matrix, w = centre. a: bound radius, map A, map B, blend. k: kind, cutter 1, cutter 2, exact type.
-struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, col: vec4f, k: vec4f, dims: vec4f, mid: vec4f };
-struct Hit { t: f32, n: vec3f, ok: bool };
-var<private> nSup: u32; var<private> nBall: u32; var<private> nHit: u32; var<private> nPortal: u32; var<private> nPolish: u32;   // work counters, read only by the profiler
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var<storage, read> parts: array<Part>;
-@group(0) @binding(2) var maps: texture_2d_array<f32>;
-${filterable ? '@group(0) @binding(3) var smp: sampler;' : ''}
-
-fn octEnc(n: vec3f) -> vec2f {
-  var p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
-  if (n.z < 0.) { p = (1. - abs(p.yx)) * vec2f(select(-1., 1., p.x >= 0.), select(-1., 1., p.y >= 0.)); }
-  return p * .5 + .5;
-}
-fn smap(layer: i32, n: vec3f) -> vec3f {
-  let S = f32(textureDimensions(maps).x); let x = octEnc(n) * (S - 1.);
-  ${filterable ? 'return textureSampleLevel(maps, smp, (x + .5) / S, layer, 0.).xyz;' : `
-  let i = vec2i(floor(x)); let f = x - floor(x); let j = min(i + 1, vec2i(i32(S) - 1));
-  return mix(mix(textureLoad(maps, i, layer, 0).xyz, textureLoad(maps, vec2i(j.x, i.y), layer, 0).xyz, f.x),
-             mix(textureLoad(maps, vec2i(i.x, j.y), layer, 0).xyz, textureLoad(maps, j, layer, 0).xyz, f.x), f.y);`}
-}
-// Farthest point of part pi in unit direction n, relative to its inside point. Blending two maps is a Minkowski blend:
-// every in-between is a valid convex shape, and no correspondence between the two shapes is needed.
-fn sup(pi: i32, n: vec3f) -> vec3f {
-  let a = parts[pi].a; var x = smap(i32(a.y), n); ${count ? 'nSup += select(1u, 2u, a.w > 0.);' : ''}
-  if (a.w > 0.) { x = mix(x, smap(i32(a.z), n), a.w); }
-  return x - parts[pi].mid.xyz;
-}
-// The plane with normal N that just touches the shape cuts the ray at this distance. It is never past the true entry point,
-// and the true surface normal is the N that makes it largest.
-fn fev(pi: i32, N: vec3f, o: vec3f, d: vec3f) -> f32 {
-  let n = normalize(N); return dot(n, sup(pi, n) - o) / min(dot(n, d), -1e-6);
-}
-fn perp(v: vec2f) -> vec2f { return vec2f(-v.y, v.x); }
-fn cr(a: vec2f, b: vec2f) -> f32 { return a.x * b.y - a.y * b.x; }
-fn inTri(a: vec2f, b: vec2f, c: vec2f) -> bool {          // is the ray (the 2D origin) inside triangle abc?
-  let s1 = cr(a, b); let s2 = cr(b, c); let s3 = cr(c, a);
-  return (s1 >= 0. && s2 >= 0. && s3 >= 0.) || (s1 <= 0. && s2 <= 0. && s3 <= 0.);
-}
-// Where a ray enters one part (local space, unit direction).
-//  1. Looking along the ray, the shape's outline is given directly by support points for directions square to the ray.
-//     Walk a triangle of them until it surrounds the ray, or until one direction proves the ray passes outside (exact miss).
-//  2. That triangle is a "portal" inside the shape that the ray passes through. Ask for the farthest point along the
-//     portal's normal and swap it in, which moves the portal out towards the surface. Stop when it cannot move further.
-//  3. Polish the normal with one step of the search described at fev. Portal and plane bracket the true distance.
-fn enter(pi: i32, oo: vec3f, d: vec3f) -> Hit {
-  var r: Hit; r.ok = false; r.t = 1e9; r.n = vec3f(0., 1., 0.);
-  let rb = parts[pi].a.x; let o = oo - parts[pi].mid.xyz; let bq = dot(o, d);
-  if (dot(o, o) - bq * bq > rb * rb) { return r; }
-  ${count ? 'nBall += 1u;' : ''}
-  let e1 = normalize(cross(d, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(d.x) > .7))); let e2 = cross(d, e1);
-  var w = vec2f(dot(o, e1), dot(o, e2)); if (dot(w, w) < 1e-12) { w = vec2f(1., 0.); }
-  var dA = normalize(w.x * e1 + w.y * e2); var A = sup(pi, dA); var a = vec2f(dot(A - o, e1), dot(A - o, e2));
-  if (dot(a, w) < 0.) { return r; }
-  w = -a; if (dot(w, w) < 1e-14) { w = vec2f(1., 0.); }
-  var dB = normalize(w.x * e1 + w.y * e2); var B = sup(pi, dB); var b = vec2f(dot(B - o, e1), dot(B - o, e2));
-  if (dot(b, w) < 0.) { return r; }
-  var C = A; var c = a; var dC = dA; var found = false;
-  for (var k = 0; k < 12; k++) {
-    w = perp(b - a); if (dot(w, a) > 0.) { w = -w; }
-    if (dot(w, w) < 1e-16) { return r; }
-    dC = normalize(w.x * e1 + w.y * e2); C = sup(pi, dC); c = vec2f(dot(C - o, e1), dot(C - o, e2));
-    if (dot(c, w) < 0.) { return r; }
-    var q = perp(c - a); if (dot(q, b - a) > 0.) { q = -q; }
-    if (dot(q, a) < 0.) { b = c; B = C; dB = dC; continue; }
-    q = perp(c - b); if (dot(q, a - b) > 0.) { q = -q; }
-    if (dot(q, b) < 0.) { a = c; A = C; dA = dC; continue; }
-    found = true; break;
-  }
-  if (!found) { return r; }
-  if (u.dbg.z > .5) { return refine(pi, o, d, e1, e2, A, B, C, a, b, c, dA, dB, dC, rb); }
-  let s2 = nSup; var n = -d; let iters = i32(u.view.w); let tol = 1e-4 * rb;
-  for (var it = 0; it <= iters; it++) {
-    var m = cross(B - A, C - A); if (dot(m, d) > 0.) { m = -m; }
-    let ml = length(m); if (ml < 1e-14) { break; }
-    n = m / ml; if (it == iters) { break; }
-    let X = sup(pi, n); if (dot(X - A, n) < tol) { break; }
-    let x = vec2f(dot(X - o, e1), dot(X - o, e2));
-    if (inTri(x, a, b)) { C = X; c = x; } else if (inTri(x, b, c)) { A = X; a = x; } else { B = X; b = x; }
-  }
-  nPortal += nSup - s2; let s3 = nSup; nHit += 1u;
-  let cd = min(dot(n, d), -1e-6); let tp = dot(n, A - o) / cd;     // ray meets the portal: at or just inside the surface
-  var tl = dot(n, sup(pi, n) - o) / cd;                             // ray meets the touching plane: at or just outside
-  let pol = i32(u.dbg.y);
-  for (var k = 0; k < pol; k++) {
-    let cn = min(dot(n, d), -1e-6); let s = min(u.opt.z, -.5 * cn);
-    let ta = normalize(cross(n, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(n.x) > .7))); let tb = cross(n, ta);
-    var f: array<f32, 9>;
-    for (var j = 0; j < 9; j++) { f[j] = fev(pi, n + s * (f32(j % 3 - 1) * ta + f32(j / 3 - 1) * tb), o, d); }
-    let g = vec2f(f[2] + f[5] + f[8] - f[0] - f[3] - f[6], f[6] + f[7] + f[8] - f[0] - f[1] - f[2]) / 6.;
-    let h11 = (f[0] + f[3] + f[6] + f[2] + f[5] + f[8] - 2. * (f[1] + f[4] + f[7])) / 3.;
-    let h22 = (f[0] + f[1] + f[2] + f[6] + f[7] + f[8] - 2. * (f[3] + f[4] + f[5])) / 3.;
-    let h12 = (f[8] - f[6] - f[2] + f[0]) / 4.; let det = h11 * h22 - h12 * h12;
-    if (!(h11 < 0. && det > 0.)) { break; }
-    var dl = -vec2f(h22 * g.x - h12 * g.y, h11 * g.y - h12 * g.x) / det; let len = length(dl); if (len > 2.) { dl *= 2. / len; }
-    let n2 = normalize(n + s * (dl.x * ta + dl.y * tb)); let t2 = fev(pi, n2, o, d);
-    if (!(t2 > tl && t2 <= tp + 2. * tol / -cd)) { break; }             // keep a step only if it is a tighter, still valid, bound
-    n = n2; tl = t2; if (len < .3) { break; }
-  }
-  let tm = i32(u.dbg.x);
-  // Portal (inside) and plane (outside) bracket the true distance. Average them when they agree; otherwise trust the portal.
-  if (tm == 1) { r.t = tl; } else if (tm == 2 || tp - tl > 8. * tol / -cd) { r.t = tp; } else { r.t = .5 * (tp + tl); }
-  r.n = n; r.ok = true; nPolish += nSup - s3; return r;
-}
-// The faster second half: the same portal loop without the finite-difference polish (which costs about as many reads
-// again). Two things replace it, both free: the loop keeps whichever direction asked gave the tightest touching plane,
-// and on curved parts the normal is blended from the portal's three corner directions, weighted by where the ray crosses.
-fn refine(pi: i32, o: vec3f, d: vec3f, e1: vec3f, e2: vec3f, A0: vec3f, B0: vec3f, C0: vec3f, a0: vec2f, b0: vec2f, c0: vec2f, dA0: vec3f, dB0: vec3f, dC0: vec3f, rb: f32) -> Hit {
-  var r: Hit; let s2 = nSup; nHit += 1u;
-  var A = A0; var B = B0; var C = C0; var a = a0; var b = b0; var c = c0; var dA = dA0; var dB = dB0; var dC = dC0;
-  var n = -d; var tl = -1e9; var tp = 1e9; let tol = 1e-4 * rb; let iters = i32(u.view.w);
-  for (var it = 0; it <= iters; it++) {
-    var m = cross(B - A, C - A); if (dot(m, d) > 0.) { m = -m; }
-    let ml = length(m); if (ml < 1e-14) { break; }
-    m /= ml; let md = min(dot(m, d), -1e-6); tp = dot(m, A - o) / md;      // ray meets the portal
-    if (it == iters && tl > -1e8) { break; }
-    let X = sup(pi, m); let F = dot(m, X - o) / md;                        // ray meets the touching plane
-    if (F > tl) { tl = F; n = m; }
-    if (dot(X - A, m) < tol || it == iters) { break; }
-    let x = vec2f(dot(X - o, e1), dot(X - o, e2));
-    if (inTri(x, a, b)) { C = X; c = x; dC = m; } else if (inTri(x, b, c)) { A = X; a = x; dA = m; } else { B = X; b = x; dB = m; }
-  }
-  if (u.dbg.y > .5 && min(min(dot(dA, dB), dot(dB, dC)), dot(dC, dA)) > .97 && tp - tl > 2e-5 * rb) {     // curved here, not a flat face
-    let q = (cr(b, c) * dA + cr(c, a) * dB + cr(a, b) * dC) * sign(cr(b, c) + cr(c, a) + cr(a, b));
-    if (dot(q, q) > 1e-30) { n = normalize(q); }
-  }
-  r.t = tp; if (tl > -1e8 && tp - tl < 8. * tol) { r.t = .5 * (tp + tl); }
-  r.n = n; r.ok = true; nPortal += nSup - s2; return r;
-}
-// Exact intersections, used only as the reference to measure against.
-fn exact(ty: i32, dm: vec3f, o: vec3f, d: vec3f) -> Hit {
-  var r: Hit; r.ok = false; r.t = 1e9; r.n = vec3f(0., 1., 0.);
-  if (ty == 1) {
-    let oo = o / dm; let dd = d / dm; let A = dot(dd, dd); let B = dot(oo, dd); let D = B * B - A * (dot(oo, oo) - 1.);
-    if (D < 0.) { return r; }
-    r.t = (-B - sqrt(D)) / A; r.ok = true; r.n = normalize((o + r.t * d) / (dm * dm)); return r;
-  }
-  if (ty == 2) {
-    let inv = 1. / d; let t0 = (-dm - o) * inv; let t1 = (dm - o) * inv; let lo = min(t0, t1); let hi = max(t0, t1);
-    let tn = max(lo.x, max(lo.y, lo.z)); if (tn > min(hi.x, min(hi.y, hi.z))) { return r; }
-    r.t = tn; r.ok = true;
-    if (lo.x >= tn) { r.n = vec3f(-sign(d.x), 0., 0.); } else if (lo.y >= tn) { r.n = vec3f(0., -sign(d.y), 0.); } else { r.n = vec3f(0., 0., -sign(d.z)); }
-    return r;
-  }
-  let A = d.x * d.x + d.z * d.z; let B = o.x * d.x + o.z * d.z; let C = o.x * o.x + o.z * o.z - dm.x * dm.x;
-  var tn = -1e9; var tf = 1e9; var nn = vec3f(0., 1., 0.);
-  if (A < 1e-12) { if (C > 0.) { return r; } } else {
-    let D = B * B - A * C; if (D < 0.) { return r; }
-    tn = (-B - sqrt(D)) / A; tf = (-B + sqrt(D)) / A; let p = o + tn * d; nn = normalize(vec3f(p.x, 0., p.z));
-  }
-  if (abs(d.y) < 1e-12) { if (abs(o.y) > dm.y) { return r; } } else {
-    let ta = (-dm.y - o.y) / d.y; let tb = (dm.y - o.y) / d.y;
-    if (min(ta, tb) > tn) { tn = min(ta, tb); nn = vec3f(0., -sign(d.y), 0.); }
-    tf = min(tf, max(ta, tb));
-  }
-  if (tn > tf) { return r; }
-  r.t = tn; r.n = nn; r.ok = true; return r;
-}
-// World-space hit on one part. rev = where the ray leaves instead of where it enters (the same search on the reversed ray).
-fn partHit(pi: i32, o: vec3f, d: vec3f, rev: bool, useExact: bool) -> Hit {
-  let P = parts[pi]; let q = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
-  let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
-  var dl = vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d)); if (rev) { dl = -dl; }
-  let len = length(dl); var h: Hit;
-  if (useExact && P.k.w > 0.) { h = exact(i32(P.k.w), P.dims.xyz, ol, dl / len); } else { h = enter(pi, ol, dl / len); }
-  h.t = h.t / len; if (rev) { h.t = -h.t; }
-  h.n = normalize(P.m0.xyz * h.n.x + P.m1.xyz * h.n.y + P.m2.xyz * h.n.z);
-  return h;
-}
-struct SHit { t: f32, n: vec3f, col: vec4f, id: f32 };   // id: the part whose own outside surface was hit, or -1 (ground, a cut wall)
-// One drawn part, with its cutters subtracted. t = 1e9 means no hit nearer than "limit".
-fn traceOne(i: i32, o: vec3f, d: vec3f, useExact: bool, limit: f32) -> SHit {
-  var out: SHit; out.t = 1e9; out.n = vec3f(0., 1., 0.); out.id = -1.; let P = parts[i];
-  let h = partHit(i, o, d, false, useExact); if (!h.ok || h.t >= limit) { return out; }
-  var t = h.t; var n = h.n; var col = P.col; var id = f32(i);
-  if (P.k.y >= 0.) {                     // subtract cutters: slide along the ray out of any cutter the point sits in
-    let tout = partHit(i, o, d, true, useExact).t;
-    for (var rep = 0; rep < 2; rep++) { for (var c = 0; c < 2; c++) {
-      let ci = i32(select(P.k.y, P.k.z, c == 1)); if (ci < 0) { continue; }
-      let hc = partHit(ci, o, d, false, useExact); if (!hc.ok || hc.t > t + 1e-4) { continue; }
-      let ec = partHit(ci, o, d, true, useExact); if (ec.t > t) { t = ec.t; n = -ec.n; col = parts[ci].col; id = -1.; }
-    } }
-    if (t >= tout - 1e-4) { return out; }
-  }
-  if (t > 1e-3 && t < limit) { out.t = t; out.n = n; out.col = col; out.id = id; }
-  return out;
-}
-fn trace(o: vec3f, d: vec3f, useExact: bool) -> SHit {
-  var best: SHit; best.t = 1e9; best.n = vec3f(0., 1., 0.); best.col = vec4f(0.); best.id = -1.;
-  let np = i32(u.view.z);
-  for (var i = 0; i < np; i++) {
-    if (parts[i].k.x > .5) { continue; }
-    let h = traceOne(i, o, d, useExact, best.t); if (h.t < best.t) { best = h; }
-  }
-  return best;
-}
-fn shadowed(p: vec3f, l: vec3f, useExact: bool) -> bool {
-  let np = i32(u.view.z);
-  for (var i = 0; i < np; i++) {
-    if (parts[i].k.x > .5) { continue; }
-    let h = partHit(i, p, l, false, useExact); if (h.ok && h.t > 2e-3) { return true; }
-  }
-  return false;
-}
-// Soft shadows from a lamp with a size, with no extra rays. Looking along the ray to the lamp, a part's outline is
-// its support map read in directions square to the ray. How far a ray that misses the part clears that outline is
-// the largest of dot(ray point - farthest point, direction) over those directions. The search keeps two farthest
-// points and asks next in the direction square to the line between them, towards the ray, so it settles on a flat
-// side as well as on a curve. The lamp is counted as hidden in proportion to that clearance against the lamp's width
-// at the blocker's distance. The soft edge lies wholly outside the hard shadow, so shadows grow a little with the
-// lamp instead of keeping their middle line.
-fn segDist(a: vec3f, b: vec3f) -> f32 { let ab = b - a; let t = clamp(dot(-a, ab) / max(dot(ab, ab), 1e-12), 0., 1.); let c = a + t * ab; return dot(c, c); }
-fn softPart(pi: i32, o: vec3f, dw: vec3f, a: f32) -> f32 {
-  let P = parts[pi]; let q = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
-  let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
-  let dl = vec3f(dot(P.m0.xyz, dw), dot(P.m1.xyz, dw), dot(P.m2.xyz, dw)); let d = normalize(dl);
-  let rb = P.a.x; let oc = ol - P.mid.xyz; let bq = dot(oc, d);
-  let reach = rb + 2. * a * (rb - bq); let off = sqrt(max(dot(oc, oc) - bq * bq, 0.));
-  var vis = 1.;
-  // Only parts that are not wholly behind the point, and whose bound the ray passes near enough.
-  if (rb - bq > 0. && off <= reach && off > 1e-6) {
-    // Farthest points are kept as seen from the ray, flattened along it: fa and fb. ta and tb: how far along the ray they lie.
-    var e = normalize(oc - bq * d); var s = sup(pi, e) - oc; var ta = dot(s, d); var fa = s - ta * d;
-    var best = dot(-fa, e); var tBest = ta;
-    e = normalize(-fa + e * 1e-6); s = sup(pi, e) - oc; var tb = dot(s, d); var fb = s - tb * d;
-    var g = dot(-fb, e); if (g > best) { best = g; tBest = tb; }
-    for (var k = 0; k < 5; k++) {
-      var n = cross(d, fb - fa); if (dot(n, fa) > 0.) { n = -n; }
-      e = normalize(n + e * 1e-6); s = sup(pi, e) - oc; let tc = dot(s, d); let fc = s - tc * d;
-      g = dot(-fc, e); if (g > best) { best = g; tBest = tc; }
-      if (segDist(fa, fc) < segDist(fc, fb)) { fb = fc; tb = tc; } else { fa = fc; ta = tc; }
-    }
-    let edge = smoothstep(mix(rb, reach, .5), reach, off);             // no step where the search stops looking
-    let t = clamp(best / max(2. * a * tBest, 1e-5), 0., 1.);
-    // The hit test and this search differ by a hair at the rim. A ray that misses but runs within that hair inside the
-    // outline counts as dark; deeper inside, the part is not in the way at all (it is behind the point, or wraps it).
-    let rim = smoothstep(.02, .05, -best / rb);
-    vis = mix(select(rim, t * t * (3. - 2. * t), best > 0.), 1., edge);
-    vis = select(vis, 1., tBest <= 0.);
-  }
-  return vis;
-}
-// How much of the lamp a point sees: 0 or 1 for a point lamp, in between at the edge of a shadow when the lamp has a
-// size (u.sun.w). own: the part the point lies on; a convex part cannot shade its own outside surface.
-fn sunlight(p: vec3f, l: vec3f, useExact: bool, own: i32) -> f32 {
-  let hard = shadowed(p, l, useExact);
-  var vis = 1.; let np = i32(u.view.z);
-  if (!hard && u.sun.w > 0. && !useExact) {
-    for (var i = 0; i < np; i++) {
-      if (parts[i].k.x < .5 && i != own) { vis = min(vis, softPart(i, p, l, u.sun.w)); }
-    }
-  }
-  if (hard || !(vis >= 0. && vis <= 1.)) { vis = 0.; }
-  return vis;
-}
-fn camRay(uv: vec2f) -> vec3f { return normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); }
-`;
-// Ground, sky and lighting are one piece of code, used by both renderers.
-const SHADE = /* wgsl */`
-fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(d.y * 1.4 + .15, 0., 1.)); }
-fn groundAlb(p: vec3f) -> vec3f {
-  let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
-  return mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch) * exp(-dot(p.xz, p.xz) * .004) + vec3f(.1) * (1. - exp(-dot(p.xz, p.xz) * .004));
-}
-fn tone(col: vec3f, frag: vec2f) -> vec4f {
-  let d = fract(52.9829189 * fract(dot(frag, vec2f(.06711056, .00583715)))) - .5;
-  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)) + d / 255., 1.);
-}
-fn lit(p: vec3f, n: vec3f, alb: vec3f, gloss: f32, rd: vec3f, sun: f32) -> vec3f {
-  let L = normalize(u.sun.xyz); let hv = normalize(L - rd); let spec = pow(max(dot(n, hv), 0.), 20. + 180. * gloss) * gloss * 1.6;
-  let fres = pow(1. - max(dot(n, -rd), 0.), 4.) * gloss * .5;
-  let col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec + fres * sky(reflect(rd, n));
-  return mix(col, sky(rd), 1. - exp(-max(length(p - u.pos.xyz) - 14., 0.) * .05));
-}
-`;
+// ------------------------------------------------------------ shaders (shared core in ./support-shaders.js)
 const DRAW = SHADE + /* wgsl */`
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.); }
 @fragment fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
@@ -490,54 +214,7 @@ fn surface(v: V, n: vec3f) -> vec4f {
     col = select(lit(p, n, groundAlb(p), .1, rd, max(dot(n, normalize(u.sun.xyz)), 0.)), n * .5 + .5, u.opt.x == 1.); }
   return tone(col, frag.xy);
 }`;
-// The proxy renderer: each part is drawn as a tight many-sided solid around it (the planes x.n <= h(n) for 42 directions
-// n), and only the pixels it covers search that one part. Before that, a
-// depth-only pass of the meshes inscribed in the shapes marks what is certainly hidden.
-const PROXY = profile => SHADE + /* wgsl */`
-@group(0) @binding(4) var hidden: texture_depth_2d;
-${profile ? '@group(0) @binding(5) var<storage, read_write> tot: array<atomic<u32>, 8>;' : ''}
-fn proj(p: vec3f) -> vec4f {
-  let r = p - u.pos.xyz; let z = dot(r, u.fwd.xyz);
-  return vec4f(dot(r, u.right.xyz) / u.right.w + u.pos.w * z, dot(r, u.up.xyz) / u.up.w, (z - .1) * 100. / 99.9, z);
-}
-fn toWorld(pi: u32, local: vec3f) -> vec3f {      // inverts the part's world-to-local rows
-  let P = parts[pi]; let a = P.m0.xyz; let b = P.m1.xyz; let c = P.m2.xyz;
-  return vec3f(P.m0.w, P.m1.w, P.m2.w) + (local.x * cross(b, c) + local.y * cross(c, a) + local.z * cross(a, b)) / dot(a, cross(b, c));
-}
-struct V { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) @interpolate(flat) pi: u32 };
-@vertex fn vsProxy(@location(0) p: vec3f, @builtin(instance_index) k: u32) -> V {
-  var o: V; o.p = toWorld(k, parts[k].mid.xyz + p); o.clip = proj(o.p); o.pi = k; return o;
-}
-@vertex fn vsInner(@location(0) p: vec3f, @builtin(instance_index) k: u32) -> @builtin(position) vec4f {
-  return proj(toWorld(k, parts[k].mid.xyz + (p - parts[k].mid.xyz) * .998));
-}
-struct Out { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 };
-fn shadePart(v: V, cull: bool) -> Out {
-  var o: Out;
-  ${profile ? 'atomicAdd(&tot[0], 1u);' : ''}
-  if (cull && v.clip.z > textureLoad(hidden, vec2i(v.clip.xy), 0)) { discard; return o; }
-  let ro = u.pos.xyz; let rd = normalize(v.p - ro);
-  let h = traceOne(i32(v.pi), ro, rd, false, 1e8);
-  ${profile ? 'atomicAdd(&tot[1], nHit); atomicAdd(&tot[2], nSup); atomicAdd(&tot[3], nPortal); atomicAdd(&tot[4], nPolish); atomicAdd(&tot[5], 1u);' : ''}
-  if (h.t >= 1e8) { discard; return o; }
-  let p = ro + h.t * rd; let z = dot(p - ro, u.fwd.xyz); o.depth = (z - .1) * 100. / 99.9 / z;
-  if (u.opt.x == 1.) { o.col = tone(h.n * .5 + .5, v.clip.xy); return o; }
-  let L = normalize(u.sun.xyz); var sun = max(dot(h.n, L), 0.);
-  if (u.opt.y > .5 && sun > 0.) { sun *= sunlight(p + h.n * 4e-3, L, false, i32(h.id)); }
-  o.col = tone(lit(p, h.n, h.col.rgb, h.col.a, rd, sun), v.clip.xy); return o;
-}
-@fragment fn fsProxy(v: V) -> Out { return shadePart(v, true); }
-// Camera inside the proxy: its far side is drawn, whose depth says nothing about where the shape starts.
-@fragment fn fsProxyInside(v: V) -> Out { return shadePart(v, false); }
-@vertex fn vsBack(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 1., 1.); }
-@fragment fn fsBack(@builtin(position) frag: vec4f) -> @location(0) vec4f {
-  let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
-  let ro = u.pos.xyz; let rd = camRay(uv); var col = sky(rd);
-  if (rd.y < -1e-5) { let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.); var sun = max(dot(n, normalize(u.sun.xyz)), 0.);
-    if (u.opt.y > .5) { sun *= sunlight(p + n * 4e-3, normalize(u.sun.xyz), false, -1); }
-    col = select(lit(p, n, groundAlb(p), .1, rd, sun), n * .5 + .5, u.opt.x == 1.); }
-  return tone(col, frag.xy);
-}`;
+// Proxy shader is imported from ./support-shaders.js.
 // Fires a 256x256 grid of camera rays at one part and writes: depth error along the ray, normal error (radians),
 // which method hit, and the same error measured square to the surface (so grazing rays are not over-counted).
 const MEASURE = /* wgsl */`
@@ -713,7 +390,7 @@ async function start() {
     const s = Array.isArray(p.s) ? p.s : [p.s, p.s, p.s], q = cpos.map((v, k) => v - p.c[k]);
     const l = [0, 1, 2].map(j => (p.R[0][j] * q[0] + p.R[1][j] * q[1] + p.R[2][j] * q[2]) / s[j] - x.mid[j]);
     const f = SHAPES[p.shape], g = SHAPES[p.to ?? p.shape];
-    return outer.every(n => dot3(l, n) <= (dot3(f(n), n) * (1 - p.blend) + dot3(g(n), n) * p.blend) - dot3(x.mid, n) + .15 / Math.min(...s));
+    return outer.every(n => dot3(l, n) <= (dot3(f(n), n) * (1 - p.blend) + dot3(g(n), n) * p.blend) - dot3(x.mid, n) + .24 / Math.min(...s));
   }
   function upload() {
     meshes = {}; proxies = {}; inners = {}; proxyBind = null;
@@ -856,6 +533,33 @@ async function start() {
   }
   window.wild = { frame, profile, profileProxy, opts, meshError, splits: SPLITS, splitMs, get triangles() { return tris; }, names: NAMES, dbg, stamps, bench, accuracy, measure, setScene, setSize, cam, filterable, get scene() { return scene; }, device, adapter };
   requestAnimationFrame(loop);
+  if (new URLSearchParams(location.search).get('bench') === '1') {
+    const pre = document.createElement('pre'); pre.id = 'benchOut';
+    pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:540px;max-height:85vh;overflow:auto;background:#111e;color:#9f9;padding:8px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
+    pre.textContent = 'Running ?bench=1…'; document.body.appendChild(pre);
+    setTimeout(async () => {
+      const out = { S, w: canvas.width, h: canvas.height, filterable, stamps, acc: {}, gpu: {} };
+      for (const k of ['tEll', 'tBox', 'tCyl']) out.acc[k] = await accuracy(k);
+      const runCase = async (sc, ren, sh, soft) => {
+        setScene(sc); $('renderer').value = ren; $('mode').value = 0;
+        $('shadows').checked = sh; $('soft').value = String(soft);
+        return +(await bench(25, 10)).toFixed(3);
+      };
+      out.gpu.carProxyOff = await runCase('car', 'proxy', false, 0);
+      out.gpu.carProxyHard = await runCase('car', 'proxy', true, 0);
+      out.gpu.carProxySoft = await runCase('car', 'proxy', true, 0.06);
+      out.gpu.carTri = await runCase('car', 'tri', false, 0);
+      out.gpu.benchProxyOff = await runCase('bench', 'proxy', false, 0);
+      out.gpu.benchProxyHard = await runCase('bench', 'proxy', true, 0);
+      out.gpu.benchProxySoft = await runCase('bench', 'proxy', true, 0.06);
+      out.gpu.benchSupportOff = await runCase('bench', 'support', false, 0);
+      out.gpu.benchTri = await runCase('bench', 'tri', false, 0);
+      out.gpu.morphProxyOff = await runCase('morph', 'proxy', false, 0);
+      out.gpu.morphProxySoft = await runCase('morph', 'proxy', true, 0.06);
+      setScene('car'); $('renderer').value = 'proxy'; $('shadows').checked = true; $('soft').value = '0.06';
+      pre.textContent = 'BENCH_DONE ' + JSON.stringify(out);
+    }, 300);
+  }
 }
 start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
 </script>

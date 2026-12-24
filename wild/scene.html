@@ -217,6 +217,27 @@ const flatLight = s => s.replace(/fn lit\([\s\S]*?\n}\n/, `fn lit(p: vec3f, n: v
 }
 `);
 const shade = flatLight(SHADE);
+const BAKE_ATLAS = /* wgsl */`
+struct BP { S: u32, perRow: u32, stride: u32, N: u32 };
+@group(0) @binding(0) var<uniform> bp: BP;
+@group(0) @binding(1) var<storage, read> dirs: array<vec4f>;
+@group(0) @binding(2) var<storage, read> pts: array<vec4f>;
+@group(0) @binding(3) var<storage, read> info: array<vec2u>;       // vertOffset, vertCount
+@group(0) @binding(4) var<storage, read_write> out: array<vec2u>;  // rgba16float packed as 2x u32
+@compute @workgroup_size(64)
+fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) ng: vec3u) {
+  let ss = bp.S * bp.S; let t = id.x; if (t >= ss) { return; }
+  let d = dirs[t].xyz; let ix = t % bp.S; let iy = t / bp.S;
+  for (var k = id.y; k < bp.N; k += ng.y) {
+    let inf = info[k]; var best = -1e30; var bp3 = vec3f(0.);
+    for (var j = 0u; j < inf.y; j++) {
+      let p = pts[inf.x + j].xyz; let v = dot(p, d);
+      if (v > best) { best = v; bp3 = p; }
+    }
+    let tx = (k % bp.perRow) * bp.S + ix; let ty = (k / bp.perRow) * bp.S + iy;
+    out[ty * bp.stride + tx] = vec2u(pack2x16float(bp3.xy), pack2x16float(vec2f(bp3.z, 0.)));
+  }
+}`;
 function proxyCode() {
   let c = WGSL(true).replace('texture_2d_array<f32>', 'texture_2d<f32>');
   c = c.replace(/fn smap\([\s\S]*?\n}\n/, `fn smap(layer: i32, n: vec3f) -> vec3f {
@@ -224,7 +245,38 @@ function proxyCode() {
   return textureSampleLevel(maps, smp, (tile + octEnc(n) * (S - 1.) + .5) / vec2f(textureDimensions(maps)), 0.).xyz;
 }
 `);
-  return c + flatLight(PROXY(false));
+  // All scene parts have identity rotation/scale: skip 3x3 matrix ops in partHit and toWorld.
+  c = c.replace(/fn partHit\([\s\S]*?\n}\n/, `fn partHit(pi: i32, o: vec3f, d: vec3f, rev: bool, useExact: bool) -> Hit {
+  let P = parts[pi]; let ol = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
+  var h = enter(pi, ol, select(d, -d, rev), rev);
+  if (rev) { h.t = -h.t; }
+  return h;
+}
+`);
+  let p = flatLight(PROXY(false));
+  p = p.replace(/fn toWorld\([\s\S]*?\n}\n/, `fn toWorld(pi: u32, local: vec3f) -> vec3f {
+  let P = parts[pi]; return vec3f(P.m0.w, P.m1.w, P.m2.w) + local;
+}
+fn inFrustum(pi: u32) -> bool {
+  let P = parts[pi]; let rb = P.a.x * 1.15;
+  let r = vec3f(P.m0.w, P.m1.w, P.m2.w) + P.mid.xyz - u.pos.xyz; let z = dot(r, u.fwd.xyz);
+  if (z < -rb || z > 100. + rb) { return false; }
+  let mz = max(z, .1);
+  return abs(dot(r, u.right.xyz)) <= mz * u.right.w + rb * 1.35 && abs(dot(r, u.up.xyz)) <= mz * u.up.w + rb * 1.35;
+}
+`);
+  p = p.replace(/@vertex fn vsProxy[\s\S]*?\n}\n/, `@vertex fn vsProxy(@location(0) p: vec3f, @location(1) k: u32) -> V {
+  var o: V; o.pi = k;
+  if (!inFrustum(k)) { o.clip = vec4f(2., 2., 2., 1.); o.p = vec3f(0.); return o; }
+  o.p = toWorld(k, parts[k].mid.xyz + p); o.clip = proj(o.p); return o;
+}
+`);
+  p = p.replace(/@vertex fn vsInner[\s\S]*?\n}\n/, `@vertex fn vsInner(@location(0) p: vec3f, @location(1) k: u32) -> @builtin(position) vec4f {
+  if (!inFrustum(k)) { return vec4f(2., 2., 2., 1.); }
+  return proj(toWorld(k, parts[k].mid.xyz + (p - parts[k].mid.xyz) * .998));
+}
+`);
+  return c + p;
 }
 async function init() {
   const adapter = await navigator.gpu?.requestAdapter();
@@ -236,12 +288,13 @@ async function init() {
   ctx = canvas.getContext('webgpu'); format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
 }
 const buffer = (arr, usage) => { const b = device.createBuffer({ size: Math.max(16, arr.byteLength), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, arr); return b; };
-let ubo, depthHide, depthOut, qs, qres, qread;
+let ubo, depthHide, depthOut, qs, qres, qread, bakePipe;
 function targets() {
   if (ubo) return;
   ubo = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const make = () => device.createTexture({ size: [1280, 800], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
   depthHide = make(); depthOut = make();
+  bakePipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: BAKE_ATLAS }) } });
   if (device.features.has('timestamp-query')) {
     qs = device.createQuerySet({ type: 'timestamp', count: 2 });
     qres = device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
@@ -271,30 +324,51 @@ async function build(model, method) {
   let drawn = parts, dropped = 0;
   if (parts.length > max) { drawn = parts.slice().sort((a, b) => b.bound - a.bound).slice(0, max); dropped = parts.length - max; }
   const N = drawn.length;
-  // bake: one S x S support-point image per part, in one atlas
-  const W = perRow * S, H = Math.ceil(N / perRow) * S, atlas = new Float16Array(W * H * 4);
-  const dirs = [];
+  // bake: one S x S support-point image per part, computed on the GPU into an rgba16float atlas
+  const W = perRow * S, H = Math.ceil(N / perRow) * S, strideTexels = Math.ceil(W / 32) * 32, atlasBytes = W * H * 8, bakeBytes = strideTexels * H * 8;
+  const dirs = new Float32Array(S * S * 4);
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const x = i / (S-1) * 2 - 1, y = j / (S-1) * 2 - 1, z = 1 - Math.abs(x) - Math.abs(y);
-    dirs.push(norm(z < 0 ? [(1 - Math.abs(y)) * Math.sign(x || 1), (1 - Math.abs(x)) * Math.sign(y || 1), z] : [x, y, z])); }
-  const pdata = new Float32Array(N * 32), inV = [], inI = [], inner = [], proxyV = [], proxy = [];
-  let nv = 0, ni = 0, np = 0;
+    dirs.set(norm(z < 0 ? [(1 - Math.abs(y)) * Math.sign(x || 1), (1 - Math.abs(x)) * Math.sign(y || 1), z] : [x, y, z]), (j * S + i) * 4); }
+  const pdata = new Float32Array(N * 32), centers = new Float32Array(N * 4), pInfo = new Uint32Array(N * 2);
+  let totalHullPts = 0; for (let k = 0; k < N; k++) totalHullPts += drawn[k].pts.length;
+  const hullPts = new Float32Array(Math.max(1, totalHullPts) * 4);
+  const inV = [], inI = [], proxyV = [], proxy = [];
+  let nv = 0, ni = 0, np = 0, hOff = 0;
   for (let k = 0; k < N; k++) {
-    const p = drawn[k], tx = (k % perRow) * S, ty = Math.floor(k / perRow) * S;
-    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) atlas.set(support(p.pts, dirs[j * S + i]), ((ty + j) * W + tx + i) * 4);
+    const p = drawn[k];
+    pInfo[k * 2] = hOff; pInfo[k * 2 + 1] = p.pts.length;
+    for (const q of p.pts) { hullPts[hOff * 4] = q[0]; hullPts[hOff * 4 + 1] = q[1]; hullPts[hOff * 4 + 2] = q[2]; hOff++; }
     const o = k * 32;
     pdata.set([1, 0, 0, p.c[0], 0, 1, 0, p.c[1], 0, 0, 1, p.c[2], p.bound, k, k, 0, ...p.col, 0, 0, -1, -1, 0], o);
-    const m = staticMesh(n => support(p.pts, n), SPHERE, p.bound);
-    inner.push({ first: ni, n: m.index.length, base: nv }); inV.push(m.verts); inI.push(m.index); ni += m.index.length; nv += m.verts.length / 6;
+    centers.set([p.c[0], p.c[1], p.c[2], (p.bound * 2 + .24) ** 2], k * 4);
+    const m = staticMesh(n => support(p.pts, n), SPHERE, p.bound), mvCount = m.verts.length / 6;
+    const iv = new ArrayBuffer(mvCount * 16), ivf = new Float32Array(iv), ivu = new Uint32Array(iv);
+    for (let j = 0; j < mvCount; j++) { ivf[j*4] = m.verts[j*6]; ivf[j*4+1] = m.verts[j*6+1]; ivf[j*4+2] = m.verts[j*6+2]; ivu[j*4+3] = k; }
+    const ii = new Uint32Array(m.index.length); for (let j = 0; j < m.index.length; j++) ii[j] = m.index[j] + nv;
+    inV.push(new Uint32Array(iv)); inI.push(ii); ni += m.index.length; nv += mvCount;
     const planes = p.flat ? [...outer, p.flat, p.flat.map(x => -x)] : outer;
     const hs = planes.map(n => dot(support(p.pts, n), n) + 2e-4);
-    const v = polytope(planes, hs, p.bound * 2);
-    proxy.push({ first: np, n: v.length / 3, planes, hs }); proxyV.push(v); np += v.length / 3;
-    if (k % 200 === 199) { status(`Baking maps… ${k + 1}/${N}`); await tick(); }
+    const v = polytope(planes, hs, p.bound * 2), pvCount = v.length / 3;
+    const pv = new ArrayBuffer(pvCount * 16), pvf = new Float32Array(pv), pvu = new Uint32Array(pv);
+    for (let j = 0; j < pvCount; j++) { pvf[j*4] = v[j*3]; pvf[j*4+1] = v[j*3+1]; pvf[j*4+2] = v[j*3+2]; pvu[j*4+3] = k; }
+    proxy.push({ first: np, n: pvCount, planes, hs }); proxyV.push(new Uint32Array(pv)); np += pvCount;
+    if (k % 500 === 499) { status(`Building proxies… ${k + 1}/${N}`); await tick(); }
   }
   const join = (list, T) => { const out = new T(list.reduce((s, a) => s + a.length, 0)); let o = 0; for (const a of list) { out.set(a, o); o += a.length; } return out; };
   const tex = device.createTexture({ size: [W, H], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  device.queue.writeTexture({ texture: tex }, atlas, { bytesPerRow: W * 8 }, [W, H]);
-  const pbo = buffer(pdata, GPUBufferUsage.STORAGE), ivb = buffer(join(inV, Float32Array), GPUBufferUsage.VERTEX), iib = buffer(join(inI, Uint32Array), GPUBufferUsage.INDEX), pvb = buffer(join(proxyV, Float32Array), GPUBufferUsage.VERTEX);
+  // Run GPU atlas bake and copy straight to texture (no CPU map loop; row stride 256-byte aligned).
+  const bpBuf = buffer(new Uint32Array([S, perRow, strideTexels, N]), GPUBufferUsage.UNIFORM);
+  const dirsBuf = buffer(dirs, GPUBufferUsage.STORAGE), ptsBuf = buffer(hullPts, GPUBufferUsage.STORAGE), infoBuf = buffer(pInfo, GPUBufferUsage.STORAGE);
+  const atlasBuf = device.createBuffer({ size: Math.max(16, bakeBytes), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const bakeBind = device.createBindGroup({ layout: bakePipe.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: { buffer: bpBuf } }, { binding: 1, resource: { buffer: dirsBuf } },
+    { binding: 2, resource: { buffer: ptsBuf } }, { binding: 3, resource: { buffer: infoBuf } }, { binding: 4, resource: { buffer: atlasBuf } }] });
+  const benc = device.createCommandEncoder(), bp = benc.beginComputePass();
+  bp.setPipeline(bakePipe); bp.setBindGroup(0, bakeBind); bp.dispatchWorkgroups(Math.ceil(S * S / 64), Math.min(N, 65535)); bp.end();
+  benc.copyBufferToTexture({ buffer: atlasBuf, bytesPerRow: strideTexels * 8 }, { texture: tex }, [W, H]);
+  device.queue.submit([benc.finish()]); await device.queue.onSubmittedWorkDone();
+  [bpBuf, dirsBuf, ptsBuf, infoBuf, atlasBuf].forEach(b => b.destroy());
+  const pbo = buffer(pdata, GPUBufferUsage.STORAGE), ivb = buffer(join(inV, Uint32Array), GPUBufferUsage.VERTEX), iib = buffer(join(inI, Uint32Array), GPUBufferUsage.INDEX), pvb = buffer(join(proxyV, Uint32Array), GPUBufferUsage.VERTEX);
   // conventional path: every source triangle, one draw, coloured by the part it went into
   const tv = [];
   for (const u of model.units) for (const t of u.tris) for (const p of t.p) tv.push(...p, ...t.n, ...parts[t.g].col);
@@ -304,25 +378,24 @@ async function build(model, method) {
   const bgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V | F, buffer: {} }, { binding: 1, visibility: V | F, buffer: { type: 'read-only-storage' } },
     { binding: 2, visibility: F, texture: {} }, { binding: 3, visibility: F, sampler: {} }, { binding: 4, visibility: F, texture: { sampleType: 'depth' } }] });
   const vbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V, buffer: {} }, { binding: 1, visibility: V, buffer: { type: 'read-only-storage' } }] });
-  const attr = (loc, offset) => ({ shaderLocation: loc, offset, format: 'float32x3' });
+  const attr = (loc, offset, fmt = 'float32x3') => ({ shaderLocation: loc, offset, format: fmt });
   const depth = (compare, write) => ({ format: 'depth32float', depthCompare: compare, depthWriteEnabled: write });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
   const pipe = (vs, fs, buffers, cullMode, compare, write) => device.createRenderPipelineAsync({ layout, vertex: { module: mod, entryPoint: vs, buffers },
     fragment: { module: mod, entryPoint: fs, targets: [{ format }] }, primitive: { cullMode }, depthStencil: depth(compare, write) });
-  const pbuf = [{ arrayStride: 12, attributes: [attr(0, 0)] }];
+  const pbuf = [{ arrayStride: 16, attributes: [attr(0, 0), attr(1, 12, 'uint32')] }];
   const outside = await pipe('vsProxy', 'fsProxy', pbuf, 'back', 'less', true), inside = await pipe('vsProxy', 'fsProxyInside', pbuf, 'front', 'less', true);
   const back = await pipe('vsBack', 'fsBack', [], 'none', 'less-equal', false);
   const hide = await device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [vbgl] }),
-    vertex: { module: mod, entryPoint: 'vsInner', buffers: [{ arrayStride: 24, attributes: [attr(0, 0)] }] }, primitive: { cullMode: 'back' }, depthStencil: depth('less', true) });
+    vertex: { module: mod, entryPoint: 'vsInner', buffers: pbuf }, primitive: { cullMode: 'back' }, depthStencil: depth('less', true) });
   const ent = [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }];
   const bind = device.createBindGroup({ layout: bgl, entries: [...ent, { binding: 2, resource: tex.createView() }, { binding: 3, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) }, { binding: 4, resource: depthHide.createView() }] });
   const vbind = device.createBindGroup({ layout: vbgl, entries: ent });
+  // All N parts batched into ONE draw call per pass (partId carried per vertex).
   const hb = device.createRenderBundleEncoder({ colorFormats: [], depthStencilFormat: 'depth32float' });
-  hb.setPipeline(hide); hb.setBindGroup(0, vbind); hb.setVertexBuffer(0, ivb); hb.setIndexBuffer(iib, 'uint32');
-  inner.forEach((m, k) => hb.drawIndexed(m.n, 1, m.first, m.base, k));
+  hb.setPipeline(hide); hb.setBindGroup(0, vbind); hb.setVertexBuffer(0, ivb); hb.setIndexBuffer(iib, 'uint32'); hb.drawIndexed(ni);
   const sb = device.createRenderBundleEncoder({ colorFormats: [format], depthStencilFormat: 'depth32float' });
-  sb.setPipeline(outside); sb.setBindGroup(0, bind); sb.setVertexBuffer(0, pvb);
-  proxy.forEach((m, k) => sb.draw(m.n, 1, m.first, k));
+  sb.setPipeline(outside); sb.setBindGroup(0, bind); sb.setVertexBuffer(0, pvb); sb.draw(np);
 
   const tmod = device.createShaderModule({ code: TRI(shade) });
   const tpipe = (vs, fs, buffers, compare, write) => device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: tmod, entryPoint: vs, buffers },
@@ -330,9 +403,9 @@ async function build(model, method) {
   const tri = await tpipe('vs', 'fs', [{ arrayStride: 36, attributes: [attr(0, 0), attr(1, 12), attr(2, 24)] }], 'less', true), tback = await tpipe('vsBack', 'fsBack', [], 'less-equal', false);
   const tbind = p => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [ent[0]] });
 
-  const bytes = atlas.byteLength;
+  const bytes = atlasBytes;
   return { method, sealed, parts: parts.length, drawn: N, dropped, flat: drawn.filter(p => p.flat).length, splitMs, ntri, bytes,
-    bundles: { hide: hb.finish(), shade: sb.finish() }, drawnParts: drawn, proxy, inside, back, bind, pvb, tri, tback, tvb, tbind: tbind(tri), tbbind: tbind(tback),
+    bundles: { hide: hb.finish(), shade: sb.finish() }, drawnParts: drawn, centers, proxy, inside, back, bind, pvb, tri, tback, tvb, tbind: tbind(tri), tbbind: tbind(tback),
     resources: [tex, pbo, ivb, iib, pvb, tvb] };
 }
 
@@ -348,9 +421,17 @@ function uniforms(c, mode = 0) {
 function frame(which = $('renderer').value, timed = false, repeat = 1) {
   const c = camera(), b = built; uniforms(c);
   const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
-  const near = [];          // parts whose proxy may contain the camera need their far side drawn
-  if (which === 'proxy') b.drawnParts.forEach((p, k) => { const q = sub(c.pos, p.c); if (Math.hypot(...q) > p.bound * 2 + .2) return;
-    const x = b.proxy[k]; if (x.planes.every((n, i) => dot(q, n) <= x.hs[i] + .15)) near.push(k); });
+  const near = [];          // parts whose proxy may contain the camera need their far side drawn (zero heap allocations)
+  if (which === 'proxy') {
+    const cx = c.pos[0], cy = c.pos[1], cz = c.pos[2], ctr = b.centers, N = b.drawn;
+    for (let k = 0; k < N; k++) {
+      const dx = cx - ctr[k*4], dy = cy - ctr[k*4+1], dz = cz - ctr[k*4+2];
+      if (dx*dx + dy*dy + dz*dz > ctr[k*4+3]) continue;
+      const x = b.proxy[k]; let inside = true;
+      for (let i = 0; i < x.planes.length; i++) { const n = x.planes[i]; if (dx*n[0] + dy*n[1] + dz*n[2] > x.hs[i] + .24) { inside = false; break; } }
+      if (inside) near.push(k);
+    }
+  }
   const stamp = (r, begin, end) => { if (!timed) return {}; const w = { querySet: qs }; if (begin && r === 0) w.beginningOfPassWriteIndex = 0; if (end && r === repeat - 1) w.endOfPassWriteIndex = 1;
     return Object.keys(w).length > 1 ? { timestampWrites: w } : {}; };
   const att = (v, store = 'store') => ({ view: v, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: store });

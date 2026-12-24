@@ -162,3 +162,15 @@ Other GPUs and CPUs; other browsers; a compiled (non-JavaScript) collision step;
 ## To reproduce
 
 In the demo's console: `col.agreement()`, `col.diagnose()`, `col.proxies()`, `col.scene('map', 1200, 20)` (or `'box'`, `'h1'`, `'h2'`), `col.gpuNarrow()`, `col.pairCost()`, `col.frameCost('map')`, `col.rebuildCost()`, and `col.gpuTime()` after `col.reset()` and `col.run(960)`.
+
+
+## Proxy renderer, separate hard-shadow path, and two-pass GPU narrow phase (2026-12-24)
+
+Measured alone on RTX 5080 at 1280×800 against base commit `24f4c13` (`paper/video/footage/base/wild/collide.html`):
+
+- **Drawing (`wild/collide.html`):** Ported the 42-plane proxy renderer, polish-free `refine()`, hardware-filtered `rgba32float` texture array, centered two-sided soft shadows (checking exact entry `t_in > 2e-3` so contact overlaps do not self-shadow), and the `amp <= 0` direct `partHit` hard-shadow path. GPU time (base → updated): no shadows `0.472 → 0.085–0.094 ms` (`5.0–5.5×`), hard shadows `0.714 → 0.322–0.328 ms` (`2.2×`), soft shadows `0.06` `0.859 → 0.433–0.439 ms` (`2.0×`). Fixed contact cache key overflow (`i * 65536 + j`).
+- **Drawn vs collider agreement (2,990 random pairs):** median `0.00017` (base `0.00012`), p95 `0.00209` (base `0.00164`), p99 `0.00586`, max `0.0629` (base `0.0628`), `0` EPA failures.
+- **Two-pass GPU narrow phase (`NARROW_GJK` + indirect `NARROW_EPA` with bit-packed faces):**
+  - 4,096 pairs: `2.03–2.05 ms` GPU (`2,001–2,016 pairs/ms`, round trip `2.8–3.8 ms`, CPU `57.4–57.7 ms`; base `2.228 ms` GPU).
+  - 16,384 pairs: `2.25–2.29 ms` GPU (`7,142–7,269 pairs/ms`, round trip `5.1–6.3 ms`, CPU `227.6–236.2 ms`; base `2.818 ms` GPU, `+23–25%` faster).
+  - Agreement vs CPU (4,096 pairs): `0` touching disagreements, `0` EPA failures, separation difference median `0`, p95 `0.00002`, normal angle median `0.00987°` (identical to base).
