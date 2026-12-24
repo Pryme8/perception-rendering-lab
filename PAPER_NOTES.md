@@ -227,3 +227,11 @@ deflate piece per level, thread order inside each. Hill Valley 168,909 packets, 
 about 1% over the one-block file). Simulated 1 Mbit/s link: first picture after 0.8 s and 8 KB (0.7% of the file),
 half the packets after 5.8 s, all after 9.9 s. Simulated link only; ?stream=<url> path not run; flat colour per
 packet (no UVs in the file); each level rebuilds everything.
+
+Thread order on LLM weights, 2026-12-24 (side test by an agent; thread/llm/RESULTS.md; numbers are the agent's,
+not re-run): distilgpt2 (352,824,413 bytes, Apache-2.0), 3 of 6 MLP blocks, hidden neurons reordered (free, the
+function is unchanged). float32 byte planes + deflate 3.413 to 3.412 bytes a weight (under 0.1%); int8 0.2 to 1%;
+differencing to the previous neuron made every MLP case larger. Token embedding int8 with the permutation stored:
+2.0% smaller, deflate only. Nearest-neighbour to random-pair distance 0.82 to 0.85, too close to 1 for differences
+to pay. A free order can carry at most log2(H!) bits, 0.00083 bytes a weight. Sorting hidden units to remove order
+redundancy is published (Basu and Varshney, arXiv 1804.02800). Verdict: not worth pursuing. One model only.
