@@ -1,0 +1,86 @@
+# Thread order as a packet-file order
+
+Question: is the thread order a better order for the resonant `.rsp` packet file than the progressive order it has now?
+Script: `node thread/packet_order.mjs` (plain Node, about 40 s; prints per-shape tables as well as the means below).
+
+## Verdict
+
+Yes, but only if the file also gets a delta and deflate step: then thread order gives **8.5 bytes a packet against
+11.1** for the progressive order with the same codec (24% smaller) and 16 today, and prefixes stay about as good.
+In the present fixed 16-byte record, order changes nothing that matters, so there is no reason to reorder without
+the codec.
+
+## What was measured
+
+- Shapes: sphere (radius 1.15), cube (half-side 0.9, one flat colour per face), (2,3) torus knot tube. Sphere and
+  knot have smoothly varying colour.
+- Packet set: a copy of resonant's `progressive()` on 72,000 area-uniform random points, aiming at 12,000 packets
+  (11,909 to 12,000 came out). The same set is used for every order. Three seeds each; delta + deflate differs by
+  at most 0.04 bytes between seeds.
+- Record: the quantisation of resonant's `encode()`: position 3 x 16 bits over ±1.5, octahedral normal 2 x 16 bits,
+  colour 3 x 8 bits. That is 13 bytes of data in a 16-byte record. The codecs are lossless on those integers.
+- **Thread order here** means resonant's nine levels, and inside each level a nearest-unvisited walk that starts
+  where the last level ended (the rule in `thread/index.html`). The thread demo's own radii, twist-angle normals
+  and tunnel marks are not used. The thread order is therefore already "levels + thread inside each level".
+- Delta: each field minus the previous packet's, wrapped, zigzagged. Deflate: Node zlib level 9, byte planes split
+  by field. "Widths per 128": fixed bit width per field in each block of 128, width bytes counted.
+- Prefix gap: the largest distance from any packet of the full set to the nearest kept one, divided by the covering
+  radius of a perfect hexagonal arrangement of that many points (1 = ideal). "Worst" is over 41 log-spaced prefix
+  lengths from 1/32 to the whole file. "Thin" is the share of the full set farther than 0.75 x mean spacing
+  (sqrt(area / count)) from any kept packet.
+
+## Results (means over shapes and seeds; header excluded)
+
+| Order | Widths per 128 | Delta + deflate | Same, cut in 9 level chunks | Gap at 1/16, 1/4, 1/2 | Worst gap | Thin, average / worst |
+|---|---|---|---|---|---|---|
+| Progressive (now) | 13.06 | 11.14 | 11.21 | 1.51, 1.55, 1.56 | 1.58 | 1.2 / 3.3% |
+| Farthest point | 13.06 | 11.14 | 11.21 | 1.21, 1.12, 1.11 | 1.24 | 0.0 / 0.2% |
+| Morton, whole file | 10.31 | 8.13 | 8.34 | 22.8, 34.3, 43.1 | 43.2 | 69 / 93% |
+| Walk, whole file, no levels | 9.67 | 7.58 | 7.84 | 19.9, 22.3, 23.3 | 29.3 | 64 / 91% |
+| **Thread (levels + walk)** | **11.20** | **8.52** | **8.61** | **1.59, 1.60, 1.60** | **1.73** | **2.5 / 5.4%** |
+| Levels + Morton | 11.98 | 8.94 | 9.05 | 1.60, 1.60, 1.60 | 1.74 | 2.5 / 5.2% |
+| Levels + walk, runs of 32 shuffled | 12.95 | 8.71 | 8.80 | 1.60, 1.60, 1.61 | 1.73 | 2.5 / 5.2% |
+| Levels + walk, runs of 8 shuffled | 13.04 | 9.12 | 9.23 | 1.60, 1.60, 1.61 | 1.73 | 2.4 / 5.2% |
+
+Other figures:
+
+- One fixed width per field over the whole file saves nothing for any order (13.00; 12.92 to 13.00 by shape): a
+  single long jump or normal wrap sets the width.
+- Delta + deflate by shape, progressive against thread: sphere 13.00 / 10.56, cube 7.43 / 4.35, knot 12.98 / 10.65.
+  On the smooth shapes the progressive deltas do not compress at all.
+- Thread order, by part: position 4.6 bytes, normal 2.4, colour 1.4.
+- Deflating the present 16-byte records with no delta: 11.64 progressive, 11.50 thread (14.3 to 14.4 on sphere and
+  knot, so without delta deflate does not even reach the 13 bytes of data there, and order hardly matters.
+- With a coarser record (position 14 bits, normal 2 x 8), delta + deflate: progressive 9.32, thread 6.24. This
+  loses accuracy, and the effect on the picture was not measured.
+
+## Where it breaks
+
+- **Far from the thread demo's 4 bytes.** The record here has 16-bit positions, two 16-bit normal numbers and
+  colour; the demo has 14-bit positions, one twist angle, no colour, and reports an entropy estimate. The low
+  position bits of randomly placed packets are noise that no order removes.
+- **Levels cost compression.** Dropping them would give 7.6, but the prefixes are then useless.
+- **Mid-level prefixes are uneven.** A thread-order prefix that stops inside a level has one region at the new
+  density and the rest at the old. The progressive order thins the new level everywhere. The largest gap is
+  1.73 against 1.58 and the thin share is about double. Shuffling short runs did not improve either number.
+- **The present order is not the best progressive order.** Farthest point has clearly better prefixes (1.1 to 1.2) and
+  compresses as badly as the present order. It was not tried with levels plus a walk.
+- **Truncated files.** One deflate stream per field plane cannot be cut at an arbitrary packet. Compressing each
+  level separately keeps level-sized streaming at a cost of about 0.1 byte. Finer cuts were not measured.
+
+## Not tested
+
+- How any prefix looks when rendered; in particular whether thread order's mid-level unevenness shows as holes.
+- GPU time with the new order (nearby packets drawn one after another may help or hurt).
+- Real meshes, textured colour, noisy normals, other packet counts (only about 12,000).
+- A real decoder in the browser and its load time. An arithmetic coder or a better predictor than "previous packet".
+- Spacing-aware quantisation or a surface-aligned position code, which would likely save more than reordering.
+- No prior-art search was made; nothing here is claimed as new. Point-cloud compression by ordering and delta
+  coding is well established (see `CONCEPT.md`).
+
+## Suggestion for resonant
+
+A second file version: same header, packets in thread order, delta coded, deflated one level at a time
+(the browser's `DecompressionStream` should be enough; not tried). Reordering can be done at save time on the output
+of `progressive()`, because it only permutes packets inside a level. It needs the level boundaries, which
+`progressive()` does not return at present, and it changes which packets a mid-level count setting shows.
