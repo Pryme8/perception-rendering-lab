@@ -1,64 +1,90 @@
 # Perception rendering lab
 
 Three ways to represent and draw 3D shapes without triangles, each a working WebGPU demo with measurements
-against a reference. The aim is rendering that borrows from how people and animals perceive the world.
+against a reference. The aim is rendering that borrows from how people and animals perceive the world; the
+perception links are analogies, not tested claims.
 
-**[Watch the 13-minute film](https://youtu.be/aAc3wzRM9cA)** · **[Try the live demos](https://pryme8.github.io/perception-rendering-lab/)** (needs WebGPU)
-
-**[Read the technical report](paper/PAPER.md)** (definitions, propositions with proofs, measurements, limits,
-prior work, and a plain statement of how AI was used).
+**[Watch the 13-minute film](https://youtu.be/aAc3wzRM9cA)** · **[Try the live demos](https://pryme8.github.io/perception-rendering-lab/)** (needs WebGPU) · **[Read the technical report](paper/PAPER.md)**
 
 ![Six pictures from the three methods](paper/figures/fig-teaser.png)
 
-None of the three beats triangles at drawing a static scene. Each makes something else cheap that triangles
-need a separate system for.
+## Where things stand
 
-All three are at an early stage of research and development: weeks of work, one machine, demos rather than
-engines. The numbers here are working measurements, not a ceiling. Where effort went into speed it paid
-quickly: support maps went from 6.6–57× slower than triangles to 2.5–9× (with Hill Valley, not re-measured after the last changes, dropping to
-0.48 ms GPU / 0.3 ms CPU for 41,074 patches and 0.25 ms GPU / 0.2 ms CPU for 10,096 sealed solids, and
-light-space tiled two-sided soft shadows running in 0.47 ms on the car vs 0.34 ms hard and 0.39 ms soft /
-0.27 ms hard on 100 shapes at 1280×800, matching a 64-ray area-light reference to `r ≥ 0.9995`); the resonant
-packet build for a 345,451-packet town went from 22.3 s to 0.24 s on the GPU and the moving multi-effect
-showcase (`show`, shadows + GI + glass + mist + edge-AA) runs in 3.49 ms dynamic at 1080p (static scenes with
-cached shadows + GI run in 0.55–2.19 ms); and One Thread's KD-tree walk sped up sparse point clouds by up
-to 112× while beating both Morton and 3D Hilbert curves on unordered point clouds and real Gaussian splats.
+- **None of the three methods beats triangles at drawing a static scene.** On a real town (Hill Valley) they are
+  about 11 to 56 times slower. Each makes something else cheap that triangles need a separate system for:
+  shadows, collision, level of detail, small files.
+- **The most checkable result so far is a file format, `RSI5`.** On two standard scans it makes files about
+  1.3 to 1.5 times smaller than Draco's mesh mode at equal or better surface accuracy, and decodes 4 to 8 times
+  slower. It solves an easier problem than Draco and its idea is not new; see [the section below](#rsi5-what-was-measured).
+- Everything here is early: weeks of work, one machine, demos rather than engines, nothing peer reviewed.
+  Film, forum posts and some figures in the report predate the latest measurements.
 
-| Method | Folder | Branch | Idea |
-|---|---|---|---|
-| Resonant surfaces | `resonant/` | `method/resonant-surfaces` | Wave packets; a surface is where their phases agree. Babylon.js + WebGPU (`index.html`) and a pure-WebGPU tile-compute + rigid-instancing engine (`engine.html`, 12 MB screen+shadow targets, compute GI, full-res glass, mist, Round-2 early-exit, front-slab tile compaction, adaptive backface cone culling, post-convergence triangle-clamped UV lookup on Hill Valley at `1.36–1.40 ms` static / `3.17 ms` dynamic at 1080p vs `2.60 / 5.63 ms` Babylon and `0.062 ms` textured triangles, `show` at `1.01 / 1.74 ms`, GPU frustum culling + progressive LoD + `shader-f16` 3 KB tile storage, progressive `RSI5` canonical subdivision codec with quantized crease clips at `0.197 B/logical pkt` / `17.5 KB` on 64 instanced buildings and `41.7 KB` on `show`). |
-| One thread | `thread/` | `method/one-thread` | One framed curve / lossless compression order; KD-tree walk + 2nd-order parabolic osculating-surface geometry + 360° hierarchical parent-subdivision MLS + 30-bit CARC (`advanced_compress.mjs`, `progressive_compress.mjs`, `packet_carc.mjs`) cuts pre-scattered packets by `31–38%` vs Thread+Brotli and `39–47%` vs Google Draco KD-tree (`5.27 B/pt` whole / `5.00 B/pt` progressive on `sphere`); variable-bit-depth canonical tangent-frame Cubic Hermite subdivision with causal cross-channel RGB coding + optional `RSI5-Fast` mode (`rd_compare.mjs`, `subdiv_compress.mjs`, `rsi5_wasm.rs` → `185 KB` `#![no_std]` Rust SIMD128 Cholesky WASM vs Draco's `720.5 KB` bundle) beats properly-configured Draco Mesh Edgebreaker across 10–16 bits (`10k–12k` pts): at `16/10` (`0.001%` RMS) **`3.8×–4.0×` smaller on `sphere` (`8.8–9.2` vs `35.2 KB`)**, **`3.0×` on `knot` (`14.0` vs `42.4 KB`)**, **`1.75×` on `organic-mesh` (`23.3` vs `40.7 KB`)**, **`1.62×` on `organic-mesh` painted with real aerial RGB (`31.2` vs `50.6 KB`)**, and **`1.50×` on a real airborne LiDAR scan (`autzen_trim.laz`, irregular verts + real aerial RGB: `43.4` vs `65.1 KB`; regular grid `42.5` vs `40.2 KB`, where Draco wins by 5% at 14–16 bits and loses at 10–12 bits)**. `RSI5-Fast` (`fast: true`, quadratic 6-term Hermite/MLS, `k=10`) cuts WASM decode to **`26–34 ms`** (`1.6×–2.5×` faster vs `47–65 ms` full, against Draco Mesh `6.6–9.0 ms`) for `+0.2%–2.9%` size on real RGB/LiDAR scans and `+7.3%–9.8%` on smooth shapes. |
-| Support maps | `wild/` | `method/support-maps` | Convex shapes stored as farthest-point images, drawn directly with tiled two-sided soft shadows (`index.html`, `0.194 ms` soft on car, cold startup `3.47 s`), collided and simulated in GPU compute up to 1,024 bodies with 3D spatial grid broad phase, hardware-filtered texture lookups, 1-call GJK separating-axis early-out, compact 24-vertex EPA, 2-pass deferred shading, 12-kind instanced proxies, `portalAhead()`, and light-depth Z-skipped `64×64` GPU shadow tiles (`collide.html`, **`1.235 ms` GPU physics**, **`0.939 ms` soft render**, **`2.229 ms` combined** at 1280×800), loaded from meshes with 2-pass deferred `64×64` Z-sorted tiled hard/soft shadows and a `2048²` triangle shadow-map reference (`scene.html`, 60-building sealed town `0.256 ms` hard / `0.360 ms` soft vs `0.046 / 0.049 ms` triangles), and compared against analytic SDF sphere tracing (`sdf-baseline.html`). |
+## The three methods
 
-> **Reading the `RSI5` figures.** `RSI5` is not a compressor for a point cloud it is handed. It builds its own packets on a
-> lattice it defines over the source surface, so positions cost almost nothing, and "lossless" means its own packets decode
-> exactly; against the source surface it is a re-sampling with the surface error quoted. Draco in the same table is storing
-> arbitrary given points or vertices (plus triangle connectivity in mesh mode), so the ratios are not like for like. A full
-> rate-against-error comparison (`thread/rd_compare.mjs`, 10–16 bit positions and 8–16 bit normals) against Draco's mesh mode
-> run with its normal settings gives, at equal `0.001%` surface error (`16/10`): `3.8–4.0×` smaller on a sphere, `3.0×` on a
-> knot, `1.75×` on a sculpted mesh with smooth colours, `1.62×` on the same sculpted mesh with real aerial RGB (`31.2 vs 50.6 KB`),
-> and `1.50×` on a real airborne LiDAR scan (`autzen_trim.laz`, irregular vertices + real RGB: `43.4 vs 65.1 KB`); on a regular
-> `(x, y)` LiDAR heightfield grid Draco's parallelogram predictor catches up at 14–16 bits (`40.2 vs 42.5 KB`, 5% smaller than
-> `RSI5`), while `RSI5` still wins at 10–12 bits (`29.7–31.7 vs 33.5–34.1 KB`). At `12/8–10` (`0.015%` error), `RSI5` is
-> `2.3–2.5×` smaller on sphere/knot and `1.46–1.82×` on sculpted meshes.
->
-> **Do not read this as "better than Draco".** Draco keeps the vertices and connectivity it is given; `RSI5` chooses its own
-> points, which is a known idea (normal meshes, 2000; progressive point set surfaces, 2003). Against our own minimal coders that
-> also send one number per point (`thread/resample_baseline.mjs`: radius over a subdivided icosahedron, height over a grid),
-> `RSI5` is larger at fine precision: `23.3 vs 13.7 KB` on the sculpted mesh, `31.2 vs 26.9 KB` with real colours and
-> `42.5 vs 25.6 KB` on the LiDAR grid (16-bit positions, 10-bit normals); it is level or smaller at 10 to 12 bits with real
-> colours (`22.5 vs 23.9 KB`). Those baselines only work when the surface is already laid out on their grid, which the test
-> shapes are; `RSI5` needs no such layout. The figures above are for shapes of about 12,000 points that we generated ourselves.
->
-> **On standard scans** (`RD_SCANS=bunny,armadillo node thread/rd_compare.mjs`; Stanford bunny, 35,947 vertices, and Armadillo,
-> 172,974 vertices; no colours; 10-bit normals): `RSI5` is `1.25–1.5×` smaller than Draco mesh on the bunny (`78.4 vs 117.0 KB`
-> at 16-bit positions) and `1.4–1.46×` on the Armadillo (`357 vs 501 KB`). Against the MPEG G-PCC reference software (octree,
-> positions only, same number of points) `RSI5`, which also carries normals, is smaller at 14 bits (`317 vs 385 KB` on the
-> Armadillo) and larger at 12 bits (`291 vs 256 KB`). `RSI5` decodes about 6 to 8 times slower than Draco mesh there.
+| Method | Folder | Idea | What it gives | Cost today |
+|---|---|---|---|---|
+| Resonant surfaces | `resonant/` | A shape is a list of small oriented wave packets; the surface is where their phases agree. | Depth, normals, shadows, gathered light, glass, mist, a distance query and level of detail from one sum. | Moving showcase scene: 1.0 ms static, 1.7 ms dynamic at 1080p. Hill Valley with textures: 1.9 to 3.3 ms against 0.07 ms for triangles. |
+| Support maps | `wild/` | A convex part is stored as an image of its farthest point in every direction. | The same image is drawn, casts soft shadows and is the collider. | 1,024 bodies simulated and drawn with soft shadows in about 2.2 ms at 1280 by 800. Hill Valley as sealed solids with shadows: 1.0 to 1.3 ms against 0.1 ms for triangles. |
+| One thread | `thread/` | One curve wound over the surface so any prefix is the whole shape at lower detail. | Not a renderer. A storage order and a family of packet codecs, ending in `RSI5`. | See below. |
 
-`main` holds the merged state of every method plus the shared notes. Results, limits and prior work for the
-eventual article are logged in [PAPER_NOTES.md](PAPER_NOTES.md). Rules for anyone (human or AI agent) working
-here are in [AGENTS.md](AGENTS.md).
+Demos: `resonant/index.html` (Babylon.js), `resonant/engine.html` (pure WebGPU tile engine), `wild/index.html`,
+`wild/collide.html`, `wild/scene.html`, `wild/sdf-baseline.html` (sphere-tracing baseline), `thread/`.
+Each method folder has a `CONCEPT.md` with the maths, the closest prior work, results and limits.
+
+## RSI5: what was measured
+
+`RSI5` is the file format for resonant-surface packets. It does not store the points it is given. It places
+its own points on the surface, at positions the decoder can work out for itself, and sends one predicted
+height residual for each, level by level, plus normals and colour.
+
+**On standard scans** (Stanford bunny, 35,947 vertices; Armadillo, 172,974 vertices; 10-bit normals; no colour;
+one run each; `RD_SCANS=bunny,armadillo node thread/rd_compare.mjs`):
+
+| Scan | Position bits | RSI5 | Draco mesh | G-PCC octree, positions only |
+|---|---|---:|---:|---:|
+| Bunny | 12 | 61.6 KB | 77.1 KB | 70.0 KB |
+| Bunny | 14 | 69.3 KB | 91.4 KB | 96.6 KB |
+| Bunny | 16 | 78.4 KB | 117.0 KB | not run |
+| Armadillo | 12 | 290.7 KB | 425.2 KB | 256.4 KB |
+| Armadillo | 14 | 317.0 KB | 448.7 KB | 384.8 KB |
+| Armadillo | 16 | 357.2 KB | 500.7 KB | not run |
+
+- At the same bit setting RSI5's surface error is about 1.5 times Draco's. RSI5 at 14 bits is still smaller
+  than Draco at 12 bits with less than half the error.
+- Decode: 151 ms against 26 ms on the bunny, 1.15 s against 0.16 s on the Armadillo. A fast mode halves
+  RSI5's time for up to 10% more bytes.
+- G-PCC is the MPEG point-cloud reference software. It codes positions only here, while RSI5 also carries
+  normals; the result is mixed.
+
+**What this does not show**
+
+- **It is not the same job as Draco.** Draco returns the vertices and triangles it was given. RSI5 returns a
+  different set of points on the same surface. Where the original mesh must be kept, RSI5 is no replacement.
+- **The idea is old.** Sending one number per re-sampled point goes back to normal meshes (Guskov et al., 2000)
+  and, for points without a mesh, progressive point set surfaces (Fleishman et al., 2003). The search and links
+  are in [PAPER_NOTES.md](PAPER_NOTES.md).
+- **A simple coder in that older style beat RSI5** on shapes laid out on its grid (`thread/resample_baseline.mjs`):
+  13.7 against 23.3 KB on a sculpted mesh, 25.6 against 42.5 KB on a lidar height grid. Those coders need the
+  surface to be a radial function or a height field; RSI5 needs no base mesh and no layout, which is what it adds.
+- **Synthetic shapes flatter it.** On smooth shapes we generated, RSI5 is 2 to 4 times smaller than Draco mesh.
+  Quote the scan figures, not these.
+- **Not yet done:** scans with colour, settings coarser than 12 bits, a published re-sampling codec run on the
+  same data, more than one run.
+
+The scans and the G-PCC build are not in the repository (`thread/external/` is git-ignored); the header of
+`thread/scan_cases.mjs` says where they come from.
+
+## Other measured results
+
+One run each on one machine unless the notes say otherwise; details and settings in [PAPER_NOTES.md](PAPER_NOTES.md).
+
+- **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and
+  surface RMS error is 0.09% of model size, across five animation poses.
+- **Resonant surfaces, files:** the showcase scene is 41.7 KB as a compact `.rsi` file (14-bit positions,
+  10-bit normals) and decodes in about 135 ms.
+- **Support maps, accuracy:** the drawn shape and the collider agree to about 0.0002 units at the median.
+- **Support maps, soft shadows:** correlation with a 64-ray reference of 0.9987 on the car scene.
+- **Start-up:** `wild/index.html` reaches its first frame in about 3.3 s with a warm shader cache.
 
 ## Run
 
@@ -69,6 +95,15 @@ npm start
 
 Then open http://localhost:8123 in a browser with WebGPU (current Chrome or Edge). The demos must be served
 from localhost; opening the files directly disables WebGPU.
+
+Codec scripts (Node): `node thread/rd_compare.mjs` (RSI5 against Draco and the re-sampling baselines on
+generated shapes), `node thread/subdiv_compress.mjs`, `node thread/advanced_compress.mjs`.
+
+## Repository
+
+`main` holds the merged state of every method; each method also has a branch `method/<name>`. Measurements,
+limits and prior work for the eventual article are logged in [PAPER_NOTES.md](PAPER_NOTES.md). Rules for
+anyone, human or AI agent, working here are in [AGENTS.md](AGENTS.md).
 
 ## Credit and AI disclosure
 

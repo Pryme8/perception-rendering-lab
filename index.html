@@ -69,6 +69,7 @@
     <tr><td>Gathered light</td><td>0.96 to 0.98 correlation with ray-traced sky light</td><td>0.48 ms</td><td>Sky, occlusion, bounces and glow, settled in one to four frames</td></tr>
     <tr><td>Support maps</td><td>0.002 to 0.06% surface error; collider within 0.0001 units of the picture at the median</td><td>0.09 to 0.16 ms; triangles 3 to 9 times faster</td><td>One image is picture, collider and operand of shape arithmetic</td></tr>
     <tr><td>One thread</td><td>0.06% at 30,000 samples</td><td>not a renderer</td><td>Packet files of 8.5 bytes a packet in place of 16</td></tr>
+    <tr><td>RSI5 packet file</td><td>0.001 to 0.016% surface error on the Stanford bunny and Armadillo</td><td>decodes 4 to 8 times slower than Draco mesh</td><td>Files 1.25 to 1.5 times smaller than Draco mesh on those scans; returns new points, not the original mesh</td></tr>
   </table>
   <p style="margin-top:14px"><small>Measured on one machine. Settings, references and limits are in the report and in each folder's CONCEPT.md.</small></p>
 

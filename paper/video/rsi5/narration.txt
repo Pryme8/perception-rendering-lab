@@ -1,0 +1,19 @@
+This is a short report from the perception rendering lab. We have a result we did not expect, and we want to show exactly how far it goes.
+[pause 0.6]
+Our renderer, resonant surfaces, draws shapes from small oriented patches called packets. To send them over a network we built a file format, called R S I five.
+R S I five does not store the points it is given. It chooses its own points on the surface, at places the decoder can work out for itself, and sends one number for each: how far the surface is from where it was predicted.
+[pause 0.6]
+We tested it against Draco, Google's widely used mesh compressor, on two standard scans from Stanford: the bunny and the Armadillo.
+On the bunny, at sixteen bit positions, Draco's file is one hundred and seventeen kilobytes. Ours is seventy eight.
+On the Armadillo, with one hundred and seventy three thousand points, Draco needs five hundred and one kilobytes. Ours needs three hundred and fifty seven.
+Across settings, that is one point three to one point five times smaller, at equal or better surface accuracy.
+[pause 0.8]
+Now the limits, because they matter.
+Draco gives back the exact triangles you put in. We give back a different set of points on the same surface. If you need your original mesh, this is not a replacement.
+Draco also decodes four to eight times faster.
+The idea is not new. Choosing your own sample points and sending one number for each goes back to normal meshes in the year two thousand, and progressive point set surfaces in two thousand and three.
+When we wrote a simple coder in that older style, it beat ours on shapes that suit it. What ours adds is that it needs no base mesh and no layout. It works directly on any surface.
+Against the M PEG point cloud standard, G P C C, the result is mixed: smaller at fine precision, larger at coarse.
+[pause 0.6]
+Two scans, no colour, one machine. Enough to say the result is real. Not enough for a headline.
+Everything is public: the code, the scripts and the numbers. The links are below.

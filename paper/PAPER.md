@@ -39,7 +39,10 @@ WebGPU demos and measured against references.
 3. **One thread.** A shape is one curve wound over the surface so that any prefix is the whole shape at lower
    detail. As a renderer it is point splatting; as a storage order for the packets of method 1 it reduces a
    packet from 16 bytes to 8.51 (12k synthetic shapes; 7.2 on a 169k-packet town) and beats both Morton and
-   3D Hilbert curves on unordered point clouds and real Gaussian splats.
+   3D Hilbert curves on unordered point clouds and real Gaussian splats. A re-sampling packet codec built on it, `RSI5`, makes
+   files 1.25 to 1.5 times smaller than Draco's mesh mode on two standard scans at equal or better surface
+   accuracy, decoding 4 to 8 times slower; it returns new points, not the original mesh, and its principle is
+   that of normal meshes and progressive point set surfaces (Section 5.1).
 
 None of the three beats triangles at drawing a static scene. Each makes something else cheap or free that
 triangles need separate systems for. We state what is proved, what is measured, what is only seen, and what
@@ -844,7 +847,69 @@ losslessly against exact 3D Hilbert across all datasets:
 
   This separates the domains cleanly: on **oriented surfaces** (Resonant packets), exploiting the surface normal with parabolic geometry + causal k-NN MLS + CARC cuts lossless size by **36.7–44.5%** vs Thread+Def, **30.8–38.0%** vs Thread+Brotli, and **39.4–46.6%** vs Google Draco KD-tree (at maximum compression `SetSpeedOptions(0,0)`), beating both Draco KD-tree (`3.07` vs `4.16` on `sphere`, `3.31` vs `4.08` on `knot`) and a 16-level Context Octree on geometry by **8.7–24.8%** (while Draco WASM encodes/decodes ~4–10× faster in C++/WASM: `6–78 ms` / `3–23 ms` vs pure-JS `39–337 ms` / `36–270 ms`); on **volumetric Gaussian splats** without surface normals, Context Octree edges out positions (`3.58`/`3.78` vs `3.69`/`3.86`), Thread+Brotli ties `Pred+CARC`, and $SO(3)$ quaternion sign canonicalization (`q ≡ -q`) gives **0.00 B/pt**, confirming real splat attributes are locally near-white-noise and need lossy codebooks rather than lossless prediction. On multi-copy `arch` and real airborne LiDAR (`autzen_trim.laz`), `Pred+CARC` still beats Draco KD-tree (`−8.0%` / `−6.1%`), while Thread+Brotli (`2.95` / `2.47`) remains smallest due to cross-copy and scanline LZ77 matches.
 - **Progressive hierarchical parent-subdivision (`thread/progressive_compress.mjs`, `RSI4` in `resonant/engine.html`, lossless verified):** In `One Thread + deflate`, progressive levels paid `+0.93 B/pt` (`8.51` vs `7.58 B/pt`). Anchoring each level-$L$ point to its nearest coarse parent in $0..L-1$ (coding per-parent child count $m_c$ with CARC, `0.24 B/pt`) converts 180° causal extrapolation into **360° coarse-to-fine interpolation** for both the osculating paraboloid and MLS attributes. Mean across `sphere`/`cube`/`knot` drops from `8.51 B/pt` (progressive `.rss`) to **`4.93 B/pt` (`−42.1%`)** — within `+0.09 B/pt` of non-progressive whole-file coding (`4.84 B/pt`), and on `sphere` the progressive stream (**`5.00 B/pt`**, normals `1.61 → 1.06 B/pt`) beats non-progressive whole-file (`5.27 B/pt`) while streaming `247` base packets in `2.5 KB`.
-- **Canonical tangent-frame surface subdivision + variable bit-depth RD curve + real-RGB cross-channel coding + Rust WASM (`thread/rd_compare.mjs`, `thread/subdiv_compress.mjs`, `thread/rsi5_wasm.rs`, `RSI5` in `resonant/engine.html`, lossless verified):** In `RSI4` (`sphere: 5.00 B/pt`), `3.11 B/pt` (62%) is irreducible lateral Poisson-disc jitter (`db, dc`), even though Resonant Surfaces need only even surface coverage and exact surface positions. `RSI5` (`encodePacketsSubdivCARC`/`decodePacketsSubdivCARC`, accelerated by a standalone `182.0 KB` `#![no_std]` Rust SIMD128 Cholesky WebAssembly module `thread/rsi5_wasm.wasm`, `4.0×` smaller than Draco's `720.5 KB` WASM+JS bundle and `100%` bit-exact cross-decoded with JS) places progressive child packets at deterministic alternating-45° quincunx tangent-plane slots snapped along the dominant normal axis onto exact analytic or raw triangle-mesh surfaces, fixing both non-dominant coordinates deterministically (`0` lateral bits), skipping impossible slots (`dNear < 0.65 * minSep`) at `0` occupancy bits, and predicting occupied slots with deferred local Tangent-Frame Cubic Hermite height patches (3-step Newton ray intersection) + Parent-Anchored 11-term 3D-Cubic MLS attributes + causal adaptive cross-channel RGB coding (`dG` followed by EMA-predicted `dR, dB`, cutting real photographic RGB color cost by `~24%` with zero penalty on uncorrelated channels) + level-warm-started 14-bit CARC, with backward-compatible configurable precision (`posBits = 10..16`, `norBits = 8..16`). In the fair rate-against-error benchmark (`node thread/rd_compare.mjs`, where Draco Mesh Edgebreaker runs as intended with float `POSITION`/`NORMAL` attributes and `SetAttributeQuantization` so its geometric normal predictor is active; `10.2k–12k` pts/verts, exact 3D Euclidean point-to-triangle distance): at **`pos 16, nor 10` (`0.001%` surface RMS)** `RSI5` is **`9.2 KB` (`8.8 KB` at `16/16`) vs Draco Mesh `35.2 KB` (`3.83×–4.00×` smaller)** on `sphere`, **`14.0 KB` vs `42.4 KB` (`3.03×` smaller; `16.7 vs 49.8 KB` = `2.98×` at `16/14`)** on `knot`, **`23.3 KB` (`1.99 B/pt`) vs `40.7 KB` (`1.75×` smaller file, `2.05×`/pt)** on the sculpted `organic-mesh`, **`31.2 KB` vs `50.6 KB` (`1.62×` smaller)** on `organic-mesh` painted with real aerial RGB from `autzen_trim.laz`, and **`43.4 KB` vs `65.1 KB` (`1.50×` smaller; `32.4 vs 47.6 KB` = `1.47×` at `12/8`)** on a real airborne LiDAR scan mesh (`autzen_trim.laz`, irregular vertices + real aerial RGB); on a regular `(x,y)` LiDAR heightfield grid, Draco's parallelogram predictor catches up at 14–16 bits (`40.2 vs 42.5 KB`, `5%` smaller than `RSI5`), while `RSI5` still wins at 10–12 bits (`29.7–31.7 vs 33.5–34.1 KB`). At coarser **`pos 12, nor 8–10` (`~0.015%` surface RMS)** `RSI5` stays **`2.4×–2.5×` smaller on `sphere` (`8.2–8.5 vs 20.1–20.8 KB`)**, **`2.34×–2.35×` smaller on `knot` (`10.4–11.1 vs 24.4–26.0 KB`)**, and **`1.38×–1.82×` smaller on sculpted meshes** (smooth and real RGB), while Draco KD-tree point cloud stays `57–134 KB` (`2.1×–14.2×` larger; `cube 12k` `1.4 KB`, `27.75×` vs Draco KD; `arch-tower 12k` `7.1 KB`, `6.24×` vs Draco KD; `48k` `sphere`/`knot`/`organic` at `16/16`: `0.63 / 0.89 / 2.56 B/pt`). Wired as WASM-accelerated `RSI5` (`codec = 3`, default `14/10` precision + compact quantized transposed `C2` crease/boundary clip planes + saved camera pose in header bytes `60..63`) in `resonant/engine.html` (with dynamic animated-pose and matched-camera post-reload `measureAccuracy()` fixes), live scenes verify cleanly (`0` JS/WebGPU errors): `arch64.rsi` **`17.5 KB`** (`0.197 B/logical pkt`, `81.1×` vs `.rsp`, WASM dec `45 ms`, matched-cam `holes 1.54%`, `extra 0.086%`, `surfRms 0.0592%`), `show.rsi` **`41.7 KB`** (`1.171 B/pkt`, `13.7×` vs `.rsp`, `holes 0%`, `extra 0.082%`, `surfRms 0.0889%` matching original `0.0889%`, WASM dec `150 ms`), `knot.rsi` **`41.5 KB`** (`2.742 B/pkt`, `surfRms 0.0456%`, `74 ms`), `figure.rsi` **`22.2 KB`** (`2.145 B/pkt`, `surfRms 0.0637%`, `65 ms`), and `cube.rsi` **`5.1 KB`** (`4.7 KB` at `16/16`, `19.1×`, `16–18 ms`, `0%` RMS at `16/16`). Scope & speed caveats: `RSI5` re-samples a surface rather than preserving arbitrary input point/vertex coordinates or triangle connectivity (for pre-existing LiDAR/external splat scans, `Pred+CARC`/`RSI4` applies); regular heightfield grids favor Draco Mesh at 14–16 bits (`5–6%` smaller); low-poly flat boxes (`cube`, `arch-tower`) store fewer bytes as 8–176-vertex meshes; and Draco Mesh Edgebreaker WASM still decodes `~5×–7×` faster (`6.4–13.0 ms` vs `45–60 ms` on 10k–12k vertices; `25–32 ms` vs `208–227 ms` on 48k) because it walks explicit triangle connectivity without spatial k-NN or `10×10`/`11×11` MLS solves. An optional backward-compatible **`RSI5-Fast`** mode (`hdr0` bit 14 = `0x4000`, `185.3 KB` WASM, 100% bit-exact JS↔WASM verified across all 6 `rd_compare.mjs` datasets) narrows the decode gap by `1.6×–2.5×` via quadratic 6-term Hermite/MLS and `k = 10` k-NN: at `16/10`, WASM decode drops to **`25.8–34.0 ms`** (`3.1×–3.8×` vs Draco Mesh `6.6–9.0 ms`; `108.5–115.5 ms` at `48k`) for only **`+0.2%–2.9%`** file size on real RGB/LiDAR scans (`organic-mesh + real RGB` `32.1 vs 31.2 KB`, still `1.58×` smaller than Draco Mesh; `autzen-lidar` irregular `43.5 vs 43.4 KB`, `1.50×` smaller) and `+7.3%–9.8%` on smooth shapes (`sphere` `10.1 KB`, `3.49×`; `knot` `15.2 KB`, `2.79×`; `organic-mesh` `25.0 KB`, `1.63×`).
+### 5.1 RSI5: a re-sampling packet codec (rewritten 2026-12-25)
+
+**What it is.** `RSI5` is the file format for resonant-surface packets (`thread/packet_carc.mjs`, `thread/rsi5_wasm.rs`,
+used by `resonant/engine.html`). It does not store the points it is given. Starting from a coarse set, it places
+each new packet at a slot the decoder can compute for itself (alternating 45-degree slots in a tangent frame,
+snapped onto the surface along one world axis), and sends only whether the slot is used and one height residual
+against a local cubic Hermite prediction. Normals and colours are predicted from decoded parents. Slots that
+cannot hold a packet cost no bits. Position and normal precision are settings (10 to 16 and 8 to 16 bits). The
+decoder is integer-exact: the JavaScript and WebAssembly decoders agree bit for bit on every stream tested.
+"Lossless" in earlier notes meant only that RSI5's own packets decode exactly; against the source surface RSI5
+is a re-sampling with the surface error quoted below.
+
+**Standard scans.** Stanford bunny (35,947 vertices) and Armadillo (172,974 vertices), scaled into the same box,
+no colour, 10-bit normals, one run each (`RD_SCANS=bunny,armadillo node thread/rd_compare.mjs`). RSI5 makes as many
+points as the mesh has vertices. Error is the RMS distance of decoded points to the mesh, as % of model radius.
+
+| Scan | Position bits | RSI5 KB (error %) | Draco mesh KB (error %) | G-PCC octree, positions only, KB (error %) |
+|---|---|---:|---:|---:|
+| Bunny | 12 | 61.6 (0.0158) | 77.1 (0.0105) | 70.0 (0.0185) |
+| Bunny | 14 | 69.3 (0.0043) | 91.4 (0.0026) | 96.6 (0.0046) |
+| Bunny | 16 | 78.4 (0.0010) | 117.0 (0.0007) | not run |
+| Armadillo | 12 | 290.7 (0.0154) | 425.2 (0.0115) | 256.4 (0.0184) |
+| Armadillo | 14 | 317.0 (0.0042) | 448.7 (0.0029) | 384.8 (0.0046) |
+| Armadillo | 16 | 357.2 (0.0010) | 500.7 (0.0007) | not run |
+
+RSI5 is 1.25 to 1.5 times smaller than Draco's mesh mode (Edgebreaker, float positions and normals with Draco's
+own quantisation) at the same bit setting. Its error at equal bits is about 1.5 times Draco's, but RSI5 at 14 bits
+is smaller than Draco at 12 bits with less than half the error. It decodes 4 to 8 times slower (bunny 151 against
+26 ms; Armadillo 1.15 s against 0.16 s); a fast mode roughly halves that for up to 10% more bytes. Against the MPEG
+G-PCC reference software (TMC13, octree, lossless on the stated grid, positions only while RSI5 also carries
+normals) RSI5 is smaller at 14 bits and larger at 12 bits on the Armadillo. G-PCC's surface mode (trisoup) gives
+4 to 16 KB at 0.16% to 0.32% error, a range RSI5 cannot reach, so no ratio is given.
+
+**Generated shapes.** On smooth shapes of about 12,000 points that we generated (`node thread/rd_compare.mjs`),
+RSI5 is 2 to 4 times smaller than Draco mesh on a sphere and a knot and 1.2 to 1.8 times on a sculpted mesh; with
+real aerial colours 1.4 to 1.6 times; on a lidar height field laid out as a regular grid the two are level, with
+Draco 5% to 6% smaller at 14 to 16 bits. These shapes flatter RSI5 and should not be quoted as the result.
+
+**Against coders that also re-sample.** Draco keeps the given vertices and connectivity, so it is not a
+like-for-like opponent. Two minimal coders of our own in the style of earlier work (`thread/resample_baseline.mjs`;
+one radius per vertex of a subdivided icosahedron with butterfly prediction, and one height per cell of a grid)
+are 1.2 to 1.7 times smaller than RSI5 at 16-bit positions on shapes laid out on their grids (sculpted mesh 13.7
+against 23.3 KB; lidar grid 25.6 against 42.5 KB), while RSI5 is 6% to 18% smaller at 10 to 12 bits with real
+colours. Those coders work only when the surface is a radial function or a height field; they cannot code the
+knot. Most of RSI5's margin over Draco is therefore what any coder gains by not sending lateral coordinates and
+connectivity.
+
+**Prior work.** The principle is known. Normal meshes (Guskov, Vidimce, Sweldens and Schroder 2000) store one
+scalar per vertex of a re-meshed surface; progressive geometry compression (Khodakovsky, Schroder and Sweldens
+2000) argues that sample positions within the surface carry no geometry; progressive point set surfaces
+(Fleishman, Cohen-Or, Alexa and Silva 2003) do the same for points without a mesh and are the closest single
+paper; DuoDecim (Kruger, Schneider and Westermann 2005) re-samples points onto a fixed lattice; Ochotta and Saupe
+(2004) code height fields over planes; the slot pattern is that of 4-8 subdivision (Velho and Zorin 2001);
+displaced micro-meshes and MPEG V-DMC code scalar displacements over a subdivided base mesh. These were found by a
+capped search and read as abstracts (links in `PAPER_NOTES.md`). What RSI5 adds is narrow: no base mesh,
+parameterisation or connectivity; world-axis slots with free dead slots; an integer-exact decoder; output that is
+directly renderable packets.
+
+**Limits.** Two scans, no colour, one run each, 10-bit normals only, nothing coarser than 12-bit positions. No
+published re-sampling codec has been run on the same data. The error measure does not penalise sparse sampling.
+The scans and the G-PCC build are outside the repository (`thread/scan_cases.mjs` says where they come from).
+Earlier figures in this report's history (5.2, 3.1 and 1.55 times against Draco mesh) used a handicapped Draco
+setup and are withdrawn.
 
 ![One thread at 8%, 35% and 100% of its length](figures/fig-thread.png)
 
@@ -1121,6 +1186,9 @@ compression tables with Node. Each demo exposes its measurement functions on `wi
     has not been compared against splat-specific lossy formats (SPZ, SOG); the unbuilt software adaptations in
     Section 8.1 and the proposed hardware architecture in Section 8.2 have not been implemented, simulated, or
     fabricated.
+11. **The codec comparison.** `RSI5` was compared with Draco and G-PCC on two scans without colour, one run
+    each, and with re-sampling coders we wrote ourselves, not published ones. Draco solves a harder problem
+    (it keeps the given mesh). The 2 to 4 times figures come from shapes we generated.
 
 ## 11. Contributions
 
