@@ -143,6 +143,8 @@ struct CamU {
   env: vec4f,          // x: giStrength (0=flat, >0=compute GI), y: fog, z: fastKernel (0=Gaussian, 1=poly+minimax), w: mode (0=lit, 1=heatmap)
   lod: vec4f,          // x: frustumCullOn, y: progLodOn, z: lodMinPx, w: nInstances
   uvTex: vec4f,        // x: uvTexOn (0 or 1), y: atlasLodScale, z: 0, w: 0
+  fov: vec4f,          // gaze-following detail. xy: gaze in pixels, z: pixels per degree (0 = off), w: growth of packet spacing per degree
+  fov2: vec4f,         // x: largest spacing ratio, y: radius in degrees kept at full detail, z: fewest packets kept per instance, w: 0
 };
 fn qrot(q: vec4f, v: vec3f) -> vec3f {
   let t = 2. * cross(q.xyz, v);
@@ -244,11 +246,24 @@ fn csProject(@builtin(global_invocation_id) id: vec3u) {
   let sc = inst.pos_scale.w;
   let wp = qrot(inst.quat, pk.p_st.xyz) * sc + inst.pos_scale.xyz;
   let wn = normalize(qrot(inst.quat, pk.n_sn.xyz));
-  let st = pk.p_st.w * sc * iv.y;
   let sn = pk.n_sn.w * sc;
 
   let rel = wp - u.pos_tanX.xyz;
   let cz = dot(rel, u.fwd_far.xyz);
+  // Gaze-following detail: a packet survives if its index lies in the prefix its own distance from the gaze allows.
+  // Any prefix of a progressive part covers the whole part evenly, so the kept set thins smoothly with eccentricity.
+  var stS = iv.y;
+  if (u.fov.z > 0. && inst.lod_info.y > .5 && cz > u.up_near.w) {
+    let sp = vec2f((dot(rel, u.right_tanY.xyz) / (cz * u.pos_tanX.w) * .5 + .5) * u.view.x,
+                   (.5 - dot(rel, u.up_near.xyz) / (cz * u.right_tanY.w) * .5) * u.view.y);
+    let ecc = length(sp - u.fov.xy) / u.fov.z;
+    let ratio = clamp(1. + u.fov.w * (ecc - u.fov2.y), 1., u.fov2.x);
+    let pc = f32(inst.slice.y);
+    let keepN = min(iv.x, max(ceil(pc / (ratio * ratio)), min(pc, u.fov2.z)));
+    if (f32(localIdx) >= keepN) { return; }
+    stS = sqrt(pc / keepN);
+  }
+  let st = pk.p_st.w * sc * stS;
   let rMax = max(u.wave.z * st, 3. * sn);
   if (cz + rMax <= u.up_near.w || cz - rMax >= u.fwd_far.w) { return; }
   let bfCone = select(.55, .35, u.opt.z > -1.);
@@ -345,11 +360,24 @@ fn csProject(@builtin(global_invocation_id) id: vec3u) {
   let sc = inst.pos_scale.w;
   let wp = qrot(inst.quat, pk.p_st.xyz) * sc + inst.pos_scale.xyz;
   let wn = normalize(qrot(inst.quat, pk.n_sn.xyz));
-  let st = pk.p_st.w * sc * iv.y;
   let sn = pk.n_sn.w * sc;
 
   let rel = wp - u.pos_tanX.xyz;
   let cz = dot(rel, u.fwd_far.xyz);
+  // Gaze-following detail: a packet survives if its index lies in the prefix its own distance from the gaze allows.
+  // Any prefix of a progressive part covers the whole part evenly, so the kept set thins smoothly with eccentricity.
+  var stS = iv.y;
+  if (u.fov.z > 0. && inst.lod_info.y > .5 && cz > u.up_near.w) {
+    let sp = vec2f((dot(rel, u.right_tanY.xyz) / (cz * u.pos_tanX.w) * .5 + .5) * u.view.x,
+                   (.5 - dot(rel, u.up_near.xyz) / (cz * u.right_tanY.w) * .5) * u.view.y);
+    let ecc = length(sp - u.fov.xy) / u.fov.z;
+    let ratio = clamp(1. + u.fov.w * (ecc - u.fov2.y), 1., u.fov2.x);
+    let pc = f32(inst.slice.y);
+    let keepN = min(iv.x, max(ceil(pc / (ratio * ratio)), min(pc, u.fov2.z)));
+    if (f32(localIdx) >= keepN) { return; }
+    stS = sqrt(pc / keepN);
+  }
+  let st = pk.p_st.w * sc * stS;
   let rMax = max(u.wave.z * st, 3. * sn);
   if (cz + rMax <= u.up_near.w || cz - rMax >= u.fwd_far.w) { return; }
   let bfCone = select(.55, .35, u.opt.z > -1.);

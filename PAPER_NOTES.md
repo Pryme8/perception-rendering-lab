@@ -669,3 +669,20 @@ Two-sided error in 1e-4 of the bounding-box diagonal, V2 with no normals stored,
 Reading, Draco's size over RSI5's at about equal two-sided error (Draco interpolated between its rows where needed): bunny 1.9 at 2.3, 1.5 at 1.24, about 0.9 at 0.75 (Draco smaller), and only Draco below 0.72; Armadillo about 2.5 to 3 at 1.1, about 2 at 0.78, 1.2 at 0.68, and only Draco below. Normal error: bunny RSI5 2.1 to 2.9 deg against Draco 1.6 to 2.3; Armadillo 3.4 to 4.3 against 3.9 to 5.8.
 
 Status of the RSI5 work at the owner's decision to stop here: a re-sampling point codec of the normal-mesh family (2000 to 2003) that, with no normals stored, makes files 1.5 to 3 times smaller than Draco mesh (also without normals) at coarse to medium two-sided accuracy on two standard scans, is level or larger at finer accuracy, cannot reach a mesh's finest accuracy at any size, decodes about 3 times slower (second agent's timing, unchecked), and has not been run against a published codec of its own family.
+
+### 2026-12-25, gaze-following detail in the tile engine (orchestrator; first perception experiment; `eng.fovCompare(1920, 1080, [1.8, 3, 5])` on `resonant/engine.html?scene=show`, one run)
+
+What was built: in the projection pass a packet is kept only if its index lies in the prefix its own distance from a gaze point allows (spacing ratio 1 + 0.88 per degree beyond 0.2 deg, up to a cap; keep 1 / ratio^2 of each part, widen the kept packets by the ratio). Parts are stored in progressive order, so one stream thins smoothly with no stitching. The pointer stands in for gaze ("Detail follows the pointer"). Assumed viewer: 40 pixels per degree, gaze at the picture centre. No eye tracker, no viewers.
+
+| Cap on spacing ratio | Packets drawn | GPU ms, still scene | GPU ms, everything redone | Luminance RMS difference from full detail by eccentricity band (2 to 5, 5 to 10, 10 to 20 deg), raw | Same after averaging over the acuity model's block (4, 7, 14 px) |
+|---|---|---|---|---|---|
+| off | 28,886 | 0.98 | 1.70 | 0 | 0 |
+| 1.8 | 8,960 | 0.66 | 1.38 | 0.020, 0.017, 0.007 | 0.009, 0.007, 0.003 |
+| 3 | 3,368 | 0.59 | 1.31 | 0.038, 0.037, 0.023 | 0.026, 0.023, 0.013 |
+| 5 | 1,742 | 0.59 | 1.31 | 0.049, 0.060, 0.046 | 0.038, 0.047, 0.036 |
+
+Luminance is 0 to 1. Two full-detail captures differ by 0. Nothing is drawn beyond 20 deg in this scene. Timestamps look quantised (identical sums for caps 3 and 5), so read times to about 0.1 ms.
+
+Reading. (1) It works as a mechanism: 3.2 times fewer packets at cap 1.8 and 8.6 times at cap 3 from one stream. (2) The saving in time is small: 1.5 times on a still scene and 1.2 to 1.3 times with everything redone, with a floor near 0.59 ms, because the cost that remains is per pixel (the resolve pass), which thinning packets does not touch. Conventional foveation cuts pixels, which is where this engine's time is. (3) The error is not the kind a periphery forgives: at caps 3 and 5 averaging over the acuity block removes only a third or less of the difference, so it is coarse (ragged silhouettes and edges, visible in the picture at cap 3), not lost fine detail. At cap 1.8 the block average halves it, to under 0.01. The acuity model is only a resolution limit: no contrast masking, no sensitivity to flicker or motion in the periphery (thinning that follows the gaze will make edges crawl), no published perceptual metric.
+
+Prior work (3 searches, snippets only): rendering fewer points with growing eccentricity, with the peripheral points a subset of the foveal ones, is the design of RTGS / MetaSapiens for Gaussian splats (https://arxiv.org/abs/2407.00435), which also reports viewer studies; continuous per-splat level of detail by gaze is in LapisGS (https://arxiv.org/pdf/2408.14823); the acuity model is Guenter et al. 2012 (https://www.microsoft.com/en-us/research/publication/foveated-3d-graphics). So the idea is not new and this is not a result to claim; it is a negative-leaning measurement on our own renderer.

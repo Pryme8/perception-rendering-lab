@@ -47,6 +47,7 @@
   <label class="check"><input type="checkbox" id="useF16" checked>FP16 split tile storage (3 KB eval)</label>
   <label class="check"><input type="checkbox" id="frustumCull" checked>GPU instance frustum culling</label>
   <label class="check"><input type="checkbox" id="progLod">Screen-space progressive prefix LoD</label>
+  <label class="check"><input type="checkbox" id="fovOn">Detail follows the pointer (stand-in for gaze)</label>
   <label class="check"><input type="checkbox" id="fastKernel">Fast poly envelope + minimax sincos</label>
   <label class="check"><input type="checkbox" id="edgeAA" checked>Smooth silhouette edge coverage</label>
   <label class="check"><input type="checkbox" id="uvtex" checked>Per-pixel UV textures (textured models)</label>
@@ -1113,8 +1114,8 @@ async function start() {
 
   const MAX_LOGICAL = 260000, MAX_TILES = 65536, MAX_REFS = 6 * 1024 * 1024, SH_RES = 1024;
   const GI_K = 1024, GI_M = 384, GI_G = 8, GI_CELLS = GI_G ** 3;
-  const camUbo = mkBuf(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const shUbo = mkBuf(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const camUbo = mkBuf(336, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const shUbo = mkBuf(336, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const giUbo = mkBuf(128, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const triUbo = mkBuf(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const projPktsBuf = mkBuf(MAX_LOGICAL * 112, GPUBufferUsage.STORAGE);
@@ -1165,7 +1166,10 @@ async function start() {
 
   const shadowTex = device.createTexture({ size: [SH_RES, SH_RES], format: 'r32float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
   let outTex = null, triDepth = null, blitBind = null, drawBind = null, drawBind16 = null;
-  const opts = { lodMinPx: 5.5 };
+  const opts = { lodMinPx: 5.5,
+    // gaze-following detail: x, y as fractions of the picture; ppd pixels per degree of the assumed viewer; slope growth of packet
+    // spacing per degree; e0 degrees kept at full detail; cap largest spacing ratio; minKeep fewest packets per instance
+    fov: { on: false, x: .5, y: .5, ppd: 40, slope: .88, e0: .2, cap: 1.8, minKeep: 300 } };
 
   const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 20 });
   const qres = stamps && mkBuf(20 * 8, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC);
@@ -1553,6 +1557,7 @@ async function start() {
       giOn, fogOn, $('fastKernel').checked ? 1 : 0, isShadow ? 0 : +$('mode').value,
       cullOn, lodOn, opts.lodMinPx, curScene.insts.length,
       !isShadow && hasAtlas && $('uvtex').checked ? 1 : 0, atlasSize * 2 * tanY / h, 0, 0,
+      ...(!isShadow && opts.fov.on ? [opts.fov.x * w, opts.fov.y * h, opts.fov.ppd, opts.fov.slope, opts.fov.cap, opts.fov.e0, opts.fov.minKeep, 0] : [0, 0, 0, 0, 0, 0, 0, 0]),
     ]));
     return { tx, ty };
   }
@@ -1727,6 +1732,46 @@ async function start() {
       gaussStatic, gaussDyn, fastStatic, fastDyn, tri: tri.total };
   }
 
+  // Gaze-following detail, measured. For each cap (largest spacing ratio in the periphery): packets drawn, GPU time (static and with
+  // shadows and gathered light redone every frame), and the luminance difference from the full-detail picture in bands of eccentricity,
+  // raw and after both pictures are averaged over blocks the size of the smallest detail a viewer is assumed to resolve there
+  // (minimum angle of resolution 1/48 deg + 0.022 deg per degree, Guenter et al. 2012, at opts.fov.ppd pixels per degree).
+  // A model of acuity only: no contrast masking, no motion, no viewers.
+  async function fovCompare(w = 1920, h = 1080, caps = [1.8, 3, 5], gaze = [.5, .5], n = 15) {
+    if (!stamps) return null;
+    const keepW = canvas.width, keepH = canvas.height, keepAnim = $('anim').checked, keepFov = { ...opts.fov };
+    $('anim').checked = false; canvas.width = w; canvas.height = h; ensureScreen(w, h);
+    opts.fov.x = gaze[0]; opts.fov.y = gaze[1];
+    const c2 = new OffscreenCanvas(w, h), g2 = c2.getContext('2d', { willReadFrequently: true });
+    const med = a => +a.sort((x, y) => x - y)[a.length >> 1].toFixed(3);
+    const time = async forceAll => { const tot = [];
+      for (let i = 0; i < n + 4; i++) { const { didSh, didGi } = render(forceAll, true, w, h);
+        await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap();
+        if (i >= 4) tot.push((Number(q[1]-q[0]) + Number(q[3]-q[2]) + Number(q[5]-q[4]) + Number(q[7]-q[6]) + (didSh ? Number(q[9]-q[8]) + Number(q[11]-q[10]) + Number(q[13]-q[12]) : 0) + (didGi ? Number(q[15]-q[14]) + Number(q[17]-q[16]) : 0)) / 1e6); }
+      return med(tot); };
+    const shot = async () => { shadowDirty = true; giFrames = $('gi').checked ? 10 : 0; giReset = true;
+      for (let s = 0; s < 14; s++) render(false, false, w, h);
+      await device.queue.onSubmittedWorkDone(); render(false, false, w, h);
+      g2.drawImage(canvas, 0, 0); const d = g2.getImageData(0, 0, w, h).data, L = new Float32Array(w * h);
+      for (let i = 0; i < w * h; i++) L[i] = (.2126 * d[i*4] + .7152 * d[i*4+1] + .0722 * d[i*4+2]) / 255;
+      const vis = (await readVisStats(w, h)).visPkts; return { L, vis, stat: await time(false), dyn: await time(true) }; };
+    const edges = [0, 2, 5, 10, 20, 1e9], mids = [1, 3.5, 7.5, 15, 25], ppd = opts.fov.ppd, gx = gaze[0] * w, gy = gaze[1] * h;
+    const band = (x, y) => { const e = Math.hypot(x - gx, y - gy) / ppd; let k = 0; while (e >= edges[k + 1]) k++; return k; };
+    const diff = (A, B) => { const raw = new Float64Array(5), cnt = new Float64Array(5), filt = new Float64Array(5);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = band(x, y), d = A[y*w+x] - B[y*w+x]; raw[k] += d * d; cnt[k]++; }
+      for (let k = 0; k < 5; k++) { const b = Math.max(1, Math.round((1 / 48 + .022 * mids[k]) * ppd));
+        for (let by = 0; by < h; by += b) for (let bx = 0; bx < w; bx += b) { if (band(Math.min(w - 1, bx + b / 2), Math.min(h - 1, by + b / 2)) !== k) continue;
+          let sa = 0, sb = 0, c = 0; for (let y = by; y < Math.min(h, by + b); y++) for (let x = bx; x < Math.min(w, bx + b); x++) { sa += A[y*w+x]; sb += B[y*w+x]; c++; }
+          filt[k] += ((sa - sb) / c) ** 2 * c; } }
+      return mids.map((_, k) => ({ deg: k < 4 ? edges[k] + ' to ' + edges[k + 1] : '20 up', block: Math.max(1, Math.round((1 / 48 + .022 * mids[k]) * ppd)), share: +(cnt[k] / (w * h)).toFixed(3),
+        raw: cnt[k] ? +Math.sqrt(raw[k] / cnt[k]).toFixed(4) : null, model: cnt[k] ? +Math.sqrt(filt[k] / cnt[k]).toFixed(4) : null })); };
+    opts.fov.on = false; const full = await shot(), again = await shot(), rows = [];
+    for (const cap of caps) { opts.fov.on = true; opts.fov.cap = cap; const f = await shot();
+      rows.push({ cap, packets: f.vis, staticMs: f.stat, dynMs: f.dyn, bands: diff(full.L, f.L) }); }
+    Object.assign(opts.fov, keepFov); $('anim').checked = keepAnim; canvas.width = keepW; canvas.height = keepH; ensureScreen(keepW, keepH); shadowDirty = true;
+    return { scene: curName, w, h, gaze, ppd, full: { packets: full.vis, staticMs: full.stat, dynMs: full.dyn }, repeat: diff(full.L, again.L), rows };
+  }
+
   function buildCurrentTriWorldPos(sc) {
     const soups = sc.refSoups;
     if (!soups || !soups.some(Boolean)) return sc.triWorldPos;
@@ -1846,9 +1891,10 @@ async function start() {
       `FastPoly static: ${r.fastStatic.total} ms | dyn: ${r.fastDyn.total} ms (res ${r.fastDyn.resolve})\n` +
       `Triangles: ${r.tri} ms | Screen+Sh VRAM: ${r.screenVramMB} MB`;
   });
+  $('fovOn').addEventListener('change', () => { opts.fov.on = $('fovOn').checked; });
   let drag = null;
   canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; });
-  canvas.addEventListener('pointermove', e => { if (!drag) return; cam.yaw -= (e.clientX - drag[0]) * .006; cam.pitch = Math.max(-.8, Math.min(1.45, cam.pitch + (e.clientY - drag[1]) * .006)); drag = [e.clientX, e.clientY]; });
+  canvas.addEventListener('pointermove', e => { if (!drag) { opts.fov.x = e.offsetX / canvas.clientWidth; opts.fov.y = e.offsetY / canvas.clientHeight; return; } cam.yaw -= (e.clientX - drag[0]) * .006; cam.pitch = Math.max(-.8, Math.min(1.45, cam.pitch + (e.clientY - drag[1]) * .006)); drag = [e.clientX, e.clientY]; });
   for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => drag = null);
   canvas.addEventListener('wheel', e => { e.preventDefault(); cam.dist = Math.max(1.2, Math.min(18, cam.dist * Math.exp(e.deltaY * .001))); }, { passive: false });
 
@@ -1866,7 +1912,7 @@ async function start() {
         `Screen+Sh VRAM: ${((canvas.width*canvas.height*4 + SH_RES*SH_RES*4)/1048576).toFixed(1)} MB (zero MRT stack)`;
     }
   }
-  window.eng = { loadScene, bench, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
+  window.eng = { loadScene, bench, fovCompare, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
   requestAnimationFrame(loop);
 }
 start().catch(e => { console.error(e); fail(e.message); });
