@@ -14,6 +14,7 @@
 // Run: node thread/rd_compare.mjs
 import fs from 'node:fs';
 import { createLazPerf } from 'laz-perf';
+import { encodeIco, encodeGrid, decode as decodeBaseline } from './resample_baseline.mjs';
 process.env.RSI5_NO_RUN = '1';
 const S = await import('./subdiv_compress.mjs');
 const { cases, buildPoissonBase, octEncI16, octDecI16, toU8Col, dracoEncMod: E, dracoDecMod: D, FIT } = S;
@@ -332,6 +333,17 @@ for (const c of [...cases.filter(c => c.target === 12000 && c.meshRef), ...realC
   for (const [qp, qn] of RSI5_FAST_SETTINGS) {
     const r5f = rsi5(c, qp, qn, true);
     row(`**RSI5-Fast, pos ${qp} bits, normal ${qn}**`, r5f, errors(surf, r5f.n, r5f.P, r5f.N, oP, oN, tcell));
+  }
+  // Re-sampling baselines (resample_baseline.mjs): our own minimal coders that, like RSI5, send no lateral coordinates.
+  const isIco = m.nV === 10242 && !c.label.includes('autzen'), isGrid = c.label.includes('regular grid');
+  if (isIco || isGrid) {
+    const cu = Uint8Array.from(m.col, toU8Col);
+    for (const [qp, qn] of SETTINGS) {
+      const o = { subdiv: 5, posBits: qp, norBits: qn, span: surf.span }, e = isIco ? encodeIco(m, cu, o) : encodeGrid(m, cu, o);
+      const t0 = performance.now(), d = decodeBaseline(e.bytes), decMs = performance.now() - t0;
+      for (let i = 0; i < d.n * 3; i++) if (d.P[i] !== e.P[i] || d.N[i] !== e.N[i] || d.C[i] !== cu[i]) throw new Error(`baseline round trip mismatch at ${i}`);
+      row(`Re-sampling baseline (${isIco ? 'icosahedron radius' : 'grid height'}), pos ${qp} bits, normal ${qn}`, { n: d.n, bytes: e.bytes.length, decMs }, errors(surf, d.n, d.P, d.N, oP, oN, tcell));
+    }
   }
   const pois = buildPoissonBase(surf, r5Full.n, 11), n = pois.n, pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Uint8Array(n * 3);
   for (let i = 0; i < n; i++) { pos.set(pois.posF.subarray(i*3, i*3+3), i * 3); nor.set(octDecI16(pois.recs[i*8+3], pois.recs[i*8+4]), i * 3); col.set([pois.recs[i*8+5], pois.recs[i*8+6], pois.recs[i*8+7]], i * 3); }
