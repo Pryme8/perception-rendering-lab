@@ -12,6 +12,7 @@ import { fastWalkIds } from './fast_thread.mjs';
 import {
   encodePacketsProgressiveCARC, decodePacketsProgressiveCARC,
   encodePacketsSubdivCARC, decodePacketsSubdivCARC,
+  initSubdivWasm, encodePacketsSubdivWasm, decodePacketsSubdivWasm, isSubdivWasmReady,
 } from './packet_carc.mjs';
 
 const HALF = 1.5, FIT = 1.15;
@@ -463,9 +464,20 @@ function measureDracoKD(recs, n) {
   enc.SetEncodingMethod(1); // POINT_CLOUD_KD_TREE_ENCODING
   enc.SetSpeedOptions(0, 0);
   const out = new dracoEncMod.DracoInt8Array();
+  const t0 = performance.now();
   const len = enc.EncodePointCloudToDracoBuffer(pc, false, out);
+  const encMs = performance.now() - t0;
+  const bytes = new Int8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = out.GetValue(i);
   dracoEncMod.destroy(out); dracoEncMod.destroy(pc); dracoEncMod.destroy(builder); dracoEncMod.destroy(enc);
-  return { bytes: len, bpp: len / n };
+  const t1 = performance.now();
+  const dec = new dracoDecMod.Decoder(), buf = new dracoDecMod.DecoderBuffer(), pc2 = new dracoDecMod.PointCloud();
+  buf.Init(bytes, len);
+  const st = dec.DecodeBufferToPointCloud(buf, pc2);
+  if (!st.ok() || pc2.num_points() !== n) throw new Error('Draco KD decode failed');
+  const decMs = performance.now() - t1;
+  dracoDecMod.destroy(pc2); dracoDecMod.destroy(buf); dracoDecMod.destroy(dec);
+  return { bytes: len, bpp: len / n, encMs, decMs };
 }
 
 // Draco Triangle Mesh (Edgebreaker) lossless baseline on exact 16-bit XYZ + 16-bit oct normal + 8-bit RGB + faces!
@@ -489,17 +501,21 @@ function measureDracoMesh(mesh) {
   enc.SetEncodingMethod(dracoEncMod.MESH_EDGEBREAKER_ENCODING);
   enc.SetSpeedOptions(0, 0);
   const out = new dracoEncMod.DracoInt8Array();
+  const t0 = performance.now();
   const len = enc.EncodeMeshToDracoBuffer(dm, out);
+  const encMs = performance.now() - t0;
   const bytes = new Int8Array(len);
   for (let i = 0; i < len; i++) bytes[i] = out.GetValue(i);
   dracoEncMod.destroy(out); dracoEncMod.destroy(dm); dracoEncMod.destroy(mb); dracoEncMod.destroy(enc);
-  // Verify Draco mesh decode succeeds
+  // Verify Draco mesh decode succeeds & time it
+  const t1 = performance.now();
   const dec = new dracoDecMod.Decoder(), buf = new dracoDecMod.DecoderBuffer(), m2 = new dracoDecMod.Mesh();
   buf.Init(bytes, len);
   const st = dec.DecodeBufferToMesh(buf, m2);
   if (!st.ok() || m2.num_faces() !== nT) throw new Error('Draco mesh decode failed');
+  const decMs = performance.now() - t1;
   dracoDecMod.destroy(m2); dracoDecMod.destroy(buf); dracoDecMod.destroy(dec);
-  return { bytes: len, bpp: len / nV, nV, nT };
+  return { bytes: len, bpp: len / nV, nV, nT, encMs, decMs };
 }
 
 function measureThreadBrotli(recs, posF, n) {
@@ -560,9 +576,10 @@ const cases = [
   { label: 'organic-mesh (48k)',  surf: makeMeshSurface('organic-mesh48', organicMesh48k), target: 48000, lv0: 128, meshRef: organicMesh48k },
 ];
 
-console.log('=== RSI5+ TANGENT-FRAME CUBIC HERMITE SUBDIVISION CODEC BENCHMARK (100% bit-exact lossless verified) ===\n');
-console.log('| Dataset | Draco KD (B/pt) | Draco Mesh EB (B/v, KB) | Thread+Brotli | RSI4 Prog | **RSI5 Subdiv (B/pt, KB)** | vs Draco KD | vs Draco Mesh | Breakdown (lv0/occ/sag/nor/col) | Surf RMS% | Enc/Dec ms |');
-console.log('|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|');
+await initSubdivWasm();
+console.log(`=== RSI5+ TANGENT-FRAME CUBIC HERMITE SUBDIVISION CODEC BENCHMARK (WASM: ${isSubdivWasmReady()}, 100% bit-exact lossless verified) ===\n`);
+console.log('| Dataset | Draco KD (B/pt, dec ms) | Draco Mesh EB (B/v, KB, dec ms) | Thread+Brotli | **RSI5 Subdiv (B/pt, KB)** | vs Draco KD | vs Draco Mesh | Surf RMS% | RSI5 WASM Enc/Dec (JS Dec) |');
+console.log('|---|---:|---:|---:|---:|---:|---:|---:|---:|');
 
 for (const c of cases) {
   const { surf, target, lv0, meshRef } = c;
@@ -609,23 +626,28 @@ for (const c of cases) {
   };
 
   const t0 = performance.now();
-  const r5 = encodePacketsSubdivCARC(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72 });
+  const r5 = encodePacketsSubdivWasm(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72 });
   const encMs = performance.now() - t0;
   const t1 = performance.now();
-  const r5d = decodePacketsSubdivCARC(r5.bytes);
+  const r5d = decodePacketsSubdivWasm(r5.bytes);
   const decMs = performance.now() - t1;
-
-  if (r5d.n !== r5.n) throw new Error(`RSI5 count mismatch ${c.label}: ${r5d.n} vs ${r5.n}`);
+  // Verify WASM bit-exact + cross-check JS decoder on the EXACT same WASM bitstream!
+  if (r5d.n !== r5.n) throw new Error(`RSI5 WASM count mismatch ${c.label}: ${r5d.n} vs ${r5.n}`);
   for (let i = 0; i < r5.n * 8; i++) {
-    if (r5.recs[i] !== r5d.recs[i]) throw new Error(`RSI5 bit-exact mismatch ${c.label} pt=${i>>3} f=${i&7}`);
+    if (r5.recs[i] !== r5d.recs[i]) throw new Error(`RSI5 WASM bit-exact mismatch ${c.label} pt=${i>>3} f=${i&7}`);
+  }
+  const tJs = performance.now();
+  const r5dJs = decodePacketsSubdivCARC(r5.bytes);
+  const jsDecMs = performance.now() - tJs;
+  for (let i = 0; i < r5.n * 8; i++) {
+    if (r5.recs[i] !== r5dJs.recs[i]) throw new Error(`RSI5 JS/WASM cross mismatch ${c.label} pt=${i>>3} f=${i&7}`);
   }
   const bRsi5 = r5.bytes.byteLength / r5.n;
   const kbRsi5 = (r5.bytes.byteLength / 1024).toFixed(1);
   const dKdOnRsi5 = measureDracoKD(r5.recs, r5.n);
   const geom5 = evalGeometry(surf, r5d.recs, r5d.n);
-  const f = r5.fields;
-  const dMeshStr = dMesh ? `${dMesh.bpp.toFixed(2)} (${(dMesh.bytes/1024).toFixed(1)} KB)` : '—';
+  const dMeshStr = dMesh ? `${dMesh.bpp.toFixed(2)} (${(dMesh.bytes/1024).toFixed(1)} KB, ${dMesh.decMs.toFixed(1)}ms)` : '—';
   const vsMeshStr = dMesh ? `**${(dMesh.bytes / r5.bytes.byteLength).toFixed(2)}×** (${(dMesh.bpp / bRsi5).toFixed(2)}×/pt)` : '—';
 
-  console.log(`| ${c.label} (${r5.n}) | ${dKd.bpp.toFixed(2)} (on RSI5: ${dKdOnRsi5.bpp.toFixed(2)}) | ${dMeshStr} | ${bBro.toFixed(2)} | ${bRsi4 !== null ? bRsi4.toFixed(2) : '—'} | **${bRsi5.toFixed(2)}** (${kbRsi5} KB) | **${(dKd.bpp / bRsi5).toFixed(2)}×** | ${vsMeshStr} | ${f.lv0}/${f.occ}/${f.sag}/${f.nor}/${f.col} | ${geom5.rmsPct}% | ${Math.round(encMs)} / ${Math.round(decMs)} |`);
+  console.log(`| ${c.label} (${r5.n}) | ${dKd.bpp.toFixed(2)} (${dKd.decMs.toFixed(1)}ms; on RSI5: ${dKdOnRsi5.bpp.toFixed(2)}) | ${dMeshStr} | ${bBro.toFixed(2)} | **${bRsi5.toFixed(2)}** (${kbRsi5} KB) | **${(dKd.bpp / bRsi5).toFixed(2)}×** | ${vsMeshStr} | ${geom5.rmsPct}% | **${encMs.toFixed(1)} / ${decMs.toFixed(1)} ms** (JS: ${Math.round(jsDecMs)}ms) |`);
 }

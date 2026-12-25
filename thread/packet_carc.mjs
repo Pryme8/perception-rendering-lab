@@ -28,7 +28,7 @@ function octDecI16(qu, qv) {
   const u = qu / 32767, v = qv / 32767, nz = 1 - Math.abs(u) - Math.abs(v);
   const nx = nz < 0 ? (1 - Math.abs(v)) * Math.sign(u || 1) : u;
   const ny = nz < 0 ? (1 - Math.abs(u)) * Math.sign(v || 1) : v;
-  const l = Math.hypot(nx, ny, nz) || 1;
+  const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
   return [nx / l, ny / l, nz / l];
 }
 
@@ -288,7 +288,7 @@ function predictAttrs(x, y, z, knn, outRecs, fallbackIdx) {
       pb = Math.max(0, Math.min(255, Math.round(pb + clamp(evalC(5), 64))));
     }
   }
-  const nl = Math.hypot(pnx, pny, pnz) || 1;
+  const nl = Math.sqrt(pnx * pnx + pny * pny + pnz * pnz) || 1;
   const [pnu, pnv] = octEncI16(pnx / nl, pny / nl, pnz / nl);
   return [pnu, pnv, pr, pg, pb, d0];
 }
@@ -860,10 +860,14 @@ function solveLinearInPlace(M, B, sol, n, nRhs) {
   return true;
 }
 
+const _S45 = Math.SQRT1_2;
+const _DIRS_0 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const _DIRS_45 = [[_S45, _S45], [-_S45, _S45], [-_S45, -_S45], [_S45, -_S45]];
+
 function tangentFrame(nx, ny, nz) {
   let t1x, t1y, t1z;
   if (Math.abs(nx) < 0.8) { t1x = 0; t1y = -nz; t1z = ny; } else { t1x = -nz; t1y = 0; t1z = nx; }
-  const l = Math.hypot(t1x, t1y, t1z) || 1;
+  const l = Math.sqrt(t1x * t1x + t1y * t1y + t1z * t1z) || 1;
   t1x /= l; t1y /= l; t1z /= l;
   const t2x = ny * t1z - nz * t1y, t2y = nz * t1x - nx * t1z, t2z = nx * t1y - ny * t1x;
   return [t1x, t1y, t1z, t2x, t2y, t2z];
@@ -906,7 +910,7 @@ function fitCurvatureFast(j0, knn, outRecs) {
 // Local Tangent-Frame Cubic Hermite Surface + 3-step exact ray-intersection along cardinal axis `ax`!
 // Runs ONLY on occupied slots (zero cost on empty slots!) and fast-paths planar patches in O(1).
 function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, parN, knn, outRecs, step) {
-  const len = knn.len;
+  const len = Math.min(knn.len, 14);
   if (len < 5) return predAx0;
   // Planar patch fast-path: if all coherent neighbors share parent's exact normal, tangent plane is exact!
   let anyCurved = false;
@@ -928,7 +932,7 @@ function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, p
     const w = 1 / (knn.d2[m] * invScale2 + 0.15);
     rx += w * njx; ry += w * njy; rz += w * njz;
   }
-  const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+  const rl = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1; rx /= rl; ry /= rl; rz /= rl;
   const [t1x, t1y, t1z, t2x, t2y, t2z] = tangentFrame(rx, ry, rz);
 
   const M = _M12, B = _B12, phi = _phi12, dpu = _dpu10, dpv = _dpv10;
@@ -1021,7 +1025,7 @@ function predictAttrsSubdiv(x, y, z, knn, outRecs, fallbackIdx, anchorParent = t
     const w = 1 / (knn.d2[m] * invD2 + 0.25);
     rx += w * njx; ry += w * njy; rz += w * njz;
   }
-  const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+  const rl = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1; rx /= rl; ry /= rl; rz /= rl;
   const [t1x, t1y, t1z, t2x, t2y, t2z] = tangentFrame(rx, ry, rz);
 
   let cnt = 0, flatNor = true, flatCol = true;
@@ -1100,7 +1104,7 @@ function predictAttrsSubdiv(x, y, z, knn, outRecs, fallbackIdx, anchorParent = t
     }
   }
   if (flatNor) return [baseNu, baseNv, pr, pg, pb, d0];
-  const nl = Math.hypot(pnx, pny, pnz) || 1;
+  const nl = Math.sqrt(pnx * pnx + pny * pny + pnz * pnz) || 1;
   const [pnu, pnv] = octEncI16(pnx / nl, pny / nl, pnz / nl);
   return [pnu, pnv, pr, pg, pb, d0];
 }
@@ -1169,14 +1173,8 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
   for (let li = 1; li < nLevels && written < target; li++) {
     const parentCount = written, step = lvSteps[li];
     const minSep = step * effMinSepMul, minSep2 = minSep * minSep, deadSep2 = (minSep * 0.65) ** 2;
-    h.rebuild(out, parentCount, Math.max(24, Math.round(step * 2.2)));
-    const phi = (li & 1) ? (Math.PI * 0.25) : 0;
-    const dirs = [
-      [Math.cos(phi), Math.sin(phi)],
-      [Math.cos(phi + Math.PI * 0.5), Math.sin(phi + Math.PI * 0.5)],
-      [Math.cos(phi + Math.PI), Math.sin(phi + Math.PI)],
-      [Math.cos(phi + Math.PI * 1.5), Math.sin(phi + Math.PI * 1.5)],
-    ];
+    h.rebuild(out, parentCount, Math.max(24, Math.round(step * 2.1)));
+    const dirs = (li & 1) ? _DIRS_45 : _DIRS_0;
     const ctxLv = Math.min(li - 1, N_LV_CTX - 1);
     const lvBase = (8 + ctxLv * 6) * S;
     const occLvOff = 74 * S + ctxLv * 16;
@@ -1241,8 +1239,8 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
         enc.bit(occCtx, 1);
         bitCounts.occ += curBits() - bOcc;
 
-        // Deferred Tangent-Frame Cubic Hermite height prediction (runs ONLY on occupied slots!)
-        const nearK = h.knn(cand[0], cand[1], cand[2], out, 14, 1);
+        // Deferred Tangent-Frame Cubic Hermite + Parent-Anchored 3D-Cubic MLS sharing ONE kNN query!
+        const nearK = h.knn(cand[0], cand[1], cand[2], out, 18, 1);
         const predAx = predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK, out, step);
 
         const bSag = curBits();
@@ -1253,7 +1251,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
         const idx = written, o = idx * 8;
         out[o] = curP[0]; out[o + 1] = curP[1]; out[o + 2] = curP[2];
 
-        const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], h.knn(curP[0], curP[1], curP[2], out, 18, 1), out, c, true);
+        const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], nearK, out, c, true);
         const bNor = curBits();
         enc.signed(lvBase + 1 * S, wrapSub(snapped.qnu, pred[0], 16));
         enc.signed(lvBase + 2 * S, wrapSub(snapped.qnv, pred[1], 16));
@@ -1333,14 +1331,8 @@ export function decodePacketsSubdivCARC(bytes) {
   for (let li = 1; li < nLv && written < nTotal; li++) {
     const parentCount = written, step = lvSteps[li];
     const deadSep2 = (step * effMinSepMul * 0.65) ** 2;
-    h.rebuild(out, parentCount, Math.max(24, Math.round(step * 2.2)));
-    const phi = (li & 1) ? (Math.PI * 0.25) : 0;
-    const dirs = [
-      [Math.cos(phi), Math.sin(phi)],
-      [Math.cos(phi + Math.PI * 0.5), Math.sin(phi + Math.PI * 0.5)],
-      [Math.cos(phi + Math.PI), Math.sin(phi + Math.PI)],
-      [Math.cos(phi + Math.PI * 1.5), Math.sin(phi + Math.PI * 1.5)],
-    ];
+    h.rebuild(out, parentCount, Math.max(24, Math.round(step * 2.1)));
+    const dirs = (li & 1) ? _DIRS_45 : _DIRS_0;
     const ctxLv = Math.min(li - 1, N_LV_CTX - 1);
     const lvBase = (8 + ctxLv * 6) * S;
     const occLvOff = 74 * S + ctxLv * 16;
@@ -1391,14 +1383,14 @@ export function decodePacketsSubdivCARC(bytes) {
         const occCtx = occLvOff + distBkt * 4 + s;
         if (dec.bit(occCtx) === 0) continue;
 
-        const nearK = h.knn(cand[0], cand[1], cand[2], out, 14, 1);
+        const nearK = h.knn(cand[0], cand[1], cand[2], out, 18, 1);
         const predAx = predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK, out, step);
         const axQ = wrapAdd(predAx, dec.signed(lvBase), 16, 0);
         const curP = [0, 0, 0]; curP[bAx] = bVal; curP[cAx] = cVal; curP[ax] = axQ;
         const idx = written, o = idx * 8;
         out[o] = curP[0]; out[o + 1] = curP[1]; out[o + 2] = curP[2];
 
-        const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], h.knn(curP[0], curP[1], curP[2], out, 18, 1), out, c, true);
+        const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], nearK, out, c, true);
         out[o + 3] = wrapAdd(pred[0], dec.signed(lvBase + 1 * S), 16, 1);
         out[o + 4] = wrapAdd(pred[1], dec.signed(lvBase + 2 * S), 16, 1);
         out[o + 5] = wrapAdd(pred[2], dec.signed(lvBase + 3 * S), 8, 0);
@@ -1411,4 +1403,118 @@ export function decodePacketsSubdivCARC(bytes) {
     levelEnds.push(written);
   }
   return { recs: out, n: nTotal, levelEnds };
+}
+
+// ============================================================ Optional Rust WebAssembly Accelerator (thread/rsi5_wasm.wasm)
+// 100% bit-exact compatible with encodePacketsSubdivCARC / decodePacketsSubdivCARC; works in both Node.js and browsers.
+let _wasmInst = null, _wasmInitPromise = null, _activeSnapFn = null;
+const _parN3 = [0, 0, 0];
+
+export function isSubdivWasmReady() { return !!_wasmInst; }
+
+export async function initSubdivWasm(wasmUrl) {
+  if (_wasmInst) return true;
+  if (_wasmInitPromise) return _wasmInitPromise;
+  _wasmInitPromise = (async () => {
+    try {
+      const url = wasmUrl || new URL('./rsi5_wasm.wasm', import.meta.url);
+      let raw;
+      if (typeof process !== 'undefined' && process.versions?.node && (url instanceof URL ? url.protocol === 'file:' : !/^https?:/i.test(String(url)))) {
+        const fs = await import('node:fs');
+        raw = fs.readFileSync(url);
+      } else {
+        const resp = await fetch(url);
+        if (!resp.ok) return false;
+        raw = new Uint8Array(await resp.arrayBuffer());
+      }
+      const imports = {
+        env: {
+          js_snap(ax, bAx, cAx, bVal, cVal, predAx, maxDelta, nx, ny, nz, out6Ptr) {
+            if (!_activeSnapFn) return 0;
+            _parN3[0] = nx; _parN3[1] = ny; _parN3[2] = nz;
+            const hit = _activeSnapFn(ax, bAx, cAx, bVal, cVal, predAx, maxDelta, _parN3);
+            if (!hit) return 0;
+            const i32 = new Int32Array(_wasmInst.exports.memory.buffer, out6Ptr, 6);
+            i32[0] = hit.axQ; i32[1] = hit.qnu; i32[2] = hit.qnv;
+            i32[3] = hit.cr; i32[4] = hit.cg; i32[5] = hit.cb;
+            return 1;
+          }
+        }
+      };
+      const { instance } = await WebAssembly.instantiate(raw, imports);
+      _wasmInst = instance;
+      return true;
+    } catch (e) {
+      _wasmInitPromise = null;
+      return false;
+    }
+  })();
+  return _wasmInitPromise;
+}
+
+export function decodePacketsSubdivWasm(bytes) {
+  if (!_wasmInst) return decodePacketsSubdivCARC(bytes);
+  const ex = _wasmInst.exports;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const nLv = dv.getUint16(0, true), nTotal = dv.getUint32(4, true);
+  const mark = ex.wasm_mark();
+  try {
+    const inPtr = ex.wasm_alloc(bytes.byteLength);
+    const outPtr = ex.wasm_alloc(nTotal * 8 * 4);
+    const lvPtr = ex.wasm_alloc(nLv * 4);
+    new Uint8Array(ex.memory.buffer, inPtr, bytes.byteLength).set(bytes);
+    ex.decode_rsi5(inPtr, bytes.byteLength, outPtr, lvPtr);
+    const recs = new Int32Array(nTotal * 8);
+    recs.set(new Int32Array(ex.memory.buffer, outPtr, nTotal * 8));
+    const levelEnds = Array.from(new Int32Array(ex.memory.buffer, lvPtr, nLv));
+    return { recs, n: nTotal, levelEnds };
+  } finally {
+    ex.wasm_reset(mark);
+  }
+}
+
+export function encodePacketsSubdivWasm(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72 } = {}) {
+  if (!_wasmInst) return encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul });
+  const ex = _wasmInst.exports;
+  const minSepQ = Math.max(100, Math.min(2000, Math.round(minSepMul * 1000)));
+  const d0 = [];
+  for (let k = 1; k < lv0Len; k++) {
+    const i0 = (k - 1) * 8, i1 = k * 8;
+    d0.push(Math.hypot(lv0Recs[i1] - lv0Recs[i0], lv0Recs[i1 + 1] - lv0Recs[i0 + 1], lv0Recs[i1 + 2] - lv0Recs[i0 + 2]));
+  }
+  d0.sort((a, b) => a - b);
+  const step0 = Math.max(64, Math.min(65535, Math.round(d0[d0.length >> 1] || 2048)));
+  const outCap = Math.max(65536, target * 16);
+  const mark = ex.wasm_mark();
+  _activeSnapFn = snapFn;
+  try {
+    const lv0Ptr = ex.wasm_alloc(lv0Len * 8 * 4);
+    const outBytesPtr = ex.wasm_alloc(outCap);
+    const outRecsPtr = ex.wasm_alloc(target * 8 * 4);
+    const outLvPtr = ex.wasm_alloc(nLevels * 4);
+    const outMetaPtr = ex.wasm_alloc(7 * 4);
+    new Int32Array(ex.memory.buffer, lv0Ptr, lv0Len * 8).set(lv0Recs.subarray(0, lv0Len * 8));
+    const byteLen = ex.encode_rsi5(lv0Ptr, lv0Len, target, nLevels, minSepQ, step0, outBytesPtr, outCap, outRecsPtr, outLvPtr, outMetaPtr);
+    const meta = new Uint32Array(ex.memory.buffer, outMetaPtr, 7);
+    const written = meta[0], usedLevels = meta[1];
+    const bytes = new Uint8Array(byteLen);
+    bytes.set(new Uint8Array(ex.memory.buffer, outBytesPtr, byteLen));
+    const recs = new Int32Array(written * 8);
+    recs.set(new Int32Array(ex.memory.buffer, outRecsPtr, written * 8));
+    const levelEnds = Array.from(new Int32Array(ex.memory.buffer, outLvPtr, usedLevels));
+    const invW = 1 / (8 * Math.max(written, 1));
+    return {
+      bytes, recs, n: written, levelEnds,
+      fields: {
+        lv0: +(meta[2] * invW).toFixed(2),
+        occ: +(meta[3] * invW).toFixed(2),
+        sag: +(meta[4] * invW).toFixed(2),
+        nor: +(meta[5] * invW).toFixed(2),
+        col: +(meta[6] * invW).toFixed(2),
+      }
+    };
+  } finally {
+    _activeSnapFn = null;
+    ex.wasm_reset(mark);
+  }
 }
