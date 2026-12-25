@@ -14,8 +14,7 @@ perception links are analogies, not tested claims.
   about 11 to 56 times slower. Each makes something else cheap that triangles need a separate system for:
   shadows, collision, level of detail, small files.
 - **The most checkable result so far is a file format, `RSI5`.** On two standard scans it makes files about
-  1.3 to 1.5 times smaller than Draco's mesh mode at equal or better surface accuracy, and decodes 4 to 8 times
-  slower. It solves an easier problem than Draco and its idea is not new; see [the section below](#rsi5-what-was-measured).
+  1.2 to 1.4 times smaller than Draco's mesh mode at equal surface error, and decodes 4 to 8 times slower. It solves an easier problem than Draco and its idea is not new; see [the section below](#rsi5-what-was-measured).
 - Everything here is early: weeks of work, one machine, demos rather than engines, nothing peer reviewed.
   Film, forum posts and some figures in the report predate the latest measurements.
 
@@ -49,8 +48,9 @@ one run each; `RD_SCANS=bunny,armadillo node thread/rd_compare.mjs`):
 | Armadillo | 14 | 317.0 KB | 448.7 KB | 384.8 KB |
 | Armadillo | 16 | 357.2 KB | 500.7 KB | not run |
 
-- At the same bit setting RSI5's surface error is about 1.5 times Draco's. RSI5 at 14 bits is still smaller
-  than Draco at 12 bits with less than half the error.
+- At the same bit setting RSI5 is 1.25 to 1.5 times smaller but its surface error is about 1.5 times Draco's.
+  Interpolated to equal surface error (0.001% to 0.01% of model radius), Draco mesh is 1.21 to 1.40 times the
+  size of RSI5 on the bunny and 1.36 to 1.43 times on the Armadillo. That is the figure to quote.
 - Decode: 151 ms against 26 ms on the bunny, 1.15 s against 0.16 s on the Armadillo. A fast mode halves
   RSI5's time for up to 10% more bytes.
 - G-PCC is the MPEG point-cloud reference software. It codes positions only here, while RSI5 also carries

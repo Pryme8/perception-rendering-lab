@@ -40,8 +40,8 @@ WebGPU demos and measured against references.
    detail. As a renderer it is point splatting; as a storage order for the packets of method 1 it reduces a
    packet from 16 bytes to 8.51 (12k synthetic shapes; 7.2 on a 169k-packet town) and beats both Morton and
    3D Hilbert curves on unordered point clouds and real Gaussian splats. A re-sampling packet codec built on it, `RSI5`, makes
-   files 1.25 to 1.5 times smaller than Draco's mesh mode on two standard scans at equal or better surface
-   accuracy, decoding 4 to 8 times slower; it returns new points, not the original mesh, and its principle is
+   files 1.2 to 1.4 times smaller than Draco's mesh mode on two standard scans at equal surface error,
+   decoding 4 to 8 times slower; it returns new points, not the original mesh, and its principle is
    that of normal meshes and progressive point set surfaces (Section 5.1).
 
 None of the three beats triangles at drawing a static scene. Each makes something else cheap or free that
@@ -873,8 +873,10 @@ points as the mesh has vertices. Error is the RMS distance of decoded points to 
 | Armadillo | 16 | 357.2 (0.0010) | 500.7 (0.0007) | not run |
 
 RSI5 is 1.25 to 1.5 times smaller than Draco's mesh mode (Edgebreaker, float positions and normals with Draco's
-own quantisation) at the same bit setting. Its error at equal bits is about 1.5 times Draco's, but RSI5 at 14 bits
-is smaller than Draco at 12 bits with less than half the error. It decodes 4 to 8 times slower (bunny 151 against
+own quantisation) at the same bit setting, but its error at equal bits is about 1.5 times Draco's. Interpolating
+each codec's curve (log size against log error) to equal surface error between 0.001% and 0.01%, Draco mesh is
+1.21 to 1.40 times the size of RSI5 on the bunny and 1.36 to 1.43 times on the Armadillo; G-PCC octree
+(positions only) is 1.19 to 1.39 times on the bunny and 0.93 to 1.20 times on the Armadillo. It decodes 4 to 8 times slower (bunny 151 against
 26 ms; Armadillo 1.15 s against 0.16 s); a fast mode roughly halves that for up to 10% more bytes. Against the MPEG
 G-PCC reference software (TMC13, octree, lossless on the stated grid, positions only while RSI5 also carries
 normals) RSI5 is smaller at 14 bits and larger at 12 bits on the Armadillo. G-PCC's surface mode (trisoup) gives

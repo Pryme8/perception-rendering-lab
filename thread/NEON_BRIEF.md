@@ -36,8 +36,18 @@ Full tables are in `PAPER_NOTES.md` (entries dated 2026-12-25). In short:
 4. **Show the property the older methods lack.** Pick two shapes a radial or height-field coder cannot code
    (high genus, thin shells, several components; the knot and the arch tower are a start) and show RSI5's rate
    there against Draco mesh and G-PCC.
-5. **Equal-error tables.** Report size at matched surface error (interpolate along each codec's curve), not at
-   matched bit setting.
+5. **Equal-error tables.** Done by the orchestrator: `rd_compare.mjs` now prints, after each case, size at
+   equal surface error for every method with 10-bit normals (`equalErrorTable`). Use it as the scoreboard. Current
+   scores, Draco mesh size over RSI5 size at equal error: bunny 1.21 to 1.40, Armadillo 1.36 to 1.43, sculpted
+   mesh 1.48 to 1.67, real-colour sculpted 1.39 to 1.56, irregular lidar 1.36 to 1.46, regular-grid lidar 0.93 to
+   0.95 (Draco smaller). The simple baseline is at 0.59 to 0.76 of RSI5 on the sculpted mesh and 0.61 to 0.79 on
+   the lidar grid: that gap is target 1.
+
+## Who does what
+
+The second agent takes targets 1, 2 and 3 (codec internals: `packet_carc.mjs`, `rsi5_wasm.rs`, the engine).
+The orchestrator keeps the measuring side (`rd_compare.mjs`, `scan_cases.mjs`, `resample_baseline.mjs`) and
+target 4. If you need a change in those three files, describe it in your report.
 
 ## Constraints
 

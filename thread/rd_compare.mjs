@@ -315,7 +315,17 @@ if (fs.existsSync(lazUrl)) {
 const SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], [16, 10], [16, 14]];   // [position bits, normal bits]
 const RSI5_SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], [16, 10], [16, 14], [16, 16]];
 const RSI5_FAST_SETTINGS = [[12, 8], [14, 10], [16, 10]];
-const row = (name, r, e) => console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} |`);
+// rows with 10-bit normals (and G-PCC octree rows) also feed a size-against-error curve for the equal-error table
+const curves = new Map();
+const row = (name, r, e) => { console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} |`); const m = name.match(/^\**(.+?), pos \d+ bits, normal 10\**$/) ?? name.match(/^(G-PCC octree, positions only), \d+ bits$/); if (m) (curves.get(m[1]) ?? curves.set(m[1], []).get(m[1])).push([e.surf, r.bytes]); };
+// file size at a given surface error, by straight-line interpolation in log(size) against log(error); null outside the measured range
+function sizeAt(curve, err) { const c = [...curve].sort((a, b) => a[0] - b[0]); for (let k = 0; k + 1 < c.length; k++) if (err >= c[k][0] && err <= c[k+1][0]) { const t = (Math.log(err) - Math.log(c[k][0])) / (Math.log(c[k+1][0]) - Math.log(c[k][0])); return Math.exp(Math.log(c[k][1]) + t * (Math.log(c[k+1][1]) - Math.log(c[k][1]))); } return null; }
+function equalErrorTable() {
+  const T = [0.015, 0.008, 0.004, 0.002, 0.0012], r5 = curves.get('RSI5');
+  console.log(`\nSize in KB at equal surface error (interpolated; 10-bit normals; blank = outside that codec's measured range):\n\n| Method | ${T.map(t => t + '%').join(' | ')} |\n|---|${T.map(() => '---:').join('|')}|`);
+  for (const [k, c] of curves) console.log(`| ${k} | ${T.map(t => { const v = sizeAt(c, t), b = r5 && sizeAt(r5, t); return v == null ? '' : (v / 1024).toFixed(1) + (b && k !== 'RSI5' ? ` (${(v / b).toFixed(2)}x RSI5)` : ''); }).join(' | ')} |`);
+  curves.clear();
+}
 
 // RD_SCANS=bunny,armadillo runs the standard scanned meshes instead (see scan_cases.mjs), at three settings, with G-PCC rows.
 const scanCases = process.env.RD_SCANS ? loadScans(process.env.RD_SCANS.split(','), FIT).map(s => ({ label: s.label, surf: wrapMeshSurf(s.label, s.mesh, s.grid), meshRef: s.mesh, target: s.mesh.nV, lv0: 600, scan: true })) : null;
@@ -360,4 +370,5 @@ for (const c of scanCases ?? [...cases.filter(c => c.target === 12000 && c.meshR
     // trisoup (G-PCC's surface mode) needs a dense voxelisation, so it is fed the 400,000 surface samples, not the Poisson points
     for (const [b, t] of [[9, 2], [9, 3], [10, 3]]) grow(`G-PCC trisoup, node ${2 ** t}, ${b}-bit grid, dense input, positions only`, gpcc(oP, 400000, b, o, surf.span, [`--trisoupNodeSizeLog2=${t}`]));
   }
+  equalErrorTable();
 }

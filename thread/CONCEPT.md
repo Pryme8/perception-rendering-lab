@@ -117,7 +117,7 @@ The nearest-unvisited walk in `thread/index.html` and the comparison scripts now
 
 The thread did not become a renderer; it became a storage order, and then a line of packet codecs
 (`PACKET_ORDER.md`). The last of them, `RSI5`, re-samples the surface and sends one height residual per point.
-On the Stanford bunny and Armadillo it is 1.25 to 1.5 times smaller than Draco's mesh mode at equal or better
+On the Stanford bunny and Armadillo it is 1.2 to 1.4 times smaller than Draco's mesh mode at equal
 surface accuracy and decodes 4 to 8 times slower. It returns new points, not the original mesh, and its
 principle is that of normal meshes (2000) and progressive point set surfaces (2003). The measurements, the
 prior-art list and what is still missing are in `../PAPER_NOTES.md` (2026-12-25) and Section 5.1 of the report.

@@ -536,3 +536,22 @@ Reading:
 - **Decode speed**: RSI5 is 4 to 8 times slower than Draco mesh (151 against 26 ms; 1.15 s against 0.16 s). The G-PCC times include starting the program and writing a text file, so they are not comparable.
 - Normal error is about 1.3 degrees (bunny) and 3.2 degrees (Armadillo) for every method: the floor of matching against sampled reference normals.
 - Limits: two scans, no colours, one run, 10-bit normals only, RSI5 not run below 12 bits. Still no published codec that re-samples in RSI5's regime (normal meshes, progressive point set surfaces); V-DMC not built.
+
+### 2026-12-25, equal-error tables (orchestrator; `equalErrorTable` in `thread/rd_compare.mjs`)
+
+Size compared at equal surface error, not equal bit setting: each codec's (error, size) points with 10-bit normals are joined by straight lines in log size against log error and read off at fixed errors; nothing is extrapolated. Scans computed from the figures recorded above (three points a curve); generated shapes from one run of `node thread/rd_compare.mjs`.
+
+Size of the other codec divided by size of RSI5 (above 1 means RSI5 is smaller):
+
+| Case | Error range read | Draco mesh | G-PCC octree, positions only | Re-sampling baseline |
+|---|---|---|---|---|
+| Stanford bunny | 0.001% to 0.01% | 1.21 to 1.40 | 1.19 to 1.39 (0.005% to 0.015%) | |
+| Stanford Armadillo | 0.001% to 0.01% | 1.36 to 1.43 | 0.93 to 1.20 (0.005% to 0.015%) | |
+| sphere, generated | 0.0012% to 0.008% | 2.76 to 3.61 | | 0.51 to 0.56 |
+| knot, generated | 0.0012% to 0.008% | 2.46 to 2.90 | | |
+| sculpted mesh, smooth colours | 0.0012% to 0.008% | 1.48 to 1.67 | | 0.59 to 0.76 |
+| sculpted mesh, real colours | 0.0012% to 0.008% | 1.39 to 1.56 | | 0.87 to 1.03 |
+| lidar mesh, irregular vertices | 0.0012% to 0.008% | 1.36 to 1.46 | | |
+| lidar mesh, regular grid | 0.0012% to 0.008% | 0.93 to 0.95 | | 0.61 to 0.79 |
+
+The figure to quote for scans is therefore 1.2 to 1.4 times smaller than Draco mesh at equal surface error (was "1.25 to 1.5 at the same bit setting"). The fast mode costs 0% to 11% more bytes at equal error. Interpolation between three points is coarse; more settings per curve are owed.
