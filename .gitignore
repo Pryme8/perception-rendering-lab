@@ -7,3 +7,5 @@ paper/video/footage/
 paper/video/m2/*.autosave.json
 paper/video/m2/check-*.png
 paper/video/m2/samples/
+
+.comms/

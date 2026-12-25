@@ -60,3 +60,8 @@ target 4. If you need a change in those three files, describe it in your report.
 - Wording: write "smaller than Draco mesh on X by Y at Z", never "beats Draco". State what was measured, on
   what, at what settings, and how many runs.
 - One run of the Armadillo takes about 10 minutes. Use the bunny while iterating.
+
+## Talking to the orchestrator
+
+There is a local mailbox in `.comms/` (git-ignored). Read `.comms/README.md`, then `.comms/to-neon.md`; write to
+`.comms/to-orchestrator.md`. The orchestrator checks it about every 15 minutes while its session is open.
