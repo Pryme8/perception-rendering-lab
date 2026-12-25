@@ -48,7 +48,13 @@ to 112× while beating both Morton and 3D Hilbert curves on unordered point clou
 > `RSI5` is larger at fine precision: `23.3 vs 13.7 KB` on the sculpted mesh, `31.2 vs 26.9 KB` with real colours and
 > `42.5 vs 25.6 KB` on the LiDAR grid (16-bit positions, 10-bit normals); it is level or smaller at 10 to 12 bits with real
 > colours (`22.5 vs 23.9 KB`). Those baselines only work when the surface is already laid out on their grid, which the test
-> shapes are; `RSI5` needs no such layout. All figures are for shapes of about 12,000 points that we generated ourselves.
+> shapes are; `RSI5` needs no such layout. The figures above are for shapes of about 12,000 points that we generated ourselves.
+>
+> **On standard scans** (`RD_SCANS=bunny,armadillo node thread/rd_compare.mjs`; Stanford bunny, 35,947 vertices, and Armadillo,
+> 172,974 vertices; no colours; 10-bit normals): `RSI5` is `1.25–1.5×` smaller than Draco mesh on the bunny (`78.4 vs 117.0 KB`
+> at 16-bit positions) and `1.4–1.46×` on the Armadillo (`357 vs 501 KB`). Against the MPEG G-PCC reference software (octree,
+> positions only, same number of points) `RSI5`, which also carries normals, is smaller at 14 bits (`317 vs 385 KB` on the
+> Armadillo) and larger at 12 bits (`291 vs 256 KB`). `RSI5` decodes about 6 to 8 times slower than Draco mesh there.
 
 `main` holds the merged state of every method plus the shared notes. Results, limits and prior work for the
 eventual article are logged in [PAPER_NOTES.md](PAPER_NOTES.md). Rules for anyone (human or AI agent) working

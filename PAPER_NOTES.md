@@ -501,3 +501,38 @@ Reading:
 - The baselines are favoured: the sphere and sculpted mesh were generated on a subdivided icosahedron and the lidar mesh on a grid, so the baseline re-samples with no error and knows the layout. A real normal-mesh pipeline must first re-mesh an arbitrary surface. The baselines cannot code the knot or the irregular lidar mesh at all; RSI5 can. RSI5's distinguishing property is that it needs no parameterisation, not its rate.
 - Baseline size is not monotonic in position bits (coarse positions make geometry-predicted normals noisy). Decode 10 to 29 ms in plain JS against about 50 ms for RSI5 in WASM.
 - Still owed: a published codec (G-PCC or V-DMC test model, or a normal-mesh implementation) and a standard scanned mesh at realistic size. Both need downloads.
+
+### 2026-12-25, RSI5 on standard scans against Draco and MPEG G-PCC (orchestrator, `thread/scan_cases.mjs`, `RD_SCANS=bunny,armadillo node thread/rd_compare.mjs`)
+
+Downloaded with the owner's say-so, kept in the git-ignored `thread/external/`: Stanford bunny (`bun_zipper.ply`, 35,947 vertices, 69,451 triangles) and Armadillo (172,974 vertices, 345,944 triangles) from the Stanford 3D Scanning Repository; MPEG G-PCC reference software TMC13 (github.com/MPEGGroup/mpeg-pcc-tmc13, built with Visual Studio 2022). Meshes centred and scaled to radius 1.15 in the 3-unit box; area-weighted vertex normals; one grey colour (the scans have none). RSI5 makes as many points as the mesh has vertices. Draco KD and G-PCC octree get a Poisson sampling with that many points; G-PCC codes positions only, on a grid of the stated bits, lossless on that grid. One run each. Error is RMS distance of decoded points to the mesh, % of radius.
+
+| Scan | Method | Setting | KB | bytes/pt | surface err % | decode ms |
+|---|---|---|---:|---:|---:|---:|
+| Bunny | RSI5 | 12/10 | 61.6 | 1.76 | 0.0158 | 164 |
+| Bunny | RSI5 | 14/10 | 69.3 | 1.97 | 0.0043 | 151 |
+| Bunny | RSI5 | 16/10 | 78.4 | 2.23 | 0.0010 | 151 |
+| Bunny | RSI5-Fast | 14/10 | 70.0 | 2.00 | 0.0043 | 81 |
+| Bunny | Draco mesh | 12/10 | 77.1 | 2.27 | 0.0105 | 38 |
+| Bunny | Draco mesh | 14/10 | 91.4 | 2.69 | 0.0026 | 25 |
+| Bunny | Draco mesh | 16/10 | 117.0 | 3.44 | 0.0007 | 26 |
+| Bunny | Draco KD | 12/10 to 16/10 | 193.6 to 252.4 | 5.5 to 7.2 | 0.0105 to 0.0007 | 5 to 10 |
+| Bunny | G-PCC octree, positions only | 10 / 11 / 12 / 14 bits | 43.3 / 56.6 / 70.0 / 96.6 | 1.23 to 2.75 | 0.074 / 0.037 / 0.0185 / 0.0046 | 160 to 280 (whole process) |
+| Bunny | G-PCC trisoup, positions only, dense input | node 4 at 9 bits / node 8 at 9 / node 8 at 10 | 11.9 / 3.9 / 15.9 | | 0.25 / 0.26 / 0.16 | |
+| Armadillo | RSI5 | 12/10 | 290.7 | 1.72 | 0.0154 | 1205 |
+| Armadillo | RSI5 | 14/10 | 317.0 | 1.88 | 0.0042 | 1148 |
+| Armadillo | RSI5 | 16/10 | 357.2 | 2.11 | 0.0010 | 1158 |
+| Armadillo | RSI5-Fast | 14/10 | 320.2 | 1.90 | 0.0042 | 630 |
+| Armadillo | Draco mesh | 12/10 | 425.2 | 2.52 | 0.0115 | 195 |
+| Armadillo | Draco mesh | 14/10 | 448.7 | 2.66 | 0.0029 | 138 |
+| Armadillo | Draco mesh | 16/10 | 500.7 | 2.96 | 0.0007 | 157 |
+| Armadillo | Draco KD | 12/10 to 16/10 | 852.5 to 1126.8 | 5.1 to 6.7 | 0.0115 to 0.0007 | 25 to 63 |
+| Armadillo | G-PCC octree, positions only | 10 / 11 / 12 / 14 bits | 128.4 / 192.2 / 256.4 / 384.8 | 0.76 to 2.28 | 0.074 / 0.037 / 0.0184 / 0.0046 | 750 to 890 (whole process) |
+| Armadillo | G-PCC trisoup, positions only, dense input | node 4 at 9 bits / node 8 at 9 / node 8 at 10 | 11.2 / 3.6 / 14.9 | | 0.27 / 0.32 / 0.18 | |
+
+Reading:
+- **Against Draco mesh** RSI5 is 1.25 to 1.49 times smaller on the bunny and 1.40 to 1.46 times on the Armadillo at the same bit setting. Its error at equal bits is about 1.5 times Draco's; RSI5 at 14 bits is still smaller than Draco at 12 bits with less than half the error (69.3 against 77.1 KB; 317 against 425 KB). This is the supportable figure: about 1.3 to 1.5 times smaller than Draco mesh on standard scans, not the 2 to 4 times of the synthetic shapes.
+- **Against G-PCC octree** (positions only, while RSI5 also carries 10-bit normals and a constant colour): RSI5 is smaller at 14 bits (bunny 69.3 against 96.6 KB, Armadillo 317 against 385 KB) and at 12 bits is smaller on the bunny (61.6 against 70.0) and larger on the Armadillo (291 against 256). The octree is built for dense voxel clouds; these are sparse points on a fine grid, which is not its best case.
+- **G-PCC trisoup**, its surface mode and the nearest thing to re-sampling in the standard, works at far coarser error (0.16% to 0.32% against 0.001% to 0.016%) and far smaller files (4 to 16 KB). The two do not overlap, so no ratio is given. RSI5 has no setting that coarse, and the error measure does not penalise sparse sampling, so a like-for-like test there needs a different measure (for example rendered image error).
+- **Decode speed**: RSI5 is 4 to 8 times slower than Draco mesh (151 against 26 ms; 1.15 s against 0.16 s). The G-PCC times include starting the program and writing a text file, so they are not comparable.
+- Normal error is about 1.3 degrees (bunny) and 3.2 degrees (Armadillo) for every method: the floor of matching against sampled reference normals.
+- Limits: two scans, no colours, one run, 10-bit normals only, RSI5 not run below 12 bits. Still no published codec that re-samples in RSI5's regime (normal meshes, progressive point set surfaces); V-DMC not built.
