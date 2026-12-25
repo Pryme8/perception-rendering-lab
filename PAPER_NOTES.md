@@ -654,3 +654,18 @@ The holes are gone (none reported) and the picture reverses from the earlier Arm
 Read from the rows (the interpolated table is unreliable here because the RSI5 curves are not monotonic): near 1.3 to 1.4, RSI5 56.6 KB against Draco 154.2 KB (2.7 times); near 0.78, RSI5 72.4 KB against about 190 KB for Draco (interpolated between its 10 and 11 bit rows; 2.6 times); near 0.64, 169.6 KB against about 203 KB (1.2 times); below that only Draco. Normals are comparable on this model (3.4 to 3.9 deg against 3.9 to 4.4 at 11 and 12 bits; reference floor about 3.2).
 
 Caution: the measure still misbehaves. With the same points, 14 bits scores worse than 12 at x1 (1.47 against 1.25) and 12 worse than 11 at x2 (0.88 against 0.82), which cannot be real: the backward term (quadric fit through decoded positions) is noisy on thin parts. Differences smaller than about 0.2 in these tables mean nothing. The earlier Armadillo entry (floor 3.65) is superseded: it was mostly uncovered thin parts from too small a starting set.
+
+### 2026-12-25, final scan tables on the corrected two-sided score (orchestrator; `RD_DENSITY=1 RD_SCANS=bunny` and `RD_DENSITY=1 RD_DENSITY_MULS=1,2 RD_SCANS=armadillo`, V2 pass 2, one run each)
+
+The backward term for point files is now piecewise linear: neighbours of a reference sample on its own sheet (slab around the reference tangent plane) are projected on that plane, the Delaunay triangle containing the sample is found, and its height over the sample is the distance. It cannot overshoot; the scores are now monotonic in bit depth, which the quadric fit was not. It is about 1.3 to 2 times stricter than the quadric ("smooth", still printed). This supersedes the two-sided figures in the four entries above; sizes and one-sided errors there stand. Not compared with Metro or any published tool; the reference is the input mesh's own facets, which favours a mesh codec.
+
+Two-sided error in 1e-4 of the bounding-box diagonal, V2 with no normals stored, (KB):
+
+| Model | RSI5 rows | Draco mesh, no normals stored |
+|---|---|---|
+| Bunny | x1: 2.53 (12.2), 2.28 (15.2), 2.27 (19.0) at 10, 11, 12 bits; x2: 1.33 (22.3), 1.28 (28.7); adaptive x2 11 bits: 1.23 (23.1); x4 12 bits: 0.78 (43.9); adaptive x4: 0.72 (45.4) | 2.54 (29.0), 1.24 (34.6), 0.62 (42.0), 0.31 (51.6), 0.08 (74.2) at 9, 10, 11, 12, 14 bits |
+| Armadillo | x1: 1.67 (46.8), 1.16 (56.6), 1.06 (70.7), 1.03 (109.4) at 10, 11, 12, 14 bits; x2: 0.94 (82.6), 0.78 (103.1), 0.68 (169.6) at 11, 12, 14; adaptive 11 bits: x1.5 0.89 (72.4), x2 0.78 (87.1) | 2.67 (144.7), 1.41 (154.2), 0.69 (197.2), 0.34 (247.6), 0.08 (340.7) |
+
+Reading, Draco's size over RSI5's at about equal two-sided error (Draco interpolated between its rows where needed): bunny 1.9 at 2.3, 1.5 at 1.24, about 0.9 at 0.75 (Draco smaller), and only Draco below 0.72; Armadillo about 2.5 to 3 at 1.1, about 2 at 0.78, 1.2 at 0.68, and only Draco below. Normal error: bunny RSI5 2.1 to 2.9 deg against Draco 1.6 to 2.3; Armadillo 3.4 to 4.3 against 3.9 to 5.8.
+
+Status of the RSI5 work at the owner's decision to stop here: a re-sampling point codec of the normal-mesh family (2000 to 2003) that, with no normals stored, makes files 1.5 to 3 times smaller than Draco mesh (also without normals) at coarse to medium two-sided accuracy on two standard scans, is level or larger at finer accuracy, cannot reach a mesh's finest accuracy at any size, decodes about 3 times slower (second agent's timing, unchecked), and has not been run against a published codec of its own family.

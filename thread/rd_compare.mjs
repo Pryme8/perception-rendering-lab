@@ -75,40 +75,61 @@ function solve6(A, b) { // Gaussian elimination with partial pivoting; null if s
     for (let r = i + 1; r < 6; r++) { const f = A[r][i] / A[i][i]; for (let k = i; k < 6; k++) A[r][k] -= f * A[i][k]; b[r] -= f * b[i]; } }
   const x = new Array(6); for (let i = 5; i >= 0; i--) { let t = b[i]; for (let k = i + 1; k < 6; k++) t -= A[i][k] * x[k]; x[i] = t / A[i][i]; } return x;
 }
-function mlsBackward(P, n, area, oP, maxSamples = 100000) {
+// Backward distance for a point set, two reconstructions, both from decoded POSITIONS only:
+//  lin    piecewise linear: the neighbours of a sample q of T are projected on q's tangent plane, the Delaunay triangle of those
+//         projections that contains q is found, and the distance is the height of that triangle over q. It interpolates, so it
+//         cannot overshoot, and it is the same kind of surface a mesh codec is scored on. This is the one used for the two-sided value.
+//  smooth a weighted quadric through the same neighbours (kinder to points on smooth parts, but it can oscillate; reported beside lin).
+// Neighbours are the 12 nearest decoded points that lie on q's own sheet: within a slab |h| <= sp + 0.6 |t| around q's tangent plane
+// (h along the reference normal at q, t across it), so the far side of a thin part is not mixed in. The reference normal is used only
+// for this selection and the projection, the same for every codec. Where q is outside the hull of its neighbours or has fewer than
+// three, the distance to the nearest decoded point (or the search radius) is charged and counted as open.
+function mlsBackward(P, n, area, oP, oN, maxSamples = 100000) {
   const sp = Math.sqrt(area / n), cg = sp * 3, inv = 1 / cg, map = new Map(), key = (a, b, c) => (a * 73856093) ^ (b * 19349663) ^ (c * 83492791);
   for (let i = 0; i < n; i++) { const k = key(Math.floor(P[i*3]*inv), Math.floor(P[i*3+1]*inv), Math.floor(P[i*3+2]*inv)); (map.get(k) ?? map.set(k, []).get(k)).push(i); }
-  const M = oP.length / 3, st = Math.max(1, Math.floor(M / maxSamples)), K = 16; let s2 = 0, cnt = 0, holes = 0; const cand = [];
-  for (let i = 0; i < M; i += st) { const qx = oP[i*3], qy = oP[i*3+1], qz = oP[i*3+2], cx = Math.floor(qx*inv), cy = Math.floor(qy*inv), cz = Math.floor(qz*inv); cand.length = 0;
+  const M = oP.length / 3, st = Math.max(1, Math.floor(M / maxSamples)), K = 12; let sL = 0, sS = 0, cnt = 0, open = 0; const cand = [];
+  for (let i = 0; i < M; i += st) { const qx = oP[i*3], qy = oP[i*3+1], qz = oP[i*3+2]; let nx = oN[i*3], ny = oN[i*3+1], nz = oN[i*3+2]; const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+    const cx = Math.floor(qx*inv), cy = Math.floor(qy*inv), cz = Math.floor(qz*inv); cand.length = 0; let dNear = cg;
     for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const l = map.get(key(cx+dx, cy+dy, cz+dz)); if (!l) continue;
-      for (const j of l) { const d = (qx-P[j*3])**2 + (qy-P[j*3+1])**2 + (qz-P[j*3+2])**2; if (d <= cg * cg) cand.push([d, j]); } }
+      for (const j of l) { const x = P[j*3]-qx, y = P[j*3+1]-qy, z = P[j*3+2]-qz, d2 = x*x + y*y + z*z; if (d2 > cg * cg) continue; if (d2 < dNear * dNear) dNear = Math.sqrt(d2);
+        const h = x*nx + y*ny + z*nz, t = Math.sqrt(Math.max(0, d2 - h*h)); if (Math.abs(h) <= sp + 0.6 * t) cand.push([d2, x, y, z, h]); } }
     cnt++;
-    if (cand.length < 6) { const d = cand.length ? Math.sqrt(Math.min(...cand.map(c => c[0]))) : cg; s2 += d * d; holes++; continue; }
-    cand.sort((a, b) => a[0] - b[0]); const k = Math.min(K, cand.length), h2 = Math.max(cand[k-1][0], 1e-30) * 0.5;
-    let mx = 0, my = 0, mz = 0, wS = 0; for (let t = 0; t < k; t++) { const j = cand[t][1], w = Math.exp(-cand[t][0] / h2); mx += w*P[j*3]; my += w*P[j*3+1]; mz += w*P[j*3+2]; wS += w; } mx /= wS; my /= wS; mz /= wS;
-    const C = [0, 0, 0, 0, 0, 0]; for (let t = 0; t < k; t++) { const j = cand[t][1], w = Math.exp(-cand[t][0] / h2), x = P[j*3]-mx, y = P[j*3+1]-my, z = P[j*3+2]-mz; C[0] += w*x*x; C[1] += w*x*y; C[2] += w*x*z; C[3] += w*y*y; C[4] += w*y*z; C[5] += w*z*z; }
-    const nr = eigSmallest(C), ax = Math.abs(nr[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-    let ux = ax[1]*nr[2] - ax[2]*nr[1], uy = ax[2]*nr[0] - ax[0]*nr[2], uz = ax[0]*nr[1] - ax[1]*nr[0]; const ul = Math.hypot(ux, uy, uz); ux /= ul; uy /= ul; uz /= ul;
-    const vx = nr[1]*uz - nr[2]*uy, vy = nr[2]*ux - nr[0]*uz, vz = nr[0]*uy - nr[1]*ux;
-    const A = Array.from({ length: 6 }, () => new Array(6).fill(0)), b = new Array(6).fill(0);   // quadric height over the plane, origin under q
-    for (let t = 0; t < k; t++) { const j = cand[t][1], w = Math.exp(-cand[t][0] / h2), x = P[j*3]-qx, y = P[j*3+1]-qy, z = P[j*3+2]-qz, u = x*ux + y*uy + z*uz, v = x*vx + y*vy + z*vz, hgt = x*nr[0] + y*nr[1] + z*nr[2], f = [1, u, v, u*u, u*v, v*v];
-      for (let r = 0; r < 6; r++) { b[r] += w * f[r] * hgt; for (let c2 = 0; c2 < 6; c2++) A[r][c2] += w * f[r] * f[c2]; } }
-    const sol = solve6(A, b); let d = sol ? Math.abs(sol[0]) : Math.abs((mx-qx)*nr[0] + (my-qy)*nr[1] + (mz-qz)*nr[2]);
-    if (!Number.isFinite(d)) d = Math.sqrt(cand[0][0]);                      // unclamped: a bad fit is charged as it is
-    s2 += d * d; }
-  return { rms: Math.sqrt(s2 / cnt), holes: holes / cnt };
+    if (cand.length < 3) { sL += dNear * dNear; sS += dNear * dNear; open++; continue; }
+    cand.sort((a, b) => a[0] - b[0]); const k = Math.min(K, cand.length);
+    const ax = Math.abs(nx) < 0.9 ? [1, 0, 0] : [0, 1, 0]; let ux = ax[1]*nz - ax[2]*ny, uy = ax[2]*nx - ax[0]*nz, uz = ax[0]*ny - ax[1]*nx; const ul = Math.hypot(ux, uy, uz); ux /= ul; uy /= ul; uz /= ul;
+    const vx = ny*uz - nz*uy, vy = nz*ux - nx*uz, vz = nx*uy - ny*ux, U = new Float64Array(k), V = new Float64Array(k), H = new Float64Array(k);
+    for (let t = 0; t < k; t++) { const c = cand[t]; U[t] = c[1]*ux + c[2]*uy + c[3]*uz; V[t] = c[1]*vx + c[2]*vy + c[3]*vz; H[t] = c[4]; }
+    // the Delaunay triangle of the projections that contains the origin
+    let dl = -1;
+    search: for (let a = 0; a < k; a++) for (let b = a + 1; b < k; b++) for (let c = b + 1; c < k; c++) {
+      const det = (U[b]-U[a]) * (V[c]-V[a]) - (U[c]-U[a]) * (V[b]-V[a]); if (Math.abs(det) < 1e-300) continue;
+      const wb = ((0-U[a]) * (V[c]-V[a]) - (U[c]-U[a]) * (0-V[a])) / det, wc = ((U[b]-U[a]) * (0-V[a]) - (0-U[a]) * (V[b]-V[a])) / det, wa = 1 - wb - wc;
+      if (wa < -1e-9 || wb < -1e-9 || wc < -1e-9) continue;
+      const a2 = U[a]*U[a] + V[a]*V[a], b2 = U[b]*U[b] + V[b]*V[b], c2 = U[c]*U[c] + V[c]*V[c], dd = 2 * (U[a]*(V[b]-V[c]) + U[b]*(V[c]-V[a]) + U[c]*(V[a]-V[b]));
+      const ox = (a2*(V[b]-V[c]) + b2*(V[c]-V[a]) + c2*(V[a]-V[b])) / dd, oy = (a2*(U[c]-U[b]) + b2*(U[a]-U[c]) + c2*(U[b]-U[a])) / dd, r2 = (U[a]-ox)**2 + (V[a]-oy)**2;
+      let empty = true; for (let e = 0; e < k; e++) { if (e === a || e === b || e === c) continue; if ((U[e]-ox)**2 + (V[e]-oy)**2 < r2 * (1 - 1e-9)) { empty = false; break; } }
+      if (empty) { dl = Math.abs(wa*H[a] + wb*H[b] + wc*H[c]); break search; } }
+    if (dl < 0) { sL += dNear * dNear; sS += dNear * dNear; open++; continue; }
+    sL += dl * dl;
+    // smooth: weighted quadric height over the tangent plane, evaluated at q
+    let ds = dl;
+    if (k >= 6) { const h2 = Math.max(cand[k-1][0], 1e-30) * 0.5, A = Array.from({ length: 6 }, () => new Array(6).fill(0)), bb = new Array(6).fill(0);
+      for (let t = 0; t < k; t++) { const w = Math.exp(-cand[t][0] / h2), f = [1, U[t], V[t], U[t]*U[t], U[t]*V[t], V[t]*V[t]]; for (let r = 0; r < 6; r++) { bb[r] += w * f[r] * H[t]; for (let c2 = 0; c2 < 6; c2++) A[r][c2] += w * f[r] * f[c2]; } }
+      const sol = solve6(A, bb); if (sol && Number.isFinite(sol[0])) ds = Math.abs(sol[0]); }
+    sS += ds * ds; }
+  return { rms: Math.sqrt(sL / cnt), smooth: Math.sqrt(sS / cnt), holes: open / cnt };
 }
 // r: a decoded result { n, P, [tris, nT] }. T: the original mesh surface (wrapMeshSurf) with its dense samples oP, oN.
 function twoSided(T, r, oP, oN, fwdPts) {
-  const D = T.bboxDiag, u = v => v / D * 1e4; let fwd, bwd, holes = 0, miss = 0; const m0 = T.misses || 0;
+  const D = T.bboxDiag, u = v => v / D * 1e4; let fwd, bwd, holes = 0, miss = 0, smooth = null; const m0 = T.misses || 0;
   if (r.tris) { // mesh reconstruction: sample its faces, and query T's samples against it
     const R = wrapMeshSurf('recon', { pos: Float64Array.from(r.P), nor: new Float64Array(r.n * 3).fill(1), col: new Float64Array(r.n * 3), tris: r.tris, nT: r.nT, nV: r.n }, T.gridN);
     let sd = 7; const rnd = () => (sd = Math.imul(sd ^ sd >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((sd ^ sd >>> 13) >>> 0) / 2 ** 32); let f2 = 0; const NS = 100000;
     for (let i = 0; i < NS; i++) { const q = R.sampleWithAttrs(rnd), e = T.pointErr(q.p[0], q.p[1], q.p[2], q.n[0], q.n[1], q.n[2]); f2 += e * e; } fwd = Math.sqrt(f2 / NS);
     const M = oP.length / 3, st = Math.max(1, Math.floor(M / 100000)); let b2 = 0, cnt = 0;
     for (let i = 0; i < M; i += st) { const e = R.pointErr(oP[i*3], oP[i*3+1], oP[i*3+2], oN[i*3], oN[i*3+1], oN[i*3+2]); b2 += e * e; cnt++; } bwd = Math.sqrt(b2 / cnt); miss = ((R.misses || 0) + (T.misses || 0) - m0) / (NS + cnt);
-  } else { fwd = fwdPts; const b = mlsBackward(r.P, r.n, T.area, oP); bwd = b.rms; holes = b.holes; }
-  return { fwd: u(fwd), bwd: u(bwd), l2: u(Math.max(fwd, bwd)), holes, miss };
+  } else { fwd = fwdPts; const b = mlsBackward(r.P, r.n, T.area, oP, oN); bwd = b.rms; holes = b.holes; smooth = b.smooth; }
+  return { fwd: u(fwd), bwd: u(bwd), l2: u(Math.max(fwd, bwd)), holes, miss, smooth: smooth == null ? null : u(Math.max(fwd, smooth)) };
 }
 
 function readAttr(dec, geo, type, n, comps) {
@@ -407,7 +428,7 @@ const CURVE_KEYS = [/^\**(.+?), pos \d+ bits, normal 10\**$/, /^(G-PCC octree, p
 const row = (name, r, e) => {
   let m = null; for (const re of CURVE_KEYS) if ((m = name.match(re))) break;
   let ts = null; if (m && cur && cur.surf.isMesh && cur.surf.bboxDiag && r.P && process.env.RD_L2 !== '0') ts = twoSided(cur.surf, r, cur.oP, cur.oN, e.surf / 100 * FIT);
-  console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} | ${e.gap == null || isNaN(e.gap) ? '' : e.gap.toFixed(3)} | ${ts ? `${ts.fwd.toFixed(3)} | ${ts.bwd.toFixed(3)} | ${ts.l2.toFixed(3)}${ts.holes > 0.001 ? ` (holes ${(ts.holes * 100).toFixed(1)}%)` : ''}${ts.miss > 0 ? ` (search misses ${(ts.miss * 100).toFixed(2)}%)` : ''}` : ' | | '} |`);
+  console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} | ${e.gap == null || isNaN(e.gap) ? '' : e.gap.toFixed(3)} | ${ts ? `${ts.fwd.toFixed(3)} | ${ts.bwd.toFixed(3)} | ${ts.l2.toFixed(3)}${ts.smooth != null ? ` (smooth ${ts.smooth.toFixed(3)})` : ''}${ts.holes > 0.001 ? ` (open ${(ts.holes * 100).toFixed(1)}%)` : ''}${ts.miss > 0 ? ` (search misses ${(ts.miss * 100).toFixed(2)}%)` : ''}` : ' | | '} |`);
   if (m) { (curves.get(m[1]) ?? curves.set(m[1], []).get(m[1])).push([e.surf, r.bytes]); if (ts) (curves2.get(m[1]) ?? curves2.set(m[1], []).get(m[1])).push([ts.l2, r.bytes]); }
 };
 // file size at a given surface error, by straight-line interpolation in log(size) against log(error); null outside the measured range
@@ -418,7 +439,7 @@ function equalErrorTable() {
   for (const [k, c] of curves) console.log(`| ${k} | ${T.map(t => { const v = sizeAt(c, t), b = r5 && sizeAt(r5, t); return v == null ? '' : (v / 1024).toFixed(1) + (b && k !== 'RSI5' ? ` (${(v / b).toFixed(2)}x RSI5)` : ''); }).join(' | ')} |`);
   curves.clear();
   if (curves2.size) { const T2 = [5.1, 2.5, 1.4, 0.95, 0.6, 0.4], b5 = curves2.get('RSI5');
-    console.log(`\nSize in KB at equal TWO-SIDED error, in 1e-4 of the bounding-box diagonal (max of reconstruction-to-original and original-to-reconstruction RMS; point sets are reconstructed by a moving-least-squares surface through decoded positions; blank = outside the measured range):\n\n| Method | measured range | ${T2.join(' | ')} |\n|---|---|${T2.map(() => '---:').join('|')}|`);
+    console.log(`\nSize in KB at equal TWO-SIDED error, in 1e-4 of the bounding-box diagonal (max of reconstruction-to-original and original-to-reconstruction RMS; point sets are reconstructed piecewise linearly from decoded positions; blank = outside the measured range):\n\n| Method | measured range | ${T2.join(' | ')} |\n|---|---|${T2.map(() => '---:').join('|')}|`);
     for (const [k, c] of curves2) { const es = c.map(x => x[0]); console.log(`| ${k} | ${Math.min(...es).toFixed(2)} to ${Math.max(...es).toFixed(2)} | ${T2.map(t => { const v = sizeAt(c, t), b = b5 && sizeAt(b5, t); return v == null ? '' : (v / 1024).toFixed(1) + (b && k !== 'RSI5' ? ` (${(v / b).toFixed(2)}x RSI5)` : ''); }).join(' | ')} |`); }
     curves2.clear(); }
 }
