@@ -308,10 +308,14 @@ async function start() {
   device.addEventListener('uncapturederror', e => console.error(e.error.message));
   const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
   const common = WGSL(filterable, false, false), commonSh = WGSL(filterable, false, true);
-  const draw = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: device.createShaderModule({ code: commonSh + DRAW }) },
+  // Every pipeline is started here at once: compiled one after another they took about 25 s. The first picture waits only for the
+  // proxy and triangle pipelines; the every-pixel renderer and the two measuring pipelines (the slowest to compile) arrive later.
+  const pipeT = {}, timed = (name, p) => { const t = performance.now(); return p.then(x => { pipeT[name] = Math.round(performance.now() - t); return x; }); };
+  let draw, meas, shRefPipe;
+  const drawP = device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: device.createShaderModule({ code: commonSh + DRAW }) },
     fragment: { module: device.createShaderModule({ code: commonSh + DRAW }), targets: [{ format }] } });
-  const meas = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: common + MEASURE }) } });
-  const shRefPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: commonSh + SHADOW_REF }) } });
+  const measP = device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: common + MEASURE }) } });
+  const shRefP = device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: commonSh + SHADOW_REF }) } });
   const ubo = device.createBuffer({ size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const mubo = device.createBuffer({ size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const pbo = device.createBuffer({ size: 128 * 128, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -342,9 +346,9 @@ async function start() {
   const attr = (loc, offset) => ({ shaderLocation: loc, offset, format: 'float32x3' });
   const rpipe = (vs, fsName, buffers, compare, write) => device.createRenderPipelineAsync({ layout: rlayout, vertex: { module: rmod, entryPoint: vs, buffers }, fragment: { module: rmod, entryPoint: fsName, targets: [{ format }] },
     primitive: { cullMode: buffers.length ? 'back' : 'none' }, depthStencil: { format: 'depth32float', depthCompare: compare, depthWriteEnabled: write } });
-  const rstatic = await rpipe('vsStatic', 'fsStatic', [{ arrayStride: 24, attributes: [attr(0, 0), attr(1, 12)] }], 'less', true);
-  const rmorph = await rpipe('vsMorph', 'fsMorph', [{ arrayStride: 12, attributes: [attr(0, 0)] }, { arrayStride: 12, attributes: [attr(1, 0)] }], 'less', true);
-  const rback = await rpipe('vsBack', 'fsBack', [], 'less-equal', false);
+  const rstaticP = rpipe('vsStatic', 'fsStatic', [{ arrayStride: 24, attributes: [attr(0, 0), attr(1, 12)] }], 'less', true);
+  const rmorphP = rpipe('vsMorph', 'fsMorph', [{ arrayStride: 12, attributes: [attr(0, 0)] }, { arrayStride: 12, attributes: [attr(1, 0)] }], 'less', true);
+  const rbackP = rpipe('vsBack', 'fsBack', [], 'less-equal', false);
   const ibuf = device.createBuffer({ size: 128 * 80, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const rbind = device.createBindGroup({ layout: rbgl, entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: ibuf } }] });
   const buffer = (data, usage) => { const g = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(g, 0, data); return g; };
@@ -376,7 +380,7 @@ async function start() {
       const e = dot3(f(n), n) - h; e2 += e * e; max = Math.max(max, Math.abs(e)); }
     return { rms: Math.sqrt(e2 / 4000) * 100, max: max * 100, triangles: mesh(name, level).n / 3 };
   }
-  let tex, drawBind, measBind, proxyBind, hideBind, proxies = {}, inners = {}, pdepth, hdepth, proxyPipes;
+  let tex, drawBind, measBind, makeMeasBind, proxyBind, hideBind, proxies = {}, inners = {}, pdepth, hdepth, proxyPipes;
   const outer = icosphere(1).V;                     // 42 directions, including the six axis directions
   const reach = (f, m) => outer.map(n => dot3(f(n), n) - dot3(m, n) + 2e-4);
   // Proxy of a part (or of a blend of two shapes: support values blend the same way the maps do). Rebuilt only when it changes.
@@ -416,14 +420,15 @@ async function start() {
     const pbuf = [{ arrayStride: 12, attributes: [attr(0, 0)] }];
     const hide = stride => device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [vbgl] }), vertex: { module: modNoSh, entryPoint: 'vsInner', buffers: [{ arrayStride: stride, attributes: [attr(0, 0)] }] },
       primitive: { cullMode: 'back' }, depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true } });
-    return { bgl, bglNoSh, vbgl,
-      outside: await pipe(mod, layout, 'vsProxy', 'fsProxy', pbuf, 'back', 'less', true),
-      inside: await pipe(mod, layout, 'vsProxy', 'fsProxyInside', pbuf, 'front', 'less', true),
-      back: await pipe(mod, layout, 'vsBack', 'fsBack', [], 'none', 'less-equal', false),
-      outsideNoSh: await pipe(modNoSh, layoutNoSh, 'vsProxy', 'fsProxy', pbuf, 'back', 'less', true),
-      insideNoSh: await pipe(modNoSh, layoutNoSh, 'vsProxy', 'fsProxyInside', pbuf, 'front', 'less', true),
-      backNoSh: await pipe(modNoSh, layoutNoSh, 'vsBack', 'fsBack', [], 'none', 'less-equal', false),
-      hide12: await hide(12), hide24: await hide(24) };
+    const [outside, inside, back, outsideNoSh, insideNoSh, backNoSh, hide12, hide24] = await Promise.all([
+      timed((profile ? 'p:' : '') + 'outside', pipe(mod, layout, 'vsProxy', 'fsProxy', pbuf, 'back', 'less', true)),
+      timed((profile ? 'p:' : '') + 'inside', pipe(mod, layout, 'vsProxy', 'fsProxyInside', pbuf, 'front', 'less', true)),
+      timed((profile ? 'p:' : '') + 'back', pipe(mod, layout, 'vsBack', 'fsBack', [], 'none', 'less-equal', false)),
+      timed((profile ? 'p:' : '') + 'outsideNoSh', pipe(modNoSh, layoutNoSh, 'vsProxy', 'fsProxy', pbuf, 'back', 'less', true)),
+      timed((profile ? 'p:' : '') + 'insideNoSh', pipe(modNoSh, layoutNoSh, 'vsProxy', 'fsProxyInside', pbuf, 'front', 'less', true)),
+      timed((profile ? 'p:' : '') + 'backNoSh', pipe(modNoSh, layoutNoSh, 'vsBack', 'fsBack', [], 'none', 'less-equal', false)),
+      hide(12), hide(24)]);
+    return { bgl, bglNoSh, vbgl, outside, inside, back, outsideNoSh, insideNoSh, backNoSh, hide12, hide24 };
   }
   const proxyGroups = (P, extra = []) => {
     const base = [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }, { binding: 2, resource: { buffer: undefined } }];
@@ -468,10 +473,9 @@ async function start() {
     bake(); tex?.destroy();
     tex = device.createTexture({ size: [S, S, NAMES.length], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: tex }, maps, { bytesPerRow: S * 16, rowsPerImage: S }, [S, S, NAMES.length]);
-    const ent = (u, p) => [{ binding: 0, resource: { buffer: u } }, { binding: 1, resource: { buffer: p } }, { binding: 2, resource: tex.createView({ dimension: '2d-array' }) },
-      ...(filterable ? [{ binding: 3, resource: smp }] : [])];
-    drawBind = device.createBindGroup({ layout: draw.getBindGroupLayout(0), entries: [...ent(ubo, pbo), { binding: 6, resource: { buffer: shGridBuf } }, { binding: 7, resource: { buffer: shListBuf } }] });
-    measBind = device.createBindGroup({ layout: meas.getBindGroupLayout(0), entries: [...ent(mubo, mpbo), { binding: 4, resource: { buffer: outb } }] });
+    drawBind = null;                // made on first use, once its pipeline has compiled
+    const view = tex.createView({ dimension: '2d-array' });
+    measBind = null; makeMeasBind = () => device.createBindGroup({ layout: meas.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: mubo } }, { binding: 1, resource: { buffer: mpbo } }, { binding: 2, resource: view }, ...(filterable ? [{ binding: 3, resource: smp }] : []), { binding: 4, resource: { buffer: outb } }] });
   }
   const uni = (c, w, h, np, iters, mode, shadows, mpart = 0, softVal = +$('soft').value, useTiles = opts.shTiles !== false) => new Float32Array([...c.pos, c.shift, ...c.right, c.tan * c.aspect, ...c.up, c.tan, ...c.fwd, 0,
     w, h, np, iters, mode, shadows, 2.5 / S, mpart, .45, .8, .35, softVal, dbg.t, $('polish').checked ? dbg.pol : 0, opts.solver, 0,
@@ -486,6 +490,7 @@ async function start() {
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     const tri = useTris(); let draws;
     const prox = $('renderer').value === 'proxy' && +$('mode').value < 2, cm = camera(), shOn = $('shadows').checked;
+    if (!tri && !prox && !draw) return;          // the every-pixel pipeline is still compiling
     if (!tri && shOn) updateShadowTiles(scene.parts, +$('soft').value);
     if (prox) { device.queue.writeBuffer(pbo, 0, packParts(scene.parts)); proxyTargets(w, h); proxyBind ??= proxyGroups(proxyPipes); }
     else if (tri) { draws = drawList(); if (!depth || depth.width !== w || depth.height !== h) { depth?.destroy(); depth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); } }
@@ -516,6 +521,7 @@ async function start() {
   // GPU time of the render pass itself, from the GPU's own timestamps: median of n samples, in milliseconds per pass.
   // The browser rounds timestamps to 0.1 ms; repeating the pass inside a sample divides that step by "repeat".
   async function bench(n = 25, repeat = 1) {
+    await late;
     if (!stamps) { frame(); await device.queue.onSubmittedWorkDone(); const t = performance.now(); for (let i = 0; i < 60; i++) frame();
       await device.queue.onSubmittedWorkDone(); return (performance.now() - t) / 60; }
     const v = [];
@@ -525,6 +531,7 @@ async function start() {
   }
   // Accuracy of one shape against its exact intersection, over rays from 8 viewpoints.
   async function accuracy(shape, iters = +$('iters').value) {
+    await late; measBind ??= makeMeasBind();
     const sc = { parts: [part(shape, [0, 0, 0], [1, 1, 1])], target: [0, 0, 0], dist: 4.6 };
     device.queue.writeBuffer(mpbo, 0, packParts(sc.parts));
     let n = 0, e2 = 0, emax = 0, s2 = 0, smax = 0, extra = 0, missing = 0, either = 0; const ang = [];
@@ -542,6 +549,7 @@ async function start() {
       extra: extra / either * 100, missing: missing / either * 100, rays: either };
   }
   async function profile() {
+    await late;
     const pm = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: WGSL(filterable, true) + PROFILE }) } });
     const out = device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC }), rd = device.createBuffer({ size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     const w = canvas.width, h = canvas.height;
@@ -588,7 +596,10 @@ async function start() {
   for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, e => ptr.delete(e.pointerId));
   canvas.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(.4, Math.min(2.5, cam.zoom * Math.exp(e.deltaY * .001))); }, { passive: false });
 
-  proxyPipes = await makeProxyPipes(false);
+  const pipeAt = performance.now();
+  const late = Promise.all([timed('draw', drawP).then(x => { draw = x; }), timed('measure', measP).then(x => { meas = x; }), timed('shadowRef', shRefP).then(x => { shRefPipe = x; })]);
+  const [rstatic, rmorph, rback, pp0] = await Promise.all([timed('triStatic', rstaticP), timed('triMorph', rmorphP), timed('triBack', rbackP), makeProxyPipes(false)]);
+  proxyPipes = pp0; const pipeMs = performance.now() - pipeAt;
   upload(); setScene('car'); let last = performance.now(), avg = 16, statAt = 0;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches; if (calm) $('auto').checked = false;
   function loop(ms) {
@@ -604,6 +615,7 @@ async function start() {
         (sp ? `\nSplit into ${sp.points.length} convex parts; they add ${sp.excess.toFixed(1)}% volume to the true solid and miss ${sp.missing.toFixed(1)}%` : ''); } }
   }
   async function shadowAccuracy(sceneName = 'car', amp = 0.06, rays = 64) {
+    await late;
     const keep = $('scene').value;
     setScene(sceneName);
     const sc = scene;
@@ -638,7 +650,7 @@ async function start() {
       penumbraMae: +(pAbs / Math.max(pn, 1)).toFixed(4), penumbraRmse: +Math.sqrt(pSq / Math.max(pn, 1)).toFixed(4),
       penumbraBias: +(pBias / Math.max(pn, 1)).toFixed(4), penumbraP95: +(pErrs[Math.floor(pErrs.length * .95)] ?? 0).toFixed(4) };
   }
-  window.wild = { frame, profile, profileProxy, opts, meshError, splits: SPLITS, splitMs, get triangles() { return tris; }, names: NAMES, dbg, stamps, bench, accuracy, shadowAccuracy, measure, setScene, setSize, cam, filterable, get scene() { return scene; }, device, adapter };
+  window.wild = { pipeT, pipeMs, late, frame, profile, profileProxy, opts, meshError, splits: SPLITS, splitMs, get triangles() { return tris; }, names: NAMES, dbg, stamps, bench, accuracy, shadowAccuracy, measure, setScene, setSize, cam, filterable, get scene() { return scene; }, device, adapter };
   requestAnimationFrame(loop);
   if (new URLSearchParams(location.search).get('bench') === '1') {
     const pre = document.createElement('pre'); pre.id = 'benchOut';
