@@ -53,7 +53,9 @@ one run each; `RD_SCANS=bunny,armadillo node thread/rd_compare.mjs`):
 
 - At the same bit setting RSI5 is 1.25 to 1.5 times smaller but its surface error is about 1.5 times Draco's.
   Interpolated to equal surface error (0.001% to 0.01% of model radius), Draco mesh is 1.21 to 1.40 times the
-  size of RSI5 on the bunny and 1.36 to 1.43 times on the Armadillo. That is the figure to quote.
+  size of RSI5 on the bunny and 1.36 to 1.43 times on the Armadillo. That holds only against Draco with stored
+  normals and on a one-sided error; see the top of this page, and `PAPER_NOTES.md` (2026-12-25) for the later
+  two-sided tables and the second version of the format, which this section does not cover.
 - Decode: 151 ms against 26 ms on the bunny, 1.15 s against 0.16 s on the Armadillo. A fast mode halves
   RSI5's time for up to 10% more bytes.
 - G-PCC is the MPEG point-cloud reference software. It codes positions only here, while RSI5 also carries
