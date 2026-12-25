@@ -506,7 +506,7 @@ function makeSoupSnapper(soup, x0, y0, z0, span, inside) {
   };
 }
 
-async function encodeRSI(scene, { progressive = true, subdiv = true } = {}) {
+async function encodeRSI(scene, { progressive = true, subdiv = true, posBits = 14, norBits = 10, camPose = null } = {}) {
   const t0 = performance.now();
   const { def, insts, builtParts } = scene;
   const partBlobs = [];
@@ -543,7 +543,7 @@ async function encodeRSI(scene, { progressive = true, subdiv = true } = {}) {
       for (let k = 0; k < lv0Len; k++) lv0Recs.set(progRecs.subarray(lv0Ord[k]*8, lv0Ord[k]*8 + 8), k * 8);
       const snapFn = makeSoupSnapper(bp.soup, x0, y0, z0, span, def.parts[pi].inside);
       await initSubdivWasm();
-      const res5 = encodePacketsSubdivWasm(lv0Recs, lv0Len, n, snapFn, { nLevels: 11, minSepMul: 0.72 });
+      const res5 = encodePacketsSubdivWasm(lv0Recs, lv0Len, n, snapFn, { nLevels: 11, minSepMul: 0.72, posBits, norBits });
       if (res5.n >= Math.floor(n * 0.85)) {
         comp = res5.bytes; codec = 3; n = res5.n;
         // Recompute exact crease clip planes for the canonical subdivided packet positions
@@ -594,18 +594,50 @@ async function encodeRSI(scene, { progressive = true, subdiv = true } = {}) {
         if (nx*nx + ny*ny + nz*nz > .25) clipRecs.push([k, q, nx, ny, nz, d]);
       }
     }
-    let clipComp = new Uint8Array(0);
+    let clipComp = new Uint8Array(0), clipFmt = 0;
     if (clipRecs.length) {
-      const cb = new ArrayBuffer(clipRecs.length * 20), cdv = new DataView(cb);
-      clipRecs.forEach((r, idx) => {
-        const bo = idx * 20;
-        cdv.setUint32(bo, (r[0] << 1) | r[1], true);
-        cdv.setFloat32(bo+4, r[2], true); cdv.setFloat32(bo+8, r[3], true);
-        cdv.setFloat32(bo+12, r[4], true); cdv.setFloat32(bo+16, r[5], true);
-      });
-      clipComp = await deflateRaw(new Uint8Array(cb));
+      // Compact quantized transposed clip planes (C2: delta u16 kf + oct i16 normal + center-relative i16 dist, 8 B raw vs 20 B f32)
+      let canQuant = true, prevKf = 0;
+      for (let idx = 0; idx < clipRecs.length; idx++) {
+        const kf = (clipRecs[idx][0] << 1) | clipRecs[idx][1];
+        if (kf - prevKf < 0 || kf - prevKf > 65535) { canQuant = false; break; }
+        prevKf = kf;
+      }
+      if (canQuant) {
+        const cnt = clipRecs.length, pl = new Uint8Array(cnt * 9);
+        const cx = x0 + span * 0.5, cy = y0 + span * 0.5, cz = z0 + span * 0.5;
+        prevKf = 0;
+        for (let idx = 0; idx < cnt; idx++) {
+          const r = clipRecs[idx], kf = (r[0] << 1) | r[1], dk = kf - prevKf; prevKf = kf;
+          const isBnd = (r[2]*r[2] + r[3]*r[3] + r[4]*r[4] > 2.25) ? 1 : 0, sc = isBnd ? 2 : 1;
+          const nx = r[2] / sc, ny = r[3] / sc, nz = r[4] / sc, dd = r[5] / sc;
+          const s = Math.abs(nx) + Math.abs(ny) + Math.abs(nz) || 1;
+          let u = nx / s, v = ny / s;
+          if (nz < 0) { const a = u; u = (1 - Math.abs(v)) * Math.sign(a || 1); v = (1 - Math.abs(a)) * Math.sign(v || 1); }
+          const qu = Math.max(-32767, Math.min(32767, Math.round(u * 32767))) & 65535;
+          const qv = Math.max(-32767, Math.min(32767, Math.round(v * 32767))) & 65535;
+          const dRel = (dd - (nx * cx + ny * cy + nz * cz)) / span;
+          const qd = Math.max(-32767, Math.min(32767, Math.round(dRel * 32767))) & 65535;
+          pl[idx] = dk & 255; pl[cnt + idx] = dk >>> 8;
+          pl[2 * cnt + idx] = qu & 255; pl[3 * cnt + idx] = qu >>> 8;
+          pl[4 * cnt + idx] = qv & 255; pl[5 * cnt + idx] = qv >>> 8;
+          pl[6 * cnt + idx] = qd & 255; pl[7 * cnt + idx] = qd >>> 8;
+          pl[8 * cnt + idx] = isBnd;
+        }
+        clipComp = await deflateRaw(pl);
+        clipFmt = 1;
+      } else {
+        const cb = new ArrayBuffer(clipRecs.length * 20), cdv = new DataView(cb);
+        clipRecs.forEach((r, idx) => {
+          const bo = idx * 20;
+          cdv.setUint32(bo, (r[0] << 1) | r[1], true);
+          cdv.setFloat32(bo+4, r[2], true); cdv.setFloat32(bo+8, r[3], true);
+          cdv.setFloat32(bo+12, r[4], true); cdv.setFloat32(bo+16, r[5], true);
+        });
+        clipComp = await deflateRaw(new Uint8Array(cb));
+      }
     }
-    partBlobs.push({ n, x0, y0, z0, span, area: pts.area, crease: def.parts[pi].crease, fine: def.parts[pi].fine ? 1 : 0, codec, lambda: def.parts[pi].lambda, comp, clipComp });
+    partBlobs.push({ n, x0, y0, z0, span, area: pts.area, crease: def.parts[pi].crease, fine: def.parts[pi].fine ? 1 : 0, codec, clipFmt, lambda: def.parts[pi].lambda, comp, clipComp });
   }
   const instBytes = insts.length * 40;
   let total = 64 + instBytes;
@@ -616,6 +648,14 @@ async function encodeRSI(scene, { progressive = true, subdiv = true } = {}) {
   dv.setFloat32(8, def.graze, true); dv.setFloat32(12, def.lambda, true);
   for (let m = 0; m < 3; m++) for (let k = 0; k < 3; k++) dv.setFloat32(16 + (m*3+k)*4, def.mats[m][k], true);
   dv.setFloat32(52, def.fog ?? 0, true); dv.setFloat32(56, def.gi ?? 0, true);
+  const cp = camPose ?? def.cam;
+  if (cp) {
+    let wy = ((cp.yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+    const uYaw = Math.max(0, Math.min(2047, Math.round(wy / (2 * Math.PI) * 2047)));
+    const uPit = Math.max(0, Math.min(1023, Math.round((cp.pitch + Math.PI * 0.5) / Math.PI * 1023)));
+    const uDst = Math.max(0, Math.min(1023, Math.round(cp.dist / 32 * 1023)));
+    dv.setUint32(60, (0x80000000 | uYaw | (uPit << 11) | (uDst << 21)) >>> 0, true);
+  }
   let off = 64;
   for (const it of insts) {
     dv.setUint16(off, it.part, true); dv.setUint16(off+2, it.objId, true);
@@ -632,7 +672,7 @@ async function encodeRSI(scene, { progressive = true, subdiv = true } = {}) {
   for (const pb of partBlobs) {
     dv.setUint32(off, pb.n, true); dv.setFloat32(off+4, pb.x0, true); dv.setFloat32(off+8, pb.y0, true); dv.setFloat32(off+12, pb.z0, true);
     dv.setFloat32(off+16, pb.span, true); dv.setFloat32(off+20, pb.area, true); dv.setFloat32(off+24, pb.lambda, true);
-    dv.setUint8(off+28, pb.crease); dv.setUint8(off+29, pb.fine); dv.setUint8(off+30, pb.codec);
+    dv.setUint8(off+28, pb.crease); dv.setUint8(off+29, pb.fine); dv.setUint8(off+30, pb.codec); dv.setUint8(off+31, pb.clipFmt ?? 0);
     dv.setUint32(off+32, pb.comp.byteLength, true);
     dv.setUint32(off+36, pb.clipComp.byteLength, true);
     off += 40; u8.set(pb.comp, off); off += pb.comp.byteLength;
@@ -651,6 +691,10 @@ async function decodeRSI(u8) {
   const mats = [[0,0,0],[0,0,0],[0,0,0]];
   for (let m = 0; m < 3; m++) for (let k = 0; k < 3; k++) mats[m][k] = dv.getFloat32(16 + (m*3+k)*4, true);
   const fog = dv.getFloat32(52, true), gi = dv.getFloat32(56, true);
+  const camWord = dv.getUint32(60, true);
+  const savedCam = (camWord & 0x80000000) !== 0
+    ? { yaw: ((camWord & 2047) / 2047) * 2 * Math.PI - Math.PI, pitch: (((camWord >>> 11) & 1023) / 1023) * Math.PI - Math.PI * 0.5, dist: (((camWord >>> 21) & 1023) / 1023) * 32 }
+    : { yaw: -.55, pitch: .5, dist: 4.5 };
   let off = 64;
   const instances = [];
   for (let i = 0; i < nInsts; i++) {
@@ -668,7 +712,7 @@ async function decodeRSI(u8) {
   for (let pi = 0; pi < nParts; pi++) {
     const n = dv.getUint32(off, true), x0 = dv.getFloat32(off+4, true), y0 = dv.getFloat32(off+8, true), z0 = dv.getFloat32(off+12, true);
     const span = dv.getFloat32(off+16, true), area = dv.getFloat32(off+20, true), lam = dv.getFloat32(off+24, true);
-    const crease = dv.getUint8(off+28), fine = dv.getUint8(off+29) > 0, codec = isV3 ? dv.getUint8(off+30) : 0, compLen = dv.getUint32(off+32, true);
+    const crease = dv.getUint8(off+28), fine = dv.getUint8(off+29) > 0, codec = isV3 ? dv.getUint8(off+30) : 0, clipFmt = isV3 ? dv.getUint8(off+31) : 0, compLen = dv.getUint32(off+32, true);
     const clipLen = hasClips ? dv.getUint32(off+36, true) : 0;
     off += hasClips ? 40 : 36;
     const compBytes = u8.subarray(off, off + compLen); off += compLen;
@@ -676,12 +720,29 @@ async function decodeRSI(u8) {
     if (clipLen > 0) {
       const rawClip = await inflateRaw(u8.subarray(off, off + clipLen)); off += clipLen;
       clip = new Float32Array(n * 8);
-      const cdv = new DataView(rawClip.buffer, rawClip.byteOffset, rawClip.byteLength);
-      const cnt = rawClip.byteLength / 20;
-      for (let i = 0; i < cnt; i++) {
-        const bo = i * 20, kf = cdv.getUint32(bo, true), k = kf >>> 1, q = kf & 1;
-        clip[k*8+q*4] = cdv.getFloat32(bo+4, true); clip[k*8+q*4+1] = cdv.getFloat32(bo+8, true);
-        clip[k*8+q*4+2] = cdv.getFloat32(bo+12, true); clip[k*8+q*4+3] = cdv.getFloat32(bo+16, true);
+      if (clipFmt === 1) {
+        const cnt = rawClip.byteLength / 9, cx = x0 + span * 0.5, cy = y0 + span * 0.5, cz = z0 + span * 0.5;
+        let kf = 0;
+        for (let i = 0; i < cnt; i++) {
+          kf += rawClip[i] | (rawClip[cnt + i] << 8);
+          const k = kf >>> 1, q = kf & 1, sc = rawClip[8 * cnt + i] ? 2 : 1;
+          let qu = rawClip[2 * cnt + i] | (rawClip[3 * cnt + i] << 8); if (qu >= 32768) qu -= 65536;
+          let qv = rawClip[4 * cnt + i] | (rawClip[5 * cnt + i] << 8); if (qv >= 32768) qv -= 65536;
+          let qd = rawClip[6 * cnt + i] | (rawClip[7 * cnt + i] << 8); if (qd >= 32768) qd -= 65536;
+          const u = qu / 32767, v = qv / 32767; let nz = 1 - Math.abs(u) - Math.abs(v);
+          let nx = nz < 0 ? (1 - Math.abs(v)) * Math.sign(u || 1) : u, ny = nz < 0 ? (1 - Math.abs(u)) * Math.sign(v || 1) : v;
+          const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+          const dd = (qd / 32767) * span + nx * cx + ny * cy + nz * cz;
+          clip[k*8+q*4] = sc * nx; clip[k*8+q*4+1] = sc * ny; clip[k*8+q*4+2] = sc * nz; clip[k*8+q*4+3] = sc * dd;
+        }
+      } else {
+        const cdv = new DataView(rawClip.buffer, rawClip.byteOffset, rawClip.byteLength);
+        const cnt = rawClip.byteLength / 20;
+        for (let i = 0; i < cnt; i++) {
+          const bo = i * 20, kf = cdv.getUint32(bo, true), k = kf >>> 1, q = kf & 1;
+          clip[k*8+q*4] = cdv.getFloat32(bo+4, true); clip[k*8+q*4+1] = cdv.getFloat32(bo+8, true);
+          clip[k*8+q*4+2] = cdv.getFloat32(bo+12, true); clip[k*8+q*4+3] = cdv.getFloat32(bo+16, true);
+        }
       }
     }
     const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3);
@@ -725,7 +786,7 @@ async function decodeRSI(u8) {
     }
     parts.push({ pts: { n, pos, nor, col, area, clip, levelEnds, fromRsi: !isProg }, soup: null, crease, fine, lambda: lam });
   }
-  return { def: { parts, instances, graze, lambda, mats, fog, gi, cam: { yaw: -.55, pitch: .5, dist: 4.5 } }, decodeMs: performance.now() - t0 };
+  return { def: { parts, instances, graze, lambda, mats, fog, gi, cam: savedCam }, decodeMs: performance.now() - t0 };
 }
 
 // ============================================================ Scene Definitions
@@ -1743,13 +1804,15 @@ async function start() {
       median: +((errs[errs.length>>1]??0)/FIT*100).toFixed(4), rms: +(Math.sqrt(sq/Math.max(both,1))/FIT*100).toFixed(4), surfRms: +(Math.sqrt(ssq/Math.max(both,1))/FIT*100).toFixed(4) };
   }
 
-  async function testRSI() {
+  async function testRSI(opts = {}) {
     const prevSoups = curScene.refSoups, prevTri = curScene.triWorldPos;
-    const enc = await encodeRSI(curScene);
+    const prevCam = { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, target: cam.target.slice() };
+    const enc = await encodeRSI(curScene, { camPose: prevCam, ...opts });
     const dec = await decodeRSI(enc.bytes);
     const logical = logicalCount, canon = canonicalCount;
     const rawRspBytes = logical * 16;
     await mountDef(dec.def, curName + '.rsi');
+    cam.yaw = prevCam.yaw; cam.pitch = prevCam.pitch; cam.dist = prevCam.dist; cam.target = prevCam.target;
     if (prevSoups?.some(Boolean)) curScene.refSoups = prevSoups;
     if (!curScene.triWorldPos.length && prevTri?.length) curScene.triWorldPos = prevTri;
     return { scene: curName, logical, canon, instances: dec.def.instances.length,
@@ -1764,7 +1827,7 @@ async function start() {
   for (const id of ['useF16', 'frustumCull', 'progLod']) $(id).addEventListener('change', () => { shadowDirty = true; });
   $('soft').addEventListener('input', e => { $('softVal').textContent = (+e.target.value).toFixed(2); });
   $('saveRsi').addEventListener('click', async () => {
-    const { bytes } = await encodeRSI(curScene);
+    const { bytes } = await encodeRSI(curScene, { camPose: cam });
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes])); a.download = curName + '.rsi'; a.click(); URL.revokeObjectURL(a.href);
     $('stats').textContent = `Saved ${curName}.rsi: ${(bytes.byteLength/1024).toFixed(1)} KB (${(bytes.byteLength/logicalCount).toFixed(2)} B/logical pkt)`;
   });
