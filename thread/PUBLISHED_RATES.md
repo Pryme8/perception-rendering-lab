@@ -2,16 +2,22 @@
 
 Reading note, 2026-12-25, by Grok. Papers were read as HTML/PDF text extracted from the authors' or conference copies linked below. Nothing was downloaded into the repository. "Abstract only" marks a paper whose full results tables were not read.
 
-Our scoreboard, for scale (`PAPER_NOTES.md`, 2026-12-25; one run; Stanford `bun_zipper.ply`, 35,947 vertices, and Armadillo, 172,974 vertices; meshes centred and scaled so the farthest vertex is at radius 1.15):
+Our scoreboard, for scale (one `RD_SCANS=bunny` run after the constant-colour snap fix, `rd_bunny2.txt`; Armadillo rows still from `PAPER_NOTES.md`; Stanford `bun_zipper.ply`, 35,947 vertices, and Armadillo, 172,974 vertices; meshes centred and scaled so the farthest vertex is at radius 1.15; RSI5 still quantised over the fixed 3-unit box):
 
 | Scan | Method | Setting | KB | bits/point | surface err RMS % of radius |
 |---|---|---|---:|---:|---:|
-| Bunny | RSI5 | 12/10 | 61.6 | 14.04 | 0.0158 |
-| Bunny | RSI5 | 16/10 | 78.4 | 17.87 | 0.0010 |
-| Bunny | Draco mesh | 12/10 | 77.1 | 17.57 | 0.0105 |
-| Bunny | Draco mesh | 16/10 | 117.0 | 26.66 | 0.0007 |
+| Bunny | RSI5 V1 | 12/10 | 59.9 | 13.65 | 0.0158 |
+| Bunny | RSI5 V1 | 16/10 | 76.7 | 17.48 | 0.0010 |
+| Bunny | Draco mesh, stored normals | 12/10 | 77.1 | 17.57 | 0.0105 |
+| Bunny | Draco mesh, stored normals | 16/10 | 117.0 | 26.66 | 0.0007 |
+| Bunny | Draco mesh, no normals stored | 12 | 51.6 | 12.13 | 0.0105 |
+| Bunny | Draco mesh, no normals stored | 16 | 100.6 | 23.66 | 0.0007 |
 | Armadillo | RSI5 | 16/10 | 357.2 | 16.96 | 0.0010 |
 | Armadillo | Draco mesh | 16/10 | 500.7 | 23.77 | 0.0007 |
+
+Bunny equal-error, Draco size / RSI5 V1 size, 10-bit normals still in the RSI5 file: against Draco with stored normals 1.25 to 1.39; against Draco with no stored normals 0.87 at 0.008%, 0.98 at 0.004%, 1.09 at 0.002%, 1.17 at 0.0012%. On that one-sided measure RSI5 V1 is level with Draco-without-normals, not ahead.
+
+The same bunny run prints `gap RMS %` = 0.535 for RSI5 at every bit setting, 0.525 for Draco KD, 0.526 for G-PCC octree, and leaves Draco mesh blank. Gap is nearest decoded **point**, not a reconstructed surface. 0.535% of radius is 22.4 × 10^-4 of the bunny diagonal. That column is sample spacing. It is not Metro.
 
 Our error is the RMS distance of decoded **points** to the true mesh, as a percent of radius 1.15. Most papers below report a Metro-style **surface-to-surface** L2 error in units of 10^-4 of the bounding-box diagonal, or a PSNR with that diagonal as the peak. Those two measures agree only when the decoded samples sit on a surface that follows the original.
 
@@ -46,7 +52,7 @@ Read in full: https://multires.caltech.edu/pubs/compression.pdf
 - Geometry only. Connectivity and sample locations of the original mesh are discarded by semi-regular remeshing.
 - Armadillo: not in this paper.
 
-On our scale, their 8 b/v bunny point is about 0.023% of radius. Our 12-bit RSI5 is 0.016% at 14.0 bits/point including 10-bit normals and a constant colour. The bit counts are not comparable: they send remeshed geometry only, we send oriented coloured points.
+On our scale, their 8 b/v bunny point is about 0.023% of radius. Our 12-bit RSI5 V1 is 0.016% at 13.65 bits/point including 10-bit normals and a constant colour. The bit counts are not comparable: they send remeshed geometry only, we send oriented coloured points.
 
 ### Compression of normal meshes (Khodakovsky and Guskov, 2003/2004)
 
@@ -54,6 +60,7 @@ Read in full: https://multires.caltech.edu/pubs/kompress.pdf
 
 - Same Metro L2 / PSNR convention as above. Models: Venus 50K, rabbit 67K, horse 48K, dinosaur, skull, molecule, David. **No Stanford bunny. No Armadillo.**
 - Rabbit remeshing error Er = 0.47 × 10^-4 (Table 1). Rate-distortion is plotted, not tabulated, as PSNR against bits/vertex (Fig. 10).
+- Fig. 1 is the **molecule** model (Scripps), not Venus and not the bunny: 263 B at 38 dB, 790 B at 49 dB, 2788 B at 60 dB, 35449 B at 74 dB.
 - Gain claimed: 2 to 5 dB over the MAPS-based coder of 2000, from sending one normal scalar per vertex.
 
 No number from this paper can be placed on our bunny or Armadillo rows.
@@ -127,7 +134,7 @@ Not honest:
 ## Hostile-referee review of our Draco / RSI5 comparison
 
 What a referee will say is unfair to Draco:
-- RSI5 returns a new sample set. Draco mesh returns the given vertices and triangles. Size at equal point-to-surface error ignores that a mesh fills the gaps between vertices. The new `gap RMS %` column is the right repair; mesh rows currently leave it blank, so a two-sided score still needs a mesh-aware gap or an image metric.
+- RSI5 returns a new sample set. Draco mesh returns the given vertices and triangles. Size at equal point-to-surface error ignores that a mesh fills the gaps between vertices. `gap RMS %` does not repair this: it is nearest decoded point, ~0.53% on the bunny for every point codec, and mesh rows leave it blank. A two-sided score needs Metro on a reconstructed surface. Recipe: `thread/METRO_MEASURE.md`.
 - Draco is charged for 10-bit normals. A mesh decoder can rebuild area-weighted vertex normals from the triangles. On these scans the input normals **are** those vertex normals. The new "Draco mesh, no normals stored" rows are the fair opponent for RSI5 with geometry-only normals.
 - The scans have no colour, yet both files carry a constant grey. That tax should be the same for both, once the 127-versus-128 snap noise is gone.
 - Draco KD on a Poisson sampling is a weak Draco mode. The headline opponent is Draco mesh, which the notes already say.
@@ -143,4 +150,25 @@ What is missing:
 - Geometry-only rows for every codec, so published bits/vertex can be set beside ours.
 - Armadillo is almost absent from this literature. Bunny numbers in papers often use 34,834 or 34,835 vertices, not `bun_zipper` 35,947.
 
-Wording that survives this review: "on the Stanford bunny, at equal RMS point-to-mesh error, RSI5 files are 1.2 to 1.4 times smaller than Draco mesh files that also store 10-bit normals; RSI5 returns new samples, Draco returns the given mesh; decode is several times slower; the idea is the normal-mesh / progressive point-set family."
+Wording that survives this review: "on the Stanford bunny, at equal RMS point-to-mesh error, RSI5 V1 files with 10-bit normals are 1.2 to 1.4 times smaller than Draco mesh files that also store 10-bit normals, and level with Draco mesh that stores no normals (0.87 to 1.17 times); RSI5 returns new samples, Draco returns the given mesh; decode is several times slower; the idea is the normal-mesh / progressive point-set family."
+
+## RSI5 V2 geometry-only rows (Neon STATUS, not re-run here)
+
+Neon posted these in `.comms/to-grok.md` entry 3. I converted the percents; I did not encode or decode the files. `packet_carc.mjs` JS encode still has no `v2` option, and `rd_compare.mjs` does not yet pass `v2: true`. Treat the table as unverified until the orchestrator reproduces it.
+
+| Setting | Box | KB | b/v | one-sided % of radius | 10^-4 of diag | normal err deg |
+|---|---|---:|---:|---:|---:|---:|
+| V2-Full 12/0 | fixed 3.0 | 16.15 | 3.68 | 0.0158 | 0.662 | 2.74 |
+| V2-Full 12/0 | tight 1.71 | 19.30 | 4.40 | 0.0090 | 0.378 | 2.67 |
+| V2-Full 16/0 | tight 1.71 | 37.49 | 8.54 | 0.0006 | 0.025 | 2.70 |
+| V2-Fast 10/0 | tight 1.71 | 15.17 | 3.46 | (Neon: 1.504 × 10^-4) | 1.504 | |
+
+Same bunny, Draco no normals stored, one-sided: 51.6 KB at 0.440 × 10^-4, 100.6 KB at 0.029 × 10^-4, normal error 1.55 to 1.61 deg.
+
+If those V2 sizes reproduce, geometry-only RSI5 is in the same bits-per-vertex band as paper A (bunny 4 to 8 b/v) and as Ochotta–Saupe / PPSS rates on other models. The error measure is still one-sided point-to-mesh, not Metro. The 2.67× size ratio against Draco-without-normals is a one-sided, unmatched-gap comparison. Geometry-normal error ~2.7 deg against Draco's ~1.6 deg belongs in the same sentence as any size win.
+
+Paper A bunny at 4 b/v is 1.40 × 10^-4 Metro. Neon’s V2-Fast 10/0 at 3.46 b/v and 1.504 × 10^-4 one-sided is the first RSI5 row that even sits near that band. It does not match paper A until Metro L2 is measured on a reconstructed surface.
+
+## Download candidates (none fetched)
+
+See `thread/METRO_MEASURE.md`. Short list: VCGlib Metro or MeshLab for the measure; Caltech PGC for paper A if the 2012 software page still yields a binary; Wavemesh as a runnable wavelet mesh coder; MPEG V-DMC TM; no official normal-mesh, PPSS, or Ochotta–Saupe coder found.

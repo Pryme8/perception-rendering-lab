@@ -119,7 +119,14 @@ function rsi5(c, posBits = 16, norBits = 16, fast = false) {
 // Wrap a triangle mesh into a snapping surface with point-to-mesh error evaluation
 function wrapMeshSurf(name, m, GG = 24) {
   const { pos, nor, col, tris, nT } = m;
+  // quantise over the model's own bounding cube (as Draco does), not a fixed 3-unit box; RD_BOX=fixed restores the old box
+  const lo3 = [Infinity, Infinity, Infinity], hi3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < m.nV * 3; i++) { const k = i % 3; if (pos[i] < lo3[k]) lo3[k] = pos[i]; if (pos[i] > hi3[k]) hi3[k] = pos[i]; }
+  const tight = process.env.RD_BOX !== 'fixed', qspan = tight ? Math.fround(Math.max(hi3[0] - lo3[0], hi3[1] - lo3[1], hi3[2] - lo3[2]) * 1.002) : 3;
+  const qx0 = tight ? (lo3[0] + hi3[0] - qspan) / 2 : -1.5, qy0 = tight ? (lo3[1] + hi3[1] - qspan) / 2 : -1.5, qz0 = tight ? (lo3[2] + hi3[2] - qspan) / 2 : -1.5;
+  // the triangle search grid keeps its own fixed box; only the quantisation box (returned below) is tight
   const HALF = 1.5, x0 = -HALF, y0 = -HALF, z0 = -HALF, span = 2 * HALF, inv = GG / span;
+  const bboxDiag = Math.hypot(hi3[0] - lo3[0], hi3[1] - lo3[1], hi3[2] - lo3[2]);
   const grids = [Array.from({ length: GG * GG }, () => []), Array.from({ length: GG * GG }, () => []), Array.from({ length: GG * GG }, () => [])];
   const cdf = new Float64Array(nT), fNor = new Float64Array(nT * 3);
   let totalArea = 0;
@@ -163,7 +170,7 @@ function wrapMeshSurf(name, m, GG = 24) {
     return bestHit;
   }
   return {
-    name, x0, y0, z0, span, area: totalArea, isMesh: true, mesh: m,
+    name, x0: qx0, y0: qy0, z0: qz0, span: qspan, bboxDiag, area: totalArea, isMesh: true, mesh: m,
     sampleWithAttrs(rnd) {
       const target = rnd() * totalArea;
       let lo = 0, hi = nT - 1;
@@ -173,7 +180,8 @@ function wrapMeshSurf(name, m, GG = 24) {
       const p = [w0*pos[a]+u*pos[b]+v*pos[c], w0*pos[a+1]+u*pos[b+1]+v*pos[c+1], w0*pos[a+2]+u*pos[b+2]+v*pos[c+2]];
       let nx = w0*nor[a]+u*nor[b]+v*nor[c], ny = w0*nor[a+1]+u*nor[b+1]+v*nor[c+1], nz = w0*nor[a+2]+u*nor[b+2]+v*nor[c+2];
       const nl = Math.hypot(nx, ny, nz) || 1;
-      return { p, n: [nx/nl, ny/nl, nz/nl], col: [w0*col[a]+u*col[b]+v*col[c], w0*col[a+1]+u*col[b+1]+v*col[c+1], w0*col[a+2]+u*col[b+2]+v*col[c+2]] };
+      const same = col[a] === col[b] && col[b] === col[c] && col[a+1] === col[b+1] && col[b+1] === col[c+1] && col[a+2] === col[b+2] && col[b+2] === col[c+2];
+      return { p, n: [nx/nl, ny/nl, nz/nl], col: same ? [col[a], col[a+1], col[a+2]] : [w0*col[a]+u*col[b]+v*col[c], w0*col[a+1]+u*col[b+1]+v*col[c+1], w0*col[a+2]+u*col[b+2]+v*col[c+2]] };
     },
     snapExact: snapTri,
     pointErr(x, y, z, nx, ny, nz) {
@@ -347,6 +355,7 @@ const scanCases = process.env.RD_SCANS ? loadScans(process.env.RD_SCANS.split(',
 const SCAN_SETTINGS = [[12, 10], [14, 10], [16, 10]];
 for (const c of scanCases ?? [...cases.filter(c => c.target === 12000 && c.meshRef), ...realCases]) {
   const { surf, meshRef: m } = c, cell = Math.sqrt(surf.area / c.target) * 2;
+  if (c.surf.bboxDiag) console.log(`\n(${c.label}: quantisation cube ${c.surf.span.toFixed(4)}, bounding-box diagonal ${c.surf.bboxDiag.toFixed(4)}, errors are % of radius ${FIT})`);
   console.log(`\n### ${c.label}\n\n| Method | points | file KB | B/pt | surface err RMS % | max % | normal err RMS deg | dec ms | gap RMS % |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|`);
   // truth for mesh surfaces: a dense sampling of the mesh with its interpolated normals
   let oP = null, oN = null;
