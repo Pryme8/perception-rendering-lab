@@ -213,27 +213,27 @@ Takeaways:
 
 Measured strictly losslessly (`node thread/advanced_compress.mjs`; every codec encodes and decodes the exact quantized integer records and verifies bit-exact multiset recovery; `CARC` = 30-bit Witten–Neal–Cleary adaptive binary range coder with magnitude-class & step-distance `|dp|` variance contexts, zero external dependencies):
 
-| Dataset | Raw B | Hilbert+Def | Thread+Def | Thread+Brotli | Pred+Deflate | Thread+CARC | +Tan+Causal+CARC | +Parabolic+CARC | Octree+Causal | Gain vs Thread+Def |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `sphere` (12k pkts) | 13 | 10.01 | 9.48 | 8.49 | 6.10 | 8.37 | 5.64 | **5.27** | 6.17 | **−44.5%** |
-| `cube` (12k pkts) | 13 | 3.85 | 3.64 | 3.21 | 3.57 | 3.31 | 3.15 | **3.15** | 3.40 | **−13.4%** |
-| `knot` (12k pkts) | 13 | 10.18 | 9.63 | 8.81 | 6.94 | 8.70 | 6.50 | **6.10** | 6.79 | **−36.7%** |
-| `arch` (8 copies, 12k) | 13 | 4.71 | 3.54 | **2.95** | 3.09 | 3.93 | 3.42 | 3.42 | 4.22 | −3.3% (0.53 with `RSI3` instancing) |
-| `gs_Skull.splat` (50k) | 20 | 15.85 | 15.38 | 14.80 | — | 14.83 | 14.79 | 14.79 | **14.69** | −3.8% (`SO(3)` canon: 14.79) |
-| `Halo_Believe.splat` (50k) | 20 | 16.00 | 15.75 | 15.12 | — | 15.13 | 15.06 | 15.06 | **14.98** | −4.4% (`SO(3)` canon: 15.06) |
-| `autzen_trim.laz` (110k pos) | 6 | 3.23 | 2.85 | **2.47** | — | 2.66 | 2.66 | 2.66 | 2.88 | −6.7% (Brotli: −13.3%) |
+| Dataset | Raw B | Hilbert+Def | Thread+Def | Thread+Brotli | Draco KD-tree | Draco Seq (thr) | **Pred+CARC** | Octree+Causal | vs Thr+Def | vs Thr+Brotli | vs Draco KD |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `sphere` (12k pkts) | 13 | 10.01 | 9.48 | 8.49 | 9.86 | 8.69 | **5.27** | 6.17 | **−44.5%** | **−38.0%** | **−46.6%** |
+| `cube` (12k pkts) | 13 | 3.85 | 3.64 | 3.21 | **3.13** | 3.96 | 3.15 | 3.40 | −13.4% | −1.8% | +0.8% |
+| `knot` (12k pkts) | 13 | 10.18 | 9.63 | 8.81 | 10.07 | 8.95 | **6.10** | 6.79 | **−36.7%** | **−30.8%** | **−39.4%** |
+| `arch` (8 copies, 12k) | 13 | 4.71 | 3.54 | **2.95** | 3.72 | 4.24 | 3.42 (0.53 w/ `RSI3`) | 4.22 | −3.3% | +16.1% | −8.0% |
+| `gs_Skull.splat` (50k) | 20 | 15.85 | 15.38 | 14.80 | 15.18 | 15.01 | 14.79 (`SO(3)`: 14.79) | **14.69** | −3.8% | 0.0% | −2.6% |
+| `Halo_Believe.splat` (50k) | 20 | 16.00 | 15.75 | 15.12 | 15.34 | 15.21 | 15.06 (`SO(3)`: 15.06) | **14.98** | −4.4% | −0.4% | −1.8% |
+| `autzen_trim.laz` (110k pos) | 6 | 3.23 | 2.85 | **2.47** | 2.83 | 3.05 | 2.66 | 2.88 | −6.7% | +7.5% | −6.1% |
 
-Position-only geometry coding (bytes/point, 16-bit XYZ, 100% lossless):
+Position-only geometry coding (bytes/point, 16-bit XYZ, 100% lossless; Draco KD-tree at `SetSpeedOptions(0,0)`):
 
-| Dataset | Thread+CARC pos | Tangent-Plane+CARC pos | Parabolic Osculating+CARC pos | Context Octree (16-level) pos | Winner |
-|---|---:|---:|---:|---:|---|
-| `sphere` (12k) | 4.12 | 3.45 | **3.07** | 4.08 | **Parabolic+CARC (−24.8% vs Octree)** |
-| `cube` (12k) | 3.04 | **2.94** | **2.94** | 3.22 | **Tangent+CARC (−8.7% vs Octree)** |
-| `knot` (12k) | 4.05 | 3.71 | **3.31** | 4.01 | **Parabolic+CARC (−17.5% vs Octree)** |
-| `arch` (12k) | 3.37 | **2.94** | **2.94** | 3.72 | **Tangent+CARC (−21.0% vs Octree)** |
-| `gs_Skull.splat` (50k) | 3.69 | 3.69 | 3.69 | **3.58** | Context Octree (−3.0%) |
-| `Halo_Believe.splat` (50k) | 3.86 | 3.86 | 3.86 | **3.78** | Context Octree (−2.1%) |
-| `autzen_trim.laz` (110k) | **2.66** | **2.66** | **2.66** | 2.88 | **Thread+CARC (−7.6% vs Octree)** |
+| Dataset | Draco KD pos | Thread+CARC pos | Tangent-Plane+CARC pos | Parabolic Osculating+CARC pos | Context Octree (16-level) pos | Winner |
+|---|---:|---:|---:|---:|---:|---|
+| `sphere` (12k) | 4.16 | 4.12 | 3.45 | **3.07** | 4.08 | **Parabolic+CARC (−26.2% vs Draco, −24.8% vs Octree)** |
+| `cube` (12k) | 3.00 | 3.04 | **2.94** | **2.94** | 3.22 | **Tangent+CARC (−2.0% vs Draco, −8.7% vs Octree)** |
+| `knot` (12k) | 4.08 | 4.05 | 3.71 | **3.31** | 4.01 | **Parabolic+CARC (−18.9% vs Draco, −17.5% vs Octree)** |
+| `arch` (12k) | 3.54 | 3.37 | **2.94** | **2.94** | 3.72 | **Tangent+CARC (−16.9% vs Draco, −21.0% vs Octree)** |
+| `gs_Skull.splat` (50k) | 3.60 | 3.69 | 3.69 | 3.69 | **3.58** | Context Octree (−0.6% vs Draco) |
+| `Halo_Believe.splat` (50k) | 3.80 | 3.86 | 3.86 | 3.86 | **3.78** | Context Octree (−0.5% vs Draco) |
+| `autzen_trim.laz` (110k) | 2.83 | **2.66** | **2.66** | **2.66** | 2.88 | **Thread+CARC (−6.1% vs Draco; Thread+Brotli 2.47)** |
 
 Key findings:
 - **2nd-order parabolic osculating-surface geometry prediction (0 overhead bits):** Using the already-decoded previous normal `n_{k-1}` plus a regularized 2D second-fundamental-form fit `[k11, k12, k22]` from causal already-decoded neighbor normals predicts the dominant-axis step $\widehat{\Delta p_a} = \operatorname{round}(\Delta p_{a,\text{tan}} + \text{sagitta}/n_a)$ bit-exactly, dropping `sphere` position from `4.12 → 3.07 B/pt` and `knot` from `4.05 → 3.31 B/pt`, beating a 16-level 6-neighbor Context-Coded Octree by **17.5–24.8%** on smooth oriented surfaces.

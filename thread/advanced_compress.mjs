@@ -3,6 +3,7 @@
 // Every codec encodes AND decodes the EXACT quantized integer records and verifies bit-exact recovery.
 import fs from 'node:fs';
 import zlib from 'node:zlib';
+import draco3d from 'draco3d';
 import { fastWalkIds, hilbertOrder } from './fast_thread.mjs';
 
 const HALF = 1.5, FIT = 1.15, TARGET = 12000, L = 9;
@@ -857,6 +858,118 @@ function runOctreePlusCausalAttrs(ds) {
   return { bpp: oct.posBpp + attrBpp, posBpp: oct.posBpp, attrBpp, encMs: oct.encMs + full.encMs, decMs: oct.decMs + full.decMs };
 }
 
+// ============================================================ 7b. Google Draco (draco3d) lossless point-cloud baseline (KD-tree & Sequential)
+const dracoEncMod = await draco3d.createEncoderModule({});
+const dracoDecMod = await draco3d.createDecoderModule({});
+
+function runDraco(ds, order, { kd = true, posOnly = false } = {}) {
+  const N = ds.N;
+  const builder = new dracoEncMod.PointCloudBuilder();
+  const pc = new dracoEncMod.PointCloud();
+  const encoder = new dracoEncMod.Encoder();
+  const out = new dracoEncMod.DracoInt8Array();
+
+  // Pass exact integer coordinates as Int32 (lossless integer KD-tree & sequential, zero float quantization error)
+  const posArr = new Int32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const r = ds.recs[order ? order[i] : i];
+    posArr[i * 3] = r[0]; posArr[i * 3 + 1] = r[1]; posArr[i * 3 + 2] = r[2];
+  }
+  builder.AddInt32Attribute(pc, dracoEncMod.POSITION, N, 3, posArr);
+
+  let norAttrId = -1, colAttrId = -1, scAttrId = -1, qAttrId = -1;
+  if (!posOnly) {
+    if (ds.kind === 'packet') {
+      const norArr = new Int16Array(N * 2), colArr = new Uint8Array(N * 3);
+      for (let i = 0; i < N; i++) {
+        const r = ds.recs[order ? order[i] : i];
+        norArr[i * 2] = r[3]; norArr[i * 2 + 1] = r[4];
+        colArr[i * 3] = r[5]; colArr[i * 3 + 1] = r[6]; colArr[i * 3 + 2] = r[7];
+      }
+      norAttrId = builder.AddInt16Attribute(pc, dracoEncMod.GENERIC, N, 2, norArr);
+      colAttrId = builder.AddUInt8Attribute(pc, dracoEncMod.COLOR, N, 3, colArr);
+    } else if (ds.kind === 'splat') {
+      const scArr = new Uint16Array(N * 3), colArr = new Uint8Array(N * 4), qArr = new Uint8Array(N * 4);
+      for (let i = 0; i < N; i++) {
+        const r = ds.recs[order ? order[i] : i];
+        scArr[i * 3] = r[3]; scArr[i * 3 + 1] = r[4]; scArr[i * 3 + 2] = r[5];
+        colArr[i * 4] = r[6]; colArr[i * 4 + 1] = r[7]; colArr[i * 4 + 2] = r[8]; colArr[i * 4 + 3] = r[9];
+        qArr[i * 4] = r[10]; qArr[i * 4 + 1] = r[11]; qArr[i * 4 + 2] = r[12]; qArr[i * 4 + 3] = r[13];
+      }
+      scAttrId = builder.AddUInt16Attribute(pc, dracoEncMod.GENERIC, N, 3, scArr);
+      colAttrId = builder.AddUInt8Attribute(pc, dracoEncMod.COLOR, N, 4, colArr);
+      qAttrId = builder.AddUInt8Attribute(pc, dracoEncMod.GENERIC, N, 4, qArr);
+    }
+  }
+  encoder.SetEncodingMethod(kd ? 1 : 0); // 1 = POINT_CLOUD_KD_TREE_ENCODING, 0 = POINT_CLOUD_SEQUENTIAL_ENCODING
+  encoder.SetSpeedOptions(0, 0);         // slowest, maximum compression
+  const t0 = performance.now();
+  const len = encoder.EncodePointCloudToDracoBuffer(pc, false, out);
+  const encMs = performance.now() - t0;
+  if (!len) {
+    dracoEncMod.destroy(out); dracoEncMod.destroy(encoder); dracoEncMod.destroy(pc); dracoEncMod.destroy(builder);
+    return { bpp: NaN, bytes: 0, encMs, decMs: 0, ok: false };
+  }
+  const bytes = new Int8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = out.GetValue(i);
+  dracoEncMod.destroy(out); dracoEncMod.destroy(encoder); dracoEncMod.destroy(pc); dracoEncMod.destroy(builder);
+
+  // Decode and verify 100% bit-exact lossless multiset recovery!
+  const t1 = performance.now();
+  const decoder = new dracoDecMod.Decoder();
+  const buf = new dracoDecMod.DecoderBuffer();
+  buf.Init(bytes, len);
+  const pc2 = new dracoDecMod.PointCloud();
+  const st = decoder.DecodeBufferToPointCloud(buf, pc2);
+  if (!st.ok() || pc2.num_points() !== N) throw new Error(`${ds.name}:Draco(${kd ? 'kd' : 'seq'}) decode failed`);
+  const pa = decoder.GetAttribute(pc2, decoder.GetAttributeId(pc2, dracoDecMod.POSITION));
+  const pOut = new dracoDecMod.DracoInt32Array();
+  decoder.GetAttributeInt32ForAllPoints(pc2, pa, pOut);
+  let decRecs;
+  if (posOnly || ds.kind === 'posOnly') {
+    decRecs = new Array(N);
+    for (let i = 0; i < N; i++) decRecs[i] = [pOut.GetValue(i * 3), pOut.GetValue(i * 3 + 1), pOut.GetValue(i * 3 + 2)];
+  } else if (ds.kind === 'packet') {
+    const na = decoder.GetAttribute(pc2, 1);
+    const ca = decoder.GetAttribute(pc2, decoder.GetAttributeId(pc2, dracoDecMod.COLOR));
+    const nOut = new dracoDecMod.DracoInt16Array(), cOut = new dracoDecMod.DracoUInt8Array();
+    decoder.GetAttributeInt16ForAllPoints(pc2, na, nOut);
+    decoder.GetAttributeUInt8ForAllPoints(pc2, ca, cOut);
+    decRecs = new Array(N);
+    for (let i = 0; i < N; i++) {
+      decRecs[i] = [pOut.GetValue(i*3), pOut.GetValue(i*3+1), pOut.GetValue(i*3+2), nOut.GetValue(i*2), nOut.GetValue(i*2+1), cOut.GetValue(i*3), cOut.GetValue(i*3+1), cOut.GetValue(i*3+2)];
+    }
+    dracoDecMod.destroy(nOut); dracoDecMod.destroy(cOut);
+  } else {
+    const colId = decoder.GetAttributeId(pc2, dracoDecMod.COLOR);
+    const posId = decoder.GetAttributeId(pc2, dracoDecMod.POSITION);
+    let sa = null, qa = null;
+    for (let ai = 0; ai < pc2.num_attributes(); ai++) {
+      if (ai === posId || ai === colId) continue;
+      const a = decoder.GetAttribute(pc2, ai);
+      if (a.num_components() === 3 && !sa) sa = a;
+      else if (a.num_components() === 4 && !qa) qa = a;
+    }
+    const ca = decoder.GetAttribute(pc2, colId);
+    const sOut = new dracoDecMod.DracoUInt16Array(), cOut = new dracoDecMod.DracoUInt8Array(), qOut = new dracoDecMod.DracoUInt8Array();
+    decoder.GetAttributeUInt16ForAllPoints(pc2, sa, sOut);
+    decoder.GetAttributeUInt8ForAllPoints(pc2, ca, cOut);
+    decoder.GetAttributeUInt8ForAllPoints(pc2, qa, qOut);
+    decRecs = new Array(N);
+    for (let i = 0; i < N; i++) {
+      decRecs[i] = [pOut.GetValue(i*3), pOut.GetValue(i*3+1), pOut.GetValue(i*3+2),
+        sOut.GetValue(i*3), sOut.GetValue(i*3+1), sOut.GetValue(i*3+2),
+        cOut.GetValue(i*4), cOut.GetValue(i*4+1), cOut.GetValue(i*4+2), cOut.GetValue(i*4+3),
+        qOut.GetValue(i*4), qOut.GetValue(i*4+1), qOut.GetValue(i*4+2), qOut.GetValue(i*4+3)];
+    }
+    dracoDecMod.destroy(sOut); dracoDecMod.destroy(cOut); dracoDecMod.destroy(qOut);
+  }
+  const decMs = performance.now() - t1;
+  dracoDecMod.destroy(pOut); dracoDecMod.destroy(pc2); dracoDecMod.destroy(buf); dracoDecMod.destroy(decoder);
+  checkLossless(posOnly ? ds.recs.map(r => [r[0], r[1], r[2]]) : ds.recs, decRecs, `${ds.name}:Draco-${kd ? 'KD' : 'Seq'}${posOnly ? '-pos' : ''}`);
+  return { bpp: len / N, bytes: len, encMs, decMs, ok: true };
+}
+
 // ============================================================ 8. Run all experiments!
 const datasets = [
   makePacketSet('sphere (12k)', sphereShape),
@@ -891,6 +1004,9 @@ for (const ds of datasets) {
   const paraCarc = ds.kind === 'packet' ? runThreadCARC(ds, threadOrd, { tangent: true, parabolic: true, causalKnn: true }) : null;
   const so3Carc = ds.kind === 'splat' ? runThreadCARC(ds, threadOrd, { tangent: false, causalKnn: true, so3Canon: true }) : null;
   const octFull = runOctreePlusCausalAttrs(ds);
+  const dracoKd = runDraco(ds, null, { kd: true, posOnly: false });
+  const dracoSeq = runDraco(ds, threadOrd, { kd: false, posOnly: false });
+  const dracoKdPos = ds.kind === 'posOnly' ? dracoKd : runDraco(ds, null, { kd: true, posOnly: true });
 
   const bestCur = paraCarc && paraCarc.bpp < fullCarc.bpp ? paraCarc : fullCarc;
   const row = {
@@ -900,6 +1016,9 @@ for (const ds of datasets) {
     thrDef: +thrDef.bpp.toFixed(2),
     thrBro: +thrBro.bpp.toFixed(2),
     thrZst: +thrZst.bpp.toFixed(2),
+    dracoKd: +dracoKd.bpp.toFixed(2),
+    dracoSeq: +dracoSeq.bpp.toFixed(2),
+    dracoKdPos: +dracoKdPos.bpp.toFixed(2),
     thrCARC: +thrCarc.bpp.toFixed(2),
     tanCARC: tanCarc ? +tanCarc.bpp.toFixed(2) : null,
     predDef: fullDef ? +fullDef.bpp.toFixed(2) : null,
@@ -913,23 +1032,28 @@ for (const ds of datasets) {
     paraPosBpp: paraCarc ? paraCarc.fields.pos : fullCarc.fields.pos,
     fullFields: bestCur.fields,
     gainVsThrDefPct: +((1 - bestCur.bpp / thrDef.bpp) * 100).toFixed(1),
+    gainVsThrBroPct: +((1 - bestCur.bpp / thrBro.bpp) * 100).toFixed(1),
+    gainVsDracoKdPct: +((1 - bestCur.bpp / dracoKd.bpp) * 100).toFixed(1),
     encMs: Math.round(bestCur.encMs),
     decMs: Math.round(bestCur.decMs),
+    dracoEncMs: Math.round(dracoKd.encMs),
+    dracoDecMs: Math.round(dracoKd.decMs),
   };
   rows.push(row);
   console.log(JSON.stringify(row));
 }
-console.log('\n=== SUMMARY TABLE (bytes/point) ===');
-console.log('| Dataset | Raw | Hilbert+Def | Thread+Def | Thread+Brotli | Pred+Deflate | Thread+CARC | +Tan+Causal+CARC | +Parabolic+CARC | Octree+Causal | Gain vs Thread+Def |');
-console.log('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
+const fmtGain = p => (p >= 0 ? `-${p.toFixed(1)}%` : `+${(-p).toFixed(1)}%`);
+console.log('\n=== SUMMARY TABLE (bytes/point, 100% lossless verified) ===');
+console.log('| Dataset | Raw | Hilbert+Def | Thread+Def | Thread+Brotli | Draco KD-tree | Draco Seq (thr) | Pred+CARC | Octree+Causal | vs Thr+Def | vs Thr+Brotli | vs Draco KD |');
+console.log('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
 for (const r of rows) {
-  console.log(`| ${r.dataset} | ${r.rawB} | ${r.hilbDef} | ${r.thrDef} | ${r.thrBro} | ${r.predDef ?? '—'} | ${r.thrCARC} | ${r.fullCausalCARC} | **${r.paraCausalCARC ?? r.fullCausalCARC}** | ${r.octPlusCausal} | **-${r.gainVsThrDefPct}%** |`);
+  console.log(`| ${r.dataset} | ${r.rawB} | ${r.hilbDef} | ${r.thrDef} | ${r.thrBro} | ${r.dracoKd} | ${r.dracoSeq} | **${r.paraCausalCARC ?? r.fullCausalCARC}** | ${r.octPlusCausal} | ${fmtGain(r.gainVsThrDefPct)} | ${fmtGain(r.gainVsThrBroPct)} | ${fmtGain(r.gainVsDracoKdPct)} |`);
 }
 console.log('\n=== POSITION-ONLY GEOMETRY CODING (bytes/point) ===');
-console.log('| Dataset | Thread+CARC pos | Tangent+CARC pos | Parabolic+CARC pos | Context Octree pos | Winner |');
-console.log('|---|---:|---:|---:|---:|---|');
+console.log('| Dataset | Draco KD pos | Thread+CARC pos | Tangent+CARC pos | Parabolic+CARC pos | Context Octree pos | Winner |');
+console.log('|---|---:|---:|---:|---:|---:|---|');
 for (const r of rows) {
-  const best = Math.min(r.thrPosBpp, r.tanPosBpp, r.paraPosBpp, r.octPosBpp);
-  const w = best === r.octPosBpp ? 'Context Octree' : (best === r.paraPosBpp && r.paraPosBpp < r.tanPosBpp ? 'Parabolic+CARC' : 'Tangent+CARC');
-  console.log(`| ${r.dataset} | ${r.thrPosBpp} | ${r.tanPosBpp} | ${r.paraPosBpp} | ${r.octPosBpp} | ${w} |`);
+  const best = Math.min(r.dracoKdPos, r.thrPosBpp, r.tanPosBpp, r.paraPosBpp, r.octPosBpp);
+  const w = best === r.dracoKdPos ? 'Draco KD' : (best === r.octPosBpp ? 'Context Octree' : (best === r.paraPosBpp && r.paraPosBpp < r.tanPosBpp ? 'Parabolic+CARC' : 'Tangent+CARC'));
+  console.log(`| ${r.dataset} | ${r.dracoKdPos} | ${r.thrPosBpp} | ${r.tanPosBpp} | ${r.paraPosBpp} | ${r.octPosBpp} | ${w} |`);
 }
