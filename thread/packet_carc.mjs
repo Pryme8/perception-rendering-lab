@@ -1210,8 +1210,8 @@ function predictAttrsSubdiv(x, y, z, knn, outRecs, fallbackIdx, anchorParent = t
 // `snapFn(ax, bAx, cAx, bValQ, cValQ, predAxQ, maxDeltaQ, parNormal)`:
 //   returns `{ axQ, qnu, qnv, cr, cg, cb }` snapped to the exact surface along axis `ax` near `predAxQ`, or `null` if no hit.
 // `target`: desired total packet count (stops cleanly once written === target).
-export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false, v2 = false } = {}) {
-  if (v2) return encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul, posBits, norBits, fast });
+export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false, v2 = false, adapt = 0, adaptBase = 0 } = {}) {
+  if (v2) return encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul, posBits, norBits, fast, adapt, adaptBase });
   const posShift = Math.max(0, Math.min(8, 16 - (posBits | 0)));
   const norShift = Math.max(0, Math.min(8, 16 - (norBits | 0)));
   const effPosBits = 16 - posShift, effNorBits = 16 - norShift;
@@ -1972,12 +1972,14 @@ function predictHeightQuad6AndNorJS(ax, bAx, bVal, cVal, predAx0, parNu, parNv, 
     const r2 = u * u + v * v + h * h;
     if (r2 > 9) continue;
     const w = 1 / (r2 * r2 + 0.03);
-    phi[0] = 1; phi[1] = u; phi[2] = v; phi[3] = u * u; phi[4] = u * v; phi[5] = v * v;
-    for (let r = 0; r < 6; r++) {
-      const wr = w * phi[r], r6 = r * 6;
-      for (let c = r; c < 6; c++) M[r6 + c] += wr * phi[c];
-      B[r] += wr * h;
-    }
+    const u2 = u * u, uv = u * v, v2 = v * v;
+    const wu = w * u, wv = w * v, wu2 = w * u2, wuv = w * uv, wv2 = w * v2;
+    M[0] += w; M[1] += wu; M[2] += wv; M[3] += wu2; M[4] += wuv; M[5] += wv2; B[0] += w * h;
+    M[7] += wu * u; M[8] += wu * v; M[9] += wu * u2; M[10] += wu * uv; M[11] += wu * v2; B[1] += wu * h;
+    M[14] += wv * v; M[15] += wv * u2; M[16] += wv * uv; M[17] += wv * v2; B[2] += wv * h;
+    M[21] += wu2 * u2; M[22] += wu2 * uv; M[23] += wu2 * v2; B[3] += wu2 * h;
+    M[28] += wuv * uv; M[29] += wuv * v2; B[4] += wuv * h;
+    M[35] += wv2 * v2; B[5] += wv2 * h;
     cnt++;
   }
   if (cnt < 6) return [predAx0, rx, ry, rz];
@@ -2006,57 +2008,118 @@ function predictHeightQuad6AndNorJS(ax, bAx, bVal, cVal, predAx0, parNu, parNv, 
     }
   }
   const cl = (v, lim) => v < -lim ? -lim : (v > lim ? lim : v);
-  const du = cl(c[1] + 2 * c[3] * su + c[4] * sv, 1.5), dv = cl(c[2] + c[4] * su + 2 * c[5] * sv, 1.5);
+  const du = cl(c[1] + 2 * c[3] * su + c[4] * sv, 0.85), dv = cl(c[2] + c[4] * su + 2 * c[5] * sv, 0.85);
   const gnx = rx - du * t1x - dv * t2x, gny = ry - du * t1y - dv * t2y, gnz = rz - du * t1z - dv * t2z;
   const gl = Math.sqrt(gnx * gnx + gny * gny + gnz * gnz);
   return gl > 1e-6 ? [pred, gnx / gl, gny / gl, gnz / gl] : [pred, rx, ry, rz];
 }
 
-function fitGeoNormalPtsJS(x, y, z, rx, ry, rz, len, bi, bx, by, bz, bd, norC, qStep) {
-  if (len < 3) return [rx, ry, rz];
+const _pu20 = new Float64Array(20), _pv20 = new Float64Array(20), _ph20 = new Float64Array(20), _pw20 = new Float64Array(20);
+function fitGeoNormalWithErrJS(x, y, z, rx, ry, rz, len, bi, bx, by, bz, bd, norC, qStep, checkSheetNor, maxSlope, freeIntercept) {
+  if (len < 3) return [rx, ry, rz, 0];
   const [t1x, t1y, t1z, t2x, t2y, t2z] = tangentFrame(rx, ry, rz);
   let dScale = Math.sqrt(bd[0]); if (dScale < 1) dScale = 1;
   const invS = 1 / dScale, cl = (v, lim) => v < -lim ? -lim : (v > lim ? lim : v);
   if (len >= 6) {
-    const a = _M12, b = _B12;
-    a.fill(0, 0, 25); b.fill(0, 0, 5);
-    let used = 0, maxH = 0;
-    for (let m = 0; m < len; m++) {
-      const no = bi[m] * 3;
-      if (norC[no] * rx + norC[no + 1] * ry + norC[no + 2] * rz < 0.40) continue;
-      const dx = (bx[m] - x) * invS, dy = (by[m] - y) * invS, dz = (bz[m] - z) * invS;
-      const u = dx * t1x + dy * t1y + dz * t1z, v = dx * t2x + dy * t2y + dz * t2z, h = dx * rx + dy * ry + dz * rz;
-      const uv2 = u * u + v * v, ah = Math.abs(h);
-      if (ah * ah > uv2 * 2.25 + 0.5) continue;
-      if (ah > maxH) maxH = ah;
-      const r2 = uv2 + h * h, w = 1 / (r2 * r2 + 0.05);
-      const u2 = u * u, uv = u * v, v2 = v * v;
-      const wu = w * u, wv = w * v, wu2 = w * u2, wuv = w * uv, wv2 = w * v2;
-      a[0] += wu * u; a[1] += wu * v; a[2] += wu * u2; a[3] += wu * uv; a[4] += wu * v2; b[0] += wu * h;
-      a[6] += wv * v; a[7] += wv * u2; a[8] += wv * uv; a[9] += wv * v2; b[1] += wv * h;
-      a[12] += wu2 * u2; a[13] += wu2 * uv; a[14] += wu2 * v2; b[2] += wu2 * h;
-      a[18] += wuv * uv; a[19] += wuv * v2; b[3] += wuv * h;
-      a[24] += wv2 * v2; b[4] += wv2 * h;
-      used++;
-    }
-    if (used >= 6) {
-      if (maxH < 1e-6) return [rx, ry, rz];
-      const qRat = qStep * invS, qReg = qRat * qRat * 0.15, tr = a[0] + a[6] + 1;
-      a[0] += (1e-5 + qReg) * tr; a[6] += (1e-5 + qReg) * tr;
-      a[12] += (1e-4 + qReg * 2) * tr; a[18] += (1e-4 + qReg * 2) * tr; a[24] += (1e-4 + qReg * 2) * tr;
-      if (solveSpdInPlace(a, b, _sol12, 5, 1)) {
-        const s0 = cl(_sol12[0], 2), s1 = cl(_sol12[1], 2);
-        const gnx = rx - s0 * t1x - s1 * t2x, gny = ry - s0 * t1y - s1 * t2y, gnz = rz - s0 * t1z - s1 * t2z;
-        const gl = Math.sqrt(gnx * gnx + gny * gny + gnz * gnz);
-        if (gl > 1e-6) return [gnx / gl, gny / gl, gnz / gl];
+    if (freeIntercept) {
+      const hBw = Math.max(dScale * 1.30, qStep * 22.0), invH2 = 1 / (hBw * hBw);
+      const a = _M12, b = _B12, pu = _pu20, pv = _pv20, ph = _ph20, pw = _pw20;
+      let used = 0, maxH = 0;
+      const nPass = checkSheetNor ? 2 : 1;
+      for (let pass = 0; pass < nPass; pass++) {
+        const minDot = !checkSheetNor ? -2 : (pass === 0 ? 0.40 : 0.0);
+        if (pass === 1 && used >= 6) break;
+        a.fill(0, 0, 36); b.fill(0, 0, 6); a[0] = 1; used = 0; maxH = 0;
+        for (let m = 0; m < len; m++) {
+          if (checkSheetNor) {
+            const no = bi[m] * 3;
+            if (norC[no] * rx + norC[no + 1] * ry + norC[no + 2] * rz < minDot) continue;
+          }
+          const ddx = bx[m] - x, ddy = by[m] - y, ddz = bz[m] - z;
+          const dx = ddx * invS, dy = ddy * invS, dz = ddz * invS;
+          const u = dx * t1x + dy * t1y + dz * t1z, v = dx * t2x + dy * t2y + dz * t2z, h = dx * rx + dy * ry + dz * rz;
+          const uv2 = u * u + v * v, ah = Math.abs(h);
+          if (checkSheetNor && ah * ah > uv2 * 2.25 + 0.5) continue;
+          if (ah > maxH) maxH = ah;
+          const dist2Q = ddx * ddx + ddy * ddy + ddz * ddz, rn2 = dist2Q * invH2;
+          const w = 1 / (0.50 + rn2 * rn2);
+          const u2 = u * u, uv = u * v, v2 = v * v;
+          const wu = w * u, wv = w * v, wu2 = w * u2, wuv = w * uv, wv2 = w * v2;
+          a[0] += w; a[1] += wu; a[2] += wv; a[3] += wu2; a[4] += wuv; a[5] += wv2; b[0] += w * h;
+          a[7] += wu * u; a[8] += wu * v; a[9] += wu * u2; a[10] += wu * uv; a[11] += wu * v2; b[1] += wu * h;
+          a[14] += wv * v; a[15] += wv * u2; a[16] += wv * uv; a[17] += wv * v2; b[2] += wv * h;
+          a[21] += wu2 * u2; a[22] += wu2 * uv; a[23] += wu2 * v2; b[3] += wu2 * h;
+          a[28] += wuv * uv; a[29] += wuv * v2; b[4] += wuv * h;
+          a[35] += wv2 * v2; b[5] += wv2 * h;
+          pu[used] = u; pv[used] = v; ph[used] = h; pw[used] = w;
+          used++;
+        }
+      }
+      if (used >= 6) {
+        if (maxH < 1e-6) return [rx, ry, rz, 0];
+        const tr = a[0] + 1;
+        a[7] += 1e-5 * tr; a[14] += 1e-5 * tr;
+        a[21] += 1e-4 * tr; a[28] += 1e-4 * tr; a[35] += 1e-4 * tr;
+        if (solveSpdInPlace(a, b, _sol12, 6, 1)) {
+          let e2 = _sol12[0] * _sol12[0], ws = 1;
+          for (let m = 0; m < used; m++) {
+            const u = pu[m], v = pv[m];
+            const hp = _sol12[0] + _sol12[1] * u + _sol12[2] * v + _sol12[3] * u * u + _sol12[4] * u * v + _sol12[5] * v * v;
+            const dh = ph[m] - hp;
+            e2 += pw[m] * dh * dh; ws += pw[m];
+          }
+          const rmsQ = Math.sqrt(e2 / ws) * dScale;
+          const du = cl(_sol12[1], maxSlope), dv = cl(_sol12[2], maxSlope);
+          const gnx = rx - du * t1x - dv * t2x, gny = ry - du * t1y - dv * t2y, gnz = rz - du * t1z - dv * t2z;
+          const gl = Math.sqrt(gnx * gnx + gny * gny + gnz * gnz);
+          if (gl > 1e-6) return [gnx / gl, gny / gl, gnz / gl, rmsQ];
+        }
+      }
+    } else {
+      const a = _M12, b = _B12;
+      a.fill(0, 0, 25); b.fill(0, 0, 5);
+      let used = 0, maxH = 0;
+      for (let m = 0; m < len; m++) {
+        if (checkSheetNor) {
+          const no = bi[m] * 3;
+          if (norC[no] * rx + norC[no + 1] * ry + norC[no + 2] * rz < 0.40) continue;
+        }
+        const dx = (bx[m] - x) * invS, dy = (by[m] - y) * invS, dz = (bz[m] - z) * invS;
+        const u = dx * t1x + dy * t1y + dz * t1z, v = dx * t2x + dy * t2y + dz * t2z, h = dx * rx + dy * ry + dz * rz;
+        const uv2 = u * u + v * v, ah = Math.abs(h);
+        if (ah * ah > uv2 * 2.25 + 0.5) continue;
+        if (ah > maxH) maxH = ah;
+        const r2 = uv2 + h * h, w = 1 / (r2 * r2 + 0.05);
+        const u2 = u * u, uv = u * v, v2 = v * v;
+        const wu = w * u, wv = w * v, wu2 = w * u2, wuv = w * uv, wv2 = w * v2;
+        a[0] += wu * u; a[1] += wu * v; a[2] += wu * u2; a[3] += wu * uv; a[4] += wu * v2; b[0] += wu * h;
+        a[6] += wv * v; a[7] += wv * u2; a[8] += wv * uv; a[9] += wv * v2; b[1] += wv * h;
+        a[12] += wu2 * u2; a[13] += wu2 * uv; a[14] += wu2 * v2; b[2] += wu2 * h;
+        a[18] += wuv * uv; a[19] += wuv * v2; b[3] += wuv * h;
+        a[24] += wv2 * v2; b[4] += wv2 * h;
+        used++;
+      }
+      if (used >= 6) {
+        if (maxH < 1e-6) return [rx, ry, rz, 0];
+        const qRat = qStep * invS, qReg = qRat * qRat * 0.15, tr = a[0] + a[6] + 1;
+        a[0] += (1e-5 + qReg) * tr; a[6] += (1e-5 + qReg) * tr;
+        a[12] += (1e-4 + qReg * 2) * tr; a[18] += (1e-4 + qReg * 2) * tr; a[24] += (1e-4 + qReg * 2) * tr;
+        if (solveSpdInPlace(a, b, _sol12, 5, 1)) {
+          const s0 = cl(_sol12[0], maxSlope), s1 = cl(_sol12[1], maxSlope);
+          const gnx = rx - s0 * t1x - s1 * t2x, gny = ry - s0 * t1y - s1 * t2y, gnz = rz - s0 * t1z - s1 * t2z;
+          const gl = Math.sqrt(gnx * gnx + gny * gny + gnz * gnz);
+          if (gl > 1e-6) return [gnx / gl, gny / gl, gnz / gl, 0];
+        }
       }
     }
   }
   let s11 = 0, s12 = 0, s22 = 0, r1 = 0, r2 = 0, used = 0, maxH = 0;
   const lim = len < 8 ? len : 8;
   for (let m = 0; m < lim; m++) {
-    const no = bi[m] * 3;
-    if (norC[no] * rx + norC[no + 1] * ry + norC[no + 2] * rz < 0.40) continue;
+    if (checkSheetNor) {
+      const no = bi[m] * 3;
+      if (norC[no] * rx + norC[no + 1] * ry + norC[no + 2] * rz < 0.40) continue;
+    }
     const dx = (bx[m] - x) * invS, dy = (by[m] - y) * invS, dz = (bz[m] - z) * invS;
     const u = dx * t1x + dy * t1y + dz * t1z, v = dx * t2x + dy * t2y + dz * t2z, h = dx * rx + dy * ry + dz * rz;
     const uv2 = u * u + v * v, ah = Math.abs(h);
@@ -2065,25 +2128,59 @@ function fitGeoNormalPtsJS(x, y, z, rx, ry, rz, len, bi, bx, by, bz, bd, norC, q
     const dist2 = uv2 + h * h, w = 1 / (dist2 * dist2 + 0.05);
     s11 += w * u * u; s12 += w * u * v; s22 += w * v * v; r1 += w * u * h; r2 += w * v * h; used++;
   }
-  if (used < 3 || maxH < 1e-6) return [rx, ry, rz];
+  if (used < 3 || maxH < 1e-6) return [rx, ry, rz, maxH * dScale];
   const qRat = qStep * invS, reg = (1e-4 + qRat * qRat * 0.25) * (s11 + s22 + 1);
   const a11 = s11 + reg, a22 = s22 + reg, det = a11 * a22 - s12 * s12;
-  if (det <= 1e-10) return [rx, ry, rz];
-  const invD = 1 / det, a1 = cl((a22 * r1 - s12 * r2) * invD, 2), a2 = cl((a11 * r2 - s12 * r1) * invD, 2);
+  if (det <= 1e-10) return [rx, ry, rz, maxH * dScale];
+  const invD = 1 / det, a1 = cl((a22 * r1 - s12 * r2) * invD, maxSlope), a2 = cl((a11 * r2 - s12 * r1) * invD, maxSlope);
   const gnx = rx - a1 * t1x - a2 * t2x, gny = ry - a1 * t1y - a2 * t2y, gnz = rz - a1 * t1z - a2 * t2z;
   const gl = Math.sqrt(gnx * gnx + gny * gny + gnz * gnz);
-  return gl > 1e-6 ? [gnx / gl, gny / gl, gnz / gl] : [rx, ry, rz];
+  return gl > 1e-6 ? [gnx / gl, gny / gl, gnz / gl, maxH * dScale] : [rx, ry, rz, maxH * dScale];
 }
 
-function fitGeoNormalJS(x, y, z, rx, ry, rz, len, bi, bd, out, norC, qStep) {
+function fitGeoNormalPtsJS(x, y, z, rx, ry, rz, len, bi, bx, by, bz, bd, norC, qStep) {
+  const r = fitGeoNormalWithErrJS(x, y, z, rx, ry, rz, len, bi, bx, by, bz, bd, norC, qStep, true, 1.50, true);
+  return [r[0], r[1], r[2]];
+}
+
+function fitGeoNormalJS(x, y, z, rx, ry, rz, len, bi, bd, out, norC, qStep, checkSheetNor = true, maxSlope = 0.90, freeIntercept = false) {
   const bx = _bx20, by = _by20, bz = _bz20;
   for (let m = 0; m < len; m++) { const jo = bi[m] * 8; bx[m] = out[jo]; by[m] = out[jo + 1]; bz[m] = out[jo + 2]; }
-  return fitGeoNormalPtsJS(x, y, z, rx, ry, rz, len, bi, bx, by, bz, bd, norC, qStep);
+  return fitGeoNormalWithErrJS(x, y, z, rx, ry, rz, len, bi, bx, by, bz, bd, norC, qStep, checkSheetNor, maxSlope, freeIntercept);
 }
 const _bi20 = new Int32Array(20), _bx20 = new Int32Array(20), _by20 = new Int32Array(20), _bz20 = new Int32Array(20);
 const _nbX = new Int32Array(256), _nbY = new Int32Array(256), _nbZ = new Int32Array(256), _nbId = new Int32Array(256);
 
-function computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, qStep, kNor) {
+function computeAdaptThresholdJS(csr, parentCount, out, norC, qStep, keepPct, scoreBin) {
+  const hist = new Uint32Array(4096);
+  for (let c = 0; c < parentCount; c++) {
+    const co = c * 8, cno = c * 3;
+    const kn = csr.knnExcl(c, out[co], out[co + 1], out[co + 2], 14);
+    const res = fitGeoNormalJS(out[co], out[co + 1], out[co + 2], norC[cno], norC[cno + 1], norC[cno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep, false, 0.90, true);
+    let maxNd = 0;
+    const nx = norC[cno], ny = norC[cno + 1], nz = norC[cno + 2];
+    const lim = Math.min(kn.len, 8);
+    for (let m = 0; m < lim; m++) {
+      const no = kn.idx[m] * 3;
+      const d = 1 - (nx * norC[no] + ny * norC[no + 1] + nz * norC[no + 2]);
+      if (d > maxNd && d < 1.35) maxNd = d;
+    }
+    const d0 = kn.len > 0 ? Math.sqrt(kn.d2[0]) : 0;
+    const combined = Math.max(0, res[3] - 0.15 * qStep) + 0.25 * d0 * maxNd;
+    const b = Math.max(0, Math.min(4095, Math.round(combined * 32)));
+    scoreBin[c] = b;
+    hist[b]++;
+  }
+  const want = Math.max(1, Math.floor((parentCount * keepPct) / 100));
+  let acc = 0;
+  for (let b = 4095; b >= 0; b--) {
+    acc += hist[b];
+    if (acc >= want) return b;
+  }
+  return 0;
+}
+
+function computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, parentOf, qStep, kNor) {
   const hSz = csr.hSz, mask = csr.mask, inv = csr.inv, off = csr.off, pts = csr.pts;
   const useI32 = csr.cell <= 10000;
   const bi = _bi20, bx = _bx20, by = _by20, bz = _bz20, bd = new Float64Array(20);
@@ -2155,8 +2252,19 @@ function computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, qStep, kNor) {
             worst = bd[kNor - 1];
           }
         }
-        const no = i * 3;
-        const [gnx, gny, gnz] = fitGeoNormalPtsJS(x, y, z, norC[no], norC[no + 1], norC[no + 2], len, bi, bx, by, bz, bd, norC, qStep);
+        const pno = parentOf[i] * 3;
+        let rx = norC[pno], ry = norC[pno + 1], rz = norC[pno + 2];
+        let sx = rx * 1.5, sy = ry * 1.5, sz = rz * 1.5, nPos = 0, nNeg = 0, nxS = 0, nyS = 0, nzS = 0;
+        const limO = Math.min(len, 8);
+        for (let m = 0; m < limO; m++) {
+          const jno = bi[m] * 3, jx = norC[jno], jy = norC[jno + 1], jz = norC[jno + 2], d = jx * rx + jy * ry + jz * rz;
+          if (d >= 0.35) { if (nPos < 5) { sx += jx; sy += jy; sz += jz; } nPos++; }
+          else if (d <= -0.35) { nxS += jx; nyS += jy; nzS += jz; nNeg++; }
+        }
+        if (nPos < 2 && nNeg >= 3) { sx = nxS; sy = nyS; sz = nzS; }
+        const sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
+        if (sl > 1e-6) { rx = sx / sl; ry = sy / sl; rz = sz / sl; }
+        const [gnx, gny, gnz] = fitGeoNormalPtsJS(x, y, z, rx, ry, rz, len, bi, bx, by, bz, bd, norC, qStep);
         const [pnu, pnv] = octEncI16(gnx, gny, gnz);
         const o = i * 8; out[o + 3] = pnu; out[o + 4] = pnv;
       }
@@ -2166,8 +2274,19 @@ function computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, qStep, kNor) {
         if (i < lv0Len) continue;
         const x = pts[p], y = pts[p + 1], z = pts[p + 2];
         const kn = csr.knnExcl(i, x, y, z, kNor);
-        const no = i * 3;
-        const [gnx, gny, gnz] = fitGeoNormalJS(x, y, z, norC[no], norC[no + 1], norC[no + 2], kn.len, kn.idx, kn.d2, out, norC, qStep);
+        const pno = parentOf[i] * 3;
+        let rx = norC[pno], ry = norC[pno + 1], rz = norC[pno + 2];
+        let sx = rx * 1.5, sy = ry * 1.5, sz = rz * 1.5, nPos = 0, nNeg = 0, nxS = 0, nyS = 0, nzS = 0;
+        const limO = Math.min(kn.len, 8);
+        for (let m = 0; m < limO; m++) {
+          const jno = kn.idx[m] * 3, jx = norC[jno], jy = norC[jno + 1], jz = norC[jno + 2], d = jx * rx + jy * ry + jz * rz;
+          if (d >= 0.35) { if (nPos < 5) { sx += jx; sy += jy; sz += jz; } nPos++; }
+          else if (d <= -0.35) { nxS += jx; nyS += jy; nzS += jz; nNeg++; }
+        }
+        if (nPos < 2 && nNeg >= 3) { sx = nxS; sy = nyS; sz = nzS; }
+        const sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
+        if (sl > 1e-6) { rx = sx / sl; ry = sy / sl; rz = sz / sl; }
+        const [gnx, gny, gnz] = fitGeoNormalJS(x, y, z, rx, ry, rz, kn.len, kn.idx, kn.d2, out, norC, qStep, true, 1.50, true);
         const [pnu, pnv] = octEncI16(gnx, gny, gnz);
         const o = i * 8; out[o + 3] = pnu; out[o + 4] = pnv;
       }
@@ -2247,7 +2366,7 @@ function predictColCausalJS(curIdx, x, y, z, rx, ry, rz, len, bi, bd, out, norC,
   return [out[po + 5], out[po + 6], out[po + 7]];
 }
 
-function encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false } = {}) {
+function encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false, adapt = 0, adaptBase = 0 } = {}) {
   const posShift = Math.max(0, Math.min(8, 16 - (posBits | 0)));
   const norGeoOnly = (norBits | 0) === 0;
   const norShift = norGeoOnly ? 15 : Math.max(0, Math.min(8, 16 - (norBits | 0)));
@@ -2255,6 +2374,10 @@ function encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, 
   const pMax = 65535 >>> posShift, pHalf = posShift > 0 ? (1 << (posShift - 1)) : 0;
   const nMax = (1 << (effNorBits - 1)) - 1, nHalf = effNorShift > 0 ? (1 << (effNorShift - 1)) : 0;
   const qStep = 1 << posShift;
+  const adaptKeepInit = Math.min(95, adapt === true ? 50 : Math.max(0, adapt | 0));
+  const adaptBaseIsLv = adaptBase >= 1;
+  const adaptBaseCode = adaptBaseIsLv ? Math.min(31, adaptBase | 0) : (adaptBase > 0 ? Math.max(1, Math.min(19, Math.round(adaptBase * 20))) : 0);
+  const adaptBasePts = adaptBaseIsLv ? 0 : Math.floor((target * (adaptBaseCode === 0 ? 40 : adaptBaseCode * 5)) / 100);
   const qPos = v => { if (posShift === 0) return v; const q = (v + pHalf) >> posShift; return q < 0 ? 0 : (q > pMax ? pMax : q); };
   const dqPos = q => posShift === 0 ? q : Math.min(65535, q << posShift);
   const qNor = v => { if (effNorShift === 0) return v; const q = (v + nHalf) >> effNorShift; return q < -nMax ? -nMax : (q > nMax ? nMax : q); };
@@ -2275,7 +2398,7 @@ function encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, 
   for (let li = 1; li < nLevels; li++) { denom *= Math.SQRT2; lvSteps[li] = Math.max(16, Math.min(65535, Math.round(step0 / denom))); }
 
   const out = new Int32Array(target * 8), norC = new Float64Array(target * 3);
-  const parentOf = new Uint32Array(target), stash = new Int32Array(target * 5);
+  const parentOf = new Uint32Array(target), scoreBin = new Uint16Array(target), stash = new Int32Array(target * 5);
   const h = new SpatialHashV2(step0 * 2.5, target);
   const enc = new RangeEncV2(Math.max(65536, target * 8));
   const levelEnds = [], bitCounts = { occ: 0, sag: 0, nor: 0, col: 0, lv0: 0 };
@@ -2309,7 +2432,7 @@ function encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, 
   levelEnds.push(written);
 
   // 2. Geometry Subdivision Phase
-  let usedLevels = 1, prevLvStart = 0, allConstCol = true;
+  let usedLevels = 1, prevLvStart = 0, firstAdaptLv = 0, curKeepPct = adaptKeepInit, allConstCol = true;
   const cr0 = written > 0 ? out[5] : 0, cg0 = written > 0 ? out[6] : 0, cb0 = written > 0 ? out[7] : 0;
   const kH = fast ? 9 : 14, N_LV_CTX = 11;
   for (let li = 1; li < nLevels && written < target; li++) {
@@ -2321,9 +2444,29 @@ function encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, 
       for (let i = prevLvStart; i < parentCount; i++) {
         const o = i * 8, no = i * 3, pno = parentOf[i] * 3;
         const kn = csr.knnExcl(i, out[o], out[o + 1], out[o + 2], 12);
-        const [gnx, gny, gnz] = fitGeoNormalJS(out[o], out[o + 1], out[o + 2], norC[pno], norC[pno + 1], norC[pno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep);
+        const [gnx, gny, gnz] = fitGeoNormalJS(out[o], out[o + 1], out[o + 2], norC[pno], norC[pno + 1], norC[pno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep, true, 0.55, false);
         norC[no] = gnx; norC[no + 1] = gny; norC[no + 2] = gnz;
         const [gnu, gnv] = octEncI16(gnx, gny, gnz); out[o + 3] = gnu; out[o + 4] = gnv;
+      }
+    }
+    const triggerAdapt = adaptKeepInit > 0 && li >= 2 && (firstAdaptLv > 0 ? true : (adaptBaseIsLv ? li > adaptBaseCode : parentCount >= adaptBasePts));
+    let adaptThresh = 0;
+    if (li >= 2) {
+      const tOcc0 = enc.curBits();
+      if (triggerAdapt) {
+        enc.bit(V2_FLG_OFF + 1, 1);
+        const kPct = Math.max(10, Math.min(95, curKeepPct));
+        for (let b = 6; b >= 0; b--) enc.bypass((kPct >>> b) & 1);
+        bitCounts.occ += enc.curBits() - tOcc0;
+        if (firstAdaptLv === 0) firstAdaptLv = li;
+        curKeepPct = Math.max(10, Math.floor((kPct * 2) / 3));
+        const baseStep = lvSteps[firstAdaptLv - 1];
+        const cellS = Math.max(24, Math.round(Math.max(step * 2.2, baseStep * 1.4)));
+        const csrS = new CsrGridV2(out, parentCount, cellS, h.hSz);
+        adaptThresh = computeAdaptThresholdJS(csrS, parentCount, out, norC, qStep, kPct, scoreBin);
+      } else {
+        enc.bit(V2_FLG_OFF + 1, 0);
+        bitCounts.occ += enc.curBits() - tOcc0;
       }
     }
     h.rebuild(out, parentCount, cell);
@@ -2337,6 +2480,7 @@ function encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, 
     }
     let prevSag = 0;
     for (let c = 0; c < parentCount && written < target; c++) {
+      if (triggerAdapt && scoreBin[c] < adaptThresh) continue;
       const co = c * 8, cno = c * 3, cx = out[co], cy = out[co + 1], cz = out[co + 2];
       const parNu = out[co + 3], parNv = out[co + 4];
       const nx = norC[cno], ny = norC[cno + 1], nz = norC[cno + 2];
@@ -2402,30 +2546,44 @@ function encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, 
   // 3. Final Normal Phase
   if (written > lv0Len) {
     enc.bit(V2_FLG_OFF, allConstCol ? 1 : 0);
-    const refStep = usedLevels >= 2 ? lvSteps[usedLevels - 2] : lvSteps[0];
-    const cellF = Math.max(24, Math.round(refStep * (fast ? 1.25 : 1.60)));
+    const baseStep = firstAdaptLv > 0 ? lvSteps[firstAdaptLv - 1] : 0;
+    const refStep = Math.max(usedLevels >= 2 ? lvSteps[usedLevels - 2] : lvSteps[0], baseStep * 0.90);
+    const cellF = Math.max(24, Math.round(Math.max(refStep * (fast ? 1.35 : 1.65), qStep * 24.0)));
     const csr = new CsrGridV2(out, written, cellF, h.hSz);
-    let prevNor = 0; const kNor = fast ? 10 : 14;
+    let prevNor = 0; const kNor = fast ? 12 : 18;
     if (fast) {
-      computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, qStep, kNor);
-      for (let i = lv0Len; i < written; i++) {
-        const o = i * 8, no = i * 3, so = i * 5, pnu = out[o + 3], pnv = out[o + 4];
-        if (norGeoOnly) { const [dnx, dny, dnz] = octDecI16(pnu, pnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz; }
-        else {
-          const qnuQ = qNor(stash[so]), qnvQ = qNor(stash[so + 1]);
-          const dnu = wrapSub(qnuQ, qNor(pnu), effNorBits), dnv = wrapSub(qnvQ, qNor(pnv), effNorBits);
-          const nb = _actBkt(prevNor), tNor = enc.curBits();
-          enc.signed(V2_NOR_OFF + nb * V2_S_CTX, dnu); enc.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX, dnv);
-          bitCounts.nor += enc.curBits() - tNor; prevNor = Math.abs(dnu) + Math.abs(dnv);
-          const qnu = dqNor(qnuQ), qnv = dqNor(qnvQ); out[o + 3] = qnu; out[o + 4] = qnv;
-          const [dnx, dny, dnz] = octDecI16(qnu, qnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz;
+      computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, parentOf, qStep, kNor);
+      if (!(norGeoOnly && allConstCol)) {
+        for (let i = lv0Len; i < written; i++) {
+          const o = i * 8, no = i * 3, so = i * 5, pnu = out[o + 3], pnv = out[o + 4];
+          if (norGeoOnly) { const [dnx, dny, dnz] = octDecI16(pnu, pnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz; }
+          else {
+            const qnuQ = qNor(stash[so]), qnvQ = qNor(stash[so + 1]);
+            const dnu = wrapSub(qnuQ, qNor(pnu), effNorBits), dnv = wrapSub(qnvQ, qNor(pnv), effNorBits);
+            const nb = _actBkt(prevNor), tNor = enc.curBits();
+            enc.signed(V2_NOR_OFF + nb * V2_S_CTX, dnu); enc.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX, dnv);
+            bitCounts.nor += enc.curBits() - tNor; prevNor = Math.abs(dnu) + Math.abs(dnv);
+            const qnu = dqNor(qnuQ), qnv = dqNor(qnvQ); out[o + 3] = qnu; out[o + 4] = qnv;
+            const [dnx, dny, dnz] = octDecI16(qnu, qnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz;
+          }
         }
       }
     } else {
       for (let i = lv0Len; i < written; i++) {
         const o = i * 8, no = i * 3, so = i * 5, x = out[o], y = out[o + 1], z = out[o + 2], pno = parentOf[i] * 3;
+        let rx = norC[pno], ry = norC[pno + 1], rz = norC[pno + 2];
         const kn = csr.knnExcl(i, x, y, z, kNor);
-        const [gnx, gny, gnz] = fitGeoNormalJS(x, y, z, norC[pno], norC[pno + 1], norC[pno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep);
+        let sx = rx * 1.5, sy = ry * 1.5, sz = rz * 1.5, nPos = 0, nNeg = 0, nxS = 0, nyS = 0, nzS = 0;
+        const limO = Math.min(kn.len, 8);
+        for (let m = 0; m < limO; m++) {
+          const jno = kn.idx[m] * 3, jx = norC[jno], jy = norC[jno + 1], jz = norC[jno + 2], d = jx * rx + jy * ry + jz * rz;
+          if (d >= 0.35) { if (nPos < 5) { sx += jx; sy += jy; sz += jz; } nPos++; }
+          else if (d <= -0.35) { nxS += jx; nyS += jy; nzS += jz; nNeg++; }
+        }
+        if (nPos < 2 && nNeg >= 3) { sx = nxS; sy = nyS; sz = nzS; }
+        const sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
+        if (sl > 1e-6) { rx = sx / sl; ry = sy / sl; rz = sz / sl; }
+        const [gnx, gny, gnz] = fitGeoNormalJS(x, y, z, rx, ry, rz, kn.len, kn.idx, kn.d2, out, norC, qStep, true, 1.50, true);
         const [pnu, pnv] = octEncI16(gnx, gny, gnz);
         if (norGeoOnly) { out[o + 3] = pnu; out[o + 4] = pnv; const [dnx, dny, dnz] = octDecI16(pnu, pnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz; }
         else {
@@ -2497,7 +2655,7 @@ function decodePacketsSubdivV2(bytes, hdr0) {
   for (let li = 0; li < nLv; li++) lvSteps[li] = dv.getUint16(10 + li * 2, true);
   const hdrLen = 10 + nLv * 2;
   const dec = new RangeDecV2(bytes, hdrLen);
-  const out = new Int32Array(nTotal * 8), norC = new Float64Array(nTotal * 3), parentOf = new Uint32Array(nTotal), levelEnds = [];
+  const out = new Int32Array(nTotal * 8), norC = new Float64Array(nTotal * 3), parentOf = new Uint32Array(nTotal), scoreBin = new Uint16Array(nTotal), levelEnds = [];
   const h = new SpatialHashV2(lvSteps[0] * 2.5, nTotal);
   let written = 0, p0 = qPos(32768), p1 = qPos(32768), p2 = qPos(32768), prevIdx = -1;
 
@@ -2521,7 +2679,7 @@ function decodePacketsSubdivV2(bytes, hdr0) {
   }
   levelEnds.push(written);
 
-  let prevLvStart = 0; const kH = fastMode ? 9 : 14, N_LV_CTX = 11;
+  let prevLvStart = 0, firstAdaptLv = 0; const kH = fastMode ? 9 : 14, N_LV_CTX = 11;
   for (let li = 1; li < nLv && written < nTotal; li++) {
     const parentCount = written, step = lvSteps[li], cell = Math.max(24, Math.round(step * (fastMode ? 1.55 : 1.80)));
     if (!fastMode && li >= 2) {
@@ -2529,10 +2687,21 @@ function decodePacketsSubdivV2(bytes, hdr0) {
       for (let i = prevLvStart; i < parentCount; i++) {
         const o = i * 8, no = i * 3, pno = parentOf[i] * 3;
         const kn = csr.knnExcl(i, out[o], out[o + 1], out[o + 2], 12);
-        const [gnx, gny, gnz] = fitGeoNormalJS(out[o], out[o + 1], out[o + 2], norC[pno], norC[pno + 1], norC[pno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep);
+        const [gnx, gny, gnz] = fitGeoNormalJS(out[o], out[o + 1], out[o + 2], norC[pno], norC[pno + 1], norC[pno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep, true, 0.55, false);
         norC[no] = gnx; norC[no + 1] = gny; norC[no + 2] = gnz;
         const [gnu, gnv] = octEncI16(gnx, gny, gnz); out[o + 3] = gnu; out[o + 4] = gnv;
       }
+    }
+    const adaptActive = li >= 2 ? (dec.bit(V2_FLG_OFF + 1) !== 0) : false;
+    let adaptThresh = 0;
+    if (adaptActive) {
+      let kPct = 0;
+      for (let b = 6; b >= 0; b--) kPct |= (dec.bypass() << b);
+      if (firstAdaptLv === 0) firstAdaptLv = li;
+      const baseStep = lvSteps[firstAdaptLv - 1];
+      const cellS = Math.max(24, Math.round(Math.max(step * 2.2, baseStep * 1.4)));
+      const csrS = new CsrGridV2(out, parentCount, cellS, h.hSz);
+      adaptThresh = computeAdaptThresholdJS(csrS, parentCount, out, norC, qStep, Math.max(1, kPct), scoreBin);
     }
     h.rebuild(out, parentCount, cell);
     prevLvStart = parentCount;
@@ -2545,6 +2714,7 @@ function decodePacketsSubdivV2(bytes, hdr0) {
     }
     let prevSag = 0;
     for (let c = 0; c < parentCount && written < nTotal; c++) {
+      if (adaptActive && scoreBin[c] < adaptThresh) continue;
       const co = c * 8, cno = c * 3, cx = out[co], cy = out[co + 1], cz = out[co + 2];
       const parNu = out[co + 3], parNv = out[co + 4];
       const nx = norC[cno], ny = norC[cno + 1], nz = norC[cno + 2];
@@ -2597,27 +2767,41 @@ function decodePacketsSubdivV2(bytes, hdr0) {
 
   if (written > lv0Len) {
     const constCol = dec.bit(V2_FLG_OFF) !== 0;
-    const refStep = nLv >= 2 ? lvSteps[nLv - 2] : lvSteps[0];
-    const cellF = Math.max(24, Math.round(refStep * (fastMode ? 1.25 : 1.60)));
+    const baseStep = firstAdaptLv > 0 ? lvSteps[firstAdaptLv - 1] : 0;
+    const refStep = Math.max(nLv >= 2 ? lvSteps[nLv - 2] : lvSteps[0], baseStep * 0.90);
+    const cellF = Math.max(24, Math.round(Math.max(refStep * (fastMode ? 1.35 : 1.65), qStep * 24.0)));
     const csr = new CsrGridV2(out, written, cellF, h.hSz);
-    let prevNor = 0; const kNor = fastMode ? 10 : 14;
+    let prevNor = 0; const kNor = fastMode ? 12 : 18;
     if (fastMode) {
-      computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, qStep, kNor);
-      for (let i = lv0Len; i < written; i++) {
-        const o = i * 8, no = i * 3, pnu = out[o + 3], pnv = out[o + 4];
-        if (norGeoOnly) { const [dnx, dny, dnz] = octDecI16(pnu, pnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz; }
-        else {
-          const nb = _actBkt(prevNor), dnu = dec.signed(V2_NOR_OFF + nb * V2_S_CTX), dnv = dec.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX);
-          prevNor = Math.abs(dnu) + Math.abs(dnv);
-          const qnu = dqNor(wrapAdd(qNor(pnu), dnu, effNorBits, true)), qnv = dqNor(wrapAdd(qNor(pnv), dnv, effNorBits, true));
-          out[o + 3] = qnu; out[o + 4] = qnv; const [dnx, dny, dnz] = octDecI16(qnu, qnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz;
+      computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, parentOf, qStep, kNor);
+      if (!(norGeoOnly && constCol)) {
+        for (let i = lv0Len; i < written; i++) {
+          const o = i * 8, no = i * 3, pnu = out[o + 3], pnv = out[o + 4];
+          if (norGeoOnly) { const [dnx, dny, dnz] = octDecI16(pnu, pnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz; }
+          else {
+            const nb = _actBkt(prevNor), dnu = dec.signed(V2_NOR_OFF + nb * V2_S_CTX), dnv = dec.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX);
+            prevNor = Math.abs(dnu) + Math.abs(dnv);
+            const qnu = dqNor(wrapAdd(qNor(pnu), dnu, effNorBits, true)), qnv = dqNor(wrapAdd(qNor(pnv), dnv, effNorBits, true));
+            out[o + 3] = qnu; out[o + 4] = qnv; const [dnx, dny, dnz] = octDecI16(qnu, qnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz;
+          }
         }
       }
     } else {
       for (let i = lv0Len; i < written; i++) {
         const o = i * 8, no = i * 3, x = out[o], y = out[o + 1], z = out[o + 2], pno = parentOf[i] * 3;
+        let rx = norC[pno], ry = norC[pno + 1], rz = norC[pno + 2];
         const kn = csr.knnExcl(i, x, y, z, kNor);
-        const [gnx, gny, gnz] = fitGeoNormalJS(x, y, z, norC[pno], norC[pno + 1], norC[pno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep);
+        let sx = rx * 1.5, sy = ry * 1.5, sz = rz * 1.5, nPos = 0, nNeg = 0, nxS = 0, nyS = 0, nzS = 0;
+        const limO = Math.min(kn.len, 8);
+        for (let m = 0; m < limO; m++) {
+          const jno = kn.idx[m] * 3, jx = norC[jno], jy = norC[jno + 1], jz = norC[jno + 2], d = jx * rx + jy * ry + jz * rz;
+          if (d >= 0.35) { if (nPos < 5) { sx += jx; sy += jy; sz += jz; } nPos++; }
+          else if (d <= -0.35) { nxS += jx; nyS += jy; nzS += jz; nNeg++; }
+        }
+        if (nPos < 2 && nNeg >= 3) { sx = nxS; sy = nyS; sz = nzS; }
+        const sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
+        if (sl > 1e-6) { rx = sx / sl; ry = sy / sl; rz = sz / sl; }
+        const [gnx, gny, gnz] = fitGeoNormalJS(x, y, z, rx, ry, rz, kn.len, kn.idx, kn.d2, out, norC, qStep, true, 1.50, true);
         const [pnu, pnv] = octEncI16(gnx, gny, gnz);
         if (norGeoOnly) { out[o + 3] = pnu; out[o + 4] = pnv; const [dnx, dny, dnz] = octDecI16(pnu, pnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz; }
         else {
@@ -2732,13 +2916,16 @@ export function decodePacketsSubdivWasm(bytes) {
   }
 }
 
-export function encodePacketsSubdivWasm(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false, v2 = false } = {}) {
-  if (!_wasmInst) return encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul, posBits, norBits, fast, v2 });
+export function encodePacketsSubdivWasm(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false, v2 = false, adapt = 0, adaptBase = 0 } = {}) {
+  if (!_wasmInst) return encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul, posBits, norBits, fast, v2, adapt, adaptBase });
   const ex = _wasmInst.exports;
   const minSepQ = Math.max(100, Math.min(2000, Math.round(minSepMul * 1000)));
   const posShift = Math.max(0, Math.min(8, 16 - (posBits | 0)));
   const norShift = (v2 && (norBits | 0) === 0) ? 15 : Math.max(0, Math.min(8, 16 - (norBits | 0)));
-  const nLvPacked = (nLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9) | (fast ? 0x4000 : 0) | (v2 ? 0x8000 : 0);
+  const adaptKeepInit = v2 ? Math.min(95, adapt === true ? 50 : Math.max(0, adapt | 0)) : 0;
+  const adaptBaseIsLv = adaptBase >= 1;
+  const adaptBaseCode = adaptBaseIsLv ? Math.min(31, adaptBase | 0) : (adaptBase > 0 ? Math.max(1, Math.min(19, Math.round(adaptBase * 20))) : 0);
+  const nLvPacked = ((nLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9) | (fast ? 0x4000 : 0) | (v2 ? 0x8000 : 0) | ((adaptKeepInit & 127) << 16) | ((adaptBaseCode & 31) << 23) | (adaptBaseIsLv ? 0x10000000 : 0)) >>> 0;
   const d0 = [];
   for (let k = 1; k < lv0Len; k++) {
     const i0 = (k - 1) * 8, i1 = k * 8;

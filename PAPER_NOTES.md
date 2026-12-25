@@ -623,3 +623,19 @@ What V2 buys, one-sided error at equal size, generated shapes: with no normals s
 Much less favourable than the bunny, and it exposes a weakness in the measure. Two-sided error, 1e-4 of the diagonal (2.8293), V2 with no normals: x1 (172,974 points) 4.13 / 3.65 / 11.61 at 10 / 12 / 14 bits (41.2 / 65.1 / 103.1 KB); x2 2.70 / 2.20 / 2.04 (66.3 / 98.0 / 164.2 KB); holes 0.3% on every row. Draco mesh without normals: 2.67, 1.41, 0.69, 0.34, 0.08 at 9, 10, 11, 12, 14 bits (144.7, 154.2, 197.2, 247.6, 340.7 KB). Normal error 5.4 to 6.3 deg for V2 against 3.7 to 4.4 for Draco at 11 bits and up.
 
 At 2.5, V2 x2 is 76.8 KB against Draco's 145.7 KB; below about 2.0 only Draco reaches, and it goes 25 times finer. The 11.61 at 14 bits (worse than at 12 bits with the same points) cannot be a property of the file: it is the unclamped quadric fit failing at a few samples, most likely where the 16 nearest points span two sheets (fingers, ears). So the Armadillo floor (3.65 at x1, against 1.32 on the bunny at a coarser spacing) is partly the measuring reconstruction, not only the codec. Until the reconstruction is made robust to thin parts, or replaced by a published tool, quote the bunny table as "one model" and this one as unresolved.
+
+### 2026-12-25, RSI5 V2 pass 2 checked and merged: better geometry normals, curvature-adaptive refinement (second agent; checked by the orchestrator)
+
+Checks, one run: WebAssembly rebuilt byte-identical (427,712 bytes, sha256 aee0b0c3...); first-version output of `subdiv_compress.mjs` unchanged; `RD_DENSITY=1 RD_SCANS=bunny` completed with JS and WASM decoders compared on every row; every figure in the hand-off reproduced to the digit. New encoder options `adapt` (refine only the parents with the largest fit residual) and `adaptBase`; streams without them are unchanged.
+
+Bunny, V2 with no normals stored, two-sided error in 1e-4 of the diagonal (KB; normal error deg):
+
+| File | 10 bits | 11 bits | 12 bits | 14 bits |
+|---|---|---|---|---|
+| x1 points | 1.57 (12.2; 3.0) | 1.41 (15.2; 2.5) | 1.35 (19.0; 2.4) | 1.33 (27.9; 2.4) |
+| x2 points | 1.51 (17.8; 2.4) | 0.98 (22.3; 2.1) | 0.89 (28.7; 2.1) | 0.87 (45.3; 2.1) |
+| x4 points | | | 0.61 (43.9; 2.3) | 0.58 (73.8; 2.4) |
+| adaptive | | x1.5: 0.98 (20.3; 2.5), x2: 0.91 (23.1; 2.2) | x3: 0.61 (39.2; 2.9), x4: 0.56 (45.4; 2.6) | |
+| Draco mesh, no normals | 1.24 (34.6; 2.3) | 0.62 (42.0; 1.8) | 0.31 (51.6; 1.6) | 0.08 (74.2; 1.6) |
+
+Size at equal two-sided error, best RSI5 curve against Draco without normals: 1.4: 15.7 against 33.6 KB (Draco 2.1 times larger); 0.95: 21.5 against 37.3 (1.7 times); 0.6: 40.5 against 42.4 (level, 1.05); below 0.56 only Draco. Against the previous pass: normals at x2 from 3.6 to 2.1 deg; the size at 0.95 from 27.0 to 21.5 KB and at 0.6 from 49.1 to 40.5 KB. Draco's rebuilt normals remain better at 11 bits and up (1.6 to 1.8 deg); the adaptive rows have the worst RSI5 normals (2.5 to 2.9). Bunny only; the Armadillo has not been re-run with the larger starting set (`lv0` 2400) the agent recommends, and its two-sided figures are still unresolved (measure fragile on thin parts).

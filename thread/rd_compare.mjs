@@ -153,7 +153,7 @@ function dracoMesh(m, qp, qn, noNor = false) {
   const r = { bytes: len, n, decMs, P, N, tris: dTris, nT: m.nT }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
 }
 
-function rsi5(c, posBits = 16, norBits = 16, fast = false, v2 = false) {
+function rsi5(c, posBits = 16, norBits = 16, fast = false, v2 = false, extra = {}) {
   const { surf, target, lv0 } = c, base0 = buildPoissonBase(surf, lv0, 11), ord = fastWalkIds(base0.posF, Array.from({ length: base0.n }, (_, i) => i), -1);
   const lv0Recs = new Int32Array(base0.n * 8); for (let k = 0; k < base0.n; k++) lv0Recs.set(base0.recs.subarray(ord[k]*8, ord[k]*8 + 8), k * 8);
   const origin = [surf.x0, surf.y0, surf.z0];
@@ -164,7 +164,7 @@ function rsi5(c, posBits = 16, norBits = 16, fast = false, v2 = false) {
     if (surf.isMesh) { nE = hit.n; cE = hit.col; } else { const q = [0, 0, 0]; q[bAx] = bW; q[cAx] = cW; q[ax] = origin[ax] + axQ / 65535 * surf.span; nE = surf.normal(q[0], q[1], q[2]); cE = surf.color(q[0], q[1], q[2], nE); }
     const [u, v] = octEncI16(nE[0], nE[1], nE[2]); return { axQ, qnu: u, qnv: v, cr: toU8Col(cE[0]), cg: toU8Col(cE[1]), cb: toU8Col(cE[2]) };
   };
-  const r = encodePacketsSubdivWasm(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72, posBits, norBits, fast, v2 });
+  const r = encodePacketsSubdivWasm(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72, posBits, norBits, fast, v2, ...extra });
   const td0 = performance.now();
   const d = decodePacketsSubdivWasm(r.bytes), n = d.n;
   const decMs = performance.now() - td0;
@@ -403,7 +403,7 @@ const RSI5_FAST_SETTINGS = [[12, 8], [14, 10], [16, 10]];
 // rows with 10-bit normals (and G-PCC octree rows) also feed a size-against-error curve for the equal-error table
 const curves = new Map();
 const curves2 = new Map(); let cur = null;   // cur = { surf, oP, oN } of the case being printed
-const CURVE_KEYS = [/^\**(.+?), pos \d+ bits, normal 10\**$/, /^(G-PCC octree, positions only), \d+ bits$/, /^(Draco mesh, no normals stored), pos \d+ bits$/, /^\**(RSI5-V2[^,]*, no normals stored), pos \d+ bits\**$/];
+const CURVE_KEYS = [/^\**(.+?), pos \d+ bits, normal 10\**$/, /^(G-PCC octree, positions only), \d+ bits$/, /^(Draco mesh, no normals stored), pos \d+ bits$/, /^\**(RSI5-V2[^,(]*?)(?: \(x[\d.]+\))?, no normals stored, pos \d+ bits\**$/];
 const row = (name, r, e) => {
   let m = null; for (const re of CURVE_KEYS) if ((m = name.match(re))) break;
   let ts = null; if (m && cur && cur.surf.isMesh && cur.surf.bboxDiag && r.P && process.env.RD_L2 !== '0') ts = twoSided(cur.surf, r, cur.oP, cur.oN, e.surf / 100 * FIT);
@@ -424,7 +424,7 @@ function equalErrorTable() {
 }
 
 // RD_SCANS=bunny,armadillo runs the standard scanned meshes instead (see scan_cases.mjs), at three settings, with G-PCC rows.
-const scanCases = process.env.RD_SCANS ? loadScans(process.env.RD_SCANS.split(','), FIT).map(s => ({ label: s.label, surf: wrapMeshSurf(s.label, s.mesh, s.grid), meshRef: s.mesh, target: s.mesh.nV, lv0: 600, scan: true })) : null;
+const scanCases = process.env.RD_SCANS ? loadScans(process.env.RD_SCANS.split(','), FIT).map(s => ({ label: s.label, surf: wrapMeshSurf(s.label, s.mesh, s.grid), meshRef: s.mesh, target: s.mesh.nV, lv0: Math.min(2400, Math.max(600, Math.round(s.mesh.nV * 0.015))), scan: true })) : null;
 const SCAN_SETTINGS = [[12, 10], [14, 10], [16, 10]];
 for (const c of scanCases ?? [...cases.filter(c => c.target === 12000 && c.meshRef), ...realCases]) {
   const { surf, meshRef: m } = c, cell = Math.sqrt(surf.area / c.target) * 2;
@@ -438,8 +438,12 @@ for (const c of scanCases ?? [...cases.filter(c => c.target === 12000 && c.meshR
   cur = { surf, oP, oN };
   // RD_DENSITY=1: only the density experiment. Does the two-sided floor of a point file fall when it carries more points than the input has vertices?
   if (process.env.RD_DENSITY) {
-    for (const mul of (process.env.RD_DENSITY_MULS || '1,2,4').split(',').map(Number)) for (const qp of [10, 12, 14]) {
+    const muls = (process.env.RD_DENSITY_MULS || '1,2,4').split(',').map(Number);
+    for (const mul of muls) for (const qp of mul >= 4 ? [12, 14] : [10, 11, 12, 14]) {
       const r = rsi5({ ...c, target: Math.round(c.target * mul) }, qp, 0, false, true); row(`**RSI5-V2 x${mul} points, no normals stored, pos ${qp} bits**`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
+    // curvature-adaptive refinement (second agent, pass 2): extra points only where the surface needs them; one curve across densities
+    for (const [mul, qp] of [[1.5, 11], [2, 11], [3, 12], [4, 12]]) { if (mul > Math.max(...muls) && mul > 2) continue;
+      const r = rsi5({ ...c, target: Math.round(c.target * mul) }, qp, 0, false, true, { adapt: 50 }); row(`**RSI5-V2 adaptive (x${mul}), no normals stored, pos ${qp} bits**`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
     for (const qp of [9, 10, 11, 12, 14]) { const r = dracoMesh(m, qp, 0, true), e = errors(surf, r.n, r.P, r.N, oP, oN, tcell); e.gap = NaN; row(`Draco mesh, no normals stored, pos ${qp} bits`, r, e); }
     equalErrorTable(); continue;
   }

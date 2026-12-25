@@ -1705,12 +1705,14 @@ fn predict_height_quad6_and_nor(
         let r2 = u * u + v * v + h * h;
         if r2 > 9.0 { continue; }
         let w = 1.0 / (r2 * r2 + 0.03);
-        let phi = [1.0, u, v, u * u, u * v, v * v];
-        for r in 0..6 {
-            let wr = w * phi[r]; let r6 = r * 6;
-            for c in r..6 { m6[r6 + c] += wr * phi[c]; }
-            b6[r] += wr * h;
-        }
+        let u2 = u * u; let uv = u * v; let v2 = v * v;
+        let wu = w * u; let wv = w * v; let wu2 = w * u2; let wuv = w * uv; let wv2 = w * v2;
+        m6[0] += w; m6[1] += wu; m6[2] += wv; m6[3] += wu2; m6[4] += wuv; m6[5] += wv2; b6[0] += w * h;
+        m6[7] += wu * u; m6[8] += wu * v; m6[9] += wu * u2; m6[10] += wu * uv; m6[11] += wu * v2; b6[1] += wu * h;
+        m6[14] += wv * v; m6[15] += wv * u2; m6[16] += wv * uv; m6[17] += wv * v2; b6[2] += wv * h;
+        m6[21] += wu2 * u2; m6[22] += wu2 * uv; m6[23] += wu2 * v2; b6[3] += wu2 * h;
+        m6[28] += wuv * uv; m6[29] += wuv * v2; b6[4] += wuv * h;
+        m6[35] += wv2 * v2; b6[5] += wv2 * h;
         cnt += 1;
     }
     if cnt < 6 { return (pred_ax0, rx, ry, rz); }
@@ -1742,8 +1744,8 @@ fn predict_height_quad6_and_nor(
         }
     }
     // Free local geometric normal from gradient of fitted quadratic surface!
-    let du = clamp_f(c[1] + 2.0 * c[3] * su + c[4] * sv, 1.5);
-    let dv = clamp_f(c[2] + c[4] * su + 2.0 * c[5] * sv, 1.5);
+    let du = clamp_f(c[1] + 2.0 * c[3] * su + c[4] * sv, 0.85);
+    let dv = clamp_f(c[2] + c[4] * su + 2.0 * c[5] * sv, 0.85);
     let gnx = rx - du * t1x - dv * t2x;
     let gny = ry - du * t1y - dv * t2y;
     let gnz = rz - du * t1z - dv * t2z;
@@ -1753,14 +1755,14 @@ fn predict_height_quad6_and_nor(
 
 // ============================================================ V2 Geometry-Derived Normal & Causal 3x3 Color Predictors
 #[inline]
-fn fit_geo_normal(
+fn fit_geo_normal_with_err(
     x: i32, y: i32, z: i32,
     rx: f64, ry: f64, rz: f64,
     len: usize, bi: &[usize; 20], bd: &[f64; 20],
     out: &[i32], nor_c: &[f64],
-    q_step: f64, use_quad: bool, check_sheet_nor: bool,
-) -> (f64, f64, f64) {
-    if len < 3 { return (rx, ry, rz); }
+    q_step: f64, use_quad: bool, check_sheet_nor: bool, max_slope: f64, free_intercept: bool,
+) -> (f64, f64, f64, f64) {
+    if len < 3 { return (rx, ry, rz, 0.0); }
     let (t1x, t1y, t1z, t2x, t2y, t2z) = tangent_frame(rx, ry, rz);
     let mut d_scale = f_sqrt(bd[0]);
     if d_scale < 1.0 { d_scale = 1.0; }
@@ -1768,54 +1770,129 @@ fn fit_geo_normal(
     let xf = x as f64; let yf = y as f64; let zf = z as f64;
 
     if use_quad && len >= 6 {
-        let mut a = [0.0f64; 25];
-        let mut b = [0.0f64; 5];
-        let mut used = 0usize;
-        let mut max_h = 0.0f64;
-        for m in 0..len {
-            let j = bi[m];
-            if check_sheet_nor {
-                let no = j * 3;
-                if nor_c[no] * rx + nor_c[no + 1] * ry + nor_c[no + 2] * rz < 0.40 { continue; }
+        if free_intercept {
+            let h_bw = (d_scale * 1.30).max(q_step * 22.0);
+            let inv_h2 = 1.0 / (h_bw * h_bw);
+            let mut a = [0.0f64; 36];
+            let mut b = [0.0f64; 6];
+            let mut pu = [0.0f64; 20];
+            let mut pv = [0.0f64; 20];
+            let mut ph = [0.0f64; 20];
+            let mut pw = [0.0f64; 20];
+            let mut used = 0usize;
+            let mut max_h = 0.0f64;
+            let n_pass = if check_sheet_nor { 2 } else { 1 };
+            for pass in 0..n_pass {
+                let min_dot = if !check_sheet_nor { -2.0 } else if pass == 0 { 0.40 } else { 0.0 };
+                if pass == 1 && used >= 6 { break; }
+                a = [0.0f64; 36]; b = [0.0f64; 6]; a[0] = 1.0; used = 0; max_h = 0.0;
+                for m in 0..len {
+                    let j = bi[m];
+                    if check_sheet_nor {
+                        let no = j * 3;
+                        if nor_c[no] * rx + nor_c[no + 1] * ry + nor_c[no + 2] * rz < min_dot { continue; }
+                    }
+                    let jo = j * 8;
+                    let ddx = out[jo] as f64 - xf;
+                    let ddy = out[jo + 1] as f64 - yf;
+                    let ddz = out[jo + 2] as f64 - zf;
+                    let dx = ddx * inv_s; let dy = ddy * inv_s; let dz = ddz * inv_s;
+                    let u = dx * t1x + dy * t1y + dz * t1z;
+                    let v = dx * t2x + dy * t2y + dz * t2z;
+                    let h = dx * rx + dy * ry + dz * rz;
+                    let uv2 = u * u + v * v;
+                    let ah = h.abs();
+                    if check_sheet_nor && ah * ah > uv2 * 2.25 + 0.5 { continue; }
+                    if ah > max_h { max_h = ah; }
+                    let dist2_q = ddx * ddx + ddy * ddy + ddz * ddz;
+                    let rn2 = dist2_q * inv_h2;
+                    let w = 1.0 / (0.50 + rn2 * rn2);
+                    let u2 = u * u; let uv = u * v; let v2 = v * v;
+                    let wu = w * u; let wv = w * v; let wu2 = w * u2; let wuv = w * uv; let wv2 = w * v2;
+                    a[0] += w; a[1] += wu; a[2] += wv; a[3] += wu2; a[4] += wuv; a[5] += wv2; b[0] += w * h;
+                    a[7] += wu * u; a[8] += wu * v; a[9] += wu * u2; a[10] += wu * uv; a[11] += wu * v2; b[1] += wu * h;
+                    a[14] += wv * v; a[15] += wv * u2; a[16] += wv * uv; a[17] += wv * v2; b[2] += wv * h;
+                    a[21] += wu2 * u2; a[22] += wu2 * uv; a[23] += wu2 * v2; b[3] += wu2 * h;
+                    a[28] += wuv * uv; a[29] += wuv * v2; b[4] += wuv * h;
+                    a[35] += wv2 * v2; b[5] += wv2 * h;
+                    pu[used] = u; pv[used] = v; ph[used] = h; pw[used] = w;
+                    used += 1;
+                }
             }
-            let jo = j * 8;
-            let dx = (out[jo] as f64 - xf) * inv_s;
-            let dy = (out[jo + 1] as f64 - yf) * inv_s;
-            let dz = (out[jo + 2] as f64 - zf) * inv_s;
-            let u = dx * t1x + dy * t1y + dz * t1z;
-            let v = dx * t2x + dy * t2y + dz * t2z;
-            let h = dx * rx + dy * ry + dz * rz;
-            let uv2 = u * u + v * v;
-            let ah = h.abs();
-            if ah * ah > uv2 * 2.25 + 0.5 { continue; }
-            if ah > max_h { max_h = ah; }
-            let r2 = uv2 + h * h;
-            let w = 1.0 / (r2 * r2 + 0.05);
-            let phi = [u, v, u * u, u * v, v * v];
-            for r in 0..5 {
-                let wr = w * phi[r]; let r5 = r * 5;
-                for c in r..5 { a[r5 + c] += wr * phi[c]; }
-                b[r] += wr * h;
+            if used >= 6 {
+                if max_h < 1e-6 { return (rx, ry, rz, 0.0); }
+                let tr = a[0] + 1.0;
+                a[7] += 1e-5 * tr; a[14] += 1e-5 * tr;
+                a[21] += 1e-4 * tr; a[28] += 1e-4 * tr; a[35] += 1e-4 * tr;
+                let mut sol = [0.0f64; 6];
+                if solve_spd::<6, 1>(&mut a, &mut b, &mut sol) {
+                    let mut e2 = sol[0] * sol[0]; let mut ws = 1.0;
+                    for m in 0..used {
+                        let u = pu[m]; let v = pv[m];
+                        let hp = sol[0] + sol[1] * u + sol[2] * v + sol[3] * u * u + sol[4] * u * v + sol[5] * v * v;
+                        let dh = ph[m] - hp;
+                        e2 += pw[m] * dh * dh; ws += pw[m];
+                    }
+                    let rms_q = f_sqrt(e2 / ws) * d_scale;
+                    let du = clamp_f(sol[1], max_slope);
+                    let dv = clamp_f(sol[2], max_slope);
+                    let gnx = rx - du * t1x - dv * t2x;
+                    let gny = ry - du * t1y - dv * t2y;
+                    let gnz = rz - du * t1z - dv * t2z;
+                    let gl = f_sqrt(gnx * gnx + gny * gny + gnz * gnz);
+                    if gl > 1e-6 { return (gnx / gl, gny / gl, gnz / gl, rms_q); }
+                }
             }
-            used += 1;
-        }
-        if used >= 6 {
-            if max_h < 1e-6 { return (rx, ry, rz); }
+        } else {
             let q_rat = q_step * inv_s;
-            let q_reg = q_rat * q_rat * 0.15;
-            let tr = a[0] + a[6] + 1.0;
-            a[0] += (1e-5 + q_reg) * tr;
-            a[6] += (1e-5 + q_reg) * tr;
-            a[12] += (1e-4 + q_reg * 2.0) * tr;
-            a[18] += (1e-4 + q_reg * 2.0) * tr;
-            a[24] += (1e-4 + q_reg * 2.0) * tr;
-            let mut sol = [0.0f64; 5];
-            if solve_spd::<5, 1>(&mut a, &mut b, &mut sol) {
-                let gnx = rx - clamp_f(sol[0], 2.0) * t1x - clamp_f(sol[1], 2.0) * t2x;
-                let gny = ry - clamp_f(sol[0], 2.0) * t1y - clamp_f(sol[1], 2.0) * t2y;
-                let gnz = rz - clamp_f(sol[0], 2.0) * t1z - clamp_f(sol[1], 2.0) * t2z;
-                let gl = f_sqrt(gnx * gnx + gny * gny + gnz * gnz);
-                if gl > 1e-6 { return (gnx / gl, gny / gl, gnz / gl); }
+            let mut a = [0.0f64; 25];
+            let mut b = [0.0f64; 5];
+            let mut used = 0usize;
+            let mut max_h = 0.0f64;
+            for m in 0..len {
+                let j = bi[m];
+                if check_sheet_nor {
+                    let no = j * 3;
+                    if nor_c[no] * rx + nor_c[no + 1] * ry + nor_c[no + 2] * rz < 0.40 { continue; }
+                }
+                let jo = j * 8;
+                let dx = (out[jo] as f64 - xf) * inv_s;
+                let dy = (out[jo + 1] as f64 - yf) * inv_s;
+                let dz = (out[jo + 2] as f64 - zf) * inv_s;
+                let u = dx * t1x + dy * t1y + dz * t1z;
+                let v = dx * t2x + dy * t2y + dz * t2z;
+                let h = dx * rx + dy * ry + dz * rz;
+                let uv2 = u * u + v * v;
+                let ah = h.abs();
+                if ah * ah > uv2 * 2.25 + 0.5 { continue; }
+                if ah > max_h { max_h = ah; }
+                let r2 = uv2 + h * h;
+                let w = 1.0 / (r2 * r2 + 0.05);
+                let phi = [u, v, u * u, u * v, v * v];
+                for r in 0..5 {
+                    let wr = w * phi[r]; let r5 = r * 5;
+                    for c in r..5 { a[r5 + c] += wr * phi[c]; }
+                    b[r] += wr * h;
+                }
+                used += 1;
+            }
+            if used >= 6 {
+                if max_h < 1e-6 { return (rx, ry, rz, 0.0); }
+                let q_reg = q_rat * q_rat * 0.15;
+                let tr = a[0] + a[6] + 1.0;
+                a[0] += (1e-5 + q_reg) * tr;
+                a[6] += (1e-5 + q_reg) * tr;
+                a[12] += (1e-4 + q_reg * 2.0) * tr;
+                a[18] += (1e-4 + q_reg * 2.0) * tr;
+                a[24] += (1e-4 + q_reg * 2.0) * tr;
+                let mut sol = [0.0f64; 5];
+                if solve_spd::<5, 1>(&mut a, &mut b, &mut sol) {
+                    let gnx = rx - clamp_f(sol[0], max_slope) * t1x - clamp_f(sol[1], max_slope) * t2x;
+                    let gny = ry - clamp_f(sol[0], max_slope) * t1y - clamp_f(sol[1], max_slope) * t2y;
+                    let gnz = rz - clamp_f(sol[0], max_slope) * t1z - clamp_f(sol[1], max_slope) * t2z;
+                    let gl = f_sqrt(gnx * gnx + gny * gny + gnz * gnz);
+                    if gl > 1e-6 { return (gnx / gl, gny / gl, gnz / gl, 0.0); }
+                }
             }
         }
     }
@@ -1848,20 +1925,32 @@ fn fit_geo_normal(
         r1 += w * u * h; r2 += w * v * h;
         used += 1;
     }
-    if used < 3 || max_h < 1e-6 { return (rx, ry, rz); }
+    if used < 3 || max_h < 1e-6 { return (rx, ry, rz, max_h * d_scale); }
     let q_rat = q_step * inv_s;
     let reg = (1e-4 + q_rat * q_rat * 0.25) * (s11 + s22 + 1.0);
     let a11 = s11 + reg; let a22 = s22 + reg;
     let det = a11 * a22 - s12 * s12;
-    if det <= 1e-10 { return (rx, ry, rz); }
+    if det <= 1e-10 { return (rx, ry, rz, max_h * d_scale); }
     let inv_d = 1.0 / det;
-    let a1 = clamp_f((a22 * r1 - s12 * r2) * inv_d, 2.0);
-    let a2 = clamp_f((a11 * r2 - s12 * r1) * inv_d, 2.0);
+    let a1 = clamp_f((a22 * r1 - s12 * r2) * inv_d, max_slope);
+    let a2 = clamp_f((a11 * r2 - s12 * r1) * inv_d, max_slope);
     let gnx = rx - a1 * t1x - a2 * t2x;
     let gny = ry - a1 * t1y - a2 * t2y;
     let gnz = rz - a1 * t1z - a2 * t2z;
     let gl = f_sqrt(gnx * gnx + gny * gny + gnz * gnz);
-    if gl > 1e-6 { (gnx / gl, gny / gl, gnz / gl) } else { (rx, ry, rz) }
+    if gl > 1e-6 { (gnx / gl, gny / gl, gnz / gl, max_h * d_scale) } else { (rx, ry, rz, max_h * d_scale) }
+}
+
+#[inline]
+fn fit_geo_normal(
+    x: i32, y: i32, z: i32,
+    rx: f64, ry: f64, rz: f64,
+    len: usize, bi: &[usize; 20], bd: &[f64; 20],
+    out: &[i32], nor_c: &[f64],
+    q_step: f64, use_quad: bool, check_sheet_nor: bool,
+) -> (f64, f64, f64) {
+    let (nx, ny, nz, _) = fit_geo_normal_with_err(x, y, z, rx, ry, rz, len, bi, bd, out, nor_c, q_step, use_quad, check_sheet_nor, 0.55, false);
+    (nx, ny, nz)
 }
 
 // Fast causal MLS color predictor (6-term quad in fast_mode, 11-term 3D-cubic in full; flat fast-path!)
@@ -1996,49 +2085,54 @@ fn fit_geo_normal_pts(
     let xf = x as f64; let yf = y as f64; let zf = z as f64;
 
     if len >= 6 {
-        let mut a = [0.0f64; 25];
-        let mut b = [0.0f64; 5];
+        let h_bw = (d_scale * 1.30).max(q_step * 22.0);
+        let inv_h2 = 1.0 / (h_bw * h_bw);
+        let mut a = [0.0f64; 36];
+        let mut b = [0.0f64; 6];
         let mut used = 0usize;
         let mut max_h = 0.0f64;
-        for m in 0..len {
-            let no = bi[m] * 3;
-            if nor_c[no] * rx + nor_c[no + 1] * ry + nor_c[no + 2] * rz < 0.40 { continue; }
-            let dx = (bx[m] as f64 - xf) * inv_s;
-            let dy = (by[m] as f64 - yf) * inv_s;
-            let dz = (bz[m] as f64 - zf) * inv_s;
-            let u = dx * t1x + dy * t1y + dz * t1z;
-            let v = dx * t2x + dy * t2y + dz * t2z;
-            let h = dx * rx + dy * ry + dz * rz;
-            let uv2 = u * u + v * v;
-            let ah = h.abs();
-            if ah * ah > uv2 * 2.25 + 0.5 { continue; }
-            if ah > max_h { max_h = ah; }
-            let r2 = uv2 + h * h;
-            let w = 1.0 / (r2 * r2 + 0.05);
-            let u2 = u * u; let uv = u * v; let v2 = v * v;
-            let wu = w * u; let wv = w * v; let wu2 = w * u2; let wuv = w * uv; let wv2 = w * v2;
-            a[0] += wu * u; a[1] += wu * v; a[2] += wu * u2; a[3] += wu * uv; a[4] += wu * v2; b[0] += wu * h;
-            a[6] += wv * v; a[7] += wv * u2; a[8] += wv * uv; a[9] += wv * v2; b[1] += wv * h;
-            a[12] += wu2 * u2; a[13] += wu2 * uv; a[14] += wu2 * v2; b[2] += wu2 * h;
-            a[18] += wuv * uv; a[19] += wuv * v2; b[3] += wuv * h;
-            a[24] += wv2 * v2; b[4] += wv2 * h;
-            used += 1;
+        for pass in 0..2 {
+            let min_dot = if pass == 0 { 0.40 } else { 0.0 };
+            if pass == 1 && used >= 6 { break; }
+            a = [0.0f64; 36]; b = [0.0f64; 6]; a[0] = 1.0; used = 0; max_h = 0.0;
+            for m in 0..len {
+                let no = bi[m] * 3;
+                if nor_c[no] * rx + nor_c[no + 1] * ry + nor_c[no + 2] * rz < min_dot { continue; }
+                let ddx = bx[m] as f64 - xf;
+                let ddy = by[m] as f64 - yf;
+                let ddz = bz[m] as f64 - zf;
+                let dx = ddx * inv_s; let dy = ddy * inv_s; let dz = ddz * inv_s;
+                let u = dx * t1x + dy * t1y + dz * t1z;
+                let v = dx * t2x + dy * t2y + dz * t2z;
+                let h = dx * rx + dy * ry + dz * rz;
+                let uv2 = u * u + v * v;
+                let ah = h.abs();
+                if ah * ah > uv2 * 2.25 + 0.5 { continue; }
+                if ah > max_h { max_h = ah; }
+                let dist2_q = ddx * ddx + ddy * ddy + ddz * ddz;
+                let rn2 = dist2_q * inv_h2;
+                let w = 1.0 / (0.50 + rn2 * rn2);
+                let u2 = u * u; let uv = u * v; let v2 = v * v;
+                let wu = w * u; let wv = w * v; let wu2 = w * u2; let wuv = w * uv; let wv2 = w * v2;
+                a[0] += w; a[1] += wu; a[2] += wv; a[3] += wu2; a[4] += wuv; a[5] += wv2; b[0] += w * h;
+                a[7] += wu * u; a[8] += wu * v; a[9] += wu * u2; a[10] += wu * uv; a[11] += wu * v2; b[1] += wu * h;
+                a[14] += wv * v; a[15] += wv * u2; a[16] += wv * uv; a[17] += wv * v2; b[2] += wv * h;
+                a[21] += wu2 * u2; a[22] += wu2 * uv; a[23] += wu2 * v2; b[3] += wu2 * h;
+                a[28] += wuv * uv; a[29] += wuv * v2; b[4] += wuv * h;
+                a[35] += wv2 * v2; b[5] += wv2 * h;
+                used += 1;
+            }
         }
         if used >= 6 {
             if max_h < 1e-6 { return (rx, ry, rz); }
-            let q_rat = q_step * inv_s;
-            let q_reg = q_rat * q_rat * 0.15;
-            let tr = a[0] + a[6] + 1.0;
-            a[0] += (1e-5 + q_reg) * tr;
-            a[6] += (1e-5 + q_reg) * tr;
-            a[12] += (1e-4 + q_reg * 2.0) * tr;
-            a[18] += (1e-4 + q_reg * 2.0) * tr;
-            a[24] += (1e-4 + q_reg * 2.0) * tr;
-            let mut sol = [0.0f64; 5];
-            if solve_spd::<5, 1>(&mut a, &mut b, &mut sol) {
-                let gnx = rx - clamp_f(sol[0], 2.0) * t1x - clamp_f(sol[1], 2.0) * t2x;
-                let gny = ry - clamp_f(sol[0], 2.0) * t1y - clamp_f(sol[1], 2.0) * t2y;
-                let gnz = rz - clamp_f(sol[0], 2.0) * t1z - clamp_f(sol[1], 2.0) * t2z;
+            let tr = a[0] + 1.0;
+            a[7] += 1e-5 * tr; a[14] += 1e-5 * tr;
+            a[21] += 1e-4 * tr; a[28] += 1e-4 * tr; a[35] += 1e-4 * tr;
+            let mut sol = [0.0f64; 6];
+            if solve_spd::<6, 1>(&mut a, &mut b, &mut sol) {
+                let gnx = rx - clamp_f(sol[1], 1.5) * t1x - clamp_f(sol[2], 1.5) * t2x;
+                let gny = ry - clamp_f(sol[1], 1.5) * t1y - clamp_f(sol[2], 1.5) * t2y;
+                let gnz = rz - clamp_f(sol[1], 1.5) * t1z - clamp_f(sol[2], 1.5) * t2z;
                 let gl = f_sqrt(gnx * gnx + gny * gny + gnz * gnz);
                 if gl > 1e-6 { return (gnx / gl, gny / gl, gnz / gl); }
             }
@@ -2090,6 +2184,7 @@ fn compute_v2_geo_normals_fast(
     lv0_len: usize,
     out: &mut [i32],
     nor_c: &[f64],
+    parent_of: &[u32],
     q_step: f64,
     k_nor: usize,
 ) {
@@ -2293,8 +2388,22 @@ fn compute_v2_geo_normals_fast(
                         }
                     }
                     for m in 0..len { unsafe { *bd.get_unchecked_mut(m) = *bd_i.get_unchecked(m) as f64; } }
-                    let no = i * 3;
-                    let (rx, ry, rz) = (nor_c[no], nor_c[no + 1], nor_c[no + 2]);
+                    let pno = (parent_of[i] as usize) * 3;
+                    let (mut rx, mut ry, mut rz) = (nor_c[pno], nor_c[pno + 1], nor_c[pno + 2]);
+                    let (mut sx, mut sy, mut sz) = (rx * 1.5, ry * 1.5, rz * 1.5);
+                    let (mut n_pos, mut n_neg) = (0usize, 0usize);
+                    let (mut nx_s, mut ny_s, mut nz_s) = (0.0f64, 0.0f64, 0.0f64);
+                    let lim_o = len.min(8);
+                    for m in 0..lim_o {
+                        let jno = bi[m] * 3;
+                        let (jx, jy, jz) = (nor_c[jno], nor_c[jno + 1], nor_c[jno + 2]);
+                        let d = jx * rx + jy * ry + jz * rz;
+                        if d >= 0.35 { if n_pos < 5 { sx += jx; sy += jy; sz += jz; } n_pos += 1; }
+                        else if d <= -0.35 { nx_s += jx; ny_s += jy; nz_s += jz; n_neg += 1; }
+                    }
+                    if n_pos < 2 && n_neg >= 3 { sx = nx_s; sy = ny_s; sz = nz_s; }
+                    let sl = f_sqrt(sx * sx + sy * sy + sz * sz);
+                    if sl > 1e-6 { rx = sx / sl; ry = sy / sl; rz = sz / sl; }
                     let (gnx, gny, gnz) = fit_geo_normal_pts(x, y, z, rx, ry, rz, len, &bi, &bx, &by, &bz, &bd, nor_c, q_step);
                     let (pnu, pnv) = oct_enc_i16(gnx, gny, gnz);
                     let o = i * 8;
@@ -2313,8 +2422,22 @@ fn compute_v2_geo_normals_fast(
                         let jo = bi[m] * 8;
                         bx[m] = out[jo]; by[m] = out[jo + 1]; bz[m] = out[jo + 2];
                     }
-                    let no = i * 3;
-                    let (rx, ry, rz) = (nor_c[no], nor_c[no + 1], nor_c[no + 2]);
+                    let pno = (parent_of[i] as usize) * 3;
+                    let (mut rx, mut ry, mut rz) = (nor_c[pno], nor_c[pno + 1], nor_c[pno + 2]);
+                    let (mut sx, mut sy, mut sz) = (rx * 1.5, ry * 1.5, rz * 1.5);
+                    let (mut n_pos, mut n_neg) = (0usize, 0usize);
+                    let (mut nx_s, mut ny_s, mut nz_s) = (0.0f64, 0.0f64, 0.0f64);
+                    let lim_o = klen.min(8);
+                    for m in 0..lim_o {
+                        let jno = bi[m] * 3;
+                        let (jx, jy, jz) = (nor_c[jno], nor_c[jno + 1], nor_c[jno + 2]);
+                        let d = jx * rx + jy * ry + jz * rz;
+                        if d >= 0.35 { if n_pos < 5 { sx += jx; sy += jy; sz += jz; } n_pos += 1; }
+                        else if d <= -0.35 { nx_s += jx; ny_s += jy; nz_s += jz; n_neg += 1; }
+                    }
+                    if n_pos < 2 && n_neg >= 3 { sx = nx_s; sy = ny_s; sz = nz_s; }
+                    let sl = f_sqrt(sx * sx + sy * sy + sz * sz);
+                    if sl > 1e-6 { rx = sx / sl; ry = sy / sl; rz = sz / sl; }
                     let (gnx, gny, gnz) = fit_geo_normal_pts(x, y, z, rx, ry, rz, klen, &bi, &bx, &by, &bz, &bd, nor_c, q_step);
                     let (pnu, pnv) = oct_enc_i16(gnx, gny, gnz);
                     let o = i * 8;
@@ -2778,6 +2901,52 @@ const V2_COL_OFF: usize = 60 * V2_S_CTX;
 const V2_OCC_OFF: usize = 3456;
 const V2_FLG_OFF: usize = 3632;
 
+// Crease-aware deterministic curvature-adaptive parent selector: computes local quadratic MLS
+// residual + normal spread (without sheet filtering so sharp 90-deg creases/rims score highest)
+// and returns the exact histogram threshold bin keeping the top keep_pct% highest-error parents.
+fn compute_adapt_threshold(
+    csr: &CsrGrid,
+    parent_count: usize,
+    out: &[i32],
+    nor_c: &[f64],
+    q_step: f64,
+    keep_pct: usize,
+    score_bin: &mut [u16],
+) -> u16 {
+    let mut bi = [0usize; 20];
+    let mut bd = [0.0f64; 20];
+    let mut hist = [0u32; 4096];
+    for c in 0..parent_count {
+        let co = c * 8; let cno = c * 3;
+        let klen = csr.knn_excl(c as i32, out[co], out[co + 1], out[co + 2], 14, false, &mut bi, &mut bd);
+        let (_, _, _, rms_q) = fit_geo_normal_with_err(
+            out[co], out[co + 1], out[co + 2],
+            nor_c[cno], nor_c[cno + 1], nor_c[cno + 2],
+            klen, &bi, &bd, out, nor_c, q_step, true, false, 0.90, true,
+        );
+        let mut max_nd = 0.0f64;
+        let nx = nor_c[cno]; let ny = nor_c[cno + 1]; let nz = nor_c[cno + 2];
+        let lim = klen.min(8);
+        for m in 0..lim {
+            let no = bi[m] * 3;
+            let d = 1.0 - (nx * nor_c[no] + ny * nor_c[no + 1] + nz * nor_c[no + 2]);
+            if d > max_nd && d < 1.35 { max_nd = d; }
+        }
+        let d0 = if klen > 0 { f_sqrt(bd[0]) } else { 0.0 };
+        let combined = (rms_q - 0.15 * q_step).max(0.0) + 0.25 * d0 * max_nd;
+        let b = (js_round(combined * 32.0).clamp(0, 4095)) as usize;
+        score_bin[c] = b as u16;
+        hist[b] += 1;
+    }
+    let want = ((parent_count * keep_pct) / 100).max(1) as u32;
+    let mut acc = 0u32;
+    for b in (0..4096).rev() {
+        acc += hist[b];
+        if acc >= want { return b as u16; }
+    }
+    0
+}
+
 unsafe fn decode_rsi5_v2(
     bytes: &[u8],
     hdr0: usize,
@@ -2817,6 +2986,7 @@ unsafe fn decode_rsi5_v2(
     let csr_off = slice::from_raw_parts_mut(wasm_alloc((h_sz + 1) * 4) as *mut u32, h_sz + 1);
     let nor_c = slice::from_raw_parts_mut(wasm_alloc(n_total.max(1) * 3 * 8) as *mut f64, n_total.max(1) * 3);
     let parent_of = slice::from_raw_parts_mut(wasm_alloc(n_total.max(1) * 4) as *mut u32, n_total.max(1));
+    let score_bin = slice::from_raw_parts_mut(wasm_alloc(n_total.max(1) * 2) as *mut u16, n_total.max(1));
     let p_buf = slice::from_raw_parts_mut(wasm_alloc(V2_TOTAL_CTX * 2) as *mut u16, V2_TOTAL_CTX);
     for v in head.iter_mut() { *v = -1; }
     for v in h_bits.iter_mut() { *v = 0; }
@@ -2860,6 +3030,7 @@ unsafe fn decode_rsi5_v2(
 
     // 2. Geometry Subdivision Phase (single-pass octant-first probe_and_knn + parent-only Hermite slopes!)
     let mut prev_lv_start = 0usize;
+    let mut first_adapt_lv = 0usize;
     let k_h = if fast_mode { 9 } else { 14 };
     for li in 1..n_lv {
         if written >= n_total { break; }
@@ -2882,6 +3053,16 @@ unsafe fn decode_rsi5_v2(
                 out[o + 3] = gnu; out[o + 4] = gnv;
             }
         }
+        let adapt_active = if li >= 2 { dec.bit(V2_FLG_OFF + 1) != 0 } else { false };
+        let adapt_thresh = if adapt_active {
+            let mut k_pct = 0usize;
+            for b in (0..7).rev() { k_pct |= (dec.bypass() as usize) << b; }
+            if first_adapt_lv == 0 { first_adapt_lv = li; }
+            let base_step = lv_steps[first_adapt_lv - 1] as f64;
+            let cell_s = (js_round((step * 2.2).max(base_step * 1.4)) as f64).max(24.0);
+            let csr_s = CsrGrid::build(out, parent_count, cell_s, csr_off, h.pnext, h.bits);
+            compute_adapt_threshold(&csr_s, parent_count, out, nor_c, q_step, k_pct.max(1), score_bin)
+        } else { 0 };
         h.rebuild(out, parent_count, cell);
         prev_lv_start = parent_count;
 
@@ -2899,6 +3080,7 @@ unsafe fn decode_rsi5_v2(
 
         for c in 0..parent_count {
             if written >= n_total { break; }
+            if adapt_active && score_bin[c] < adapt_thresh { continue; }
             let co = c * 8; let cno = c * 3;
             let cx = out[co]; let cy = out[co + 1]; let cz = out[co + 2];
             let par_nu = out[co + 3]; let par_nv = out[co + 4];
@@ -2981,30 +3163,33 @@ unsafe fn decode_rsi5_v2(
     // 3. Final Normal Phase over ALL finest decoded positions via contiguous CSR Grid!
     if written > lv0_len {
         let const_col = dec.bit(V2_FLG_OFF) != 0;
-        let ref_step = if n_lv >= 2 { lv_steps[n_lv - 2] as f64 } else { lv_steps[0] as f64 };
-        let cell_f = (js_round(ref_step * if fast_mode { 1.25 } else { 1.60 }) as f64).max(24.0);
+        let base_step = if first_adapt_lv > 0 { lv_steps[first_adapt_lv - 1] as f64 } else { 0.0 };
+        let ref_step = (if n_lv >= 2 { lv_steps[n_lv - 2] as f64 } else { lv_steps[0] as f64 }).max(base_step * 0.90);
+        let cell_f = (js_round((ref_step * if fast_mode { 1.35 } else { 1.65 }).max(q_step * 24.0)) as f64).max(24.0);
         let csr = CsrGrid::build(out, written, cell_f, csr_off, h.pnext, h.bits);
         let mut prev_nor = 0i32;
-        let k_nor = if fast_mode { 10 } else { 14 };
+        let k_nor = if fast_mode { 12 } else { 18 };
 
         if fast_mode {
-            compute_v2_geo_normals_fast(&csr, lv0_len, out, nor_c, q_step, k_nor);
-            for i in lv0_len..written {
-                let o = i * 8; let no = i * 3;
-                let pnu = out[o + 3]; let pnv = out[o + 4];
-                if nor_geo_only {
-                    let (dnx, dny, dnz) = oct_dec_i16(pnu, pnv);
-                    nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
-                } else {
-                    let nb = act_bkt(prev_nor);
-                    let dnu = dec.signed(V2_NOR_OFF + nb * V2_S_CTX);
-                    let dnv = dec.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX);
-                    prev_nor = dnu.abs() + dnv.abs();
-                    let qnu = dq_nor(wrap_add(q_nor(pnu, eff_nor_shift, n_half, n_max), dnu, eff_nor_bits, true), eff_nor_shift);
-                    let qnv = dq_nor(wrap_add(q_nor(pnv, eff_nor_shift, n_half, n_max), dnv, eff_nor_bits, true), eff_nor_shift);
-                    out[o + 3] = qnu; out[o + 4] = qnv;
-                    let (dnx, dny, dnz) = oct_dec_i16(qnu, qnv);
-                    nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
+            compute_v2_geo_normals_fast(&csr, lv0_len, out, nor_c, parent_of, q_step, k_nor);
+            if !(nor_geo_only && const_col) {
+                for i in lv0_len..written {
+                    let o = i * 8; let no = i * 3;
+                    let pnu = out[o + 3]; let pnv = out[o + 4];
+                    if nor_geo_only {
+                        let (dnx, dny, dnz) = oct_dec_i16(pnu, pnv);
+                        nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
+                    } else {
+                        let nb = act_bkt(prev_nor);
+                        let dnu = dec.signed(V2_NOR_OFF + nb * V2_S_CTX);
+                        let dnv = dec.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX);
+                        prev_nor = dnu.abs() + dnv.abs();
+                        let qnu = dq_nor(wrap_add(q_nor(pnu, eff_nor_shift, n_half, n_max), dnu, eff_nor_bits, true), eff_nor_shift);
+                        let qnv = dq_nor(wrap_add(q_nor(pnv, eff_nor_shift, n_half, n_max), dnv, eff_nor_bits, true), eff_nor_shift);
+                        out[o + 3] = qnu; out[o + 4] = qnv;
+                        let (dnx, dny, dnz) = oct_dec_i16(qnu, qnv);
+                        nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
+                    }
                 }
             }
         } else {
@@ -3013,9 +3198,23 @@ unsafe fn decode_rsi5_v2(
                 let x = out[o]; let y = out[o + 1]; let z = out[o + 2];
                 let par = parent_of[i] as usize;
                 let pno = par * 3;
-                let (rx, ry, rz) = (nor_c[pno], nor_c[pno + 1], nor_c[pno + 2]);
+                let (mut rx, mut ry, mut rz) = (nor_c[pno], nor_c[pno + 1], nor_c[pno + 2]);
                 let klen = csr.knn_excl(i as i32, x, y, z, k_nor, false, &mut bi, &mut bd);
-                let (gnx, gny, gnz) = fit_geo_normal(x, y, z, rx, ry, rz, klen, &bi, &bd, out, nor_c, q_step, true, true);
+                let (mut sx, mut sy, mut sz) = (rx * 1.5, ry * 1.5, rz * 1.5);
+                let (mut n_pos, mut n_neg) = (0usize, 0usize);
+                let (mut nx_s, mut ny_s, mut nz_s) = (0.0f64, 0.0f64, 0.0f64);
+                let lim_o = klen.min(8);
+                for m in 0..lim_o {
+                    let jno = bi[m] * 3;
+                    let (jx, jy, jz) = (nor_c[jno], nor_c[jno + 1], nor_c[jno + 2]);
+                    let d = jx * rx + jy * ry + jz * rz;
+                    if d >= 0.35 { if n_pos < 5 { sx += jx; sy += jy; sz += jz; } n_pos += 1; }
+                    else if d <= -0.35 { nx_s += jx; ny_s += jy; nz_s += jz; n_neg += 1; }
+                }
+                if n_pos < 2 && n_neg >= 3 { sx = nx_s; sy = ny_s; sz = nz_s; }
+                let sl = f_sqrt(sx * sx + sy * sy + sz * sz);
+                if sl > 1e-6 { rx = sx / sl; ry = sy / sl; rz = sz / sl; }
+                let (gnx, gny, gnz, _) = fit_geo_normal_with_err(x, y, z, rx, ry, rz, klen, &bi, &bd, out, nor_c, q_step, true, true, 1.50, true);
                 let (pnu, pnv) = oct_enc_i16(gnx, gny, gnz);
                 if nor_geo_only {
                     out[o + 3] = pnu; out[o + 4] = pnv;
@@ -3115,6 +3314,13 @@ unsafe fn encode_rsi5_v2(
     let pos_shift = ((n_levels_packed >> 5) & 15) as u32;
     let nor_shift = ((n_levels_packed >> 9) & 15) as u32;
     let fast_mode = (n_levels_packed & 0x4000) != 0;
+    let adapt_keep_init = ((n_levels_packed >> 16) & 127).min(95);
+    let adapt_base_code = (n_levels_packed >> 23) & 31;
+    let adapt_base_is_lv = (n_levels_packed & 0x1000_0000) != 0;
+    let adapt_base_pts = if adapt_base_is_lv { 0 } else {
+        let pct = if adapt_base_code == 0 { 40 } else { adapt_base_code * 5 };
+        (target * pct) / 100
+    };
     let eff_pos_bits = 16 - pos_shift;
     let nor_geo_only = nor_shift == 15;
     let eff_nor_shift = if nor_geo_only { 6 } else { nor_shift };
@@ -3148,6 +3354,7 @@ unsafe fn encode_rsi5_v2(
     let csr_off = slice::from_raw_parts_mut(wasm_alloc((h_sz + 1) * 4) as *mut u32, h_sz + 1);
     let nor_c = slice::from_raw_parts_mut(wasm_alloc(target.max(1) * 3 * 8) as *mut f64, target.max(1) * 3);
     let parent_of = slice::from_raw_parts_mut(wasm_alloc(target.max(1) * 4) as *mut u32, target.max(1));
+    let score_bin = slice::from_raw_parts_mut(wasm_alloc(target.max(1) * 2) as *mut u16, target.max(1));
     let stash = slice::from_raw_parts_mut(wasm_alloc(target.max(1) * 5 * 4) as *mut i32, target.max(1) * 5);
     let p_buf = slice::from_raw_parts_mut(wasm_alloc(V2_TOTAL_CTX * 2) as *mut u16, V2_TOTAL_CTX);
     for v in head.iter_mut() { *v = -1; }
@@ -3205,6 +3412,8 @@ unsafe fn encode_rsi5_v2(
     // 2. Geometry Subdivision Phase
     let mut used_levels = 1usize;
     let mut prev_lv_start = 0usize;
+    let mut first_adapt_lv = 0usize;
+    let mut cur_keep_pct = adapt_keep_init;
     let mut all_const_col = true;
     let (cr0, cg0, cb0) = if written > 0 { (out[5], out[6], out[7]) } else { (0, 0, 0) };
     let k_h = if fast_mode { 9 } else { 14 };
@@ -3233,6 +3442,30 @@ unsafe fn encode_rsi5_v2(
                 out[o + 3] = gnu; out[o + 4] = gnv;
             }
         }
+        let trigger_adapt = adapt_keep_init > 0 && li >= 2 && (
+            if first_adapt_lv > 0 { true }
+            else if adapt_base_is_lv { li > adapt_base_code }
+            else { parent_count >= adapt_base_pts }
+        );
+        let adapt_thresh = if li >= 2 {
+            let t_occ0 = enc.cur_bits();
+            if trigger_adapt {
+                enc.bit(V2_FLG_OFF + 1, 1);
+                let k_pct = cur_keep_pct.clamp(10, 95);
+                for b in (0..7).rev() { enc.bypass(((k_pct >> b) & 1) as u8); }
+                b_occ += enc.cur_bits() - t_occ0;
+                if first_adapt_lv == 0 { first_adapt_lv = li; }
+                cur_keep_pct = ((k_pct * 2) / 3).max(10);
+                let base_step = lv_steps[first_adapt_lv - 1] as f64;
+                let cell_s = (js_round((step * 2.2).max(base_step * 1.4)) as f64).max(24.0);
+                let csr_s = CsrGrid::build(out, parent_count, cell_s, csr_off, h.pnext, h.bits);
+                compute_adapt_threshold(&csr_s, parent_count, out, nor_c, q_step, k_pct, score_bin)
+            } else {
+                enc.bit(V2_FLG_OFF + 1, 0);
+                b_occ += enc.cur_bits() - t_occ0;
+                0
+            }
+        } else { 0 };
         h.rebuild(out, parent_count, cell);
         prev_lv_start = parent_count;
 
@@ -3248,6 +3481,7 @@ unsafe fn encode_rsi5_v2(
 
         for c in 0..parent_count {
             if written >= target { break; }
+            if trigger_adapt && score_bin[c] < adapt_thresh { continue; }
             let co = c * 8; let cno = c * 3;
             let cx = out[co]; let cy = out[co + 1]; let cz = out[co + 2];
             let par_nu = out[co + 3]; let par_nv = out[co + 4];
@@ -3353,35 +3587,38 @@ unsafe fn encode_rsi5_v2(
     // 3. Final Normal Phase over ALL finest decoded positions via contiguous CSR Grid!
     if written > lv0_len {
         enc.bit(V2_FLG_OFF, if all_const_col { 1 } else { 0 });
-        let ref_step = if used_levels >= 2 { lv_steps[used_levels - 2] as f64 } else { lv_steps[0] as f64 };
-        let cell_f = (js_round(ref_step * if fast_mode { 1.25 } else { 1.60 }) as f64).max(24.0);
+        let base_step = if first_adapt_lv > 0 { lv_steps[first_adapt_lv - 1] as f64 } else { 0.0 };
+        let ref_step = (if used_levels >= 2 { lv_steps[used_levels - 2] as f64 } else { lv_steps[0] as f64 }).max(base_step * 0.90);
+        let cell_f = (js_round((ref_step * if fast_mode { 1.35 } else { 1.65 }).max(q_step * 24.0)) as f64).max(24.0);
         let csr = CsrGrid::build(out, written, cell_f, csr_off, h.pnext, h.bits);
         let mut prev_nor = 0i32;
-        let k_nor = if fast_mode { 10 } else { 14 };
+        let k_nor = if fast_mode { 12 } else { 18 };
 
         if fast_mode {
-            compute_v2_geo_normals_fast(&csr, lv0_len, out, nor_c, q_step, k_nor);
-            for i in lv0_len..written {
-                let o = i * 8; let no = i * 3; let so = i * 5;
-                let pnu = out[o + 3]; let pnv = out[o + 4];
-                if nor_geo_only {
-                    let (dnx, dny, dnz) = oct_dec_i16(pnu, pnv);
-                    nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
-                } else {
-                    let qnu_q = q_nor(stash[so], eff_nor_shift, n_half, n_max);
-                    let qnv_q = q_nor(stash[so + 1], eff_nor_shift, n_half, n_max);
-                    let dnu = wrap_sub(qnu_q, q_nor(pnu, eff_nor_shift, n_half, n_max), eff_nor_bits);
-                    let dnv = wrap_sub(qnv_q, q_nor(pnv, eff_nor_shift, n_half, n_max), eff_nor_bits);
-                    let nb = act_bkt(prev_nor);
-                    let t_nor = enc.cur_bits();
-                    enc.signed(V2_NOR_OFF + nb * V2_S_CTX, dnu);
-                    enc.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX, dnv);
-                    b_nor += enc.cur_bits() - t_nor;
-                    prev_nor = dnu.abs() + dnv.abs();
-                    let qnu = dq_nor(qnu_q, eff_nor_shift); let qnv = dq_nor(qnv_q, eff_nor_shift);
-                    out[o + 3] = qnu; out[o + 4] = qnv;
-                    let (dnx, dny, dnz) = oct_dec_i16(qnu, qnv);
-                    nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
+            compute_v2_geo_normals_fast(&csr, lv0_len, out, nor_c, parent_of, q_step, k_nor);
+            if !(nor_geo_only && all_const_col) {
+                for i in lv0_len..written {
+                    let o = i * 8; let no = i * 3; let so = i * 5;
+                    let pnu = out[o + 3]; let pnv = out[o + 4];
+                    if nor_geo_only {
+                        let (dnx, dny, dnz) = oct_dec_i16(pnu, pnv);
+                        nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
+                    } else {
+                        let qnu_q = q_nor(stash[so], eff_nor_shift, n_half, n_max);
+                        let qnv_q = q_nor(stash[so + 1], eff_nor_shift, n_half, n_max);
+                        let dnu = wrap_sub(qnu_q, q_nor(pnu, eff_nor_shift, n_half, n_max), eff_nor_bits);
+                        let dnv = wrap_sub(qnv_q, q_nor(pnv, eff_nor_shift, n_half, n_max), eff_nor_bits);
+                        let nb = act_bkt(prev_nor);
+                        let t_nor = enc.cur_bits();
+                        enc.signed(V2_NOR_OFF + nb * V2_S_CTX, dnu);
+                        enc.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX, dnv);
+                        b_nor += enc.cur_bits() - t_nor;
+                        prev_nor = dnu.abs() + dnv.abs();
+                        let qnu = dq_nor(qnu_q, eff_nor_shift); let qnv = dq_nor(qnv_q, eff_nor_shift);
+                        out[o + 3] = qnu; out[o + 4] = qnv;
+                        let (dnx, dny, dnz) = oct_dec_i16(qnu, qnv);
+                        nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
+                    }
                 }
             }
         } else {
@@ -3390,9 +3627,23 @@ unsafe fn encode_rsi5_v2(
                 let x = out[o]; let y = out[o + 1]; let z = out[o + 2];
                 let par = parent_of[i] as usize;
                 let pno = par * 3;
-                let (rx, ry, rz) = (nor_c[pno], nor_c[pno + 1], nor_c[pno + 2]);
+                let (mut rx, mut ry, mut rz) = (nor_c[pno], nor_c[pno + 1], nor_c[pno + 2]);
                 let klen = csr.knn_excl(i as i32, x, y, z, k_nor, false, &mut bi, &mut bd);
-                let (gnx, gny, gnz) = fit_geo_normal(x, y, z, rx, ry, rz, klen, &bi, &bd, out, nor_c, q_step, true, true);
+                let (mut sx, mut sy, mut sz) = (rx * 1.5, ry * 1.5, rz * 1.5);
+                let (mut n_pos, mut n_neg) = (0usize, 0usize);
+                let (mut nx_s, mut ny_s, mut nz_s) = (0.0f64, 0.0f64, 0.0f64);
+                let lim_o = klen.min(8);
+                for m in 0..lim_o {
+                    let jno = bi[m] * 3;
+                    let (jx, jy, jz) = (nor_c[jno], nor_c[jno + 1], nor_c[jno + 2]);
+                    let d = jx * rx + jy * ry + jz * rz;
+                    if d >= 0.35 { if n_pos < 5 { sx += jx; sy += jy; sz += jz; } n_pos += 1; }
+                    else if d <= -0.35 { nx_s += jx; ny_s += jy; nz_s += jz; n_neg += 1; }
+                }
+                if n_pos < 2 && n_neg >= 3 { sx = nx_s; sy = ny_s; sz = nz_s; }
+                let sl = f_sqrt(sx * sx + sy * sy + sz * sz);
+                if sl > 1e-6 { rx = sx / sl; ry = sy / sl; rz = sz / sl; }
+                let (gnx, gny, gnz, _) = fit_geo_normal_with_err(x, y, z, rx, ry, rz, klen, &bi, &bd, out, nor_c, q_step, true, true, 1.50, true);
                 let (pnu, pnv) = oct_enc_i16(gnx, gny, gnz);
                 if nor_geo_only {
                     out[o + 3] = pnu; out[o + 4] = pnv;
