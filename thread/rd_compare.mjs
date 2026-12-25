@@ -12,6 +12,8 @@
 //   Draco KD    a Poisson-disc sampling of the surface with the same number of points as RSI5, kd-tree mode
 //   Draco mesh  a triangle mesh of the surface with about the same number of vertices, Edgebreaker mode
 // Run: node thread/rd_compare.mjs
+import fs from 'node:fs';
+import { createLazPerf } from 'laz-perf';
 process.env.RSI5_NO_RUN = '1';
 const S = await import('./subdiv_compress.mjs');
 const { cases, buildPoissonBase, octEncI16, octDecI16, toU8Col, dracoEncMod: E, dracoDecMod: D, FIT } = S;
@@ -57,8 +59,10 @@ function dracoKD(pos, nor, col, n, qp, qn) {
   enc.SetEncodingMethod(1); enc.SetSpeedOptions(0, 0); enc.SetAttributeQuantization(E.POSITION, qp); enc.SetAttributeQuantization(E.NORMAL, qn);
   const out = new E.DracoInt8Array(), len = enc.EncodePointCloudToDracoBuffer(pc, false, out); E.destroy(pc); E.destroy(b);
   const bytes = finish(enc, len, out), dec = new D.Decoder(), buf = new D.DecoderBuffer(), g = new D.PointCloud(); buf.Init(bytes, len);
+  const td0 = performance.now();
   if (!dec.DecodeBufferToPointCloud(buf, g).ok() || g.num_points() !== n) throw new Error('Draco KD decode failed');
-  const r = { bytes: len, n, P: readAttr(dec, g, D.POSITION, n, 3), N: readAttr(dec, g, D.NORMAL, n, 3) }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
+  const decMs = performance.now() - td0;
+  const r = { bytes: len, n, decMs, P: readAttr(dec, g, D.POSITION, n, 3), N: readAttr(dec, g, D.NORMAL, n, 3) }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
 }
 function dracoMesh(m, qp, qn) {
   const enc = new E.Encoder(), b = new E.MeshBuilder(), g0 = new E.Mesh(), col = new Uint8Array(m.nV * 3); for (let i = 0; i < m.nV * 3; i++) col[i] = toU8Col(m.col[i]);
@@ -66,8 +70,10 @@ function dracoMesh(m, qp, qn) {
   enc.SetEncodingMethod(E.MESH_EDGEBREAKER_ENCODING); enc.SetSpeedOptions(0, 0); enc.SetAttributeQuantization(E.POSITION, qp); enc.SetAttributeQuantization(E.NORMAL, qn);
   const out = new E.DracoInt8Array(), len = enc.EncodeMeshToDracoBuffer(g0, out); E.destroy(g0); E.destroy(b);
   const bytes = finish(enc, len, out), dec = new D.Decoder(), buf = new D.DecoderBuffer(), g = new D.Mesh(); buf.Init(bytes, len);
+  const td0 = performance.now();
   if (!dec.DecodeBufferToMesh(buf, g).ok() || g.num_faces() !== m.nT) throw new Error('Draco mesh decode failed');
-  const n = g.num_points(), r = { bytes: len, n, P: readAttr(dec, g, D.POSITION, n, 3), N: readAttr(dec, g, D.NORMAL, n, 3) }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
+  const decMs = performance.now() - td0;
+  const n = g.num_points(), r = { bytes: len, n, decMs, P: readAttr(dec, g, D.POSITION, n, 3), N: readAttr(dec, g, D.NORMAL, n, 3) }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
 }
 
 function rsi5(c, posBits = 16, norBits = 16) {
@@ -82,22 +88,235 @@ function rsi5(c, posBits = 16, norBits = 16) {
     const [u, v] = octEncI16(nE[0], nE[1], nE[2]); return { axQ, qnu: u, qnv: v, cr: toU8Col(cE[0]), cg: toU8Col(cE[1]), cb: toU8Col(cE[2]) };
   };
   const r = encodePacketsSubdivWasm(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72, posBits, norBits });
+  const td0 = performance.now();
   const d = decodePacketsSubdivWasm(r.bytes), n = d.n;
+  const decMs = performance.now() - td0;
   // Verify 100% bit-exact JS/WASM cross-decode on every (posBits, norBits) setting!
   const dJs = decodePacketsSubdivCARC(r.bytes);
   for (let i = 0; i < n * 8; i++) if (d.recs[i] !== r.recs[i] || dJs.recs[i] !== r.recs[i]) throw new Error(`RSI5(${posBits},${norBits}) mismatch at ${i>>3}:${i&7}`);
   const P = new Float32Array(n * 3), N = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const o = i * 8; for (let k = 0; k < 3; k++) P[i*3+k] = origin[k] + d.recs[o+k] / 65535 * surf.span; N.set(octDecI16(d.recs[o+3], d.recs[o+4]), i * 3); }
-  return { bytes: r.bytes.byteLength, n, P, N };
+  return { bytes: r.bytes.byteLength, n, decMs, P, N };
+}
+
+// Wrap a triangle mesh into a snapping surface with point-to-mesh error evaluation
+function wrapMeshSurf(name, m) {
+  const { pos, nor, col, tris, nT } = m;
+  const HALF = 1.5, x0 = -HALF, y0 = -HALF, z0 = -HALF, span = 2 * HALF, GG = 24, inv = GG / span;
+  const grids = [Array.from({ length: GG * GG }, () => []), Array.from({ length: GG * GG }, () => []), Array.from({ length: GG * GG }, () => [])];
+  const cdf = new Float64Array(nT), fNor = new Float64Array(nT * 3);
+  let totalArea = 0;
+  for (let t = 0; t < nT; t++) {
+    const a = tris[t*3]*3, b = tris[t*3+1]*3, c = tris[t*3+2]*3;
+    const ax = pos[a], ay = pos[a+1], az = pos[a+2], bx = pos[b], by = pos[b+1], bz = pos[b+2], cx = pos[c], cy = pos[c+1], cz = pos[c+2];
+    const ux = bx-ax, uy = by-ay, uz = bz-az, vx = cx-ax, vy = cy-ay, vz = cz-az;
+    const nx = uy*vz-uz*vy, ny = uz*vx-ux*vz, nz = ux*vy-uy*vx, lenN = Math.hypot(nx, ny, nz);
+    totalArea += 0.5 * lenN; cdf[t] = totalArea;
+    if (lenN > 1e-12) { fNor[t*3] = nx/lenN; fNor[t*3+1] = ny/lenN; fNor[t*3+2] = nz/lenN; }
+    const mn = [Math.min(ax,bx,cx), Math.min(ay,by,cy), Math.min(az,bz,cz)];
+    const mx = [Math.max(ax,bx,cx), Math.max(ay,by,cy), Math.max(az,bz,cz)];
+    for (let axis = 0; axis < 3; axis++) {
+      const bAx = (axis+1)%3, cAx = (axis+2)%3;
+      const b0 = Math.max(0, Math.min(GG-1, Math.floor((mn[bAx]-x0)*inv))), b1 = Math.max(0, Math.min(GG-1, Math.floor((mx[bAx]-x0)*inv)));
+      const c0 = Math.max(0, Math.min(GG-1, Math.floor((mn[cAx]-x0)*inv))), c1 = Math.max(0, Math.min(GG-1, Math.floor((mx[cAx]-x0)*inv)));
+      for (let ci = c0; ci <= c1; ci++) for (let bi = b0; bi <= b1; bi++) grids[axis][ci*GG+bi].push(t);
+    }
+  }
+  const orig = [x0, y0, z0];
+  function snapTri(ax, bAx, cAx, bW, cW, predAxW, maxDeltaW, parN) {
+    const bi = Math.max(0, Math.min(GG-1, Math.floor((bW-orig[bAx])*inv))), ci = Math.max(0, Math.min(GG-1, Math.floor((cW-orig[cAx])*inv)));
+    const cell = grids[ax][ci*GG+bi];
+    let bestD = maxDeltaW, bestHit = null;
+    for (let k = 0; k < cell.length; k++) {
+      const t = cell[k];
+      if (fNor[t*3]*parN[0] + fNor[t*3+1]*parN[1] + fNor[t*3+2]*parN[2] < 0.25) continue;
+      const a = tris[t*3]*3, b = tris[t*3+1]*3, c = tris[t*3+2]*3;
+      const ab = pos[a+bAx], ac = pos[a+cAx], e1b = pos[b+bAx]-ab, e1c = pos[b+cAx]-ac, e2b = pos[c+bAx]-ab, e2c = pos[c+cAx]-ac;
+      const det = e1b*e2c - e1c*e2b; if (Math.abs(det) < 1e-12) continue;
+      const invD = 1/det, rb = bW-ab, rc = cW-ac, u = (rb*e2c - rc*e2b)*invD, v = (e1b*rc - e1c*rb)*invD;
+      if (u < -1e-5 || v < -1e-5 || u+v > 1+1e-5) continue;
+      const w0 = 1-u-v, axW = w0*pos[a+ax] + u*pos[b+ax] + v*pos[c+ax], dist = Math.abs(axW - predAxW);
+      if (dist >= bestD) continue;
+      let nx = w0*nor[a]+u*nor[b]+v*nor[c], ny = w0*nor[a+1]+u*nor[b+1]+v*nor[c+1], nz = w0*nor[a+2]+u*nor[b+2]+v*nor[c+2];
+      const nl = Math.hypot(nx, ny, nz) || 1; nx/=nl; ny/=nl; nz/=nl;
+      if (nx*parN[0] + ny*parN[1] + nz*parN[2] < 0.30) continue;
+      bestD = dist; const p = [0, 0, 0]; p[bAx] = bW; p[cAx] = cW; p[ax] = axW;
+      bestHit = { p, n: [nx, ny, nz], col: [w0*col[a]+u*col[b]+v*col[c], w0*col[a+1]+u*col[b+1]+v*col[c+1], w0*col[a+2]+u*col[b+2]+v*col[c+2]] };
+    }
+    return bestHit;
+  }
+  return {
+    name, x0, y0, z0, span, area: totalArea, isMesh: true, mesh: m,
+    sampleWithAttrs(rnd) {
+      const target = rnd() * totalArea;
+      let lo = 0, hi = nT - 1;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (cdf[mid] < target) lo = mid + 1; else hi = mid; }
+      const t = lo, a = tris[t*3]*3, b = tris[t*3+1]*3, c = tris[t*3+2]*3;
+      let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w0 = 1 - u - v;
+      const p = [w0*pos[a]+u*pos[b]+v*pos[c], w0*pos[a+1]+u*pos[b+1]+v*pos[c+1], w0*pos[a+2]+u*pos[b+2]+v*pos[c+2]];
+      let nx = w0*nor[a]+u*nor[b]+v*nor[c], ny = w0*nor[a+1]+u*nor[b+1]+v*nor[c+1], nz = w0*nor[a+2]+u*nor[b+2]+v*nor[c+2];
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      return { p, n: [nx/nl, ny/nl, nz/nl], col: [w0*col[a]+u*col[b]+v*col[c], w0*col[a+1]+u*col[b+1]+v*col[c+1], w0*col[a+2]+u*col[b+2]+v*col[c+2]] };
+    },
+    snapExact: snapTri,
+    pointErr(x, y, z, nx, ny, nz) {
+      // Exact 3D Euclidean point-to-triangle distance over local triangles in the y-projection 3x3 cells (or dominant axis)
+      const bi0 = Math.max(0, Math.min(GG - 1, Math.floor((z - z0) * inv)));
+      const ci0 = Math.max(0, Math.min(GG - 1, Math.floor((x - x0) * inv)));
+      let bestD2 = Infinity;
+      // Search triangles covering (x,z) across axis=1 (y-up) 3x3 cells; fallback to dominant axis if empty
+      const searchAxis = (axis, pB, pC) => {
+        const cb0 = Math.max(0, Math.min(GG - 1, Math.floor((pB - orig[(axis + 1) % 3]) * inv)));
+        const cc0 = Math.max(0, Math.min(GG - 1, Math.floor((pC - orig[(axis + 2) % 3]) * inv)));
+        for (let dc = -1; dc <= 1; dc++) {
+          const cc = cc0 + dc; if (cc < 0 || cc >= GG) continue;
+          for (let db = -1; db <= 1; db++) {
+            const cb = cb0 + db; if (cb < 0 || cb >= GG) continue;
+            const cell = grids[axis][cc * GG + cb];
+            for (let k = 0; k < cell.length; k++) {
+              const t = cell[k], a = tris[t*3]*3, b = tris[t*3+1]*3, c = tris[t*3+2]*3;
+              const ax = pos[a], ay = pos[a+1], az = pos[a+2];
+              const abx = pos[b]-ax, aby = pos[b+1]-ay, abz = pos[b+2]-az;
+              const acx = pos[c]-ax, acy = pos[c+1]-ay, acz = pos[c+2]-az;
+              const apx = x-ax, apy = y-ay, apz = z-az;
+              const d1 = abx*apx + aby*apy + abz*apz, d2 = acx*apx + acy*apy + acz*apz;
+              let qx, qy, qz;
+              if (d1 <= 0 && d2 <= 0) { qx = ax; qy = ay; qz = az; }
+              else {
+                const bpx = x-pos[b], bpy = y-pos[b+1], bpz = z-pos[b+2];
+                const d3 = abx*bpx + aby*bpy + abz*bpz, d4 = acx*bpx + acy*bpy + acz*bpz;
+                if (d3 >= 0 && d4 <= d3) { qx = pos[b]; qy = pos[b+1]; qz = pos[b+2]; }
+                else {
+                  const vc = d1*d4 - d3*d2;
+                  if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); qx = ax + v*abx; qy = ay + v*aby; qz = az + v*abz; }
+                  else {
+                    const cpx = x-pos[c], cpy = y-pos[c+1], cpz = z-pos[c+2];
+                    const d5 = abx*cpx + aby*cpy + abz*cpz, d6 = acx*cpx + acy*cpy + acz*cpz;
+                    if (d6 >= 0 && d5 <= d6) { qx = pos[c]; qy = pos[c+1]; qz = pos[c+2]; }
+                    else {
+                      const vb = d5*d2 - d1*d6;
+                      if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); qx = ax + w*acx; qy = ay + w*acy; qz = az + w*acz; }
+                      else {
+                        const va = d3*d6 - d5*d4;
+                        if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+                          const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+                          qx = pos[b] + w*(pos[c]-pos[b]); qy = pos[b+1] + w*(pos[c+1]-pos[b+1]); qz = pos[b+2] + w*(pos[c+2]-pos[b+2]);
+                        } else {
+                          const denom = 1 / (va + vb + vc), v = vb * denom, w = vc * denom;
+                          qx = ax + abx*v + acx*w; qy = ay + aby*v + acy*w; qz = az + abz*v + acz*w;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              const dd = (x-qx)*(x-qx) + (y-qy)*(y-qy) + (z-qz)*(z-qz);
+              if (dd < bestD2) bestD2 = dd;
+            }
+          }
+        }
+      };
+      const dom = (Math.abs(nx) >= Math.abs(ny) && Math.abs(nx) >= Math.abs(nz)) ? 0 : (Math.abs(ny) >= Math.abs(nz) ? 1 : 2);
+      const p3 = [x, y, z];
+      searchAxis(dom, p3[(dom + 1) % 3], p3[(dom + 2) % 3]);
+      if (dom !== 1) searchAxis(1, z, x);
+      return Number.isFinite(bestD2) ? Math.sqrt(bestD2) : 0;
+    },
+  };
+}
+
+// Optional real airborne LiDAR scan cases (when thread/external/autzen_trim.laz is present)
+const realCases = [];
+const lazUrl = new URL('./external/autzen_trim.laz', import.meta.url);
+if (fs.existsSync(lazUrl)) {
+  const file = fs.readFileSync(lazUrl), L = await createLazPerf(), z = new L.LASZip(), fp = L._malloc(file.length);
+  L.HEAPU8.set(file, fp); z.open(fp, file.length);
+  const nPts = z.getCount(), len = z.getPointLength(), pp = L._malloc(len), raw = new Uint8Array(nPts * len);
+  for (let i = 0; i < nPts; i++) { z.getPoint(pp); raw.set(L.HEAPU8.subarray(pp, pp + len), i * len); }
+  const rd = new DataView(raw.buffer);
+  let minX = 1e18, maxX = -1e18, minY = 1e18, maxY = -1e18, minZ = 1e18, maxZ = -1e18;
+  const xs = new Float64Array(nPts), ys = new Float64Array(nPts), zs = new Float64Array(nPts);
+  const rs = new Uint16Array(nPts), gs = new Uint16Array(nPts), bs = new Uint16Array(nPts);
+  for (let i = 0; i < nPts; i++) {
+    const o = i * len;
+    xs[i] = rd.getInt32(o, true); ys[i] = rd.getInt32(o + 4, true); zs[i] = rd.getInt32(o + 8, true);
+    rs[i] = rd.getUint16(o + 28, true); gs[i] = rd.getUint16(o + 30, true); bs[i] = rd.getUint16(o + 32, true);
+    if (xs[i] < minX) minX = xs[i]; if (xs[i] > maxX) maxX = xs[i];
+    if (ys[i] < minY) minY = ys[i]; if (ys[i] > maxY) maxY = ys[i];
+    if (zs[i] < minZ) minZ = zs[i]; if (zs[i] > maxZ) maxZ = zs[i];
+  }
+  const GX = 156, GY = 76, spanXY = Math.max(maxX - minX, maxY - minY);
+  const sumZ = new Float64Array(GX * GY), sumR = new Float64Array(GX * GY), sumG = new Float64Array(GX * GY), sumB = new Float64Array(GX * GY), cnt = new Int32Array(GX * GY);
+  for (let i = 0; i < nPts; i++) {
+    const gx = Math.min(GX - 1, Math.max(0, Math.floor((xs[i] - minX) / (maxX - minX + 1e-6) * GX)));
+    const gy = Math.min(GY - 1, Math.max(0, Math.floor((ys[i] - minY) / (maxY - minY + 1e-6) * GY)));
+    const c = gy * GX + gx; sumZ[c] += zs[i]; sumR[c] += rs[i]; sumG[c] += gs[i]; sumB[c] += bs[i]; cnt[c]++;
+  }
+  const hGrid = new Float64Array(GX * GY), rGrid = new Float64Array(GX * GY), gGrid = new Float64Array(GX * GY), bGrid = new Float64Array(GX * GY);
+  for (let i = 0; i < GX * GY; i++) if (cnt[i] > 0) { hGrid[i] = sumZ[i] / cnt[i]; rGrid[i] = sumR[i] / cnt[i] / 255; gGrid[i] = sumG[i] / cnt[i] / 255; bGrid[i] = sumB[i] / cnt[i] / 255; }
+  for (let pass = 0; pass < 12; pass++) for (let y = 0; y < GY; y++) for (let x = 0; x < GX; x++) {
+    const i = y * GX + x; if (cnt[i] > 0) continue;
+    let sz = 0, sr = 0, sg = 0, sb = 0, nc = 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && nx < GX && ny >= 0 && ny < GY && cnt[ny * GX + nx] > 0) { const j = ny * GX + nx; sz += hGrid[j]; sr += rGrid[j]; sg += gGrid[j]; sb += bGrid[j]; nc++; }
+    }
+    if (nc > 0) { hGrid[i] = sz / nc; rGrid[i] = sr / nc; gGrid[i] = sg / nc; bGrid[i] = sb / nc; cnt[i] = 1; }
+  }
+  const buildAutzen = (jitter) => {
+    let seed = 77;
+    const rnd = () => (seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((seed ^ seed >>> 13) >>> 0) / 2 ** 32);
+    const nV = GX * GY, nT = (GX - 1) * (GY - 1) * 2;
+    const pos = new Float64Array(nV * 3), nor = new Float64Array(nV * 3), col = new Float64Array(nV * 3), tris = new Uint32Array(nT * 3);
+    const midZ = (minZ + maxZ) * 0.5, sc = (2 * FIT) / spanXY, dxStep = (maxX - minX) / (GX - 1), dyStep = (maxY - minY) / (GY - 1);
+    for (let y = 0; y < GY; y++) for (let x = 0; x < GX; x++) {
+      const i = y * GX + x;
+      const jx = (x > 0 && x < GX - 1) ? (rnd() - 0.5) * jitter * dxStep : 0;
+      const jy = (y > 0 && y < GY - 1) ? (rnd() - 0.5) * jitter * dyStep : 0;
+      pos[i*3] = ((x / (GX - 1)) * (maxX - minX) + jx - (maxX - minX) * 0.5) * sc;
+      pos[i*3+1] = (hGrid[i] - midZ) * sc;
+      pos[i*3+2] = ((y / (GY - 1)) * (maxY - minY) + jy - (maxY - minY) * 0.5) * sc;
+      col[i*3] = rGrid[i] ** 2; col[i*3+1] = gGrid[i] ** 2; col[i*3+2] = bGrid[i] ** 2;
+    }
+    let ti = 0;
+    for (let y = 0; y < GY - 1; y++) for (let x = 0; x < GX - 1; x++) { const a = y * GX + x; tris[ti++] = a; tris[ti++] = a + GX; tris[ti++] = a + GX + 1; tris[ti++] = a; tris[ti++] = a + GX + 1; tris[ti++] = a + 1; }
+    for (let t = 0; t < nT; t++) {
+      const a = tris[t*3]*3, b = tris[t*3+1]*3, c = tris[t*3+2]*3;
+      const nx = (pos[b+1]-pos[a+1])*(pos[c+2]-pos[a+2])-(pos[b+2]-pos[a+2])*(pos[c+1]-pos[a+1]);
+      const ny = (pos[b+2]-pos[a+2])*(pos[c]-pos[a])-(pos[b]-pos[a])*(pos[c+2]-pos[a+2]);
+      const nz = (pos[b]-pos[a])*(pos[c+1]-pos[a+1])-(pos[b+1]-pos[a+1])*(pos[c]-pos[a]);
+      nor[a]+=nx; nor[a+1]+=ny; nor[a+2]+=nz; nor[b]+=nx; nor[b+1]+=ny; nor[b+2]+=nz; nor[c]+=nx; nor[c+1]+=ny; nor[c+2]+=nz;
+    }
+    for (let i = 0; i < nV; i++) { const l = Math.hypot(nor[i*3], nor[i*3+1], nor[i*3+2]) || 1; nor[i*3]/=l; nor[i*3+1]/=l; nor[i*3+2]/=l; }
+    return { nV, nT, pos, nor, col, tris };
+  };
+  // 1. Sculpted organic mesh with real aerial RGB photography (from autzen_trim.laz)
+  const orgBase = cases.find(c => c.label.includes('organic-mesh'));
+  if (orgBase) {
+    const m = { ...orgBase.meshRef, col: new Float64Array(orgBase.meshRef.nV * 3) };
+    for (let i = 0; i < m.nV; i++) {
+      const x = m.pos[i*3], y = m.pos[i*3+1], z = m.pos[i*3+2];
+      const gx = Math.min(GX - 1, Math.max(0, Math.round((Math.atan2(z, x) / (2 * Math.PI) + 0.5) * (GX - 1))));
+      const gy = Math.min(GY - 1, Math.max(0, Math.round((Math.asin(Math.max(-1, Math.min(1, y / (Math.hypot(x, y, z) || 1)))) / Math.PI + 0.5) * (GY - 1))));
+      const gi = gy * GX + gx; m.col[i*3] = rGrid[gi] ** 2; m.col[i*3+1] = gGrid[gi] ** 2; m.col[i*3+2] = bGrid[gi] ** 2;
+    }
+    realCases.push({ label: 'organic-mesh + real aerial RGB (10.2k)', surf: wrapMeshSurf('organic-real-rgb', m), meshRef: m, target: m.nV, lv0: 600 });
+  }
+  // 2. Real airborne LiDAR scan mesh (autzen_trim.laz, irregular scan verts + real aerial RGB)
+  const mJit = buildAutzen(0.65);
+  realCases.push({ label: 'autzen-lidar real scan, irregular verts + real RGB (11.9k)', surf: wrapMeshSurf('autzen-jit', mJit), meshRef: mJit, target: mJit.nV, lv0: 600 });
+  // 3. Real airborne LiDAR scan mesh (regular grid — best case for Draco parallelogram predictor)
+  const mReg = buildAutzen(0);
+  realCases.push({ label: 'autzen-lidar real scan, regular grid + real RGB (11.9k)', surf: wrapMeshSurf('autzen-reg', mReg), meshRef: mReg, target: mReg.nV, lv0: 600 });
 }
 
 const SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], [16, 10], [16, 14]];   // [position bits, normal bits]
 const RSI5_SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], [16, 10], [16, 14], [16, 16]];
-const row = (name, r, e) => console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} |`);
+const row = (name, r, e) => console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} |`);
 
-for (const c of cases.filter(c => c.target === 12000 && c.meshRef)) {
-  const { surf, meshRef: m } = c, cell = Math.sqrt(surf.area / 12000) * 2;
-  console.log(`\n### ${c.label}\n\n| Method | points | file KB | B/pt | surface err RMS % | max % | normal err RMS deg |\n|---|---:|---:|---:|---:|---:|---:|`);
+for (const c of [...cases.filter(c => c.target === 12000 && c.meshRef), ...realCases]) {
+  const { surf, meshRef: m } = c, cell = Math.sqrt(surf.area / c.target) * 2;
+  console.log(`\n### ${c.label}\n\n| Method | points | file KB | B/pt | surface err RMS % | max % | normal err RMS deg | dec ms |\n|---|---:|---:|---:|---:|---:|---:|---:|`);
   // truth for mesh surfaces: a dense sampling of the mesh with its interpolated normals
   let oP = null, oN = null;
   if (surf.isMesh) { let s = 99; const rnd = () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32); const K = 400000; oP = new Float32Array(K * 3); oN = new Float32Array(K * 3);

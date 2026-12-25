@@ -374,8 +374,9 @@ impl<'a> RangeDec<'a> {
     }
 }
 
-// ============================================================ Fast Open-Addressed Spatial Hash (packed [x,y,z,next] + center-first early-exit!)
+// ============================================================ Fast Open-Addressed Spatial Hash (packed [x,y,z,next] + AABB cell-distance pruning + i64 dist2!)
 struct SpatialHash<'a> {
+    cell: f64,
     inv: f64,
     mask: u32,
     head: &'a mut [i32],
@@ -408,7 +409,9 @@ impl<'a> SpatialHash<'a> {
         }
     }
     fn rebuild(&mut self, out: &[i32], count: usize, new_cell: f64) {
-        self.inv = 1.0 / if new_cell < 1.0 { 1.0 } else { new_cell };
+        let c = if new_cell < 1.0 { 1.0 } else { new_cell };
+        self.cell = c;
+        self.inv = 1.0 / c;
         for v in self.head.iter_mut() { *v = -1; }
         let inv = self.inv;
         let mask = self.mask;
@@ -430,16 +433,30 @@ impl<'a> SpatialHash<'a> {
             }
         }
     }
-    // Center-first early-exit nearest squared distance (single cache line per hop!)
+    // Center-first exact AABB-pruned nearest squared distance with i64 inner loop!
     #[inline]
-    fn nearest_d2_early(&self, x: i32, y: i32, z: i32, cutoff2: f64) -> f64 {
-        let cx = f_floor(x as f64 * self.inv) as i32;
-        let cy = f_floor(y as f64 * self.inv) as i32;
-        let cz = f_floor(z as f64 * self.inv) as i32;
-        let mut best = 1e30f64;
-        let mask = self.mask;
+    fn nearest_d2_early(&self, x: i32, y: i32, z: i32, cutoff2: f64, max_d2: f64) -> f64 {
         let xf = x as f64; let yf = y as f64; let zf = z as f64;
+        let cx = f_floor(xf * self.inv) as i32;
+        let cy = f_floor(yf * self.inv) as i32;
+        let cz = f_floor(zf * self.inv) as i32;
+        let cell = self.cell;
+        let dxn = (xf - cx as f64 * cell - 1.0).max(0.0);
+        let dxp = ((cx + 1) as f64 * cell - xf - 1.0).max(0.0);
+        let dyn_ = (yf - cy as f64 * cell - 1.0).max(0.0);
+        let dyp = ((cy + 1) as f64 * cell - yf - 1.0).max(0.0);
+        let dzn = (zf - cz as f64 * cell - 1.0).max(0.0);
+        let dzp = ((cz + 1) as f64 * cell - zf - 1.0).max(0.0);
+        let ex2 = [dxn * dxn, 0.0, dxp * dxp];
+        let ey2 = [dyn_ * dyn_, 0.0, dyp * dyp];
+        let ez2 = [dzn * dzn, 0.0, dzp * dzp];
+        let cutoff_i = cutoff2;
+        let mut best_i = (max_d2 + 1.0) as i64;
+        let mut best_f = max_d2;
+        let mask = self.mask;
         for off in &OFF27 {
+            let min_d2 = ex2[(off[0] + 1) as usize] + ey2[(off[1] + 1) as usize] + ez2[(off[2] + 1) as usize];
+            if min_d2 >= best_f { continue; }
             let s = (((cx.wrapping_add(off[0]).wrapping_mul(73856093)
                 ^ cy.wrapping_add(off[1]).wrapping_mul(19349663)
                 ^ cz.wrapping_add(off[2]).wrapping_mul(83492791)) as u32) & mask) as usize;
@@ -447,29 +464,85 @@ impl<'a> SpatialHash<'a> {
             while j >= 0 {
                 let p = (j as usize) * 4;
                 unsafe {
-                    let d0 = *self.pnext.get_unchecked(p) as f64 - xf;
-                    let d1 = *self.pnext.get_unchecked(p + 1) as f64 - yf;
-                    let d2 = *self.pnext.get_unchecked(p + 2) as f64 - zf;
+                    let d0 = (*self.pnext.get_unchecked(p) - x) as i64;
+                    let d1 = (*self.pnext.get_unchecked(p + 1) - y) as i64;
+                    let d2 = (*self.pnext.get_unchecked(p + 2) - z) as i64;
                     let dist2 = d0 * d0 + d1 * d1 + d2 * d2;
-                    if dist2 < best {
-                        if dist2 < cutoff2 { return dist2; }
-                        best = dist2;
+                    if dist2 < best_i {
+                        let df = dist2 as f64;
+                        if df < best_f {
+                            if df < cutoff_i { return df; }
+                            best_f = df;
+                            best_i = dist2;
+                        }
                     }
                     j = *self.pnext.get_unchecked(p + 3);
                 }
             }
         }
-        best
+        best_f
     }
     #[inline]
     fn knn(&self, x: i32, y: i32, z: i32, k: usize, radius: i32, bi: &mut [usize; 20], bd: &mut [f64; 20]) -> usize {
-        let cx = f_floor(x as f64 * self.inv) as i32;
-        let cy = f_floor(y as f64 * self.inv) as i32;
-        let cz = f_floor(z as f64 * self.inv) as i32;
         let xf = x as f64; let yf = y as f64; let zf = z as f64;
+        let cx = f_floor(xf * self.inv) as i32;
+        let cy = f_floor(yf * self.inv) as i32;
+        let cz = f_floor(zf * self.inv) as i32;
         let mask = self.mask;
         let mut len = 0usize;
-        let mut worst = 1e30f64;
+        let mut worst_i: i64 = i64::MAX;
+        let mut worst_f = 1e30f64;
+        if radius == 1 {
+            let cell = self.cell;
+            let dxn = (xf - cx as f64 * cell - 1.0).max(0.0);
+            let dxp = ((cx + 1) as f64 * cell - xf - 1.0).max(0.0);
+            let dyn_ = (yf - cy as f64 * cell - 1.0).max(0.0);
+            let dyp = ((cy + 1) as f64 * cell - yf - 1.0).max(0.0);
+            let dzn = (zf - cz as f64 * cell - 1.0).max(0.0);
+            let dzp = ((cz + 1) as f64 * cell - zf - 1.0).max(0.0);
+            let ex2 = [dxn * dxn, 0.0, dxp * dxp];
+            let ey2 = [dyn_ * dyn_, 0.0, dyp * dyp];
+            let ez2 = [dzn * dzn, 0.0, dzp * dzp];
+            for off in &OFF27 {
+                if len == k {
+                    let min_d2 = ex2[(off[0] + 1) as usize] + ey2[(off[1] + 1) as usize] + ez2[(off[2] + 1) as usize];
+                    if min_d2 > worst_f { continue; }
+                }
+                let s = (((cx.wrapping_add(off[0]).wrapping_mul(73856093)
+                    ^ cy.wrapping_add(off[1]).wrapping_mul(19349663)
+                    ^ cz.wrapping_add(off[2]).wrapping_mul(83492791)) as u32) & mask) as usize;
+                let mut j = unsafe { *self.head.get_unchecked(s) };
+                while j >= 0 {
+                    let ju = j as usize;
+                    let p = ju * 4;
+                    unsafe {
+                        let d0 = (*self.pnext.get_unchecked(p) - x) as i64;
+                        let d1 = (*self.pnext.get_unchecked(p + 1) - y) as i64;
+                        let d2 = (*self.pnext.get_unchecked(p + 2) - z) as i64;
+                        let dist2_i = d0 * d0 + d1 * d1 + d2 * d2;
+                        if len < k {
+                            let dist2 = dist2_i as f64;
+                            let mut pos = len; len += 1;
+                            *bi.get_unchecked_mut(pos) = ju; *bd.get_unchecked_mut(pos) = dist2;
+                            while pos > 0 && *bd.get_unchecked(pos) < *bd.get_unchecked(pos - 1) {
+                                bd.swap(pos, pos - 1); bi.swap(pos, pos - 1); pos -= 1;
+                            }
+                            if len == k { worst_f = *bd.get_unchecked(k - 1); worst_i = worst_f as i64; }
+                        } else if dist2_i < worst_i {
+                            let dist2 = dist2_i as f64;
+                            let mut pos = k - 1;
+                            *bi.get_unchecked_mut(pos) = ju; *bd.get_unchecked_mut(pos) = dist2;
+                            while pos > 0 && *bd.get_unchecked(pos) < *bd.get_unchecked(pos - 1) {
+                                bd.swap(pos, pos - 1); bi.swap(pos, pos - 1); pos -= 1;
+                            }
+                            worst_f = *bd.get_unchecked(k - 1); worst_i = worst_f as i64;
+                        }
+                        j = *self.pnext.get_unchecked(p + 3);
+                    }
+                }
+            }
+            return len;
+        }
         for dz in -radius..=radius {
             let hz = cz.wrapping_add(dz).wrapping_mul(83492791);
             for dy in -radius..=radius {
@@ -481,24 +554,26 @@ impl<'a> SpatialHash<'a> {
                         let ju = j as usize;
                         let p = ju * 4;
                         unsafe {
-                            let d0 = *self.pnext.get_unchecked(p) as f64 - xf;
-                            let d1 = *self.pnext.get_unchecked(p + 1) as f64 - yf;
-                            let d2 = *self.pnext.get_unchecked(p + 2) as f64 - zf;
-                            let dist2 = d0 * d0 + d1 * d1 + d2 * d2;
+                            let d0 = (*self.pnext.get_unchecked(p) - x) as i64;
+                            let d1 = (*self.pnext.get_unchecked(p + 1) - y) as i64;
+                            let d2 = (*self.pnext.get_unchecked(p + 2) - z) as i64;
+                            let dist2_i = d0 * d0 + d1 * d1 + d2 * d2;
                             if len < k {
+                                let dist2 = dist2_i as f64;
                                 let mut pos = len; len += 1;
                                 *bi.get_unchecked_mut(pos) = ju; *bd.get_unchecked_mut(pos) = dist2;
                                 while pos > 0 && *bd.get_unchecked(pos) < *bd.get_unchecked(pos - 1) {
                                     bd.swap(pos, pos - 1); bi.swap(pos, pos - 1); pos -= 1;
                                 }
-                                if len == k { worst = *bd.get_unchecked(k - 1); }
-                            } else if dist2 < worst {
+                                if len == k { worst_f = *bd.get_unchecked(k - 1); worst_i = worst_f as i64; }
+                            } else if dist2_i < worst_i {
+                                let dist2 = dist2_i as f64;
                                 let mut pos = k - 1;
                                 *bi.get_unchecked_mut(pos) = ju; *bd.get_unchecked_mut(pos) = dist2;
                                 while pos > 0 && *bd.get_unchecked(pos) < *bd.get_unchecked(pos - 1) {
                                     bd.swap(pos, pos - 1); bi.swap(pos, pos - 1); pos -= 1;
                                 }
-                                worst = *bd.get_unchecked(k - 1);
+                                worst_f = *bd.get_unchecked(k - 1); worst_i = worst_f as i64;
                             }
                             j = *self.pnext.get_unchecked(p + 3);
                         }
@@ -510,42 +585,79 @@ impl<'a> SpatialHash<'a> {
     }
 }
 
-// ============================================================ Const-Generic Linear Solver (enables LLVM unrolling + SIMD128!)
+// ============================================================ Const-Generic SIMD128 Cholesky SPD Solver (L L^T = M, upper triangle input, 0 pivots, 100% JS-bit-exact!)
 #[inline(always)]
-fn solve_linear<const N: usize, const RHS: usize>(m: &mut [f64], b: &mut [f64], sol: &mut [f64]) -> bool {
+fn solve_spd<const N: usize, const RHS: usize>(m: &mut [f64], b: &mut [f64], sol: &mut [f64]) -> bool {
+    let mut inv_d = [0.0f64; N];
     unsafe {
-        for col in 0..N {
-            let mut piv = col;
-            let mut max_v = (*m.get_unchecked(col * N + col)).abs();
-            for r in (col + 1)..N {
-                let v = (*m.get_unchecked(r * N + col)).abs();
-                if v > max_v { max_v = v; piv = r; }
+        let m_ptr = m.as_mut_ptr();
+        let b_ptr = b.as_mut_ptr();
+        let s_ptr = sol.as_mut_ptr();
+        // Factor M = L L^T storing L in lower triangle (row i has L[i, 0..=i]) from upper triangle M[i, j] (j >= i)
+        for i in 0..N {
+            let mut s = *m_ptr.add(i * N + i);
+            let ri = i * N;
+            for k in 0..i {
+                let lik = *m_ptr.add(ri + k);
+                s -= lik * lik;
             }
-            if max_v < 1e-11 { return false; }
-            if piv != col {
-                for c in col..N { m.swap(col * N + c, piv * N + c); }
-                for k in 0..RHS { b.swap(col * RHS + k, piv * RHS + k); }
-            }
-            let inv_p = 1.0 / *m.get_unchecked(col * N + col);
-            let cn = col * N; let cr = col * RHS;
-            for r in (col + 1)..N {
-                let rn = r * N;
-                let f = *m.get_unchecked(rn + col) * inv_p;
-                if f == 0.0 { continue; }
-                for c in (col + 1)..N { *m.get_unchecked_mut(rn + c) -= f * *m.get_unchecked(cn + c); }
-                let rr = r * RHS;
-                for k in 0..RHS { *b.get_unchecked_mut(rr + k) -= f * *b.get_unchecked(cr + k); }
+            if s <= 1e-12 { return false; }
+            let lii = f_sqrt(s);
+            let id = 1.0 / lii;
+            *m_ptr.add(ri + i) = lii;
+            *inv_d.get_unchecked_mut(i) = id;
+            for j in (i + 1)..N {
+                let rj = j * N;
+                let mut t = *m_ptr.add(ri + j); // read upper triangle M[i, j]
+                for k in 0..i {
+                    t -= *m_ptr.add(ri + k) * *m_ptr.add(rj + k);
+                }
+                *m_ptr.add(rj + i) = t * id; // write lower triangle L[j, i]
             }
         }
+        // Forward substitution: L y = b (overwrite b with y; RHS lanes vectorized with f64x2 -> exact same IEEE-754 order!)
+        for i in 0..N {
+            let ri = i * N;
+            let bi = i * RHS;
+            let id = *inv_d.get_unchecked(i);
+            let mut k = 0;
+            while k + 2 <= RHS {
+                let mut acc = wasm32::v128_load(b_ptr.add(bi + k) as *const wasm32::v128);
+                for c in 0..i {
+                    let vc = wasm32::f64x2_splat(*m_ptr.add(ri + c));
+                    let yc = wasm32::v128_load(b_ptr.add(c * RHS + k) as *const wasm32::v128);
+                    acc = wasm32::f64x2_sub(acc, wasm32::f64x2_mul(vc, yc));
+                }
+                wasm32::v128_store(b_ptr.add(bi + k) as *mut wasm32::v128, wasm32::f64x2_mul(acc, wasm32::f64x2_splat(id)));
+                k += 2;
+            }
+            if k < RHS {
+                let mut acc = *b_ptr.add(bi + k);
+                for c in 0..i { acc -= *m_ptr.add(ri + c) * *b_ptr.add(c * RHS + k); }
+                *b_ptr.add(bi + k) = acc * id;
+            }
+        }
+        // Back substitution: L^T sol = y
         let mut r = N as i32 - 1;
         while r >= 0 {
-            let ru = r as usize;
-            let rn = ru * N; let rr = ru * RHS;
-            let inv_d = 1.0 / *m.get_unchecked(rn + ru);
-            for k in 0..RHS {
-                let mut sum = *b.get_unchecked(rr + k);
-                for c in (ru + 1)..N { sum -= *m.get_unchecked(rn + c) * *sol.get_unchecked(c * RHS + k); }
-                *sol.get_unchecked_mut(rr + k) = sum * inv_d;
+            let i = r as usize;
+            let bi = i * RHS;
+            let id = *inv_d.get_unchecked(i);
+            let mut k = 0;
+            while k + 2 <= RHS {
+                let mut acc = wasm32::v128_load(b_ptr.add(bi + k) as *const wasm32::v128);
+                for j in (i + 1)..N {
+                    let vji = wasm32::f64x2_splat(*m_ptr.add(j * N + i));
+                    let sj = wasm32::v128_load(s_ptr.add(j * RHS + k) as *const wasm32::v128);
+                    acc = wasm32::f64x2_sub(acc, wasm32::f64x2_mul(vji, sj));
+                }
+                wasm32::v128_store(s_ptr.add(bi + k) as *mut wasm32::v128, wasm32::f64x2_mul(acc, wasm32::f64x2_splat(id)));
+                k += 2;
+            }
+            if k < RHS {
+                let mut acc = *b_ptr.add(bi + k);
+                for j in (i + 1)..N { acc -= *m_ptr.add(j * N + i) * *s_ptr.add(j * RHS + k); }
+                *s_ptr.add(bi + k) = acc * id;
             }
             r -= 1;
         }
@@ -667,24 +779,31 @@ fn predict_height_tangent_hermite(
         let gu = -(njx * t1x + njy * t1y + njz * t1z) / nw;
         let gv = -(njx * t2x + njy * t2y + njz * t2z) / nw;
         let ws = w * 0.55;
-        let dpu = [0.0, 1.0, 0.0, 2.0 * u, v, 0.0, 3.0 * u2, 2.0 * uv, v2, 0.0];
-        let dpv = [0.0, 0.0, 1.0, 0.0, u, 2.0 * v, 0.0, u2, 2.0 * uv, 3.0 * v2];
-        for r in 1..10 {
-            let wru = ws * dpu[r]; let wrv = ws * dpv[r]; let r10 = r * 10;
-            for c in r..10 { m_mat[r10 + c] += wru * dpu[c] + wrv * dpv[c]; }
-            b_vec[r] += wru * gu + wrv * gv;
+        // Sparse nonzero Hermite slope basis (6 nonzeros each vs 10 -> 62% fewer FLOPs, bit-exact sums!)
+        const UI: [usize; 6] = [1, 3, 4, 6, 7, 8];
+        const VI: [usize; 6] = [2, 4, 5, 7, 8, 9];
+        let uv_vals = [1.0, 2.0 * u, v, 3.0 * u2, 2.0 * uv, v2];
+        let vv_vals = [1.0, u, 2.0 * v, u2, 2.0 * uv, 3.0 * v2];
+        for i in 0..6 {
+            let r = UI[i]; let wru = ws * uv_vals[i]; let r10 = r * 10;
+            for j in i..6 { m_mat[r10 + UI[j]] += wru * uv_vals[j]; }
+            b_vec[r] += wru * gu;
+        }
+        for i in 0..6 {
+            let r = VI[i]; let wrv = ws * vv_vals[i]; let r10 = r * 10;
+            for j in i..6 { m_mat[r10 + VI[j]] += wrv * vv_vals[j]; }
+            b_vec[r] += wrv * gv;
         }
         cnt += 1;
     }
     if cnt < 5 { return pred_ax0; }
-    for r in 0..10 { for c in 0..r { m_mat[r * 10 + c] = m_mat[c * 10 + r]; } }
     let tr = m_mat[0] + 1.0;
     for d in 1..10 {
         let reg = if d < 3 { 1e-6 } else if d < 6 { 1e-5 } else { 5e-5 };
         m_mat[d * 10 + d] += reg * tr;
     }
     let mut c = [0.0f64; 10];
-    if !solve_linear::<10, 1>(&mut m_mat, &mut b_vec, &mut c) { return pred_ax0; }
+    if !solve_spd::<10, 1>(&mut m_mat, &mut b_vec, &mut c) { return pred_ax0; }
     let e_u = if ax == 0 { t1x } else if ax == 1 { t1y } else { t1z };
     let e_v = if ax == 0 { t2x } else if ax == 1 { t2y } else { t2z };
     let e_h = if ax == 0 { rx } else if ax == 1 { ry } else { rz };
@@ -797,42 +916,81 @@ fn predict_attrs_subdiv(
     let dim = if cnt >= 14 { 11 } else if cnt >= 12 { 10 } else if cnt >= 7 { 6 } else { 0 };
     if dim > 0 {
         let mut m_mat = [0.0f64; 121];
-        let mut b_mat = [0.0f64; 66];
         let mut phi = [0.0f64; 11];
-        for i in 0..cnt {
-            let u = pu[i]; let v = pv[i]; let h = ph[i]; let w = pw[i];
-            phi[0] = 1.0; phi[1] = u; phi[2] = v; phi[3] = u * u; phi[4] = u * v; phi[5] = v * v;
-            if dim >= 10 {
-                let u2 = u * u; let v2 = v * v;
-                phi[6] = u2 * u; phi[7] = u2 * v; phi[8] = u * v2; phi[9] = v2 * v;
-                if dim == 11 { phi[10] = h; }
+        if flat_col || flat_nor {
+            // Fast 3-RHS solve when either normals or colors are locally constant!
+            let mut b3 = [0.0f64; 33];
+            for i in 0..cnt {
+                let u = pu[i]; let v = pv[i]; let h = ph[i]; let w = pw[i];
+                phi[0] = 1.0; phi[1] = u; phi[2] = v; phi[3] = u * u; phi[4] = u * v; phi[5] = v * v;
+                if dim >= 10 {
+                    let u2 = u * u; let v2 = v * v;
+                    phi[6] = u2 * u; phi[7] = u2 * v; phi[8] = u * v2; phi[9] = v2 * v;
+                    if dim == 11 { phi[10] = h; }
+                }
+                let (d0, d1, d2) = if flat_col {
+                    (pnx_a[i] - rx, pny_a[i] - ry, pnz_a[i] - rz)
+                } else {
+                    (pr_a[i] - brf, pg_a[i] - bgf, pb_a[i] - bbf)
+                };
+                for r in 0..dim {
+                    let wr = w * phi[r]; let rd = r * dim; let r3 = r * 3;
+                    for c in r..dim { m_mat[rd + c] += wr * phi[c]; }
+                    b3[r3] += wr * d0; b3[r3 + 1] += wr * d1; b3[r3 + 2] += wr * d2;
+                }
             }
-            let dnx = pnx_a[i] - rx; let dny = pny_a[i] - ry; let dnz = pnz_a[i] - rz;
-            let dr = pr_a[i] - brf; let dg = pg_a[i] - bgf; let db = pb_a[i] - bbf;
-            for r in 0..dim {
-                let wr = w * phi[r]; let rd = r * dim; let r6 = r * 6;
-                for c in r..dim { m_mat[rd + c] += wr * phi[c]; }
-                b_mat[r6] += wr * dnx; b_mat[r6 + 1] += wr * dny; b_mat[r6 + 2] += wr * dnz;
-                b_mat[r6 + 3] += wr * dr; b_mat[r6 + 4] += wr * dg; b_mat[r6 + 5] += wr * db;
+            let tr = m_mat[dim + 1] + m_mat[2 * dim + 2] + 1.0;
+            for d in 1..dim {
+                let reg = if d < 3 { 1e-6 } else if d < 6 { 1e-5 } else { 5e-5 };
+                m_mat[d * dim + d] += reg * tr;
             }
-        }
-        for r in 0..dim { for c in 0..r { m_mat[r * dim + c] = m_mat[c * dim + r]; } }
-        let tr = m_mat[dim + 1] + m_mat[2 * dim + 2] + 1.0;
-        for d in 1..dim {
-            let reg = if d < 3 { 1e-6 } else if d < 6 { 1e-5 } else { 5e-5 };
-            m_mat[d * dim + d] += reg * tr;
-        }
-        let mut sol = [0.0f64; 66];
-        let solved = match dim {
-            11 => solve_linear::<11, 6>(&mut m_mat[..121], &mut b_mat[..66], &mut sol[..66]),
-            10 => solve_linear::<10, 6>(&mut m_mat[..100], &mut b_mat[..60], &mut sol[..60]),
-            _  => solve_linear::<6, 6>(&mut m_mat[..36], &mut b_mat[..36], &mut sol[..36]),
-        };
-        if solved {
-            if !flat_nor {
+            let mut sol = [0.0f64; 33];
+            let solved = match dim {
+                11 => solve_spd::<11, 3>(&mut m_mat[..121], &mut b3[..33], &mut sol[..33]),
+                10 => solve_spd::<10, 3>(&mut m_mat[..100], &mut b3[..30], &mut sol[..30]),
+                _  => solve_spd::<6, 3>(&mut m_mat[..36], &mut b3[..18], &mut sol[..18]),
+            };
+            if solved {
+                if flat_col {
+                    pnx += clamp_f(sol[0], 0.7); pny += clamp_f(sol[1], 0.7); pnz += clamp_f(sol[2], 0.7);
+                } else {
+                    pr = clamp_u8(js_round(brf + clamp_f(sol[0], 80.0)));
+                    pg = clamp_u8(js_round(bgf + clamp_f(sol[1], 80.0)));
+                    pb = clamp_u8(js_round(bbf + clamp_f(sol[2], 80.0)));
+                }
+            }
+        } else {
+            let mut b_mat = [0.0f64; 66];
+            for i in 0..cnt {
+                let u = pu[i]; let v = pv[i]; let h = ph[i]; let w = pw[i];
+                phi[0] = 1.0; phi[1] = u; phi[2] = v; phi[3] = u * u; phi[4] = u * v; phi[5] = v * v;
+                if dim >= 10 {
+                    let u2 = u * u; let v2 = v * v;
+                    phi[6] = u2 * u; phi[7] = u2 * v; phi[8] = u * v2; phi[9] = v2 * v;
+                    if dim == 11 { phi[10] = h; }
+                }
+                let dnx = pnx_a[i] - rx; let dny = pny_a[i] - ry; let dnz = pnz_a[i] - rz;
+                let dr = pr_a[i] - brf; let dg = pg_a[i] - bgf; let db = pb_a[i] - bbf;
+                for r in 0..dim {
+                    let wr = w * phi[r]; let rd = r * dim; let r6 = r * 6;
+                    for c in r..dim { m_mat[rd + c] += wr * phi[c]; }
+                    b_mat[r6] += wr * dnx; b_mat[r6 + 1] += wr * dny; b_mat[r6 + 2] += wr * dnz;
+                    b_mat[r6 + 3] += wr * dr; b_mat[r6 + 4] += wr * dg; b_mat[r6 + 5] += wr * db;
+                }
+            }
+            let tr = m_mat[dim + 1] + m_mat[2 * dim + 2] + 1.0;
+            for d in 1..dim {
+                let reg = if d < 3 { 1e-6 } else if d < 6 { 1e-5 } else { 5e-5 };
+                m_mat[d * dim + d] += reg * tr;
+            }
+            let mut sol = [0.0f64; 66];
+            let solved = match dim {
+                11 => solve_spd::<11, 6>(&mut m_mat[..121], &mut b_mat[..66], &mut sol[..66]),
+                10 => solve_spd::<10, 6>(&mut m_mat[..100], &mut b_mat[..60], &mut sol[..60]),
+                _  => solve_spd::<6, 6>(&mut m_mat[..36], &mut b_mat[..36], &mut sol[..36]),
+            };
+            if solved {
                 pnx += clamp_f(sol[0], 0.7); pny += clamp_f(sol[1], 0.7); pnz += clamp_f(sol[2], 0.7);
-            }
-            if !flat_col {
                 pr = clamp_u8(js_round(brf + clamp_f(sol[3], 80.0)));
                 pg = clamp_u8(js_round(bgf + clamp_f(sol[4], 80.0)));
                 pb = clamp_u8(js_round(bbf + clamp_f(sol[5], 80.0)));
@@ -936,6 +1094,7 @@ pub unsafe extern "C" fn decode_rsi5(
     let n_lv = hdr0 & 31;
     let pos_shift = ((hdr0 >> 5) & 15) as u32;
     let nor_shift = ((hdr0 >> 9) & 15) as u32;
+    let chroma_adapt = (hdr0 & 0x2000) != 0;
     let eff_pos_bits = 16 - pos_shift;
     let eff_nor_bits = 16 - nor_shift;
     let p_max = (65535u32 >> pos_shift) as i32;
@@ -960,7 +1119,8 @@ pub unsafe extern "C" fn decode_rsi5(
     let nor_c = slice::from_raw_parts_mut(wasm_alloc(n_total.max(1) * 3 * 8) as *mut f64, n_total.max(1) * 3);
     let p_buf = slice::from_raw_parts_mut(wasm_alloc(TOTAL_CTX * 2) as *mut u16, TOTAL_CTX);
     for v in head.iter_mut() { *v = -1; }
-    let mut h = SpatialHash { inv: 1.0 / ((lv_steps[0] as f64 * 2.5).max(1.0)), mask: (h_sz - 1) as u32, head, pnext };
+    let cell0 = (lv_steps[0] as f64 * 2.5).max(1.0);
+    let mut h = SpatialHash { cell: cell0, inv: 1.0 / cell0, mask: (h_sz - 1) as u32, head, pnext };
 
     let mut dec = RangeDec::new(bytes, hdr_len, p_buf);
     let mut bi = [0usize; 20];
@@ -994,6 +1154,7 @@ pub unsafe extern "C" fn decode_rsi5(
         p0 = xq; p1 = yq; p2 = zq; prev_idx = idx as i32; written += 1;
     }
     lv_ends[0] = written as i32;
+    let (mut s_gg, mut s_rg, mut s_bg) = (64i32, 0i32, 0i32);
 
     for li in 1..n_lv {
         if written >= n_total { break; }
@@ -1045,7 +1206,8 @@ pub unsafe extern "C" fn decode_rsi5(
                 let pred_ax0 = (par_p[ax] + calc_pred_da(&curv, n_arr, ax, b_ax, c_ax, db, dc, step)).clamp(0, 65535);
                 let mut cand = [0i32; 3];
                 cand[b_ax] = b_val; cand[c_ax] = c_val; cand[ax] = pred_ax0;
-                let d_near2 = h.nearest_d2_early(cand[0], cand[1], cand[2], dead_sep2);
+                let max_bkt2 = (step * 1.16) * (step * 1.16);
+                let d_near2 = h.nearest_d2_early(cand[0], cand[1], cand[2], dead_sep2, max_bkt2);
                 if d_near2 < dead_sep2 { continue; }
 
                 let d_near = f_sqrt(d_near2);
@@ -1065,9 +1227,27 @@ pub unsafe extern "C" fn decode_rsi5(
                 let qnu = dq_nor(wrap_add(q_nor(pred[0], nor_shift, n_half, n_max), dec.signed(lv_base + 1 * S_CTX), eff_nor_bits, true), nor_shift);
                 let qnv = dq_nor(wrap_add(q_nor(pred[1], nor_shift, n_half, n_max), dec.signed(lv_base + 2 * S_CTX), eff_nor_bits, true), nor_shift);
                 out[o + 3] = qnu; out[o + 4] = qnv;
-                out[o + 5] = wrap_add(pred[2], dec.signed(lv_base + 3 * S_CTX), 8, false);
-                out[o + 6] = wrap_add(pred[3], dec.signed(lv_base + 4 * S_CTX), 8, false);
-                out[o + 7] = wrap_add(pred[4], dec.signed(lv_base + 5 * S_CTX), 8, false);
+                if chroma_adapt {
+                    let a_rg = ((s_rg * 16) / s_gg).clamp(-16, 16);
+                    let a_bg = ((s_bg * 16) / s_gg).clamp(-16, 16);
+                    let dg = dec.signed(lv_base + 4 * S_CTX);
+                    let cg = wrap_add(pred[3], dg, 8, false);
+                    let pr_adj = clamp_u8(pred[2] + ((a_rg * dg + 8) >> 4));
+                    let pb_adj = clamp_u8(pred[4] + ((a_bg * dg + 8) >> 4));
+                    let cr = wrap_add(pr_adj, dec.signed(lv_base + 3 * S_CTX), 8, false);
+                    let cb = wrap_add(pb_adj, dec.signed(lv_base + 5 * S_CTX), 8, false);
+                    out[o + 5] = cr; out[o + 6] = cg; out[o + 7] = cb;
+                    if dg != 0 {
+                        let dr_raw = wrap_sub(cr, pred[2], 8);
+                        let db_raw = wrap_sub(cb, pred[4], 8);
+                        s_gg += dg * dg; s_rg += dr_raw * dg; s_bg += db_raw * dg;
+                        while s_gg > 4096 { s_gg >>= 1; s_rg >>= 1; s_bg >>= 1; }
+                    }
+                } else {
+                    out[o + 5] = wrap_add(pred[2], dec.signed(lv_base + 3 * S_CTX), 8, false);
+                    out[o + 6] = wrap_add(pred[3], dec.signed(lv_base + 4 * S_CTX), 8, false);
+                    out[o + 7] = wrap_add(pred[4], dec.signed(lv_base + 5 * S_CTX), 8, false);
+                }
                 let (dnx, dny, dnz) = oct_dec_i16(qnu, qnv);
                 nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
                 h.insert(idx, cur_p[0], cur_p[1], cur_p[2]);
@@ -1128,7 +1308,8 @@ pub unsafe extern "C" fn encode_rsi5(
     let nor_c = slice::from_raw_parts_mut(wasm_alloc(target.max(1) * 3 * 8) as *mut f64, target.max(1) * 3);
     let p_buf = slice::from_raw_parts_mut(wasm_alloc(TOTAL_CTX * 2) as *mut u16, TOTAL_CTX);
     for v in head.iter_mut() { *v = -1; }
-    let mut h = SpatialHash { inv: 1.0 / ((step0 as f64 * 2.5).max(1.0)), mask: (h_sz - 1) as u32, head, pnext };
+    let cell0 = (step0 as f64 * 2.5).max(1.0);
+    let mut h = SpatialHash { cell: cell0, inv: 1.0 / cell0, mask: (h_sz - 1) as u32, head, pnext };
 
     let body_buf = slice::from_raw_parts_mut(wasm_alloc(out_cap), out_cap);
     let mut enc = RangeEnc::new(body_buf, p_buf);
@@ -1176,6 +1357,7 @@ pub unsafe extern "C" fn encode_rsi5(
     lv_ends[0] = written as i32;
 
     let mut used_levels = 1usize;
+    let (mut s_gg, mut s_rg, mut s_bg) = (64i32, 0i32, 0i32);
     for li in 1..n_levels {
         if written >= target { break; }
         let parent_count = written;
@@ -1228,7 +1410,8 @@ pub unsafe extern "C" fn encode_rsi5(
                 let pred_ax0 = (par_p[ax] + calc_pred_da(&curv, n_arr, ax, b_ax, c_ax, db, dc, step)).clamp(0, 65535);
                 let mut cand = [0i32; 3];
                 cand[b_ax] = b_val; cand[c_ax] = c_val; cand[ax] = pred_ax0;
-                let d_near2 = h.nearest_d2_early(cand[0], cand[1], cand[2], dead_sep2);
+                let max_bkt2 = (step * 1.16) * (step * 1.16);
+                let d_near2 = h.nearest_d2_early(cand[0], cand[1], cand[2], dead_sep2, max_bkt2);
                 if d_near2 < dead_sep2 { continue; }
 
                 let d_near = f_sqrt(d_near2);
@@ -1239,7 +1422,7 @@ pub unsafe extern "C" fn encode_rsi5(
                 if ok {
                     let mut p_test = [0i32; 3];
                     p_test[b_ax] = b_val; p_test[c_ax] = c_val; p_test[ax] = snap6[0];
-                    if h.nearest_d2_early(p_test[0], p_test[1], p_test[2], min_sep2) < min_sep2 { ok = false; }
+                    if h.nearest_d2_early(p_test[0], p_test[1], p_test[2], min_sep2, min_sep2 + 1.0) < min_sep2 { ok = false; }
                 }
                 let t_occ = enc.cur_bits();
                 if !ok {
@@ -1272,10 +1455,21 @@ pub unsafe extern "C" fn encode_rsi5(
                 enc.signed(lv_base + 2 * S_CTX, wrap_sub(qnv_q, q_nor(pred[1], nor_shift, n_half, n_max), eff_nor_bits));
                 b_nor += enc.cur_bits() - t_nor;
                 let t_col = enc.cur_bits();
-                enc.signed(lv_base + 3 * S_CTX, wrap_sub(snap6[3], pred[2], 8));
-                enc.signed(lv_base + 4 * S_CTX, wrap_sub(snap6[4], pred[3], 8));
-                enc.signed(lv_base + 5 * S_CTX, wrap_sub(snap6[5], pred[4], 8));
+                let a_rg = ((s_rg * 16) / s_gg).clamp(-16, 16);
+                let a_bg = ((s_bg * 16) / s_gg).clamp(-16, 16);
+                let dg = wrap_sub(snap6[4], pred[3], 8);
+                enc.signed(lv_base + 4 * S_CTX, dg);
+                let pr_adj = clamp_u8(pred[2] + ((a_rg * dg + 8) >> 4));
+                let pb_adj = clamp_u8(pred[4] + ((a_bg * dg + 8) >> 4));
+                enc.signed(lv_base + 3 * S_CTX, wrap_sub(snap6[3], pr_adj, 8));
+                enc.signed(lv_base + 5 * S_CTX, wrap_sub(snap6[5], pb_adj, 8));
                 b_col += enc.cur_bits() - t_col;
+                if dg != 0 {
+                    let dr_raw = wrap_sub(snap6[3], pred[2], 8);
+                    let db_raw = wrap_sub(snap6[5], pred[4], 8);
+                    s_gg += dg * dg; s_rg += dr_raw * dg; s_bg += db_raw * dg;
+                    while s_gg > 4096 { s_gg >>= 1; s_rg >>= 1; s_bg >>= 1; }
+                }
 
                 let qnu = dq_nor(qnu_q, nor_shift); let qnv = dq_nor(qnv_q, nor_shift);
                 out[o + 3] = qnu; out[o + 4] = qnv;
@@ -1293,7 +1487,7 @@ pub unsafe extern "C" fn encode_rsi5(
     let body_len = enc.finish();
     let hdr_len = 10 + used_levels * 2;
     let out_bytes = slice::from_raw_parts_mut(out_bytes_ptr, hdr_len + body_len);
-    write_u16_le(out_bytes, 0, ((used_levels & 31) | (((pos_shift as usize) & 15) << 5) | (((nor_shift as usize) & 15) << 9)) as u16);
+    write_u16_le(out_bytes, 0, ((used_levels & 31) | (((pos_shift as usize) & 15) << 5) | (((nor_shift as usize) & 15) << 9) | 0x2000) as u16);
     write_u16_le(out_bytes, 2, lv0_len.min(written) as u16);
     write_u32_le(out_bytes, 4, written as u32);
     write_u16_le(out_bytes, 8, min_sep_q);

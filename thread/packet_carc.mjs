@@ -182,7 +182,8 @@ class CausalHash {
     arr.push(idx);
   }
   rebuild(outRecs, count, newCellSize) {
-    this.inv = 1 / Math.max(newCellSize, 1); this.map.clear();
+    this.cell = Math.max(newCellSize, 1);
+    this.inv = 1 / this.cell; this.map.clear();
     for (let i = 0; i < count; i++) this.insert(i, outRecs[i * 8], outRecs[i * 8 + 1], outRecs[i * 8 + 2]);
   }
   knn(x, y, z, outRecs, K = 6, radius = 1) {
@@ -733,10 +734,18 @@ class RangeDecoder14 {
   }
 }
 
+const OFF27 = [
+  [0,0,0],
+  [1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],
+  [1,1,0],[1,-1,0],[-1,1,0],[-1,-1,0],[1,0,1],[1,0,-1],[-1,0,1],[-1,0,-1],[0,1,1],[0,1,-1],[0,-1,1],[0,-1,-1],
+  [1,1,1],[1,1,-1],[1,-1,1],[1,-1,-1],[-1,1,1],[-1,1,-1],[-1,-1,1],[-1,-1,-1],
+];
+
 // Fast zero-allocation typed-array spatial hash for RSI5
 class FastCausalHash {
   constructor(cellSize, cap = 32768) {
-    this.inv = 1 / Math.max(cellSize, 1);
+    this.cell = Math.max(cellSize, 1);
+    this.inv = 1 / this.cell;
     let sz = 1024; while (sz < cap * 2) sz *= 2;
     this.mask = sz - 1;
     this.head = new Int32Array(sz).fill(-1);
@@ -751,7 +760,8 @@ class FastCausalHash {
     this.next[idx] = this.head[s]; this.head[s] = idx;
   }
   rebuild(outRecs, count, newCellSize) {
-    this.inv = 1 / Math.max(newCellSize, 1);
+    this.cell = Math.max(newCellSize, 1);
+    this.inv = 1 / this.cell;
     if (count * 2 > this.head.length) {
       let sz = this.head.length; while (sz < count * 2) sz *= 2;
       this.head = new Int32Array(sz); this.mask = sz - 1;
@@ -793,6 +803,38 @@ class FastCausalHash {
     const cx = Math.floor(x * this.inv), cy = Math.floor(y * this.inv), cz = Math.floor(z * this.inv);
     const bi = this.bestIdx, bd = this.bestD2, head = this.head, next = this.next, mask = this.mask;
     let len = 0;
+    if (radius === 1) {
+      const cell = this.cell;
+      const dxn = Math.max(0, x - cx * cell - 1), dxp = Math.max(0, (cx + 1) * cell - x - 1);
+      const dyn = Math.max(0, y - cy * cell - 1), dyp = Math.max(0, (cy + 1) * cell - y - 1);
+      const dzn = Math.max(0, z - cz * cell - 1), dzp = Math.max(0, (cz + 1) * cell - z - 1);
+      const ex2 = [dxn * dxn, 0, dxp * dxp], ey2 = [dyn * dyn, 0, dyp * dyp], ez2 = [dzn * dzn, 0, dzp * dzp];
+      for (let oi = 0; oi < 27; oi++) {
+        const off = OFF27[oi];
+        if (len === K && ex2[off[0] + 1] + ey2[off[1] + 1] + ez2[off[2] + 1] > bd[K - 1]) continue;
+        let j = head[((Math.imul(cx + off[0], 73856093) ^ Math.imul(cy + off[1], 19349663) ^ Math.imul(cz + off[2], 83492791)) >>> 0) & mask];
+        while (j >= 0) {
+          const o = j * 8;
+          const d0 = outRecs[o] - x, d1 = outRecs[o + 1] - y, d2 = outRecs[o + 2] - z;
+          const dist2 = d0 * d0 + d1 * d1 + d2 * d2;
+          if (len < K) {
+            let p = len++; bi[p] = j; bd[p] = dist2;
+            while (p > 0 && bd[p] < bd[p - 1]) {
+              const td = bd[p]; bd[p] = bd[p - 1]; bd[p - 1] = td;
+              const ti = bi[p]; bi[p] = bi[p - 1]; bi[p - 1] = ti; p--;
+            }
+          } else if (dist2 < bd[K - 1]) {
+            let p = K - 1; bi[p] = j; bd[p] = dist2;
+            while (p > 0 && bd[p] < bd[p - 1]) {
+              const td = bd[p]; bd[p] = bd[p - 1]; bd[p - 1] = td;
+              const ti = bi[p]; bi[p] = bi[p - 1]; bi[p - 1] = ti; p--;
+            }
+          }
+          j = next[j];
+        }
+      }
+      return { len, idx: bi, d2: bd };
+    }
     for (let dz = -radius; dz <= radius; dz++) {
       const hz = Math.imul(cz + dz, 83492791);
       for (let dy = -radius; dy <= radius; dy++) {
@@ -832,29 +874,36 @@ const _pU = new Float64Array(18), _pV = new Float64Array(18), _pH = new Float64A
 const _pNx = new Float64Array(18), _pNy = new Float64Array(18), _pNz = new Float64Array(18);
 const _pR = new Float64Array(18), _pG = new Float64Array(18), _pB = new Float64Array(18);
 
-function solveLinearInPlace(M, B, sol, n, nRhs) {
-  for (let col = 0; col < n; col++) {
-    let piv = col, maxV = Math.abs(M[col * n + col]);
-    for (let r = col + 1; r < n; r++) { const v = Math.abs(M[r * n + col]); if (v > maxV) { maxV = v; piv = r; } }
-    if (maxV < 1e-11) return false;
-    if (piv !== col) {
-      for (let c = col; c < n; c++) { const t = M[col * n + c]; M[col * n + c] = M[piv * n + c]; M[piv * n + c] = t; }
-      for (let k = 0; k < nRhs; k++) { const t = B[col * nRhs + k]; B[col * nRhs + k] = B[piv * nRhs + k]; B[piv * nRhs + k] = t; }
-    }
-    const invP = 1 / M[col * n + col];
-    for (let r = col + 1; r < n; r++) {
-      const f = M[r * n + col] * invP;
-      if (f === 0) continue;
-      for (let c = col + 1; c < n; c++) M[r * n + c] -= f * M[col * n + c];
-      for (let k = 0; k < nRhs; k++) B[r * nRhs + k] -= f * B[col * nRhs + k];
+const _invD12 = new Float64Array(12);
+function solveSpdInPlace(M, B, sol, n, nRhs) {
+  for (let i = 0; i < n; i++) {
+    const ri = i * n;
+    let s = M[ri + i];
+    for (let k = 0; k < i; k++) { const lik = M[ri + k]; s -= lik * lik; }
+    if (s <= 1e-12) return false;
+    const lii = Math.sqrt(s), id = 1 / lii;
+    M[ri + i] = lii; _invD12[i] = id;
+    for (let j = i + 1; j < n; j++) {
+      const rj = j * n;
+      let t = M[ri + j];
+      for (let k = 0; k < i; k++) t -= M[ri + k] * M[rj + k];
+      M[rj + i] = t * id;
     }
   }
-  for (let r = n - 1; r >= 0; r--) {
-    const invD = 1 / M[r * n + r];
+  for (let i = 0; i < n; i++) {
+    const ri = i * n, bi = i * nRhs, id = _invD12[i];
     for (let k = 0; k < nRhs; k++) {
-      let sum = B[r * nRhs + k];
-      for (let c = r + 1; c < n; c++) sum -= M[r * n + c] * sol[c * nRhs + k];
-      sol[r * nRhs + k] = sum * invD;
+      let acc = B[bi + k];
+      for (let c = 0; c < i; c++) acc -= M[ri + c] * B[c * nRhs + k];
+      B[bi + k] = acc * id;
+    }
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    const bi = i * nRhs, id = _invD12[i];
+    for (let k = 0; k < nRhs; k++) {
+      let acc = B[bi + k];
+      for (let j = i + 1; j < n; j++) acc -= M[j * n + i] * sol[j * nRhs + k];
+      sol[bi + k] = acc * id;
     }
   }
   return true;
@@ -970,10 +1019,9 @@ function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, p
     cnt++;
   }
   if (cnt < 5) return predAx0;
-  for (let r = 0; r < 10; r++) for (let c = 0; c < r; c++) M[r * 10 + c] = M[c * 10 + r];
   const tr = M[0] + 1;
   for (let d = 1; d < 10; d++) M[d * 10 + d] += (d < 3 ? 1e-6 : (d < 6 ? 1e-5 : 5e-5)) * tr;
-  if (!solveLinearInPlace(M, B, _sol12, 10, 1)) return predAx0;
+  if (!solveSpdInPlace(M, B, _sol12, 10, 1)) return predAx0;
   const c = _sol12;
   const eU = ax === 0 ? t1x : (ax === 1 ? t1y : t1z);
   const eV = ax === 0 ? t2x : (ax === 1 ? t2y : t2z);
@@ -1069,10 +1117,9 @@ function predictAttrsSubdiv(x, y, z, knn, outRecs, fallbackIdx, anchorParent = t
         B[r6 + 3] += wr * dr; B[r6 + 4] += wr * dg; B[r6 + 5] += wr * db;
       }
     }
-    for (let r = 0; r < dim; r++) for (let c = 0; c < r; c++) M[r * dim + c] = M[c * dim + r];
     const tr = M[dim + 1] + M[2 * dim + 2] + 1;
     for (let d = 1; d < dim; d++) M[d * dim + d] += (d < 3 ? 1e-6 : (d < 6 ? 1e-5 : 5e-5)) * tr;
-    if (solveLinearInPlace(M, B, _sol12, dim, 6)) {
+    if (solveSpdInPlace(M, B, _sol12, dim, 6)) {
       if (!flatNor) { pnx += clamp(_sol12[0], 0.7); pny += clamp(_sol12[1], 0.7); pnz += clamp(_sol12[2], 0.7); }
       if (!flatCol) {
         pr = Math.max(0, Math.min(255, Math.round(baseR + clamp(_sol12[3], 80))));
@@ -1183,6 +1230,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
 
   // Levels 1..nLevels-1: Canonical Tangent-Frame Quincunx Subdivision
   let usedLevels = 1;
+  let sGg = 64, sRg = 0, sBg = 0;
   for (let li = 1; li < nLevels && written < target; li++) {
     const parentCount = written, step = lvSteps[li];
     const minSep = step * effMinSepMul, minSep2 = minSep * minSep, deadSep2 = (minSep * 0.65) ** 2;
@@ -1272,10 +1320,20 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
         enc.signed(lvBase + 2 * S, wrapSub(qnvQ, qNor(pred[1]), effNorBits));
         bitCounts.nor += curBits() - bNor;
         const bCol = curBits();
-        enc.signed(lvBase + 3 * S, wrapSub(snapped.cr, pred[2], 8));
-        enc.signed(lvBase + 4 * S, wrapSub(snapped.cg, pred[3], 8));
-        enc.signed(lvBase + 5 * S, wrapSub(snapped.cb, pred[4], 8));
+        const aRg = Math.max(-16, Math.min(16, (sRg * 16 / sGg) | 0));
+        const aBg = Math.max(-16, Math.min(16, (sBg * 16 / sGg) | 0));
+        const dg = wrapSub(snapped.cg, pred[3], 8);
+        enc.signed(lvBase + 4 * S, dg);
+        const prAdj = Math.max(0, Math.min(255, pred[2] + ((aRg * dg + 8) >> 4)));
+        const pbAdj = Math.max(0, Math.min(255, pred[4] + ((aBg * dg + 8) >> 4)));
+        enc.signed(lvBase + 3 * S, wrapSub(snapped.cr, prAdj, 8));
+        enc.signed(lvBase + 5 * S, wrapSub(snapped.cb, pbAdj, 8));
         bitCounts.col += curBits() - bCol;
+        if (dg !== 0) {
+          const drRaw = wrapSub(snapped.cr, pred[2], 8), dbRaw = wrapSub(snapped.cb, pred[4], 8);
+          sGg += dg * dg; sRg += drRaw * dg; sBg += dbRaw * dg;
+          while (sGg > 4096) { sGg >>= 1; sRg >>= 1; sBg >>= 1; }
+        }
 
         out[o + 3] = dqNor(qnuQ); out[o + 4] = dqNor(qnvQ);
         out[o + 5] = snapped.cr; out[o + 6] = snapped.cg; out[o + 7] = snapped.cb;
@@ -1292,7 +1350,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
   const hdrLen = 10 + usedLevels * 2;
   const bytes = new Uint8Array(hdrLen + body.length);
   const dv = new DataView(bytes.buffer);
-  dv.setUint16(0, (usedLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9), true); dv.setUint16(2, Math.min(lv0Len, written), true);
+  dv.setUint16(0, (usedLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9) | 0x2000, true); dv.setUint16(2, Math.min(lv0Len, written), true);
   dv.setUint32(4, written, true); dv.setUint16(8, minSepQ, true);
   for (let li = 0; li < usedLevels; li++) dv.setUint16(10 + li * 2, lvSteps[li], true);
   bytes.set(body, hdrLen);
@@ -1312,7 +1370,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
 export function decodePacketsSubdivCARC(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const hdr0 = dv.getUint16(0, true);
-  const nLv = hdr0 & 31, posShift = (hdr0 >>> 5) & 15, norShift = (hdr0 >>> 9) & 15;
+  const nLv = hdr0 & 31, posShift = (hdr0 >>> 5) & 15, norShift = (hdr0 >>> 9) & 15, chromaAdapt = (hdr0 & 0x2000) !== 0;
   const effPosBits = 16 - posShift, effNorBits = 16 - norShift;
   const pMax = 65535 >>> posShift, pHalf = posShift > 0 ? (1 << (posShift - 1)) : 0;
   const nMax = (1 << (effNorBits - 1)) - 1, nHalf = norShift > 0 ? (1 << (norShift - 1)) : 0;
@@ -1352,6 +1410,7 @@ export function decodePacketsSubdivCARC(bytes) {
     p0 = xq; p1 = yq; p2 = zq; prevIdx = idx; written++;
   }
   levelEnds.push(written);
+  let sGg = 64, sRg = 0, sBg = 0;
 
   for (let li = 1; li < nLv && written < nTotal; li++) {
     const parentCount = written, step = lvSteps[li];
@@ -1418,9 +1477,26 @@ export function decodePacketsSubdivCARC(bytes) {
         const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], nearK, out, c, true);
         out[o + 3] = dqNor(wrapAdd(qNor(pred[0]), dec.signed(lvBase + 1 * S), effNorBits, true));
         out[o + 4] = dqNor(wrapAdd(qNor(pred[1]), dec.signed(lvBase + 2 * S), effNorBits, true));
-        out[o + 5] = wrapAdd(pred[2], dec.signed(lvBase + 3 * S), 8, 0);
-        out[o + 6] = wrapAdd(pred[3], dec.signed(lvBase + 4 * S), 8, 0);
-        out[o + 7] = wrapAdd(pred[4], dec.signed(lvBase + 5 * S), 8, 0);
+        if (chromaAdapt) {
+          const aRg = Math.max(-16, Math.min(16, (sRg * 16 / sGg) | 0));
+          const aBg = Math.max(-16, Math.min(16, (sBg * 16 / sGg) | 0));
+          const dg = dec.signed(lvBase + 4 * S);
+          const cg = wrapAdd(pred[3], dg, 8, 0);
+          const prAdj = Math.max(0, Math.min(255, pred[2] + ((aRg * dg + 8) >> 4)));
+          const pbAdj = Math.max(0, Math.min(255, pred[4] + ((aBg * dg + 8) >> 4)));
+          const cr = wrapAdd(prAdj, dec.signed(lvBase + 3 * S), 8, 0);
+          const cb = wrapAdd(pbAdj, dec.signed(lvBase + 5 * S), 8, 0);
+          out[o + 5] = cr; out[o + 6] = cg; out[o + 7] = cb;
+          if (dg !== 0) {
+            const drRaw = wrapSub(cr, pred[2], 8), dbRaw = wrapSub(cb, pred[4], 8);
+            sGg += dg * dg; sRg += drRaw * dg; sBg += dbRaw * dg;
+            while (sGg > 4096) { sGg >>= 1; sRg >>= 1; sBg >>= 1; }
+          }
+        } else {
+          out[o + 5] = wrapAdd(pred[2], dec.signed(lvBase + 3 * S), 8, 0);
+          out[o + 6] = wrapAdd(pred[3], dec.signed(lvBase + 4 * S), 8, 0);
+          out[o + 7] = wrapAdd(pred[4], dec.signed(lvBase + 5 * S), 8, 0);
+        }
         h.insert(idx, curP[0], curP[1], curP[2]);
         written++;
       }
