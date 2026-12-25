@@ -34,6 +34,7 @@
     <option value="show" selected>Showcase (GI + Glass + Mist + 5 inst)</option>
     <option value="arch8">Instanced Arch ×8 (14.3k / 5.2k VRAM)</option>
     <option value="arch64">Instanced Arch ×64 (90.8k / 9.1k VRAM)</option>
+    <option value="city">Hill Valley (town, 60 MB + UV textures)</option>
   </select></label>
   <label>View<select id="mode">
     <option value="0">Wave Packets (Tile Compute)</option>
@@ -48,6 +49,7 @@
   <label class="check"><input type="checkbox" id="progLod">Screen-space progressive prefix LoD</label>
   <label class="check"><input type="checkbox" id="fastKernel">Fast poly envelope + minimax sincos</label>
   <label class="check"><input type="checkbox" id="edgeAA" checked>Smooth silhouette edge coverage</label>
+  <label class="check"><input type="checkbox" id="uvtex" checked>Per-pixel UV textures (textured models)</label>
   <label class="check"><input type="checkbox" id="anim" checked>Animate rigid instances</label>
   <label>Soft lamp <span id="softVal">0.00</span><input type="range" id="soft" min="0" max="0.25" step="0.01" value="0"></label>
   <div class="row">
@@ -230,9 +232,18 @@ function extractFeatureEdges(soup) {
   }
   return edges;
 }
-function scatterAndProgressive(soup, target, inside = null, seed = 11) {
-  const rnd = seeded(seed), M = target * 5;
+function sampleTexel(tex, u, v) {
+  u = u * tex.us + tex.uo; v = v * tex.vs + tex.vo;
+  u -= Math.floor(u); v -= Math.floor(v);
+  const o = 4 * (Math.min(tex.w - 1, Math.floor(u * tex.w)) + tex.w * Math.min(tex.h - 1, Math.floor(v * tex.h)));
+  return [(tex.px[o] / 255) ** 2.2, (tex.px[o + 1] / 255) ** 2.2, (tex.px[o + 2] / 255) ** 2.2, tex.px[o + 3] / 255];
+}
+function scatterAndProgressive(soup, target, inside = null, seed = 11, over = 5) {
+  const rnd = seeded(seed), M = target * over, hasTex = !!(soup.texs && soup.texs.length && soup.uv && soup.texOf);
   const pos = new Float32Array(M * 3), nor = new Float32Array(M * 3), col = new Float32Array(M * 3);
+  const uvf = hasTex ? new Float32Array(M * 8) : null;
+  const tex = hasTex ? new Int16Array(M).fill(-1) : null;
+  const tint = hasTex ? new Float32Array(M * 3) : null;
   const { cdf, nT, area } = soup;
   let k = 0;
   for (let i = 0; i < M; i++) {
@@ -245,42 +256,94 @@ function scatterAndProgressive(soup, target, inside = null, seed = 11) {
     const y = soup.pos[o+1]*w + soup.pos[o+4]*u + soup.pos[o+7]*v;
     const z = soup.pos[o+2]*w + soup.pos[o+5]*u + soup.pos[o+8]*v;
     if (inside && inside(x / soup.scale + soup.centre[0], y / soup.scale + soup.centre[1], z / soup.scale + soup.centre[2])) continue;
+    let cr = soup.col[o]*w+soup.col[o+3]*u+soup.col[o+6]*v;
+    let cg = soup.col[o+1]*w+soup.col[o+4]*u+soup.col[o+7]*v;
+    let cb = soup.col[o+2]*w+soup.col[o+5]*u+soup.col[o+8]*v;
+    if (hasTex) {
+      const tx = soup.texOf[lo];
+      if (tx >= 0) {
+        const uo = lo * 6;
+        const tu = soup.uv[uo]*w + soup.uv[uo+2]*u + soup.uv[uo+4]*v;
+        const tv = soup.uv[uo+1]*w + soup.uv[uo+3]*u + soup.uv[uo+5]*v;
+        const pr = soup.plain[o]*w + soup.plain[o+3]*u + soup.plain[o+6]*v;
+        const pg = soup.plain[o+1]*w + soup.plain[o+4]*u + soup.plain[o+7]*v;
+        const pb = soup.plain[o+2]*w + soup.plain[o+5]*u + soup.plain[o+8]*v;
+        const T = soup.texs[tx], tc = sampleTexel(T, tu, tv);
+        if (T.cut && tc[3] < .4) continue;
+        const e1x = soup.pos[o+3]-soup.pos[o], e1y = soup.pos[o+4]-soup.pos[o+1], e1z = soup.pos[o+5]-soup.pos[o+2];
+        const e2x = soup.pos[o+6]-soup.pos[o], e2y = soup.pos[o+7]-soup.pos[o+1], e2z = soup.pos[o+8]-soup.pos[o+2];
+        const nnx = e1y*e2z - e1z*e2y, nny = e1z*e2x - e1x*e2z, nnz = e1x*e2y - e1y*e2x;
+        const n2 = nnx*nnx + nny*nny + nnz*nnz;
+        if (n2 > 1e-20 && tx < 256) {
+          const Ax = e2y*nnz - e2z*nny, Ay = e2z*nnx - e2x*nnz, Az = e2x*nny - e2y*nnx;
+          const Bx = nny*e1z - nnz*e1y, By = nnz*e1x - nnx*e1z, Bz = nnx*e1y - nny*e1x;
+          const du1 = soup.uv[uo+2] - soup.uv[uo], du2 = soup.uv[uo+4] - soup.uv[uo];
+          const dv1 = soup.uv[uo+3] - soup.uv[uo+1], dv2 = soup.uv[uo+5] - soup.uv[uo+1];
+          const uo8 = k * 8;
+          uvf[uo8]   = T.us * (du1*Ax + du2*Bx) / n2;
+          uvf[uo8+1] = T.us * (du1*Ay + du2*By) / n2;
+          uvf[uo8+2] = T.us * (du1*Az + du2*Bz) / n2;
+          uvf[uo8+3] = tu * T.us + T.uo;
+          uvf[uo8+4] = T.vs * (dv1*Ax + dv2*Bx) / n2;
+          uvf[uo8+5] = T.vs * (dv1*Ay + dv2*By) / n2;
+          uvf[uo8+6] = T.vs * (dv1*Az + dv2*Bz) / n2;
+          uvf[uo8+7] = tv * T.vs + T.vo;
+          tex[k] = tx; tint[k*3] = pr; tint[k*3+1] = pg; tint[k*3+2] = pb;
+        }
+        cr = pr * tc[0]; cg = pg * tc[1]; cb = pb * tc[2];
+      }
+    }
     let nx = soup.nor[o]*w + soup.nor[o+3]*u + soup.nor[o+6]*v;
     let ny = soup.nor[o+1]*w + soup.nor[o+4]*u + soup.nor[o+7]*v;
     let nz = soup.nor[o+2]*w + soup.nor[o+5]*u + soup.nor[o+8]*v;
     const nl = Math.hypot(nx, ny, nz) || 1;
     pos[k*3]=x; pos[k*3+1]=y; pos[k*3+2]=z; nor[k*3]=nx/nl; nor[k*3+1]=ny/nl; nor[k*3+2]=nz/nl;
-    col[k*3]=soup.col[o]*w+soup.col[o+3]*u+soup.col[o+6]*v;
-    col[k*3+1]=soup.col[o+1]*w+soup.col[o+4]*u+soup.col[o+7]*v;
-    col[k*3+2]=soup.col[o+2]*w+soup.col[o+5]*u+soup.col[o+8]*v;
+    col[k*3]=cr; col[k*3+1]=cg; col[k*3+2]=cb;
     k++;
   }
-  const rFinal = Math.sqrt(.5 * area / target), taken = new Uint8Array(k), out = new Int32Array(target), levelEnds = [];
+  const effArea = area * k / M;
+  const rFinal = Math.sqrt(.5 * effArea / target), taken = new Uint8Array(k), out = new Int32Array(target), levelEnds = [];
+  const outPos = new Float32Array(target * 3), next = new Int32Array(target + 1);
+  let SLOT = 1024; while (SLOT < 2 * target) SLOT *= 2;
+  const mask = SLOT - 1, head = new Int32Array(SLOT);
+  const slotOf = (a, b, c) => ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) >>> 0) & mask;
   let nOut = 0;
   for (let lv = 0; lv < 9 && nOut < target; lv++) {
     const rad = rFinal * 2 ** ((8 - lv) / 2), inv = 1 / rad, r2 = rad * rad;
-    const grid = new Map(), gk = (a, b, c) => (a + 512) + 1024 * ((b + 512) + 1024 * (c + 512));
-    const add = idx => { const key = gk(Math.floor(pos[idx*3]*inv), Math.floor(pos[idx*3+1]*inv), Math.floor(pos[idx*3+2]*inv));
-      const arr = grid.get(key); arr ? arr.push(idx) : grid.set(key, [idx]); };
-    for (let i = 0; i < nOut; i++) add(out[i]);
+    head.fill(-1);
+    const put = idx => {
+      const s = slotOf(Math.floor(outPos[idx*3]*inv), Math.floor(outPos[idx*3+1]*inv), Math.floor(outPos[idx*3+2]*inv));
+      next[idx] = head[s]; head[s] = idx;
+    };
+    for (let i = 0; i < nOut; i++) put(i);
     for (let i = 0; i < k && nOut < target; i++) {
       if (taken[i]) continue;
-      const cx = Math.floor(pos[i*3]*inv), cy = Math.floor(pos[i*3+1]*inv), cz = Math.floor(pos[i*3+2]*inv);
+      const x = pos[i*3], y = pos[i*3+1], z = pos[i*3+2];
+      const cx = Math.floor(x*inv), cy = Math.floor(y*inv), cz = Math.floor(z*inv);
       let ok = true;
       for (let dz = -1; dz <= 1 && ok; dz++) for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1 && ok; dx++) {
-        const arr = grid.get(gk(cx+dx, cy+dy, cz+dz)); if (!arr) continue;
-        for (let m = 0; m < arr.length; m++) {
-          const j = arr[m], d2 = (pos[i*3]-pos[j*3])**2 + (pos[i*3+1]-pos[j*3+1])**2 + (pos[i*3+2]-pos[j*3+2])**2;
+        for (let j = head[slotOf(cx+dx, cy+dy, cz+dz)]; j >= 0; j = next[j]) {
+          const d2 = (x - outPos[j*3])**2 + (y - outPos[j*3+1])**2 + (z - outPos[j*3+2])**2;
           if (d2 < r2) { ok = false; break; }
         }
       }
-      if (ok) { taken[i] = 1; add(i); out[nOut++] = i; }
+      if (ok) {
+        taken[i] = 1;
+        outPos[nOut*3] = x; outPos[nOut*3+1] = y; outPos[nOut*3+2] = z;
+        put(nOut); out[nOut++] = i;
+      }
     }
     levelEnds.push(nOut);
   }
-  const p = new Float32Array(nOut * 3), n = new Float32Array(nOut * 3), c = new Float32Array(nOut * 3);
-  for (let i = 0; i < nOut; i++) { const j = out[i]*3; p.set(pos.subarray(j, j+3), i*3); n.set(nor.subarray(j, j+3), i*3); c.set(col.subarray(j, j+3), i*3); }
-  return { n: nOut, pos: p, nor: n, col: c, area, levelEnds };
+  const p = outPos.slice(0, nOut * 3), n = new Float32Array(nOut * 3), c = new Float32Array(nOut * 3);
+  for (let i = 0; i < nOut; i++) { const j = out[i]*3; n.set(nor.subarray(j, j+3), i*3); c.set(col.subarray(j, j+3), i*3); }
+  const extra = {};
+  if (hasTex) {
+    const oUvf = new Float32Array(nOut * 8), oTex = new Int16Array(nOut), oTint = new Float32Array(nOut * 3);
+    for (let i = 0; i < nOut; i++) { const q = out[i]; oUvf.set(uvf.subarray(q*8, q*8+8), i*8); oTex[i] = tex[q]; oTint.set(tint.subarray(q*3, q*3+3), i*3); }
+    extra.uvf = oUvf; extra.tex = oTex; extra.tint = oTint;
+  }
+  return { n: nOut, pos: p, nor: n, col: c, area: effArea, levelEnds, ...extra };
 }
 function applyFeatureClips(pts, soup, st, crease) {
   const n = pts.n, clip = new Float32Array(n * 8), ampScale = new Float32Array(n).fill(1), geoClip = new Uint8Array(n);
@@ -624,7 +687,165 @@ const SCENES = {
   },
   arch8() { return makeArchScene(8); },
   arch64() { return makeArchScene(64); },
+  async city() { return loadHillValley(); },
 };
+let cityCache = null;
+async function loadHillValley() {
+  if (cityCache) return cityCache;
+  const ROOT = 'https://www.babylonjs.com/Scenes/hillvalley/';
+  $('stats').textContent = 'Fetching Hill Valley (60 MB JSON)…';
+  const resp = await fetch(ROOT + 'HillValley.babylon');
+  if (!resp.ok) throw new Error('Hill Valley fetch failed: ' + resp.status);
+  const data = await resp.json();
+  const matMap = new Map(), multiMap = new Map();
+  for (const m of data.materials ?? []) matMap.set(m.id, m);
+  for (const mm of data.multiMaterials ?? []) multiMap.set(mm.id, mm.materials ?? []);
+  const q = new URLSearchParams(location.search);
+  const crop = (q.get('crop') ?? '-85,-2,-45,60,30,45').split(',').map(Number);
+  const target = Math.max(40000, Math.min(250000, +q.get('max') || 200000));
+  const lambda = +(q.get('lambda') ?? .03);
+  const validMeshes = (data.meshes ?? []).filter(m =>
+    m.positions?.length && m.indices?.length && m.isEnabled !== false && m.isVisible !== false && !/sky/i.test(m.name || ''));
+
+  // Collect unique texture URLs referenced by active submeshes
+  const texKeyMap = new Map(), texReqs = [];
+  const regTex = td => {
+    if (!td?.name) return -1;
+    const key = `${td.name}|${td.uScale ?? 1}|${td.vScale ?? 1}|${td.uOffset ?? 0}|${td.vOffset ?? 0}|${td.hasAlpha ? 1 : 0}`;
+    if (texKeyMap.has(key)) return texKeyMap.get(key);
+    const id = texReqs.length;
+    texKeyMap.set(key, id);
+    texReqs.push({ name: td.name, us: td.uScale ?? 1, vs: td.vScale ?? 1, uo: td.uOffset ?? 0, vo: td.vOffset ?? 0, cut: !!td.hasAlpha });
+    return id;
+  };
+  const matOf = (m, mi) => {
+    if (!m.materialId) return null;
+    const mm = multiMap.get(m.materialId);
+    return mm ? matMap.get(mm[mi]) : matMap.get(m.materialId);
+  };
+  for (const m of validMeshes) {
+    const subs = m.subMeshes?.length ? m.subMeshes : [{ indexStart: 0, indexCount: m.indices.length, materialIndex: 0 }];
+    for (const sm of subs) {
+      const mt = matOf(m, sm.materialIndex ?? 0);
+      if (mt && /sky/i.test(mt.name || '')) continue;
+      const td = mt?.albedoTexture ?? mt?.diffuseTexture ?? mt?.emissiveTexture;
+      if (td && m.uvs?.length) regTex(td);
+    }
+  }
+  const ATLAS = texReqs.length > 180 ? 256 : 512;
+  $('stats').textContent = `Loading ${texReqs.length} Hill Valley textures (${ATLAS}² atlas)…`;
+  const bmpCache = new Map();
+  const uniqueNames = [...new Set(texReqs.map(t => t.name))];
+  let loadedTex = 0;
+  await Promise.all(Array.from({ length: Math.min(16, uniqueNames.length) }, async (_, wi) => {
+    for (let i = wi; i < uniqueNames.length; i += 16) {
+      const nm = uniqueNames[i];
+      try {
+        const r = await fetch(ROOT + encodeURIComponent(nm).replace(/%2F/g, '/'));
+        if (r.ok) bmpCache.set(nm, await createImageBitmap(await r.blob()));
+      } catch {}
+      if (++loadedTex % 20 === 0) $('stats').textContent = `Loading Hill Valley textures (${loadedTex}/${uniqueNames.length})…`;
+    }
+  }));
+  const cvs = document.createElement('canvas'); cvs.width = ATLAS; cvs.height = ATLAS;
+  const g2d = cvs.getContext('2d', { willReadFrequently: true });
+  const pxCache = new Map();
+  for (const [nm, bmp] of bmpCache.entries()) {
+    g2d.save(); g2d.clearRect(0, 0, ATLAS, ATLAS);
+    g2d.translate(0, ATLAS); g2d.scale(1, -1); // match Babylon invertY=true
+    g2d.drawImage(bmp, 0, 0, ATLAS, ATLAS); g2d.restore();
+    pxCache.set(nm, new Uint8Array(g2d.getImageData(0, 0, ATLAS, ATLAS).data));
+    bmp.close();
+  }
+  const texs = texReqs.map(t => ({
+    px: pxCache.get(t.name) ?? new Uint8Array(ATLAS * ATLAS * 4).fill(255),
+    w: ATLAS, h: ATLAS, us: t.us, vs: t.vs, uo: t.uo, vo: t.vo, cut: t.cut,
+  }));
+
+  // Transform Babylon TRS (left-handed YXZ Euler) into flat world triangle soup
+  const babylonQuat = (rx, ry, rz) => {
+    const cy = Math.cos(ry * .5), sy = Math.sin(ry * .5), cp = Math.cos(rx * .5), sp = Math.sin(rx * .5), cr = Math.cos(rz * .5), sr = Math.sin(rz * .5);
+    return [cy*sp*cr + sy*cp*sr, sy*cp*cr - cy*sp*sr, cy*cp*sr - sy*sp*cr, cy*cp*cr + sy*sp*sr];
+  };
+  const pos = [], nor = [], col = [], plain = [], uvs = [], texOf = [];
+  for (const m of validMeshes) {
+    const mp = m.positions, mn = m.normals, mu = m.uvs, mc = m.colors, idx = m.indices;
+    const cs = mc ? Math.round(mc.length / (mp.length / 3)) : 0;
+    const tr = m.position ?? [0, 0, 0], sc = m.scaling ?? [1, 1, 1];
+    const rq = m.rotationQuaternion ? m.rotationQuaternion : babylonQuat(...(m.rotation ?? [0, 0, 0]));
+    const isc = [sc[0] ? 1 / sc[0] : 1, sc[1] ? 1 / sc[1] : 1, sc[2] ? 1 / sc[2] : 1];
+    const xformP = (x, y, z) => { const v = qRot(rq, [x * sc[0], y * sc[1], z * sc[2]]); return [v[0] + tr[0], v[1] + tr[1], v[2] + tr[2]]; };
+    const xformN = (x, y, z) => qRot(rq, [x * isc[0], y * isc[1], z * isc[2]]);
+    const subs = m.subMeshes?.length ? m.subMeshes : [{ indexStart: 0, indexCount: idx.length, materialIndex: 0 }];
+    for (const sm of subs) {
+      const mt = matOf(m, sm.materialIndex ?? 0);
+      if (mt && /sky/i.test(mt.name || '')) continue;
+      const td = mt?.albedoTexture ?? mt?.diffuseTexture ?? mt?.emissiveTexture;
+      let base = mt?.albedo ?? mt?.diffuse ?? [1, 1, 1];
+      if (Math.max(base[0], base[1], base[2]) < .02) {
+        const em = mt?.emissive;
+        base = em && Math.max(em[0], em[1], em[2]) > .02 ? em : td ? [1, 1, 1] : base;
+      }
+      const ti = td && mu ? regTex(td) : -1, tex = ti >= 0 ? texs[ti] : null;
+      const i0 = sm.indexStart ?? 0, i1 = Math.min(idx.length, i0 + (sm.indexCount ?? idx.length));
+      for (let q0 = i0; q0 + 2 < i1; q0 += 3) {
+        const ia = idx[q0], ib = idx[q0 + 1], ic = idx[q0 + 2];
+        const pa = xformP(mp[ia*3], mp[ia*3+1], mp[ia*3+2]);
+        const pb = xformP(mp[ib*3], mp[ib*3+1], mp[ib*3+2]);
+        const pc = xformP(mp[ic*3], mp[ic*3+1], mp[ic*3+2]);
+        const gx = (pa[0] + pb[0] + pc[0]) / 3, gy = (pa[1] + pb[1] + pc[1]) / 3, gz = (pa[2] + pb[2] + pc[2]) / 3;
+        if (gx <= crop[0] || gx >= crop[3] || gy <= crop[1] || gy >= crop[4] || gz <= crop[2] || gz >= crop[5]) continue;
+        texOf.push(ti);
+        const triP = [pa, pb, pc], triI = [ia, ib, ic];
+        for (let k = 0; k < 3; k++) {
+          const ii = triI[k];
+          pos.push(triP[k][0], triP[k][1], triP[k][2]);
+          if (mn) { const n = xformN(mn[ii*3], mn[ii*3+1], mn[ii*3+2]); nor.push(n[0], n[1], n[2]); } else nor.push(0, 0, 0);
+          let r = base[0], g = base[1], b = base[2];
+          if (mc && cs >= 3) { r *= mc[ii*cs]; g *= mc[ii*cs+1]; b *= mc[ii*cs+2]; }
+          plain.push(r, g, b);
+          const u = mu ? mu[ii*2] : 0, v = mu ? mu[ii*2+1] : 0;
+          uvs.push(u, v);
+          if (tex) { const c = sampleTexel(tex, u, v); r *= c[0]; g *= c[1]; b *= c[2]; }
+          col.push(r, g, b);
+        }
+      }
+    }
+  }
+  const nT = pos.length / 9;
+  const sPos = new Float32Array(pos), sNor = new Float32Array(nor), sCol = new Float32Array(col), sPlain = new Float32Array(plain), sUv = new Float32Array(uvs);
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < sPos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], sPos[i]); hi[i % 3] = Math.max(hi[i % 3], sPos[i]); }
+  const centre = lo.map((a, i) => (a + hi[i]) * .5), scale = FIT / Math.max(...hi.map((a, i) => (a - lo[i]) * .5));
+  for (let i = 0; i < sPos.length; i++) sPos[i] = (sPos[i] - centre[i % 3]) * scale;
+  const cdf = new Float32Array(nT); let area = 0;
+  for (let t = 0; t < nT; t++) {
+    const o = t * 9;
+    const e1x = sPos[o+3]-sPos[o], e1y = sPos[o+4]-sPos[o+1], e1z = sPos[o+5]-sPos[o+2];
+    const e2x = sPos[o+6]-sPos[o], e2y = sPos[o+7]-sPos[o+1], e2z = sPos[o+8]-sPos[o+2];
+    const cx = e1y*e2z - e1z*e2y, cy = e1z*e2x - e1x*e2z, cz = e1x*e2y - e1y*e2x, l = Math.hypot(cx, cy, cz);
+    for (let k = 0; k < 3; k++) {
+      const vo = o + k * 3, nl = Math.hypot(sNor[vo], sNor[vo+1], sNor[vo+2]);
+      const agree = nl < 1e-6 || !l ? 0 : Math.abs(sNor[vo]*cx + sNor[vo+1]*cy + sNor[vo+2]*cz) / (nl * l);
+      if (agree < .94) {
+        const sg = nl > 1e-6 && sNor[vo]*cx + sNor[vo+1]*cy + sNor[vo+2]*cz < 0 ? -1 : 1;
+        sNor[vo] = sg*cx/(l||1); sNor[vo+1] = sg*cy/(l||1); sNor[vo+2] = sg*cz/(l||1);
+      } else { sNor[vo] /= nl; sNor[vo+1] /= nl; sNor[vo+2] /= nl; }
+    }
+    area += l * .5; cdf[t] = area;
+  }
+  const soup = { pos: sPos, nor: sNor, col: sCol, plain: sPlain, uv: sUv, texOf: Int16Array.from(texOf), texs, nT, area, cdf, scale, centre };
+  $('stats').textContent = `Turning ${nT.toLocaleString()} Hill Valley triangles into packets…`;
+  cityCache = {
+    parts: [{ soup, target, over: 4, crease: 1, lambda, fine: true, lock: false, skipClips: true }],
+    instances: [{ part: 0, pos: [0, 0, 0], scale: 1, quat: [0, 0, 0, 1], objId: 0, matId: 0, tint: [1, 1, 1], alpha: 1 }],
+    graze: .02, lambda, fog: 0, gi: 1,
+    cam: { yaw: -Math.PI + .5, pitch: Math.PI * .5 - 1.0, dist: 2.4 },
+    mats: [[.7, 0, 0], [.3, 0, 0], [.08, 0, 0]],
+    texs, atlasSize: ATLAS,
+  };
+  return cityCache;
+}
 function makeArchScene(count) {
   const bSoup = buildBuildingSoup(); bSoup.edges = extractFeatureEdges(bSoup);
   const gSize = count === 8 ? 3.2 : 8.5;
@@ -652,7 +873,7 @@ function makeArchScene(count) {
 
 // ============================================================ WebGPU Compute Engine
 async function start() {
-  if (!navigator.gpu) return fail('WebGPU is required. Open http://localhost:8124/resonant/engine.html in Chrome or Edge.');
+  if (!navigator.gpu) return fail('WebGPU is required. Open http://localhost:8123/resonant/engine.html in Chrome or Edge.');
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) return fail('No WebGPU adapter available.');
   const stamps = adapter.features.has('timestamp-query');
@@ -690,8 +911,9 @@ async function start() {
   const triMod = device.createShaderModule({ code: SHADER_TRI });
   const pTri = await device.createRenderPipelineAsync({
     layout: 'auto',
-    vertex: { module: triMod, entryPoint: 'vs', buffers: [{ arrayStride: 36, attributes: [
-      { shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x3' }] }] },
+    vertex: { module: triMod, entryPoint: 'vs', buffers: [{ arrayStride: 48, attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' },
+      { shaderLocation: 2, offset: 24, format: 'float32x3' }, { shaderLocation: 3, offset: 36, format: 'float32x3' }] }] },
     fragment: { module: triMod, entryPoint: 'fs', targets: [{ format }] },
     depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true },
   });
@@ -699,13 +921,13 @@ async function start() {
   const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
   const mkBuf = (size, usage) => device.createBuffer({ size: Math.max(16, size), usage });
 
-  const MAX_LOGICAL = 140000, MAX_TILES = 65536, MAX_REFS = 4 * 1024 * 1024, SH_RES = 1024;
+  const MAX_LOGICAL = 260000, MAX_TILES = 65536, MAX_REFS = 6 * 1024 * 1024, SH_RES = 1024;
   const GI_K = 1024, GI_M = 384, GI_G = 8, GI_CELLS = GI_G ** 3;
-  const camUbo = mkBuf(288, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const shUbo = mkBuf(288, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const camUbo = mkBuf(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const shUbo = mkBuf(304, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const giUbo = mkBuf(128, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const triUbo = mkBuf(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const projPktsBuf = mkBuf(MAX_LOGICAL * 96, GPUBufferUsage.STORAGE);
+  const projPktsBuf = mkBuf(MAX_LOGICAL * 112, GPUBufferUsage.STORAGE);
   const projGiBuf = mkBuf(MAX_LOGICAL * 24, GPUBufferUsage.STORAGE);
   const pktGiBuf = mkBuf(MAX_LOGICAL * 16, ST);
   const projBoundsBuf = mkBuf(MAX_LOGICAL * 16, GPUBufferUsage.STORAGE);
@@ -715,6 +937,34 @@ async function start() {
   const tileCursorsBuf = mkBuf(MAX_TILES * 4, GPUBufferUsage.STORAGE);
   const tilePktsBuf = mkBuf(MAX_REFS * 4, GPUBufferUsage.STORAGE);
   const statsBuf = mkBuf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+
+  const atlasSmp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
+  const dummyAtlas = device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: dummyAtlas }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, 1]);
+  let atlasTex = dummyAtlas, atlasSize = 1, hasAtlas = false;
+  let pktUvBuf = mkBuf(48, ST);
+  device.queue.writeBuffer(pktUvBuf, 0, new Float32Array([0,0,0,0, 0,0,0,0, -1,1,1,1]));
+
+  function buildAtlasTex(texs, size) {
+    const layers = Math.min(256, texs.length);
+    const mips = Math.floor(Math.log2(size)) + 1;
+    const t = device.createTexture({ size: [size, size, layers], mipLevelCount: mips, format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    for (let l = 0; l < layers; l++) {
+      let cur = texs[l].px, w = size;
+      for (let m = 0; m < mips; m++) {
+        device.queue.writeTexture({ texture: t, mipLevel: m, origin: [0, 0, l] }, cur, { bytesPerRow: w * 4, rowsPerImage: w }, [w, w, 1]);
+        if (w > 1) {
+          const nw = w >> 1, nxt = new Uint8Array(nw * nw * 4);
+          for (let y = 0; y < nw; y++) for (let x = 0; x < nw; x++) {
+            const a = ((y*2)*w + x*2)*4, b = a + 4, c = a + w*4, d = c + 4, o = (y*nw + x)*4;
+            for (let k = 0; k < 4; k++) nxt[o+k] = (cur[a+k] + cur[b+k] + cur[c+k] + cur[d+k] + 2) >> 2;
+          }
+          cur = nxt; w = nw;
+        }
+      }
+    }
+    return t;
+  }
 
   // Compute GI buffers (zero render targets! ~60 KB total)
   const giPtsBuf = mkBuf(GI_K * 48, ST);
@@ -731,29 +981,38 @@ async function start() {
   const qres = stamps && mkBuf(20 * 8, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC);
   const qread = stamps && mkBuf(20 * 8, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
 
+  function rebuildDrawBinds() {
+    if (!outTex) return;
+    const av = atlasTex.createView({ dimension: '2d-array' });
+    drawBind = device.createBindGroup({ layout: pDraw.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
+      { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
+      { binding: 4, resource: outTex.createView() }, { binding: 5, resource: shadowTex.createView() },
+      { binding: 6, resource: { buffer: projGiBuf } }, { binding: 7, resource: { buffer: pktUvBuf } },
+      { binding: 8, resource: av }, { binding: 9, resource: atlasSmp }] });
+    if (pDraw16) drawBind16 = device.createBindGroup({ layout: pDraw16.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
+      { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
+      { binding: 4, resource: outTex.createView() }, { binding: 5, resource: shadowTex.createView() },
+      { binding: 6, resource: { buffer: projGiBuf } }, { binding: 7, resource: { buffer: pktUvBuf } },
+      { binding: 8, resource: av }, { binding: 9, resource: atlasSmp }] });
+    triBind = device.createBindGroup({ layout: pTri.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: av }, { binding: 2, resource: atlasSmp }] });
+  }
   function ensureScreen(w, h) {
     if (outTex && outTex.width === w && outTex.height === h) return;
     outTex?.destroy(); triDepth?.destroy();
     outTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
     triDepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
     blitBind = device.createBindGroup({ layout: pBlit.getBindGroupLayout(0), entries: [{ binding: 0, resource: outTex.createView() }] });
-    drawBind = device.createBindGroup({ layout: pDraw.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
-      { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
-      { binding: 4, resource: outTex.createView() }, { binding: 5, resource: shadowTex.createView() },
-      { binding: 6, resource: { buffer: projGiBuf } }] });
-    if (pDraw16) drawBind16 = device.createBindGroup({ layout: pDraw16.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
-      { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
-      { binding: 4, resource: outTex.createView() }, { binding: 5, resource: shadowTex.createView() },
-      { binding: 6, resource: { buffer: projGiBuf } }] });
+    rebuildDrawBinds();
   }
 
   async function gpuBuildPart(pts, soup, def) {
     const n = pts.n, h = Math.sqrt(pts.area / n), st = 1.1 * h;
     const sn = def.fine ? def.lambda / 4 : Math.max(def.lambda / 4, 1.3 * VOX);
     const amp = 1 / (2 * Math.PI * 1.21), K = 2 * Math.PI / def.lambda, sharpScale = 40;
-    const { clip, ampScale } = applyFeatureClips(pts, soup, st, def.crease);
+    const { clip, ampScale } = def.skipClips ? { clip: new Float32Array(n * 8), ampScale: new Float32Array(n).fill(1) } : applyFeatureClips(pts, soup, st, def.crease);
 
     const R = 4.4 * Math.max(st, sn), inv = Math.fround(1 / R), reach = 2.6 * h;
     let M = 1024; while (M < 2 * n && M < (1 << 20)) M *= 2; const mask = M - 1;
@@ -791,12 +1050,14 @@ async function start() {
     const enc = device.createCommandEncoder(), g = Math.ceil(n / 64);
     const c = enc.beginComputePass();
     c.setPipeline(pSharp); c.setBindGroup(0, bgS); c.dispatchWorkgroups(g);
-    c.setPipeline(pLock);
-    c.setBindGroup(0, mkL(u1, bPhA, bPhB)); c.dispatchWorkgroups(g);
-    c.setBindGroup(0, mkL(u1, bPhB, bPhA)); c.dispatchWorkgroups(g);
-    if (def.crease > 0) {
-      c.setBindGroup(0, mkL(u2, bPhA, bPhB)); c.dispatchWorkgroups(g);
-      c.setBindGroup(0, mkL(u2, bPhB, bPhA)); c.dispatchWorkgroups(g);
+    if (def.lock !== false) {
+      c.setPipeline(pLock);
+      c.setBindGroup(0, mkL(u1, bPhA, bPhB)); c.dispatchWorkgroups(g);
+      c.setBindGroup(0, mkL(u1, bPhB, bPhA)); c.dispatchWorkgroups(g);
+      if (def.crease > 0) {
+        c.setBindGroup(0, mkL(u2, bPhA, bPhB)); c.dispatchWorkgroups(g);
+        c.setBindGroup(0, mkL(u2, bPhB, bPhA)); c.dispatchWorkgroups(g);
+      }
     }
     c.end();
     enc.copyBufferToBuffer(bInfo, 0, rInfo, 0, n * 16);
@@ -923,7 +1184,7 @@ async function start() {
     const builtParts = [];
     let canonOff = 0;
     for (const p of def.parts) {
-      const pts = p.pts ?? scatterAndProgressive(p.soup, p.target, p.inside);
+      const pts = p.pts ?? scatterAndProgressive(p.soup, p.target, p.inside, 11, p.over ?? 5);
       const b = await gpuBuildPart(pts, p.soup, p);
       let x0=1e9,y0=1e9,z0=1e9,x1=-1e9,y1=-1e9,z1=-1e9;
       for (let i = 0; i < pts.n; i++) {
@@ -943,7 +1204,23 @@ async function start() {
     }
     canonicalCount = canonOff;
     const allCanon = new Float32Array(canonicalCount * 24);
-    for (const bp of builtParts) allCanon.set(bp.packed, bp.start * 24);
+    const hasAnyUv = builtParts.some(bp => !!bp.pts.uvf);
+    const allUv = hasAnyUv ? new Float32Array(canonicalCount * 12) : new Float32Array([0,0,0,0, 0,0,0,0, -1,1,1,1]);
+    for (const bp of builtParts) {
+      allCanon.set(bp.packed, bp.start * 24);
+      if (hasAnyUv) {
+        for (let i = 0; i < bp.n; i++) {
+          const dst = (bp.start + i) * 12;
+          if (bp.pts.uvf && bp.pts.tex[i] >= 0) {
+            allUv.set(bp.pts.uvf.subarray(i * 8, i * 8 + 8), dst);
+            allUv[dst + 8] = bp.pts.tex[i];
+            allUv[dst + 9] = bp.pts.tint[i * 3]; allUv[dst + 10] = bp.pts.tint[i * 3 + 1]; allUv[dst + 11] = bp.pts.tint[i * 3 + 2];
+          } else {
+            allUv[dst + 8] = -1; allUv[dst + 9] = 1; allUv[dst + 10] = 1; allUv[dst + 11] = 1;
+          }
+        }
+      }
+    }
 
     let logTotal = 0;
     const insts = def.instances.map(it => {
@@ -957,20 +1234,30 @@ async function start() {
 
     let totalTriVerts = 0;
     for (const it of insts) if (builtParts[it.part].soup) totalTriVerts += builtParts[it.part].soup.nT * 3;
-    const triData = new Float32Array(Math.max(9, totalTriVerts * 9)), triWorldPos = new Float32Array(totalTriVerts * 3);
+    const triData = new Float32Array(Math.max(12, totalTriVerts * 12)), triWorldPos = new Float32Array(totalTriVerts * 3);
     let tv = 0;
     for (const it of insts) {
       const sp = builtParts[it.part].soup; if (!sp) continue;
-      const nv = sp.nT * 3;
+      const nv = sp.nT * 3, spHasTex = !!(sp.texs?.length && sp.uv && sp.texOf);
       for (let i = 0; i < nv; i++) {
         const lp = [sp.pos[i*3], sp.pos[i*3+1], sp.pos[i*3+2]], ln = [sp.nor[i*3], sp.nor[i*3+1], sp.nor[i*3+2]];
         const wp = qRot(it.quat, lp).map((v, k) => v * it.scale + it.pos[k]), wn = qRot(it.quat, ln);
         triWorldPos.set(wp, tv * 3);
-        triData.set([...wp, ...wn, sp.col[i*3]*it.tint[0], sp.col[i*3+1]*it.tint[1], sp.col[i*3+2]*it.tint[2]], tv * 9);
+        const tx = spHasTex ? sp.texOf[Math.floor(i / 3)] : -1;
+        const cSrc = tx >= 0 ? sp.plain : sp.col;
+        let u = 0, v = 0;
+        if (tx >= 0) { const T = sp.texs[tx]; u = sp.uv[i*2] * T.us + T.uo; v = sp.uv[i*2+1] * T.vs + T.vo; }
+        triData.set([...wp, ...wn, cSrc[i*3]*it.tint[0], cSrc[i*3+1]*it.tint[1], cSrc[i*3+2]*it.tint[2], u, v, tx], tv * 12);
         tv++;
       }
     }
     triVerts = totalTriVerts;
+
+    if (atlasTex !== dummyAtlas) atlasTex.destroy();
+    if (def.texs?.length) { atlasTex = buildAtlasTex(def.texs, def.atlasSize || 256); atlasSize = def.atlasSize || 256; hasAtlas = true; }
+    else { atlasTex = dummyAtlas; atlasSize = 1; hasAtlas = false; }
+    pktUvBuf?.destroy(); pktUvBuf = mkBuf(allUv.byteLength, ST); device.queue.writeBuffer(pktUvBuf, 0, allUv);
+    rebuildDrawBinds();
 
     canonicalBuf?.destroy(); instBuf?.destroy(); instVisBuf?.destroy(); instOfPktBuf?.destroy(); triVbo?.destroy();
     canonicalBuf = mkBuf(allCanon.byteLength, ST); device.queue.writeBuffer(canonicalBuf, 0, allCanon);
@@ -1039,7 +1326,7 @@ async function start() {
     updateGiGatherers();
     buildMs = performance.now() - t0; shadowDirty = true; giFrames = 10; giReset = true; time = 0;
   }
-  async function loadScene(name) { $('scene').value = name; await mountDef(SCENES[name](), name); }
+  async function loadScene(name) { $('scene').value = name; await mountDef(await SCENES[name](), name); }
 
   function makeBasis(pos, target) {
     let fx = target[0]-pos[0], fy = target[1]-pos[1], fz = target[2]-pos[2];
@@ -1073,6 +1360,7 @@ async function start() {
       m[1][0], m[1][1], m[1][2], 0, m[2][0], m[2][1], m[2][2], 0,
       giOn, fogOn, $('fastKernel').checked ? 1 : 0, isShadow ? 0 : +$('mode').value,
       cullOn, lodOn, opts.lodMinPx, curScene.insts.length,
+      !isShadow && hasAtlas && $('uvtex').checked ? 1 : 0, atlasSize * 2 * tanY / h, 0, 0,
     ]));
     return { tx, ty };
   }
@@ -1096,7 +1384,8 @@ async function start() {
     buf.set([...lb.pos, 0], 16); buf.set([...pos, 0], 20);
     device.queue.writeBuffer(triUbo, 0, buf);
   }
-  const triBind = device.createBindGroup({ layout: pTri.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: triUbo } }] });
+  let triBind = device.createBindGroup({ layout: pTri.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: dummyAtlas.createView({ dimension: '2d-array' }) }, { binding: 2, resource: atlasSmp }] });
 
   function animateInstances(dt) {
     if (!curScene || !$('anim').checked) return false;
