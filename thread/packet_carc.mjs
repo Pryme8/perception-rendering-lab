@@ -922,11 +922,11 @@ function tangentFrame(nx, ny, nz) {
   return [t1x, t1y, t1z, t2x, t2y, t2z];
 }
 
-function fitCurvatureFast(j0, knn, outRecs) {
+function fitCurvatureFast(j0, knn, outRecs, norC = null) {
   const len = knn.len;
   if (len < 3) return null;
   const o0 = j0 * 8, baseNu = outRecs[o0 + 3], baseNv = outRecs[o0 + 4];
-  const [n0x, n0y, n0z] = octDecI16(baseNu, baseNv);
+  const [n0x, n0y, n0z] = norC ? [norC[j0 * 3], norC[j0 * 3 + 1], norC[j0 * 3 + 2]] : octDecI16(baseNu, baseNv);
   const [t1x, t1y, t1z, t2x, t2y, t2z] = tangentFrame(n0x, n0y, n0z);
   const p0x = outRecs[o0], p0y = outRecs[o0 + 1], p0z = outRecs[o0 + 2];
   let suu = 0, suv = 0, svv = 0, ru1 = 0, rv1 = 0, ru2 = 0, rv2 = 0, cnt = 0, anyDiff = false;
@@ -934,7 +934,7 @@ function fitCurvatureFast(j0, knn, outRecs) {
     const j = knn.idx[m]; if (j === j0) continue;
     const oj = j * 8;
     if (outRecs[oj + 3] === baseNu && outRecs[oj + 4] === baseNv) { cnt++; continue; }
-    const [njx, njy, njz] = octDecI16(outRecs[oj + 3], outRecs[oj + 4]);
+    const [njx, njy, njz] = norC ? [norC[j * 3], norC[j * 3 + 1], norC[j * 3 + 2]] : octDecI16(outRecs[oj + 3], outRecs[oj + 4]);
     if (njx * n0x + njy * n0y + njz * n0z < .8) continue;
     anyDiff = true;
     const dx = outRecs[oj] - p0x, dy = outRecs[oj + 1] - p0y, dz = outRecs[oj + 2] - p0z;
@@ -958,7 +958,7 @@ function fitCurvatureFast(j0, knn, outRecs) {
 
 // Local Tangent-Frame Cubic Hermite Surface + 3-step exact ray-intersection along cardinal axis `ax`!
 // Runs ONLY on occupied slots (zero cost on empty slots!) and fast-paths planar patches in O(1).
-function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, parN, knn, outRecs, step, fastMode = false) {
+function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, parN, knn, outRecs, step, fastMode = false, slopeLimit = Infinity, norC = null) {
   const len = Math.min(knn.len, fastMode ? 9 : 14);
   if (len < 5) return predAx0;
   // Planar patch fast-path: if all coherent neighbors share parent's exact normal, tangent plane is exact!
@@ -976,7 +976,7 @@ function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, p
 
   let rx = parN[0], ry = parN[1], rz = parN[2];
   for (let m = 0; m < Math.min(len, 6); m++) {
-    const o = knn.idx[m] * 8, [njx, njy, njz] = octDecI16(outRecs[o + 3], outRecs[o + 4]);
+    const j = knn.idx[m], o = j * 8, [njx, njy, njz] = norC ? [norC[j * 3], norC[j * 3 + 1], norC[j * 3 + 2]] : octDecI16(outRecs[o + 3], outRecs[o + 4]);
     if (njx * parN[0] + njy * parN[1] + njz * parN[2] < 0.5) continue;
     const w = 1 / (knn.d2[m] * invScale2 + 0.15);
     rx += w * njx; ry += w * njy; rz += w * njz;
@@ -990,7 +990,7 @@ function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, p
     let cnt = 0;
     const UI = [1, 3, 4], VI = [2, 4, 5];
     for (let m = 0; m < len; m++) {
-      const o = knn.idx[m] * 8, [njx, njy, njz] = octDecI16(outRecs[o + 3], outRecs[o + 4]);
+      const j = knn.idx[m], o = j * 8, [njx, njy, njz] = norC ? [norC[j * 3], norC[j * 3 + 1], norC[j * 3 + 2]] : octDecI16(outRecs[o + 3], outRecs[o + 4]);
       const nw = njx * rx + njy * ry + njz * rz;
       if (nw < 0.35) continue;
       const dx = (outRecs[o] - p0x) / scale, dy = (outRecs[o + 1] - p0y) / scale, dz = (outRecs[o + 2] - p0z) / scale;
@@ -1004,11 +1004,13 @@ function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, p
         for (let c = r; c < 6; c++) M[r6 + c] += wr * phi[c];
         B[r] += wr * h;
       }
-      const gu = -(njx * t1x + njy * t1y + njz * t1z) / nw;
-      const gv = -(njx * t2x + njy * t2y + njz * t2z) / nw;
-      const ws = w * 0.55, uvV = [1, 2 * u, v], vvV = [1, u, 2 * v];
-      for (let i = 0; i < 3; i++) { const r = UI[i], wru = ws * uvV[i], r6 = r * 6; for (let j = i; j < 3; j++) M[r6 + UI[j]] += wru * uvV[j]; B[r] += wru * gu; }
-      for (let i = 0; i < 3; i++) { const r = VI[i], wrv = ws * vvV[i], r6 = r * 6; for (let j = i; j < 3; j++) M[r6 + VI[j]] += wrv * vvV[j]; B[r] += wrv * gv; }
+      if (knn.idx[m] < slopeLimit) {
+        const gu = -(njx * t1x + njy * t1y + njz * t1z) / nw;
+        const gv = -(njx * t2x + njy * t2y + njz * t2z) / nw;
+        const ws = w * 0.55, uvV = [1, 2 * u, v], vvV = [1, u, 2 * v];
+        for (let i = 0; i < 3; i++) { const r = UI[i], wru = ws * uvV[i], r6 = r * 6; for (let j = i; j < 3; j++) M[r6 + UI[j]] += wru * uvV[j]; B[r] += wru * gu; }
+        for (let i = 0; i < 3; i++) { const r = VI[i], wrv = ws * vvV[i], r6 = r * 6; for (let j = i; j < 3; j++) M[r6 + VI[j]] += wrv * vvV[j]; B[r] += wrv * gv; }
+      }
       cnt++;
     }
     if (cnt < 4) return predAx0;
@@ -1038,7 +1040,7 @@ function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, p
   M.fill(0, 0, 100); B.fill(0, 0, 10);
   let cnt = 0;
   for (let m = 0; m < len; m++) {
-    const o = knn.idx[m] * 8, [njx, njy, njz] = octDecI16(outRecs[o + 3], outRecs[o + 4]);
+    const j = knn.idx[m], o = j * 8, [njx, njy, njz] = norC ? [norC[j * 3], norC[j * 3 + 1], norC[j * 3 + 2]] : octDecI16(outRecs[o + 3], outRecs[o + 4]);
     const nw = njx * rx + njy * ry + njz * rz;
     if (nw < 0.35) continue;
     const dx = (outRecs[o] - p0x) / scale, dy = (outRecs[o + 1] - p0y) / scale, dz = (outRecs[o + 2] - p0z) / scale;
@@ -1054,17 +1056,15 @@ function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, p
       for (let c = r; c < 10; c++) M[r10 + c] += wr * phi[c];
       B[r] += wr * h;
     }
-    const gu = -(njx * t1x + njy * t1y + njz * t1z) / nw;
-    const gv = -(njx * t2x + njy * t2y + njz * t2z) / nw;
-    const ws = w * 0.55;
-    dpu[1] = 1; dpu[2] = 0; dpu[3] = 2 * u; dpu[4] = v; dpu[5] = 0;
-    dpu[6] = 3 * u2; dpu[7] = 2 * uv; dpu[8] = v2; dpu[9] = 0;
-    dpv[1] = 0; dpv[2] = 1; dpv[3] = 0; dpv[4] = u; dpv[5] = 2 * v;
-    dpv[6] = 0; dpv[7] = u2; dpv[8] = 2 * uv; dpv[9] = 3 * v2;
-    for (let r = 1; r < 10; r++) {
-      const wru = ws * dpu[r], wrv = ws * dpv[r], r10 = r * 10;
-      for (let c = r; c < 10; c++) M[r10 + c] += wru * dpu[c] + wrv * dpv[c];
-      B[r] += wru * gu + wrv * gv;
+    if (knn.idx[m] < slopeLimit) {
+      const gu = -(njx * t1x + njy * t1y + njz * t1z) / nw;
+      const gv = -(njx * t2x + njy * t2y + njz * t2z) / nw;
+      const ws = w * 0.55;
+      const UI10 = [1, 3, 4, 6, 7, 8], VI10 = [2, 4, 5, 7, 8, 9];
+      const uvV = [1, 2 * u, v, 3 * u2, 2 * uv, v2];
+      const vvV = [1, u, 2 * v, u2, 2 * uv, 3 * v2];
+      for (let i = 0; i < 6; i++) { const r = UI10[i], wru = ws * uvV[i], r10 = r * 10; for (let j = i; j < 6; j++) M[r10 + UI10[j]] += wru * uvV[j]; B[r] += wru * gu; }
+      for (let i = 0; i < 6; i++) { const r = VI10[i], wrv = ws * vvV[i], r10 = r * 10; for (let j = i; j < 6; j++) M[r10 + VI10[j]] += wrv * vvV[j]; B[r] += wrv * gv; }
     }
     cnt++;
   }
@@ -1210,8 +1210,9 @@ function predictAttrsSubdiv(x, y, z, knn, outRecs, fallbackIdx, anchorParent = t
 // `snapFn(ax, bAx, cAx, bValQ, cValQ, predAxQ, maxDeltaQ, parNormal)`:
 //   returns `{ axQ, qnu, qnv, cr, cg, cb }` snapped to the exact surface along axis `ax` near `predAxQ`, or `null` if no hit.
 // `target`: desired total packet count (stops cleanly once written === target).
-export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false } = {}) {
-  const posShift = Math.max(0, Math.min(6, 16 - (posBits | 0)));
+export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false, v2 = false } = {}) {
+  if (v2) return encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul, posBits, norBits, fast });
+  const posShift = Math.max(0, Math.min(8, 16 - (posBits | 0)));
   const norShift = Math.max(0, Math.min(8, 16 - (norBits | 0)));
   const effPosBits = 16 - posShift, effNorBits = 16 - norShift;
   const pMax = 65535 >>> posShift, pHalf = posShift > 0 ? (1 << (posShift - 1)) : 0;
@@ -1420,6 +1421,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
 export function decodePacketsSubdivCARC(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const hdr0 = dv.getUint16(0, true);
+  if ((hdr0 & 0x8000) !== 0) return decodePacketsSubdivV2(bytes, hdr0);
   const nLv = hdr0 & 31, posShift = (hdr0 >>> 5) & 15, norShift = (hdr0 >>> 9) & 15, chromaAdapt = (hdr0 & 0x2000) !== 0, fastMode = (hdr0 & 0x4000) !== 0;
   const effPosBits = 16 - posShift, effNorBits = 16 - norShift;
   const pMax = 65535 >>> posShift, pHalf = posShift > 0 ? (1 << (posShift - 1)) : 0;
@@ -1556,6 +1558,1112 @@ export function decodePacketsSubdivCARC(bytes) {
   return { recs: out, n: nTotal, levelEnds };
 }
 
+// ============================================================ RSI5 V2 Pure-JS Mirror (100% bit-exact with thread/rsi5_wasm.rs)
+const V2_S_CTX = 48, V2_TOTAL_CTX = 4096;
+const V2_SAG_OFF = 8 * V2_S_CTX, V2_NOR_OFF = 52 * V2_S_CTX, V2_COL_OFF = 60 * V2_S_CTX;
+const V2_OCC_OFF = 3456, V2_FLG_OFF = 3632;
+
+function _actBkt(prevAbs) {
+  if (prevAbs <= 0) return 0;
+  const l = 32 - Math.clz32(prevAbs >>> 0);
+  const b = (l + 1) >> 1;
+  return b > 3 ? 3 : b;
+}
+
+class RangeEncV2 {
+  constructor(cap = 65536) {
+    this.buf = new Uint8Array(cap); this.len = 0;
+    this.low = 0; this.range = 0xFFFFFFFF; this.cache = 0; this.cacheSize = 1;
+    this.p = new Uint16Array(V2_TOTAL_CTX).fill(8192);
+  }
+  copyCtx(dst, src, len) { for (let i = 0; i < len; i++) this.p[dst + i] = this.p[src + i]; }
+  _pushByte(b) {
+    if (this.len >= this.buf.length) { const n = new Uint8Array(this.buf.length * 2); n.set(this.buf); this.buf = n; }
+    this.buf[this.len++] = b & 0xFF;
+  }
+  _shiftLow() {
+    if (this.low < 0xFF000000 || this.low > 0xFFFFFFFF) {
+      const carry = Math.floor(this.low / 4294967296);
+      let temp = this.cache;
+      do { this._pushByte(temp + carry); temp = 0xFF; this.cacheSize--; } while (this.cacheSize !== 0);
+      this.cache = Math.floor((this.low % 4294967296) / 16777216) & 0xFF;
+    }
+    this.cacheSize++;
+    this.low = (this.low % 16777216) * 256;
+  }
+  bit(ctx, b) {
+    const p0 = this.p[ctx];
+    const bound = ((this.range >>> 14) * p0) >>> 0;
+    if (b === 0) {
+      this.range = bound;
+      const np = p0 + ((16384 - p0) >> 5);
+      this.p[ctx] = np > 16380 ? 16380 : np;
+    } else {
+      this.low += bound;
+      this.range = (this.range - bound) >>> 0;
+      const np = p0 - (p0 >> 5);
+      this.p[ctx] = np < 4 ? 4 : np;
+    }
+    while (this.range < 0x01000000) { this.range = (this.range << 8) >>> 0; this._shiftLow(); }
+  }
+  bypass(b) {
+    const bound = this.range >>> 1;
+    if (b === 0) { this.range = bound; } else { this.low += bound; this.range = (this.range - bound) >>> 0; }
+    while (this.range < 0x01000000) { this.range = (this.range << 8) >>> 0; this._shiftLow(); }
+  }
+  signed(base, val) {
+    if (val === 0) { this.bit(base, 0); return; }
+    this.bit(base, 1);
+    this.bit(base + 1, val < 0 ? 1 : 0);
+    const mag = Math.abs(val) >>> 0;
+    const k = 31 - Math.clz32(mag);
+    for (let i = 0; i < k; i++) this.bit(base + 2 + i, 1);
+    if (k < 15) this.bit(base + 2 + k, 0);
+    const rem = mag - (1 << k);
+    for (let b = k - 1; b >= 0; b--) {
+      const bit = (rem >>> b) & 1, topIdx = (k - 1) - b;
+      if (topIdx < 2 && k < 15) this.bit(base + 18 + k * 2 + topIdx, bit);
+      else this.bypass(bit);
+    }
+  }
+  finish() { for (let i = 0; i < 5; i++) this._shiftLow(); return this.buf.slice(0, this.len); }
+  curBits() { return (this.len + this.cacheSize) * 8; }
+}
+
+class RangeDecV2 {
+  constructor(buf, offset) {
+    this.buf = buf; this.pos = offset + 1;
+    this.range = 0xFFFFFFFF; this.code = 0;
+    this.p = new Uint16Array(V2_TOTAL_CTX).fill(8192);
+    for (let i = 0; i < 4; i++) {
+      const b = this.pos < buf.length ? buf[this.pos++] : 0;
+      this.code = ((this.code << 8) | b) >>> 0;
+    }
+  }
+  copyCtx(dst, src, len) { for (let i = 0; i < len; i++) this.p[dst + i] = this.p[src + i]; }
+  bit(ctx) {
+    const p0 = this.p[ctx];
+    const bound = ((this.range >>> 14) * p0) >>> 0;
+    let b;
+    if (this.code < bound) {
+      this.range = bound;
+      const np = p0 + ((16384 - p0) >> 5);
+      this.p[ctx] = np > 16380 ? 16380 : np;
+      b = 0;
+    } else {
+      this.code = (this.code - bound) >>> 0;
+      this.range = (this.range - bound) >>> 0;
+      const np = p0 - (p0 >> 5);
+      this.p[ctx] = np < 4 ? 4 : np;
+      b = 1;
+    }
+    while (this.range < 0x01000000) {
+      this.range = (this.range << 8) >>> 0;
+      const nb = this.pos < this.buf.length ? this.buf[this.pos++] : 0;
+      this.code = ((this.code << 8) | nb) >>> 0;
+    }
+    return b;
+  }
+  bypass() {
+    const bound = this.range >>> 1;
+    let b;
+    if (this.code < bound) { this.range = bound; b = 0; }
+    else { this.code = (this.code - bound) >>> 0; this.range = (this.range - bound) >>> 0; b = 1; }
+    if (this.range < 0x01000000) {
+      this.range = (this.range << 8) >>> 0;
+      const nb = this.pos < this.buf.length ? this.buf[this.pos++] : 0;
+      this.code = ((this.code << 8) | nb) >>> 0;
+    }
+    return b;
+  }
+  signed(base) {
+    if (this.bit(base) === 0) return 0;
+    const neg = this.bit(base + 1) !== 0;
+    let k = 0;
+    while (k < 15 && this.bit(base + 2 + k) === 1) k++;
+    let rem = 0;
+    for (let b = k - 1; b >= 0; b--) {
+      const topIdx = (k - 1) - b;
+      const bit = (topIdx < 2 && k < 15) ? this.bit(base + 18 + k * 2 + topIdx) : this.bypass();
+      rem = (rem << 1) | bit;
+    }
+    const mag = (1 << k) + rem;
+    return neg ? -mag : mag;
+  }
+}
+
+class SpatialHashV2 {
+  constructor(cell, cap) {
+    this.cell = Math.max(cell, 1); this.inv = 1 / this.cell;
+    let sz = 1024; while (sz < cap * 2 && sz < 524288) sz *= 2;
+    this.hSz = sz; this.mask = sz - 1;
+    this.head = new Int32Array(sz).fill(-1);
+    this.pnext = new Int32Array(Math.max(cap, 1024) * 4);
+    this.bi = new Int32Array(20); this.bd = new Float64Array(20);
+  }
+  _slot(cx, cy, cz) { return ((Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) >>> 0) & this.mask; }
+  insert(idx, x, y, z) {
+    const s = this._slot(Math.floor(x * this.inv), Math.floor(y * this.inv), Math.floor(z * this.inv)), p = idx * 4;
+    this.pnext[p] = x; this.pnext[p + 1] = y; this.pnext[p + 2] = z;
+    this.pnext[p + 3] = this.head[s]; this.head[s] = idx;
+  }
+  rebuild(out, count, newCell) {
+    this.cell = Math.max(newCell, 1); this.inv = 1 / this.cell;
+    this.head.fill(-1);
+    const inv = this.inv, mask = this.mask, head = this.head, pnext = this.pnext;
+    for (let i = 0; i < count; i++) {
+      const o = i * 8, p = i * 4, x = out[o], y = out[o + 1], z = out[o + 2];
+      const cx = Math.floor(x * inv), cy = Math.floor(y * inv), cz = Math.floor(z * inv);
+      const s = ((Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) >>> 0) & mask;
+      pnext[p] = x; pnext[p + 1] = y; pnext[p + 2] = z; pnext[p + 3] = head[s]; head[s] = i;
+    }
+  }
+  _octAxes(x, y, z, cx, cy, cz) {
+    const cell = this.cell;
+    const dxn = Math.max(0, x - cx * cell - 1), dxp = Math.max(0, (cx + 1) * cell - x - 1);
+    const dyn = Math.max(0, y - cy * cell - 1), dyp = Math.max(0, (cy + 1) * cell - y - 1);
+    const dzn = Math.max(0, z - cz * cell - 1), dzp = Math.max(0, (cz + 1) * cell - z - 1);
+    const ox = dxn <= dxp ? [0, -1, 1] : [0, 1, -1], ex = dxn <= dxp ? [0, dxn * dxn, dxp * dxp] : [0, dxp * dxp, dxn * dxn];
+    const oy = dyn <= dyp ? [0, -1, 1] : [0, 1, -1], ey = dyn <= dyp ? [0, dyn * dyn, dyp * dyp] : [0, dyp * dyp, dyn * dyn];
+    const oz = dzn <= dzp ? [0, -1, 1] : [0, 1, -1], ez = dzn <= dzp ? [0, dzn * dzn, dzp * dzp] : [0, dzp * dzp, dzn * dzn];
+    return [ox, ex, oy, ey, oz, ez];
+  }
+  nearestD2Early(x, y, z, cutoff2, maxD2) {
+    const cx = Math.floor(x * this.inv), cy = Math.floor(y * this.inv), cz = Math.floor(z * this.inv);
+    const [ox, ex, oy, ey, oz, ez] = this._octAxes(x, y, z, cx, cy, cz);
+    const mask = this.mask, head = this.head, pnext = this.pnext;
+    let bestF = maxD2;
+    for (let iz = 0; iz < 3; iz++) {
+      const dz2 = ez[iz]; if (dz2 >= bestF) break;
+      const hz = Math.imul(cz + oz[iz], 83492791);
+      for (let iy = 0; iy < 3; iy++) {
+        const dyz2 = dz2 + ey[iy]; if (dyz2 >= bestF) break;
+        const hyz = Math.imul(cy + oy[iy], 19349663) ^ hz;
+        for (let ix = 0; ix < 3; ix++) {
+          if (dyz2 + ex[ix] >= bestF) break;
+          let j = head[((Math.imul(cx + ox[ix], 73856093) ^ hyz) >>> 0) & mask];
+          while (j >= 0) {
+            const p = j * 4, d0 = pnext[p] - x, d1 = pnext[p + 1] - y, d2 = pnext[p + 2] - z;
+            const dist2 = d0 * d0 + d1 * d1 + d2 * d2;
+            if (dist2 < bestF) { if (dist2 < cutoff2) return dist2; bestF = dist2; }
+            j = pnext[p + 3];
+          }
+        }
+      }
+    }
+    return bestF;
+  }
+  knn(x, y, z, k, radius) {
+    const cx = Math.floor(x * this.inv), cy = Math.floor(y * this.inv), cz = Math.floor(z * this.inv);
+    const mask = this.mask, head = this.head, pnext = this.pnext, bi = this.bi, bd = this.bd;
+    let len = 0, worst = 1e30;
+    if (radius === 1) {
+      const cell = this.cell;
+      const dxn = Math.max(0, x - cx * cell - 1), dxp = Math.max(0, (cx + 1) * cell - x - 1);
+      const dyn = Math.max(0, y - cy * cell - 1), dyp = Math.max(0, (cy + 1) * cell - y - 1);
+      const dzn = Math.max(0, z - cz * cell - 1), dzp = Math.max(0, (cz + 1) * cell - z - 1);
+      const ex2 = [dxn * dxn, 0, dxp * dxp], ey2 = [dyn * dyn, 0, dyp * dyp], ez2 = [dzn * dzn, 0, dzp * dzp];
+      for (let oi = 0; oi < 27; oi++) {
+        const off = OFF27[oi];
+        if (len === k && ex2[off[0] + 1] + ey2[off[1] + 1] + ez2[off[2] + 1] > worst) continue;
+        let j = head[((Math.imul(cx + off[0], 73856093) ^ Math.imul(cy + off[1], 19349663) ^ Math.imul(cz + off[2], 83492791)) >>> 0) & mask];
+        while (j >= 0) {
+          const p = j * 4, d0 = pnext[p] - x, d1 = pnext[p + 1] - y, d2 = pnext[p + 2] - z;
+          const dist2 = d0 * d0 + d1 * d1 + d2 * d2;
+          if (len < k) {
+            let pos = len++; bi[pos] = j; bd[pos] = dist2;
+            while (pos > 0 && bd[pos] < bd[pos - 1]) { const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td; const ti = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = ti; pos--; }
+            if (len === k) worst = bd[k - 1];
+          } else if (dist2 < worst) {
+            let pos = k - 1; bi[pos] = j; bd[pos] = dist2;
+            while (pos > 0 && bd[pos] < bd[pos - 1]) { const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td; const ti = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = ti; pos--; }
+            worst = bd[k - 1];
+          }
+          j = pnext[p + 3];
+        }
+      }
+      return { len, idx: bi, d2: bd };
+    }
+    for (let dz = -radius; dz <= radius; dz++) {
+      const hz = Math.imul(cz + dz, 83492791);
+      for (let dy = -radius; dy <= radius; dy++) {
+        const hyz = Math.imul(cy + dy, 19349663) ^ hz;
+        for (let dx = -radius; dx <= radius; dx++) {
+          let j = head[((Math.imul(cx + dx, 73856093) ^ hyz) >>> 0) & mask];
+          while (j >= 0) {
+            const p = j * 4, d0 = pnext[p] - x, d1 = pnext[p + 1] - y, d2 = pnext[p + 2] - z;
+            const dist2 = d0 * d0 + d1 * d1 + d2 * d2;
+            if (len < k) {
+              let pos = len++; bi[pos] = j; bd[pos] = dist2;
+              while (pos > 0 && bd[pos] < bd[pos - 1]) { const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td; const ti = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = ti; pos--; }
+              if (len === k) worst = bd[k - 1];
+            } else if (dist2 < worst) {
+              let pos = k - 1; bi[pos] = j; bd[pos] = dist2;
+              while (pos > 0 && bd[pos] < bd[pos - 1]) { const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td; const ti = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = ti; pos--; }
+              worst = bd[k - 1];
+            }
+            j = pnext[p + 3];
+          }
+        }
+      }
+    }
+    return { len, idx: bi, d2: bd };
+  }
+  knnOct(x, y, z, k) {
+    const cx = Math.floor(x * this.inv), cy = Math.floor(y * this.inv), cz = Math.floor(z * this.inv);
+    const [ox, ex, oy, ey, oz, ez] = this._octAxes(x, y, z, cx, cy, cz);
+    const mask = this.mask, head = this.head, pnext = this.pnext, bi = this.bi, bd = this.bd;
+    let len = 0, worst = 1e30;
+    for (let iz = 0; iz < 3; iz++) {
+      const dz2 = ez[iz]; if (len === k && dz2 > worst) break;
+      const hz = Math.imul(cz + oz[iz], 83492791);
+      for (let iy = 0; iy < 3; iy++) {
+        const dyz2 = dz2 + ey[iy]; if (len === k && dyz2 > worst) break;
+        const hyz = Math.imul(cy + oy[iy], 19349663) ^ hz;
+        for (let ix = 0; ix < 3; ix++) {
+          if (len === k && dyz2 + ex[ix] > worst) break;
+          let j = head[((Math.imul(cx + ox[ix], 73856093) ^ hyz) >>> 0) & mask];
+          while (j >= 0) {
+            const p = j * 4, d0 = pnext[p] - x, d1 = pnext[p + 1] - y, d2 = pnext[p + 2] - z;
+            const dist2 = d0 * d0 + d1 * d1 + d2 * d2;
+            if (len < k) {
+              let pos = len++; bi[pos] = j; bd[pos] = dist2;
+              while (pos > 0 && bd[pos] < bd[pos - 1]) { const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td; const ti = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = ti; pos--; }
+              if (len === k) worst = bd[k - 1];
+            } else if (dist2 < worst) {
+              let pos = k - 1; bi[pos] = j; bd[pos] = dist2;
+              while (pos > 0 && bd[pos] < bd[pos - 1]) { const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td; const ti = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = ti; pos--; }
+              worst = bd[k - 1];
+            }
+            j = pnext[p + 3];
+          }
+        }
+      }
+    }
+    return { len, idx: bi, d2: bd };
+  }
+  probeAndKnn(x, y, z, cutoff2, k) {
+    const cx = Math.floor(x * this.inv), cy = Math.floor(y * this.inv), cz = Math.floor(z * this.inv);
+    const [ox, ex, oy, ey, oz, ez] = this._octAxes(x, y, z, cx, cy, cz);
+    const cutoffI = Math.trunc(cutoff2);
+    const mask = this.mask, head = this.head, pnext = this.pnext, bi = this.bi, bd = this.bd;
+    let len = 0, worst = 1e30;
+    for (let iz = 0; iz < 3; iz++) {
+      const dz2 = ez[iz]; if (len === k && dz2 > worst) break;
+      const hz = Math.imul(cz + oz[iz], 83492791);
+      for (let iy = 0; iy < 3; iy++) {
+        const dyz2 = dz2 + ey[iy]; if (len === k && dyz2 > worst) break;
+        const hyz = Math.imul(cy + oy[iy], 19349663) ^ hz;
+        for (let ix = 0; ix < 3; ix++) {
+          if (len === k && dyz2 + ex[ix] > worst) break;
+          let j = head[((Math.imul(cx + ox[ix], 73856093) ^ hyz) >>> 0) & mask];
+          while (j >= 0) {
+            const p = j * 4, d0 = pnext[p] - x, d1 = pnext[p + 1] - y, d2 = pnext[p + 2] - z;
+            const dist2 = d0 * d0 + d1 * d1 + d2 * d2;
+            if (dist2 < cutoffI) return { dNear2: dist2, len: 0, idx: bi, d2: bd };
+            if (len < k) {
+              let pos = len++; bi[pos] = j; bd[pos] = dist2;
+              while (pos > 0 && bd[pos] < bd[pos - 1]) { const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td; const ti = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = ti; pos--; }
+              if (len === k) worst = bd[k - 1];
+            } else if (dist2 < worst) {
+              let pos = k - 1; bi[pos] = j; bd[pos] = dist2;
+              while (pos > 0 && bd[pos] < bd[pos - 1]) { const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td; const ti = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = ti; pos--; }
+              worst = bd[k - 1];
+            }
+            j = pnext[p + 3];
+          }
+        }
+      }
+    }
+    if (len === 0) return { dNear2: 1e30, len: 0, idx: bi, d2: bd };
+    if (bd[0] < cutoff2) return { dNear2: bd[0], len: 0, idx: bi, d2: bd };
+    return { dNear2: bd[0], len, idx: bi, d2: bd };
+  }
+}
+
+class CsrGridV2 {
+  constructor(out, count, cell, hSz) {
+    this.cell = Math.max(cell, 1); this.inv = 1 / this.cell;
+    this.hSz = hSz; this.mask = hSz - 1;
+    const off = new Uint32Array(hSz + 1);
+    const pts = new Int32Array(Math.max(count, 1) * 4);
+    const inv = this.inv, mask = this.mask;
+    for (let i = 0; i < count; i++) {
+      const o = i * 8;
+      const cx = Math.floor(out[o] * inv), cy = Math.floor(out[o + 1] * inv), cz = Math.floor(out[o + 2] * inv);
+      const s = ((Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) >>> 0) & mask;
+      off[s + 1]++;
+    }
+    for (let s = 1; s <= hSz; s++) off[s] += off[s - 1];
+    for (let i = 0; i < count; i++) {
+      const o = i * 8, x = out[o], y = out[o + 1], z = out[o + 2];
+      const cx = Math.floor(x * inv), cy = Math.floor(y * inv), cz = Math.floor(z * inv);
+      const s = ((Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) >>> 0) & mask;
+      const dst = off[s] * 4; off[s]++;
+      pts[dst] = x; pts[dst + 1] = y; pts[dst + 2] = z; pts[dst + 3] = i;
+    }
+    for (let s = hSz; s > 0; s--) off[s] = off[s - 1];
+    off[0] = 0;
+    this.off = off; this.pts = pts;
+    this.bi = new Int32Array(20); this.bd = new Float64Array(20);
+  }
+  knnExcl(excl, x, y, z, k) {
+    const cx = Math.floor(x * this.inv), cy = Math.floor(y * this.inv), cz = Math.floor(z * this.inv);
+    const cell = this.cell;
+    const dxn = Math.max(0, x - cx * cell - 1), dxp = Math.max(0, (cx + 1) * cell - x - 1);
+    const dyn = Math.max(0, y - cy * cell - 1), dyp = Math.max(0, (cy + 1) * cell - y - 1);
+    const dzn = Math.max(0, z - cz * cell - 1), dzp = Math.max(0, (cz + 1) * cell - z - 1);
+    const ox = dxn <= dxp ? [0, -1, 1] : [0, 1, -1], ex = dxn <= dxp ? [0, dxn * dxn, dxp * dxp] : [0, dxp * dxp, dxn * dxn];
+    const oy = dyn <= dyp ? [0, -1, 1] : [0, 1, -1], ey = dyn <= dyp ? [0, dyn * dyn, dyp * dyp] : [0, dyp * dyp, dyn * dyn];
+    const oz = dzn <= dzp ? [0, -1, 1] : [0, 1, -1], ez = dzn <= dzp ? [0, dzn * dzn, dzp * dzp] : [0, dzp * dzp, dzn * dzn];
+    const mask = this.mask, off = this.off, pts = this.pts, bi = this.bi, bd = this.bd;
+    let len = 0, worst = 1e30;
+    for (let iz = 0; iz < 3; iz++) {
+      const dz2 = ez[iz]; if (len === k && dz2 > worst) break;
+      const hz = Math.imul(cz + oz[iz], 83492791);
+      for (let iy = 0; iy < 3; iy++) {
+        const dyz2 = dz2 + ey[iy]; if (len === k && dyz2 > worst) break;
+        const hyz = Math.imul(cy + oy[iy], 19349663) ^ hz;
+        for (let ix = 0; ix < 3; ix++) {
+          if (len === k && dyz2 + ex[ix] > worst) break;
+          const s = ((Math.imul(cx + ox[ix], 73856093) ^ hyz) >>> 0) & mask;
+          const a = off[s], b = off[s + 1];
+          for (let q = a; q < b; q++) {
+            const p = q * 4, j = pts[p + 3];
+            if (j === excl) continue;
+            const d0 = pts[p] - x, d1 = pts[p + 1] - y, d2 = pts[p + 2] - z;
+            const dist2 = d0 * d0 + d1 * d1 + d2 * d2;
+            if (len < k) {
+              let pos = len++; bi[pos] = j; bd[pos] = dist2;
+              while (pos > 0 && bd[pos] < bd[pos - 1]) { const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td; const ti = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = ti; pos--; }
+              if (len === k) worst = bd[k - 1];
+            } else if (dist2 < worst) {
+              let pos = k - 1; bi[pos] = j; bd[pos] = dist2;
+              while (pos > 0 && bd[pos] < bd[pos - 1]) { const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td; const ti = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = ti; pos--; }
+              worst = bd[k - 1];
+            }
+          }
+        }
+      }
+    }
+    return { len, idx: bi, d2: bd };
+  }
+}
+
+function predictHeightQuad6AndNorJS(ax, bAx, bVal, cVal, predAx0, parNu, parNv, parN, len, bi, out, norC, step) {
+  const rx = parN[0], ry = parN[1], rz = parN[2];
+  if (len < 5) return [predAx0, rx, ry, rz];
+  let anyCurved = false;
+  for (let m = 0; m < len; m++) { const o = bi[m] * 8; if (out[o + 3] !== parNu || out[o + 4] !== parNv) { anyCurved = true; break; } }
+  if (!anyCurved) return [predAx0, rx, ry, rz];
+  const p0x = ax === 0 ? predAx0 : (bAx === 0 ? bVal : cVal);
+  const p0y = ax === 1 ? predAx0 : (bAx === 1 ? bVal : cVal);
+  const p0z = ax === 2 ? predAx0 : (bAx === 2 ? bVal : cVal);
+  const scale = step < 1 ? 1 : step, invS = 1 / scale;
+  const [t1x, t1y, t1z, t2x, t2y, t2z] = tangentFrame(rx, ry, rz);
+  const M = _M12, B = _B12, phi = _phi12;
+  M.fill(0, 0, 36); B.fill(0, 0, 6);
+  let cnt = 0;
+  for (let m = 0; m < len; m++) {
+    const j = bi[m], o = j * 8, no = j * 3;
+    if (norC[no] * rx + norC[no + 1] * ry + norC[no + 2] * rz < 0.35) continue;
+    const dx = (out[o] - p0x) * invS, dy = (out[o + 1] - p0y) * invS, dz = (out[o + 2] - p0z) * invS;
+    const u = dx * t1x + dy * t1y + dz * t1z, v = dx * t2x + dy * t2y + dz * t2z, h = dx * rx + dy * ry + dz * rz;
+    const r2 = u * u + v * v + h * h;
+    if (r2 > 9) continue;
+    const w = 1 / (r2 * r2 + 0.03);
+    phi[0] = 1; phi[1] = u; phi[2] = v; phi[3] = u * u; phi[4] = u * v; phi[5] = v * v;
+    for (let r = 0; r < 6; r++) {
+      const wr = w * phi[r], r6 = r * 6;
+      for (let c = r; c < 6; c++) M[r6 + c] += wr * phi[c];
+      B[r] += wr * h;
+    }
+    cnt++;
+  }
+  if (cnt < 6) return [predAx0, rx, ry, rz];
+  const tr = M[0] + 1;
+  for (let d = 1; d < 6; d++) M[d * 6 + d] += (d < 3 ? 1e-5 : 1e-4) * tr;
+  if (!solveSpdInPlace(M, B, _sol12, 6, 1)) return [predAx0, rx, ry, rz];
+  const c = _sol12;
+  const eU = ax === 0 ? t1x : (ax === 1 ? t1y : t1z);
+  const eV = ax === 0 ? t2x : (ax === 1 ? t2y : t2z);
+  const eH = ax === 0 ? rx : (ax === 1 ? ry : rz);
+  let pred = predAx0, su = 0, sv = 0;
+  if (Math.abs(eH) >= 0.25) {
+    let s = c[0] / eH;
+    for (let it = 0; it < 2; it++) {
+      const u = s * eU, v = s * eV;
+      const val = c[0] + c[1] * u + c[2] * v + c[3] * u * u + c[4] * u * v + c[5] * v * v;
+      const du = c[1] + 2 * c[3] * u + c[4] * v, dv = c[2] + c[4] * u + 2 * c[5] * v;
+      const df = eH - du * eU - dv * eV;
+      if (Math.abs(df) < 0.15) break;
+      s -= (s * eH - val) / df;
+    }
+    const delta = s * scale;
+    if (Number.isFinite(delta) && Math.abs(delta) <= step * 1.5) {
+      pred = Math.max(0, Math.min(65535, Math.round(predAx0 + delta)));
+      su = s * eU; sv = s * eV;
+    }
+  }
+  const cl = (v, lim) => v < -lim ? -lim : (v > lim ? lim : v);
+  const du = cl(c[1] + 2 * c[3] * su + c[4] * sv, 1.5), dv = cl(c[2] + c[4] * su + 2 * c[5] * sv, 1.5);
+  const gnx = rx - du * t1x - dv * t2x, gny = ry - du * t1y - dv * t2y, gnz = rz - du * t1z - dv * t2z;
+  const gl = Math.sqrt(gnx * gnx + gny * gny + gnz * gnz);
+  return gl > 1e-6 ? [pred, gnx / gl, gny / gl, gnz / gl] : [pred, rx, ry, rz];
+}
+
+function fitGeoNormalPtsJS(x, y, z, rx, ry, rz, len, bi, bx, by, bz, bd, norC, qStep) {
+  if (len < 3) return [rx, ry, rz];
+  const [t1x, t1y, t1z, t2x, t2y, t2z] = tangentFrame(rx, ry, rz);
+  let dScale = Math.sqrt(bd[0]); if (dScale < 1) dScale = 1;
+  const invS = 1 / dScale, cl = (v, lim) => v < -lim ? -lim : (v > lim ? lim : v);
+  if (len >= 6) {
+    const a = _M12, b = _B12;
+    a.fill(0, 0, 25); b.fill(0, 0, 5);
+    let used = 0, maxH = 0;
+    for (let m = 0; m < len; m++) {
+      const no = bi[m] * 3;
+      if (norC[no] * rx + norC[no + 1] * ry + norC[no + 2] * rz < 0.40) continue;
+      const dx = (bx[m] - x) * invS, dy = (by[m] - y) * invS, dz = (bz[m] - z) * invS;
+      const u = dx * t1x + dy * t1y + dz * t1z, v = dx * t2x + dy * t2y + dz * t2z, h = dx * rx + dy * ry + dz * rz;
+      const uv2 = u * u + v * v, ah = Math.abs(h);
+      if (ah * ah > uv2 * 2.25 + 0.5) continue;
+      if (ah > maxH) maxH = ah;
+      const r2 = uv2 + h * h, w = 1 / (r2 * r2 + 0.05);
+      const u2 = u * u, uv = u * v, v2 = v * v;
+      const wu = w * u, wv = w * v, wu2 = w * u2, wuv = w * uv, wv2 = w * v2;
+      a[0] += wu * u; a[1] += wu * v; a[2] += wu * u2; a[3] += wu * uv; a[4] += wu * v2; b[0] += wu * h;
+      a[6] += wv * v; a[7] += wv * u2; a[8] += wv * uv; a[9] += wv * v2; b[1] += wv * h;
+      a[12] += wu2 * u2; a[13] += wu2 * uv; a[14] += wu2 * v2; b[2] += wu2 * h;
+      a[18] += wuv * uv; a[19] += wuv * v2; b[3] += wuv * h;
+      a[24] += wv2 * v2; b[4] += wv2 * h;
+      used++;
+    }
+    if (used >= 6) {
+      if (maxH < 1e-6) return [rx, ry, rz];
+      const qRat = qStep * invS, qReg = qRat * qRat * 0.15, tr = a[0] + a[6] + 1;
+      a[0] += (1e-5 + qReg) * tr; a[6] += (1e-5 + qReg) * tr;
+      a[12] += (1e-4 + qReg * 2) * tr; a[18] += (1e-4 + qReg * 2) * tr; a[24] += (1e-4 + qReg * 2) * tr;
+      if (solveSpdInPlace(a, b, _sol12, 5, 1)) {
+        const s0 = cl(_sol12[0], 2), s1 = cl(_sol12[1], 2);
+        const gnx = rx - s0 * t1x - s1 * t2x, gny = ry - s0 * t1y - s1 * t2y, gnz = rz - s0 * t1z - s1 * t2z;
+        const gl = Math.sqrt(gnx * gnx + gny * gny + gnz * gnz);
+        if (gl > 1e-6) return [gnx / gl, gny / gl, gnz / gl];
+      }
+    }
+  }
+  let s11 = 0, s12 = 0, s22 = 0, r1 = 0, r2 = 0, used = 0, maxH = 0;
+  const lim = len < 8 ? len : 8;
+  for (let m = 0; m < lim; m++) {
+    const no = bi[m] * 3;
+    if (norC[no] * rx + norC[no + 1] * ry + norC[no + 2] * rz < 0.40) continue;
+    const dx = (bx[m] - x) * invS, dy = (by[m] - y) * invS, dz = (bz[m] - z) * invS;
+    const u = dx * t1x + dy * t1y + dz * t1z, v = dx * t2x + dy * t2y + dz * t2z, h = dx * rx + dy * ry + dz * rz;
+    const uv2 = u * u + v * v, ah = Math.abs(h);
+    if (ah * ah > uv2 * 2.25 + 0.5) continue;
+    if (ah > maxH) maxH = ah;
+    const dist2 = uv2 + h * h, w = 1 / (dist2 * dist2 + 0.05);
+    s11 += w * u * u; s12 += w * u * v; s22 += w * v * v; r1 += w * u * h; r2 += w * v * h; used++;
+  }
+  if (used < 3 || maxH < 1e-6) return [rx, ry, rz];
+  const qRat = qStep * invS, reg = (1e-4 + qRat * qRat * 0.25) * (s11 + s22 + 1);
+  const a11 = s11 + reg, a22 = s22 + reg, det = a11 * a22 - s12 * s12;
+  if (det <= 1e-10) return [rx, ry, rz];
+  const invD = 1 / det, a1 = cl((a22 * r1 - s12 * r2) * invD, 2), a2 = cl((a11 * r2 - s12 * r1) * invD, 2);
+  const gnx = rx - a1 * t1x - a2 * t2x, gny = ry - a1 * t1y - a2 * t2y, gnz = rz - a1 * t1z - a2 * t2z;
+  const gl = Math.sqrt(gnx * gnx + gny * gny + gnz * gnz);
+  return gl > 1e-6 ? [gnx / gl, gny / gl, gnz / gl] : [rx, ry, rz];
+}
+
+function fitGeoNormalJS(x, y, z, rx, ry, rz, len, bi, bd, out, norC, qStep) {
+  const bx = _bx20, by = _by20, bz = _bz20;
+  for (let m = 0; m < len; m++) { const jo = bi[m] * 8; bx[m] = out[jo]; by[m] = out[jo + 1]; bz[m] = out[jo + 2]; }
+  return fitGeoNormalPtsJS(x, y, z, rx, ry, rz, len, bi, bx, by, bz, bd, norC, qStep);
+}
+const _bi20 = new Int32Array(20), _bx20 = new Int32Array(20), _by20 = new Int32Array(20), _bz20 = new Int32Array(20);
+const _nbX = new Int32Array(256), _nbY = new Int32Array(256), _nbZ = new Int32Array(256), _nbId = new Int32Array(256);
+
+function computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, qStep, kNor) {
+  const hSz = csr.hSz, mask = csr.mask, inv = csr.inv, off = csr.off, pts = csr.pts;
+  const useI32 = csr.cell <= 10000;
+  const bi = _bi20, bx = _bx20, by = _by20, bz = _bz20, bd = new Float64Array(20);
+  for (let s = 0; s < hSz; s++) {
+    const a0 = off[s], b0 = off[s + 1];
+    if (a0 >= b0) continue;
+    const pFirst = a0 * 4;
+    const cx0 = Math.floor(pts[pFirst] * inv), cy0 = Math.floor(pts[pFirst + 1] * inv), cz0 = Math.floor(pts[pFirst + 2] * inv);
+    let singleCell = true, hasTarget = false;
+    for (let q = a0; q < b0; q++) {
+      const p = q * 4;
+      if (pts[p + 3] >= lv0Len) hasTarget = true;
+      if (q > a0) {
+        if (Math.floor(pts[p] * inv) !== cx0 || Math.floor(pts[p + 1] * inv) !== cy0 || Math.floor(pts[p + 2] * inv) !== cz0) { singleCell = false; break; }
+      }
+    }
+    if (!hasTarget) continue;
+    let nbCnt = 0, overflow = !singleCell;
+    if (singleCell) {
+      outer: for (let dz = -1; dz <= 1; dz++) {
+        const hz = Math.imul(cz0 + dz, 83492791);
+        for (let dy = -1; dy <= 1; dy++) {
+          const hyz = Math.imul(cy0 + dy, 19349663) ^ hz;
+          for (let dx = -1; dx <= 1; dx++) {
+            const ns = ((Math.imul(cx0 + dx, 73856093) ^ hyz) >>> 0) & mask;
+            const na = off[ns], nb = off[ns + 1];
+            if (na >= nb) continue;
+            if (nbCnt + (nb - na) > 256) { overflow = true; break outer; }
+            for (let nq = na; nq < nb; nq++) {
+              const np = nq * 4, px = pts[np], py = pts[np + 1], pz = pts[np + 2];
+              if (useI32) {
+                if (Math.abs(Math.floor(px * inv) - cx0) > 1 || Math.abs(Math.floor(py * inv) - cy0) > 1 || Math.abs(Math.floor(pz * inv) - cz0) > 1) continue;
+              }
+              _nbX[nbCnt] = px; _nbY[nbCnt] = py; _nbZ[nbCnt] = pz; _nbId[nbCnt] = pts[np + 3]; nbCnt++;
+            }
+          }
+        }
+      }
+    }
+    if (!overflow) {
+      for (let q = a0; q < b0; q++) {
+        const p = q * 4, i = pts[p + 3];
+        if (i < lv0Len) continue;
+        const x = pts[p], y = pts[p + 1], z = pts[p + 2];
+        let len = 0, worst = 1e30;
+        for (let m = 0; m < nbCnt; m++) {
+          if (_nbId[m] === i) continue;
+          const d0 = _nbX[m] - x, d1 = _nbY[m] - y, d2 = _nbZ[m] - z;
+          const dist2 = d0 * d0 + d1 * d1 + d2 * d2;
+          if (len < kNor) {
+            let pos = len++; bi[pos] = _nbId[m]; bx[pos] = _nbX[m]; by[pos] = _nbY[m]; bz[pos] = _nbZ[m]; bd[pos] = dist2;
+            while (pos > 0 && bd[pos] < bd[pos - 1]) {
+              const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td;
+              let t = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = t;
+              t = bx[pos]; bx[pos] = bx[pos - 1]; bx[pos - 1] = t;
+              t = by[pos]; by[pos] = by[pos - 1]; by[pos - 1] = t;
+              t = bz[pos]; bz[pos] = bz[pos - 1]; bz[pos - 1] = t; pos--;
+            }
+            if (len === kNor) worst = bd[kNor - 1];
+          } else if (dist2 < worst) {
+            let pos = kNor - 1; bi[pos] = _nbId[m]; bx[pos] = _nbX[m]; by[pos] = _nbY[m]; bz[pos] = _nbZ[m]; bd[pos] = dist2;
+            while (pos > 0 && bd[pos] < bd[pos - 1]) {
+              const td = bd[pos]; bd[pos] = bd[pos - 1]; bd[pos - 1] = td;
+              let t = bi[pos]; bi[pos] = bi[pos - 1]; bi[pos - 1] = t;
+              t = bx[pos]; bx[pos] = bx[pos - 1]; bx[pos - 1] = t;
+              t = by[pos]; by[pos] = by[pos - 1]; by[pos - 1] = t;
+              t = bz[pos]; bz[pos] = bz[pos - 1]; bz[pos - 1] = t; pos--;
+            }
+            worst = bd[kNor - 1];
+          }
+        }
+        const no = i * 3;
+        const [gnx, gny, gnz] = fitGeoNormalPtsJS(x, y, z, norC[no], norC[no + 1], norC[no + 2], len, bi, bx, by, bz, bd, norC, qStep);
+        const [pnu, pnv] = octEncI16(gnx, gny, gnz);
+        const o = i * 8; out[o + 3] = pnu; out[o + 4] = pnv;
+      }
+    } else {
+      for (let q = a0; q < b0; q++) {
+        const p = q * 4, i = pts[p + 3];
+        if (i < lv0Len) continue;
+        const x = pts[p], y = pts[p + 1], z = pts[p + 2];
+        const kn = csr.knnExcl(i, x, y, z, kNor);
+        const no = i * 3;
+        const [gnx, gny, gnz] = fitGeoNormalJS(x, y, z, norC[no], norC[no + 1], norC[no + 2], kn.len, kn.idx, kn.d2, out, norC, qStep);
+        const [pnu, pnv] = octEncI16(gnx, gny, gnz);
+        const o = i * 8; out[o + 3] = pnu; out[o + 4] = pnv;
+      }
+    }
+  }
+}
+
+function predictColCausalJS(curIdx, x, y, z, rx, ry, rz, len, bi, bd, out, norC, parIdx, fastMode) {
+  let baseJ = parIdx, d0 = 1;
+  for (let m = 0; m < len; m++) {
+    const j = bi[m];
+    if (j < curIdx) {
+      const no = j * 3;
+      if (norC[no] * rx + norC[no + 1] * ry + norC[no + 2] * rz >= 0.45) { baseJ = j; d0 = Math.max(Math.sqrt(bd[m]), 1); break; }
+    }
+  }
+  const o0 = baseJ * 8, br = out[o0 + 5], bg = out[o0 + 6], bb = out[o0 + 7];
+  const [t1x, t1y, t1z, t2x, t2y, t2z] = tangentFrame(rx, ry, rz);
+  const invS = 1 / d0;
+  let cnt = 0, flat = true;
+  for (let m = 0; m < len && cnt < 18; m++) {
+    const j = bi[m]; if (j >= curIdx) continue;
+    const no = j * 3; if (norC[no] * rx + norC[no + 1] * ry + norC[no + 2] * rz < 0.45) continue;
+    const oj = j * 8, cr = out[oj + 5], cg = out[oj + 6], cb = out[oj + 7];
+    if (cr !== br || cg !== bg || cb !== bb) flat = false;
+    const dx = (out[oj] - x) * invS, dy = (out[oj + 1] - y) * invS, dz = (out[oj + 2] - z) * invS;
+    _pU[cnt] = dx * t1x + dy * t1y + dz * t1z; _pV[cnt] = dx * t2x + dy * t2y + dz * t2z; _pH[cnt] = dx * rx + dy * ry + dz * rz;
+    const r2s = dx * dx + dy * dy + dz * dz; _pW[cnt] = 1 / (r2s * r2s + 0.03);
+    _pR[cnt] = cr - br; _pG[cnt] = cg - bg; _pB[cnt] = cb - bb; cnt++;
+  }
+  if (flat || cnt === 0) return [br, bg, bb];
+  const cl = (v, lim) => v < -lim ? -lim : (v > lim ? lim : v);
+  const cl8 = v => v < 0 ? 0 : (v > 255 ? 255 : v);
+  const dim = fastMode ? (cnt >= 7 ? 6 : 0) : (cnt >= 14 ? 11 : (cnt >= 12 ? 10 : (cnt >= 7 ? 6 : 0)));
+  if (dim > 0) {
+    const M = _M12, B = _B12, phi = _phi12;
+    M.fill(0, 0, dim * dim); B.fill(0, 0, dim * 3);
+    for (let i = 0; i < cnt; i++) {
+      const u = _pU[i], v = _pV[i], h = _pH[i], w = _pW[i];
+      phi[0] = 1; phi[1] = u; phi[2] = v; phi[3] = u * u; phi[4] = u * v; phi[5] = v * v;
+      if (dim >= 10) { const u2 = u * u, v2 = v * v; phi[6] = u2 * u; phi[7] = u2 * v; phi[8] = u * v2; phi[9] = v2 * v; if (dim === 11) phi[10] = h; }
+      for (let r = 0; r < dim; r++) {
+        const wr = w * phi[r], rd = r * dim, r3 = r * 3;
+        for (let c = r; c < dim; c++) M[rd + c] += wr * phi[c];
+        B[r3] += wr * _pR[i]; B[r3 + 1] += wr * _pG[i]; B[r3 + 2] += wr * _pB[i];
+      }
+    }
+    const tr = M[dim + 1] + M[2 * dim + 2] + 1;
+    for (let d = 1; d < dim; d++) M[d * dim + d] += (d < 3 ? 1e-6 : (d < 6 ? 1e-5 : 5e-5)) * tr;
+    if (solveSpdInPlace(M, B, _sol12, dim, 3)) {
+      return [cl8(Math.round(br + cl(_sol12[0], 80))), cl8(Math.round(bg + cl(_sol12[1], 80))), cl8(Math.round(bb + cl(_sol12[2], 80)))];
+    }
+  }
+  if (cnt >= 3) {
+    let s00 = 0, s01 = 0, s02 = 0, s11 = 0, s12 = 0, s22 = 0;
+    const r0 = [0, 0, 0], r1 = [0, 0, 0], r2 = [0, 0, 0];
+    for (let i = 0; i < cnt; i++) {
+      const u = _pU[i], v = _pV[i], w = _pW[i];
+      s00 += w; s01 += w * u; s02 += w * v; s11 += w * u * u; s12 += w * u * v; s22 += w * v * v;
+      r0[0] += w * _pR[i]; r0[1] += w * _pG[i]; r0[2] += w * _pB[i];
+      r1[0] += w * u * _pR[i]; r1[1] += w * u * _pG[i]; r1[2] += w * u * _pB[i];
+      r2[0] += w * v * _pR[i]; r2[1] += w * v * _pG[i]; r2[2] += w * v * _pB[i];
+    }
+    const reg = 1e-3 * (s11 + s22 + 1), a11 = s11 + reg, a22 = s22 + reg;
+    const c0 = a11 * a22 - s12 * s12, c1 = s02 * s12 - s01 * a22, c2 = s01 * s12 - s02 * a11;
+    const det = s00 * c0 + s01 * c1 + s02 * c2;
+    if (det > 1e-6) {
+      const invD = 1 / det;
+      return [
+        cl8(Math.round(br + cl((c0 * r0[0] + c1 * r1[0] + c2 * r2[0]) * invD, 80))),
+        cl8(Math.round(bg + cl((c0 * r0[1] + c1 * r1[1] + c2 * r2[1]) * invD, 80))),
+        cl8(Math.round(bb + cl((c0 * r0[2] + c1 * r1[2] + c2 * r2[2]) * invD, 80))),
+      ];
+    }
+  }
+  const po = parIdx * 8;
+  return [out[po + 5], out[po + 6], out[po + 7]];
+}
+
+function encodePacketsSubdivV2(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false } = {}) {
+  const posShift = Math.max(0, Math.min(8, 16 - (posBits | 0)));
+  const norGeoOnly = (norBits | 0) === 0;
+  const norShift = norGeoOnly ? 15 : Math.max(0, Math.min(8, 16 - (norBits | 0)));
+  const effPosBits = 16 - posShift, effNorShift = norGeoOnly ? 6 : norShift, effNorBits = 16 - effNorShift;
+  const pMax = 65535 >>> posShift, pHalf = posShift > 0 ? (1 << (posShift - 1)) : 0;
+  const nMax = (1 << (effNorBits - 1)) - 1, nHalf = effNorShift > 0 ? (1 << (effNorShift - 1)) : 0;
+  const qStep = 1 << posShift;
+  const qPos = v => { if (posShift === 0) return v; const q = (v + pHalf) >> posShift; return q < 0 ? 0 : (q > pMax ? pMax : q); };
+  const dqPos = q => posShift === 0 ? q : Math.min(65535, q << posShift);
+  const qNor = v => { if (effNorShift === 0) return v; const q = (v + nHalf) >> effNorShift; return q < -nMax ? -nMax : (q > nMax ? nMax : q); };
+  const dqNor = q => { if (effNorShift === 0) return q; const v = q << effNorShift; return v < -32767 ? -32767 : (v > 32767 ? 32767 : v); };
+
+  const minSepQ = Math.max(100, Math.min(2000, Math.round(minSepMul * 1000)));
+  const effMinSepMul = minSepQ / 1000;
+  const d0 = [];
+  for (let k = 1; k < lv0Len; k++) {
+    const i0 = (k - 1) * 8, i1 = k * 8;
+    d0.push(Math.hypot(lv0Recs[i1] - lv0Recs[i0], lv0Recs[i1 + 1] - lv0Recs[i0 + 1], lv0Recs[i1 + 2] - lv0Recs[i0 + 2]));
+  }
+  d0.sort((a, b) => a - b);
+  const step0 = Math.max(64, Math.min(65535, Math.round(d0[d0.length >> 1] || 2048)));
+  const lvSteps = new Uint16Array(nLevels);
+  lvSteps[0] = step0;
+  let denom = 1;
+  for (let li = 1; li < nLevels; li++) { denom *= Math.SQRT2; lvSteps[li] = Math.max(16, Math.min(65535, Math.round(step0 / denom))); }
+
+  const out = new Int32Array(target * 8), norC = new Float64Array(target * 3);
+  const parentOf = new Uint32Array(target), stash = new Int32Array(target * 5);
+  const h = new SpatialHashV2(step0 * 2.5, target);
+  const enc = new RangeEncV2(Math.max(65536, target * 8));
+  const levelEnds = [], bitCounts = { occ: 0, sag: 0, nor: 0, col: 0, lv0: 0 };
+  let written = 0, p0 = qPos(32768), p1 = qPos(32768), p2 = qPos(32768), prevIdx = -1;
+
+  // 1. Level 0
+  const bs0 = enc.curBits();
+  for (let k = 0; k < lv0Len && written < target; k++) {
+    const srcO = k * 8, idx = written, o = idx * 8, no = idx * 3;
+    const xq = qPos(lv0Recs[srcO]), yq = qPos(lv0Recs[srcO + 1]), zq = qPos(lv0Recs[srcO + 2]);
+    enc.signed(0 * V2_S_CTX, wrapSub(xq, p0, effPosBits));
+    enc.signed(1 * V2_S_CTX, wrapSub(yq, p1, effPosBits));
+    enc.signed(2 * V2_S_CTX, wrapSub(zq, p2, effPosBits));
+    const x = dqPos(xq), y = dqPos(yq), z = dqPos(zq);
+    out[o] = x; out[o + 1] = y; out[o + 2] = z;
+    parentOf[idx] = prevIdx >= 0 ? prevIdx : 0;
+    const pred = prevIdx >= 0 ? predictAttrsSubdiv(x, y, z, h.knn(x, y, z, 10, 2), out, prevIdx, false, true) : [0, 0, 0, 0, 0];
+    const qnuQ = qNor(lv0Recs[srcO + 3]), qnvQ = qNor(lv0Recs[srcO + 4]);
+    enc.signed(3 * V2_S_CTX, wrapSub(qnuQ, qNor(pred[0]), effNorBits));
+    enc.signed(4 * V2_S_CTX, wrapSub(qnvQ, qNor(pred[1]), effNorBits));
+    enc.signed(5 * V2_S_CTX, wrapSub(lv0Recs[srcO + 5], pred[2], 8));
+    enc.signed(6 * V2_S_CTX, wrapSub(lv0Recs[srcO + 6], pred[3], 8));
+    enc.signed(7 * V2_S_CTX, wrapSub(lv0Recs[srcO + 7], pred[4], 8));
+    const qnu = dqNor(qnuQ), qnv = dqNor(qnvQ);
+    out[o + 3] = qnu; out[o + 4] = qnv;
+    out[o + 5] = lv0Recs[srcO + 5]; out[o + 6] = lv0Recs[srcO + 6]; out[o + 7] = lv0Recs[srcO + 7];
+    const [dnx, dny, dnz] = octDecI16(qnu, qnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz;
+    h.insert(idx, x, y, z); p0 = xq; p1 = yq; p2 = zq; prevIdx = idx; written++;
+  }
+  bitCounts.lv0 = enc.curBits() - bs0;
+  levelEnds.push(written);
+
+  // 2. Geometry Subdivision Phase
+  let usedLevels = 1, prevLvStart = 0, allConstCol = true;
+  const cr0 = written > 0 ? out[5] : 0, cg0 = written > 0 ? out[6] : 0, cb0 = written > 0 ? out[7] : 0;
+  const kH = fast ? 9 : 14, N_LV_CTX = 11;
+  for (let li = 1; li < nLevels && written < target; li++) {
+    const parentCount = written, step = lvSteps[li];
+    const minSep = step * effMinSepMul, minSep2 = minSep * minSep, deadSep2 = (minSep * 0.65) ** 2;
+    const cell = Math.max(24, Math.round(step * (fast ? 1.55 : 1.80)));
+    if (!fast && li >= 2) {
+      const csr = new CsrGridV2(out, parentCount, cell, h.hSz);
+      for (let i = prevLvStart; i < parentCount; i++) {
+        const o = i * 8, no = i * 3, pno = parentOf[i] * 3;
+        const kn = csr.knnExcl(i, out[o], out[o + 1], out[o + 2], 12);
+        const [gnx, gny, gnz] = fitGeoNormalJS(out[o], out[o + 1], out[o + 2], norC[pno], norC[pno + 1], norC[pno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep);
+        norC[no] = gnx; norC[no + 1] = gny; norC[no + 2] = gnz;
+        const [gnu, gnv] = octEncI16(gnx, gny, gnz); out[o + 3] = gnu; out[o + 4] = gnv;
+      }
+    }
+    h.rebuild(out, parentCount, cell);
+    prevLvStart = parentCount;
+    const dirs = (li & 1) ? _DIRS_45 : _DIRS_0;
+    const ctxLv = Math.min(li - 1, N_LV_CTX - 1);
+    const sagLvOff = V2_SAG_OFF + ctxLv * 4 * V2_S_CTX, occLvOff = V2_OCC_OFF + ctxLv * 16;
+    if (li >= 2 && ctxLv > 0 && li - 1 < N_LV_CTX) {
+      enc.copyCtx(sagLvOff, V2_SAG_OFF + (ctxLv - 1) * 4 * V2_S_CTX, 2 * V2_S_CTX);
+      enc.copyCtx(occLvOff, V2_OCC_OFF + (ctxLv - 1) * 16, 16);
+    }
+    let prevSag = 0;
+    for (let c = 0; c < parentCount && written < target; c++) {
+      const co = c * 8, cno = c * 3, cx = out[co], cy = out[co + 1], cz = out[co + 2];
+      const parNu = out[co + 3], parNv = out[co + 4];
+      const nx = norC[cno], ny = norC[cno + 1], nz = norC[cno + 2];
+      const [t1x, t1y, t1z, t2x, t2y, t2z] = tangentFrame(nx, ny, nz);
+      const ax = (Math.abs(nx) >= Math.abs(ny) && Math.abs(nx) >= Math.abs(nz)) ? 0 : (Math.abs(ny) >= Math.abs(nz) ? 1 : 2);
+      const bAx = (ax + 1) % 3, cAx = (ax + 2) % 3, nArr = [nx, ny, nz], parP = [cx, cy, cz];
+      const curv = (fast && li >= 3) ? null : fitCurvatureFast(c, h.knn(cx, cy, cz, 8, 1), out, norC);
+      const calcPredDa = (dbVal, dcVal) => {
+        const daTan = -(nArr[bAx] * dbVal + nArr[cAx] * dcVal) / nArr[ax];
+        if (!curv) return Math.round(daTan);
+        const dt = [0, 0, 0]; dt[bAx] = dbVal; dt[cAx] = dcVal; dt[ax] = daTan;
+        const u = dt[0] * curv.t1[0] + dt[1] * curv.t1[1] + dt[2] * curv.t1[2];
+        const v = dt[0] * curv.t2[0] + dt[1] * curv.t2[1] + dt[2] * curv.t2[2];
+        if (u * u + v * v > (step * 4) ** 2) return Math.round(daTan);
+        const sag = -0.5 * (curv.k11 * u * u + 2 * curv.k12 * u * v + curv.k22 * v * v);
+        return Math.round(daTan + Math.max(-step * 2, Math.min(step * 2, sag / nArr[ax])));
+      };
+      for (let s = 0; s < 4 && written < target; s++) {
+        const du = step * dirs[s][0], dv = step * dirs[s][1];
+        const sag0 = curv ? Math.max(-step * 1.5, Math.min(step * 1.5, -0.5 * (curv.k11 * du * du + 2 * curv.k12 * du * dv + curv.k22 * dv * dv))) : 0;
+        const qPred = [cx + du * t1x + dv * t2x + sag0 * nx, cy + du * t1y + dv * t2y + sag0 * ny, cz + du * t1z + dv * t2z + sag0 * nz];
+        const bVal = Math.max(0, Math.min(65535, Math.round(qPred[bAx])));
+        const cVal = Math.max(0, Math.min(65535, Math.round(qPred[cAx])));
+        const predAx0 = Math.max(0, Math.min(65535, parP[ax] + calcPredDa(wrapSub(bVal, parP[bAx], 16), wrapSub(cVal, parP[cAx], 16))));
+        const cand = [0, 0, 0]; cand[bAx] = bVal; cand[cAx] = cVal; cand[ax] = predAx0;
+        let dNear2, nearK;
+        if (fast) { dNear2 = h.nearestD2Early(cand[0], cand[1], cand[2], deadSep2, (step * 1.16) ** 2); }
+        else { const pk = h.probeAndKnn(cand[0], cand[1], cand[2], deadSep2, kH); dNear2 = pk.dNear2; nearK = pk; }
+        if (dNear2 < deadSep2) continue;
+        const dNear = Math.sqrt(dNear2);
+        const distBkt = dNear < step * 0.72 ? 0 : (dNear < step * 0.92 ? 1 : (dNear < step * 1.15 ? 2 : 3));
+        const occCtx = occLvOff + distBkt * 4 + s;
+        let snapped = snapFn(ax, bAx, cAx, bVal, cVal, predAx0, step * 0.75, nArr);
+        if (snapped) {
+          const pTest = [0, 0, 0]; pTest[bAx] = bVal; pTest[cAx] = cVal; pTest[ax] = snapped.axQ;
+          if (h.nearestD2Early(pTest[0], pTest[1], pTest[2], minSep2, minSep2 + 1) < minSep2) snapped = null;
+        }
+        const tOcc = enc.curBits();
+        if (!snapped) { enc.bit(occCtx, 0); bitCounts.occ += enc.curBits() - tOcc; continue; }
+        enc.bit(occCtx, 1); bitCounts.occ += enc.curBits() - tOcc;
+        if (fast) nearK = h.knnOct(cand[0], cand[1], cand[2], kH);
+        let predAx, cnx = nx, cny = ny, cnz = nz;
+        if (fast) { [predAx, cnx, cny, cnz] = predictHeightQuad6AndNorJS(ax, bAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK.len, nearK.idx, out, norC, step); }
+        else { predAx = predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK, out, step, false, parentCount, norC); }
+        const axQQ = qPos(snapped.axQ), predAxQ = qPos(predAx), resSag = wrapSub(axQQ, predAxQ, effPosBits);
+        const sb = prevSag > 3 ? 1 : 0, tSag = enc.curBits();
+        enc.signed(sagLvOff + sb * V2_S_CTX, resSag);
+        bitCounts.sag += enc.curBits() - tSag; prevSag = Math.abs(resSag);
+        const curP = [0, 0, 0]; curP[bAx] = bVal; curP[cAx] = cVal; curP[ax] = dqPos(axQQ);
+        const idx = written, o = idx * 8, no = idx * 3, so = idx * 5;
+        out[o] = curP[0]; out[o + 1] = curP[1]; out[o + 2] = curP[2];
+        if (fast) { const [cnu, cnv] = octEncI16(cnx, cny, cnz); out[o + 3] = cnu; out[o + 4] = cnv; norC[no] = cnx; norC[no + 1] = cny; norC[no + 2] = cnz; }
+        else { out[o + 3] = parNu; out[o + 4] = parNv; norC[no] = nx; norC[no + 1] = ny; norC[no + 2] = nz; }
+        parentOf[idx] = c;
+        stash[so] = snapped.qnu; stash[so + 1] = snapped.qnv; stash[so + 2] = snapped.cr; stash[so + 3] = snapped.cg; stash[so + 4] = snapped.cb;
+        if (snapped.cr !== cr0 || snapped.cg !== cg0 || snapped.cb !== cb0) allConstCol = false;
+        h.insert(idx, curP[0], curP[1], curP[2]); written++;
+      }
+    }
+    levelEnds.push(written); usedLevels++;
+  }
+
+  // 3. Final Normal Phase
+  if (written > lv0Len) {
+    enc.bit(V2_FLG_OFF, allConstCol ? 1 : 0);
+    const refStep = usedLevels >= 2 ? lvSteps[usedLevels - 2] : lvSteps[0];
+    const cellF = Math.max(24, Math.round(refStep * (fast ? 1.25 : 1.60)));
+    const csr = new CsrGridV2(out, written, cellF, h.hSz);
+    let prevNor = 0; const kNor = fast ? 10 : 14;
+    if (fast) {
+      computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, qStep, kNor);
+      for (let i = lv0Len; i < written; i++) {
+        const o = i * 8, no = i * 3, so = i * 5, pnu = out[o + 3], pnv = out[o + 4];
+        if (norGeoOnly) { const [dnx, dny, dnz] = octDecI16(pnu, pnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz; }
+        else {
+          const qnuQ = qNor(stash[so]), qnvQ = qNor(stash[so + 1]);
+          const dnu = wrapSub(qnuQ, qNor(pnu), effNorBits), dnv = wrapSub(qnvQ, qNor(pnv), effNorBits);
+          const nb = _actBkt(prevNor), tNor = enc.curBits();
+          enc.signed(V2_NOR_OFF + nb * V2_S_CTX, dnu); enc.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX, dnv);
+          bitCounts.nor += enc.curBits() - tNor; prevNor = Math.abs(dnu) + Math.abs(dnv);
+          const qnu = dqNor(qnuQ), qnv = dqNor(qnvQ); out[o + 3] = qnu; out[o + 4] = qnv;
+          const [dnx, dny, dnz] = octDecI16(qnu, qnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz;
+        }
+      }
+    } else {
+      for (let i = lv0Len; i < written; i++) {
+        const o = i * 8, no = i * 3, so = i * 5, x = out[o], y = out[o + 1], z = out[o + 2], pno = parentOf[i] * 3;
+        const kn = csr.knnExcl(i, x, y, z, kNor);
+        const [gnx, gny, gnz] = fitGeoNormalJS(x, y, z, norC[pno], norC[pno + 1], norC[pno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep);
+        const [pnu, pnv] = octEncI16(gnx, gny, gnz);
+        if (norGeoOnly) { out[o + 3] = pnu; out[o + 4] = pnv; const [dnx, dny, dnz] = octDecI16(pnu, pnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz; }
+        else {
+          const qnuQ = qNor(stash[so]), qnvQ = qNor(stash[so + 1]);
+          const dnu = wrapSub(qnuQ, qNor(pnu), effNorBits), dnv = wrapSub(qnvQ, qNor(pnv), effNorBits);
+          const nb = _actBkt(prevNor), tNor = enc.curBits();
+          enc.signed(V2_NOR_OFF + nb * V2_S_CTX, dnu); enc.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX, dnv);
+          bitCounts.nor += enc.curBits() - tNor; prevNor = Math.abs(dnu) + Math.abs(dnv);
+          const qnu = dqNor(qnuQ), qnv = dqNor(qnvQ); out[o + 3] = qnu; out[o + 4] = qnv;
+          const [dnx, dny, dnz] = octDecI16(qnu, qnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz;
+        }
+      }
+    }
+    // 4. Color Phase
+    if (allConstCol) {
+      for (let i = lv0Len; i < written; i++) { const o = i * 8; out[o + 5] = cr0; out[o + 6] = cg0; out[o + 7] = cb0; }
+    } else {
+      let sGg = 64, sRg = 0, sBg = 0, prevCol = 0; const kCol = fast ? 10 : 18;
+      for (let li = 1; li < usedLevels; li++) {
+        const st = levelEnds[li - 1], en = levelEnds[li]; if (en <= st) continue;
+        h.rebuild(out, st, Math.max(24, Math.round(lvSteps[li] * (fast ? 1.55 : 2.00))));
+        for (let i = st; i < en; i++) {
+          const o = i * 8, no = i * 3, so = i * 5, x = out[o], y = out[o + 1], z = out[o + 2];
+          const kn = h.knn(x, y, z, kCol, 1);
+          const pc = predictColCausalJS(i, x, y, z, norC[no], norC[no + 1], norC[no + 2], kn.len, kn.idx, kn.d2, out, norC, parentOf[i], fast);
+          const cbI = prevCol > 4 ? 1 : 0;
+          const aRg = Math.max(-16, Math.min(16, (sRg * 16 / sGg) | 0)), aBg = Math.max(-16, Math.min(16, (sBg * 16 / sGg) | 0));
+          const tr = stash[so + 2], tg = stash[so + 3], tb = stash[so + 4];
+          const dg = wrapSub(tg, pc[1], 8);
+          const prAdj = Math.max(0, Math.min(255, pc[0] + ((aRg * dg + 8) >> 4)));
+          const pbAdj = Math.max(0, Math.min(255, pc[2] + ((aBg * dg + 8) >> 4)));
+          const dr = wrapSub(tr, prAdj, 8), db = wrapSub(tb, pbAdj, 8);
+          const tCol = enc.curBits();
+          enc.signed(V2_COL_OFF + (4 + cbI) * V2_S_CTX, dg); enc.signed(V2_COL_OFF + cbI * V2_S_CTX, dr); enc.signed(V2_COL_OFF + (8 + cbI) * V2_S_CTX, db);
+          bitCounts.col += enc.curBits() - tCol;
+          out[o + 5] = tr; out[o + 6] = tg; out[o + 7] = tb;
+          prevCol = Math.abs(dg) + Math.abs(dr) + Math.abs(db);
+          if (dg !== 0) { const drRaw = wrapSub(tr, pc[0], 8), dbRaw = wrapSub(tb, pc[2], 8); sGg += dg * dg; sRg += drRaw * dg; sBg += dbRaw * dg; while (sGg > 4096) { sGg >>= 1; sRg >>= 1; sBg >>= 1; } }
+          h.insert(i, x, y, z);
+        }
+      }
+    }
+  }
+  const body = enc.finish(), hdrLen = 10 + usedLevels * 2, bytes = new Uint8Array(hdrLen + body.length), dv = new DataView(bytes.buffer);
+  dv.setUint16(0, (usedLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9) | 0x2000 | (fast ? 0x4000 : 0) | 0x8000, true);
+  dv.setUint16(2, Math.min(lv0Len, written), true); dv.setUint32(4, written, true); dv.setUint16(8, minSepQ, true);
+  for (let li = 0; li < usedLevels; li++) dv.setUint16(10 + li * 2, lvSteps[li], true);
+  bytes.set(body, hdrLen);
+  const invW = 1 / (8 * Math.max(written, 1));
+  return {
+    bytes, recs: out.slice(0, written * 8), n: written, levelEnds,
+    fields: { lv0: +(bitCounts.lv0 * invW).toFixed(2), occ: +(bitCounts.occ * invW).toFixed(2), sag: +(bitCounts.sag * invW).toFixed(2), nor: +(bitCounts.nor * invW).toFixed(2), col: +(bitCounts.col * invW).toFixed(2) }
+  };
+}
+
+function decodePacketsSubdivV2(bytes, hdr0) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const nLv = hdr0 & 31, posShift = (hdr0 >>> 5) & 15, norShift = (hdr0 >>> 9) & 15, chromaAdapt = (hdr0 & 0x2000) !== 0, fastMode = (hdr0 & 0x4000) !== 0;
+  const effPosBits = 16 - posShift, norGeoOnly = norShift === 15, effNorShift = norGeoOnly ? 6 : norShift, effNorBits = 16 - effNorShift;
+  const pMax = 65535 >>> posShift, pHalf = posShift > 0 ? (1 << (posShift - 1)) : 0;
+  const nMax = (1 << (effNorBits - 1)) - 1, nHalf = effNorShift > 0 ? (1 << (effNorShift - 1)) : 0;
+  const qStep = 1 << posShift;
+  const qPos = v => { if (posShift === 0) return v; const q = (v + pHalf) >> posShift; return q < 0 ? 0 : (q > pMax ? pMax : q); };
+  const dqPos = q => posShift === 0 ? q : Math.min(65535, q << posShift);
+  const qNor = v => { if (effNorShift === 0) return v; const q = (v + nHalf) >> effNorShift; return q < -nMax ? -nMax : (q > nMax ? nMax : q); };
+  const dqNor = q => { if (effNorShift === 0) return q; const v = q << effNorShift; return v < -32767 ? -32767 : (v > 32767 ? 32767 : v); };
+  const lv0Len = dv.getUint16(2, true), nTotal = dv.getUint32(4, true), effMinSepMul = dv.getUint16(8, true) / 1000;
+  const lvSteps = new Uint16Array(nLv);
+  for (let li = 0; li < nLv; li++) lvSteps[li] = dv.getUint16(10 + li * 2, true);
+  const hdrLen = 10 + nLv * 2;
+  const dec = new RangeDecV2(bytes, hdrLen);
+  const out = new Int32Array(nTotal * 8), norC = new Float64Array(nTotal * 3), parentOf = new Uint32Array(nTotal), levelEnds = [];
+  const h = new SpatialHashV2(lvSteps[0] * 2.5, nTotal);
+  let written = 0, p0 = qPos(32768), p1 = qPos(32768), p2 = qPos(32768), prevIdx = -1;
+
+  for (let k = 0; k < lv0Len && written < nTotal; k++) {
+    const idx = written, o = idx * 8, no = idx * 3;
+    const xq = wrapAdd(p0, dec.signed(0 * V2_S_CTX), effPosBits, false);
+    const yq = wrapAdd(p1, dec.signed(1 * V2_S_CTX), effPosBits, false);
+    const zq = wrapAdd(p2, dec.signed(2 * V2_S_CTX), effPosBits, false);
+    const x = dqPos(xq), y = dqPos(yq), z = dqPos(zq);
+    out[o] = x; out[o + 1] = y; out[o + 2] = z;
+    parentOf[idx] = prevIdx >= 0 ? prevIdx : 0;
+    const pred = prevIdx >= 0 ? predictAttrsSubdiv(x, y, z, h.knn(x, y, z, 10, 2), out, prevIdx, false, true) : [0, 0, 0, 0, 0];
+    const qnu = dqNor(wrapAdd(qNor(pred[0]), dec.signed(3 * V2_S_CTX), effNorBits, true));
+    const qnv = dqNor(wrapAdd(qNor(pred[1]), dec.signed(4 * V2_S_CTX), effNorBits, true));
+    out[o + 3] = qnu; out[o + 4] = qnv;
+    out[o + 5] = wrapAdd(pred[2], dec.signed(5 * V2_S_CTX), 8, false);
+    out[o + 6] = wrapAdd(pred[3], dec.signed(6 * V2_S_CTX), 8, false);
+    out[o + 7] = wrapAdd(pred[4], dec.signed(7 * V2_S_CTX), 8, false);
+    const [dnx, dny, dnz] = octDecI16(qnu, qnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz;
+    h.insert(idx, x, y, z); p0 = xq; p1 = yq; p2 = zq; prevIdx = idx; written++;
+  }
+  levelEnds.push(written);
+
+  let prevLvStart = 0; const kH = fastMode ? 9 : 14, N_LV_CTX = 11;
+  for (let li = 1; li < nLv && written < nTotal; li++) {
+    const parentCount = written, step = lvSteps[li], cell = Math.max(24, Math.round(step * (fastMode ? 1.55 : 1.80)));
+    if (!fastMode && li >= 2) {
+      const csr = new CsrGridV2(out, parentCount, cell, h.hSz);
+      for (let i = prevLvStart; i < parentCount; i++) {
+        const o = i * 8, no = i * 3, pno = parentOf[i] * 3;
+        const kn = csr.knnExcl(i, out[o], out[o + 1], out[o + 2], 12);
+        const [gnx, gny, gnz] = fitGeoNormalJS(out[o], out[o + 1], out[o + 2], norC[pno], norC[pno + 1], norC[pno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep);
+        norC[no] = gnx; norC[no + 1] = gny; norC[no + 2] = gnz;
+        const [gnu, gnv] = octEncI16(gnx, gny, gnz); out[o + 3] = gnu; out[o + 4] = gnv;
+      }
+    }
+    h.rebuild(out, parentCount, cell);
+    prevLvStart = parentCount;
+    const deadSep2 = (step * effMinSepMul * 0.65) ** 2, dirs = (li & 1) ? _DIRS_45 : _DIRS_0;
+    const ctxLv = Math.min(li - 1, N_LV_CTX - 1);
+    const sagLvOff = V2_SAG_OFF + ctxLv * 4 * V2_S_CTX, occLvOff = V2_OCC_OFF + ctxLv * 16;
+    if (li >= 2 && ctxLv > 0 && li - 1 < N_LV_CTX) {
+      dec.copyCtx(sagLvOff, V2_SAG_OFF + (ctxLv - 1) * 4 * V2_S_CTX, 2 * V2_S_CTX);
+      dec.copyCtx(occLvOff, V2_OCC_OFF + (ctxLv - 1) * 16, 16);
+    }
+    let prevSag = 0;
+    for (let c = 0; c < parentCount && written < nTotal; c++) {
+      const co = c * 8, cno = c * 3, cx = out[co], cy = out[co + 1], cz = out[co + 2];
+      const parNu = out[co + 3], parNv = out[co + 4];
+      const nx = norC[cno], ny = norC[cno + 1], nz = norC[cno + 2];
+      const [t1x, t1y, t1z, t2x, t2y, t2z] = tangentFrame(nx, ny, nz);
+      const ax = (Math.abs(nx) >= Math.abs(ny) && Math.abs(nx) >= Math.abs(nz)) ? 0 : (Math.abs(ny) >= Math.abs(nz) ? 1 : 2);
+      const bAx = (ax + 1) % 3, cAx = (ax + 2) % 3, nArr = [nx, ny, nz], parP = [cx, cy, cz];
+      const curv = (fastMode && li >= 3) ? null : fitCurvatureFast(c, h.knn(cx, cy, cz, 8, 1), out, norC);
+      const calcPredDa = (dbVal, dcVal) => {
+        const daTan = -(nArr[bAx] * dbVal + nArr[cAx] * dcVal) / nArr[ax];
+        if (!curv) return Math.round(daTan);
+        const dt = [0, 0, 0]; dt[bAx] = dbVal; dt[cAx] = dcVal; dt[ax] = daTan;
+        const u = dt[0] * curv.t1[0] + dt[1] * curv.t1[1] + dt[2] * curv.t1[2];
+        const v = dt[0] * curv.t2[0] + dt[1] * curv.t2[1] + dt[2] * curv.t2[2];
+        if (u * u + v * v > (step * 4) ** 2) return Math.round(daTan);
+        const sag = -0.5 * (curv.k11 * u * u + 2 * curv.k12 * u * v + curv.k22 * v * v);
+        return Math.round(daTan + Math.max(-step * 2, Math.min(step * 2, sag / nArr[ax])));
+      };
+      for (let s = 0; s < 4 && written < nTotal; s++) {
+        const du = step * dirs[s][0], dv = step * dirs[s][1];
+        const sag0 = curv ? Math.max(-step * 1.5, Math.min(step * 1.5, -0.5 * (curv.k11 * du * du + 2 * curv.k12 * du * dv + curv.k22 * dv * dv))) : 0;
+        const qPred = [cx + du * t1x + dv * t2x + sag0 * nx, cy + du * t1y + dv * t2y + sag0 * ny, cz + du * t1z + dv * t2z + sag0 * nz];
+        const bVal = Math.max(0, Math.min(65535, Math.round(qPred[bAx])));
+        const cVal = Math.max(0, Math.min(65535, Math.round(qPred[cAx])));
+        const predAx0 = Math.max(0, Math.min(65535, parP[ax] + calcPredDa(wrapSub(bVal, parP[bAx], 16), wrapSub(cVal, parP[cAx], 16))));
+        const cand = [0, 0, 0]; cand[bAx] = bVal; cand[cAx] = cVal; cand[ax] = predAx0;
+        let dNear2, nearK;
+        if (fastMode) { dNear2 = h.nearestD2Early(cand[0], cand[1], cand[2], deadSep2, (step * 1.16) ** 2); }
+        else { const pk = h.probeAndKnn(cand[0], cand[1], cand[2], deadSep2, kH); dNear2 = pk.dNear2; nearK = pk; }
+        if (dNear2 < deadSep2) continue;
+        const dNear = Math.sqrt(dNear2);
+        const distBkt = dNear < step * 0.72 ? 0 : (dNear < step * 0.92 ? 1 : (dNear < step * 1.15 ? 2 : 3));
+        if (dec.bit(occLvOff + distBkt * 4 + s) === 0) continue;
+        if (fastMode) nearK = h.knnOct(cand[0], cand[1], cand[2], kH);
+        let predAx, cnx = nx, cny = ny, cnz = nz;
+        if (fastMode) { [predAx, cnx, cny, cnz] = predictHeightQuad6AndNorJS(ax, bAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK.len, nearK.idx, out, norC, step); }
+        else { predAx = predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK, out, step, false, parentCount, norC); }
+        const sb = prevSag > 3 ? 1 : 0, resSag = dec.signed(sagLvOff + sb * V2_S_CTX);
+        prevSag = Math.abs(resSag);
+        const axQ = dqPos(wrapAdd(qPos(predAx), resSag, effPosBits, false));
+        const curP = [0, 0, 0]; curP[bAx] = bVal; curP[cAx] = cVal; curP[ax] = axQ;
+        const idx = written, o = idx * 8, no = idx * 3;
+        out[o] = curP[0]; out[o + 1] = curP[1]; out[o + 2] = curP[2];
+        if (fastMode) { const [cnu, cnv] = octEncI16(cnx, cny, cnz); out[o + 3] = cnu; out[o + 4] = cnv; norC[no] = cnx; norC[no + 1] = cny; norC[no + 2] = cnz; }
+        else { out[o + 3] = parNu; out[o + 4] = parNv; norC[no] = nx; norC[no + 1] = ny; norC[no + 2] = nz; }
+        parentOf[idx] = c; h.insert(idx, curP[0], curP[1], curP[2]); written++;
+      }
+    }
+    levelEnds.push(written);
+  }
+
+  if (written > lv0Len) {
+    const constCol = dec.bit(V2_FLG_OFF) !== 0;
+    const refStep = nLv >= 2 ? lvSteps[nLv - 2] : lvSteps[0];
+    const cellF = Math.max(24, Math.round(refStep * (fastMode ? 1.25 : 1.60)));
+    const csr = new CsrGridV2(out, written, cellF, h.hSz);
+    let prevNor = 0; const kNor = fastMode ? 10 : 14;
+    if (fastMode) {
+      computeV2GeoNormalsFastJS(csr, lv0Len, out, norC, qStep, kNor);
+      for (let i = lv0Len; i < written; i++) {
+        const o = i * 8, no = i * 3, pnu = out[o + 3], pnv = out[o + 4];
+        if (norGeoOnly) { const [dnx, dny, dnz] = octDecI16(pnu, pnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz; }
+        else {
+          const nb = _actBkt(prevNor), dnu = dec.signed(V2_NOR_OFF + nb * V2_S_CTX), dnv = dec.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX);
+          prevNor = Math.abs(dnu) + Math.abs(dnv);
+          const qnu = dqNor(wrapAdd(qNor(pnu), dnu, effNorBits, true)), qnv = dqNor(wrapAdd(qNor(pnv), dnv, effNorBits, true));
+          out[o + 3] = qnu; out[o + 4] = qnv; const [dnx, dny, dnz] = octDecI16(qnu, qnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz;
+        }
+      }
+    } else {
+      for (let i = lv0Len; i < written; i++) {
+        const o = i * 8, no = i * 3, x = out[o], y = out[o + 1], z = out[o + 2], pno = parentOf[i] * 3;
+        const kn = csr.knnExcl(i, x, y, z, kNor);
+        const [gnx, gny, gnz] = fitGeoNormalJS(x, y, z, norC[pno], norC[pno + 1], norC[pno + 2], kn.len, kn.idx, kn.d2, out, norC, qStep);
+        const [pnu, pnv] = octEncI16(gnx, gny, gnz);
+        if (norGeoOnly) { out[o + 3] = pnu; out[o + 4] = pnv; const [dnx, dny, dnz] = octDecI16(pnu, pnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz; }
+        else {
+          const nb = _actBkt(prevNor), dnu = dec.signed(V2_NOR_OFF + nb * V2_S_CTX), dnv = dec.signed(V2_NOR_OFF + (4 + nb) * V2_S_CTX);
+          prevNor = Math.abs(dnu) + Math.abs(dnv);
+          const qnu = dqNor(wrapAdd(qNor(pnu), dnu, effNorBits, true)), qnv = dqNor(wrapAdd(qNor(pnv), dnv, effNorBits, true));
+          out[o + 3] = qnu; out[o + 4] = qnv; const [dnx, dny, dnz] = octDecI16(qnu, qnv); norC[no] = dnx; norC[no + 1] = dny; norC[no + 2] = dnz;
+        }
+      }
+    }
+    if (constCol) {
+      const cr0 = out[5], cg0 = out[6], cb0 = out[7];
+      for (let i = lv0Len; i < written; i++) { const o = i * 8; out[o + 5] = cr0; out[o + 6] = cg0; out[o + 7] = cb0; }
+    } else {
+      let sGg = 64, sRg = 0, sBg = 0, prevCol = 0; const kCol = fastMode ? 10 : 18;
+      for (let li = 1; li < nLv; li++) {
+        const st = levelEnds[li - 1], en = levelEnds[li]; if (en <= st) continue;
+        h.rebuild(out, st, Math.max(24, Math.round(lvSteps[li] * (fastMode ? 1.55 : 2.00))));
+        for (let i = st; i < en; i++) {
+          const o = i * 8, no = i * 3, x = out[o], y = out[o + 1], z = out[o + 2];
+          const kn = h.knn(x, y, z, kCol, 1);
+          const pc = predictColCausalJS(i, x, y, z, norC[no], norC[no + 1], norC[no + 2], kn.len, kn.idx, kn.d2, out, norC, parentOf[i], fastMode);
+          const cbI = prevCol > 4 ? 1 : 0;
+          if (chromaAdapt) {
+            const aRg = Math.max(-16, Math.min(16, (sRg * 16 / sGg) | 0)), aBg = Math.max(-16, Math.min(16, (sBg * 16 / sGg) | 0));
+            const dg = dec.signed(V2_COL_OFF + (4 + cbI) * V2_S_CTX), cg = wrapAdd(pc[1], dg, 8, false);
+            const prAdj = Math.max(0, Math.min(255, pc[0] + ((aRg * dg + 8) >> 4)));
+            const pbAdj = Math.max(0, Math.min(255, pc[2] + ((aBg * dg + 8) >> 4)));
+            const dr = dec.signed(V2_COL_OFF + cbI * V2_S_CTX), db = dec.signed(V2_COL_OFF + (8 + cbI) * V2_S_CTX);
+            const cr = wrapAdd(prAdj, dr, 8, false), cb = wrapAdd(pbAdj, db, 8, false);
+            out[o + 5] = cr; out[o + 6] = cg; out[o + 7] = cb;
+            prevCol = Math.abs(dg) + Math.abs(dr) + Math.abs(db);
+            if (dg !== 0) { const drRaw = wrapSub(cr, pc[0], 8), dbRaw = wrapSub(cb, pc[2], 8); sGg += dg * dg; sRg += drRaw * dg; sBg += dbRaw * dg; while (sGg > 4096) { sGg >>= 1; sRg >>= 1; sBg >>= 1; } }
+          } else {
+            const dr = dec.signed(V2_COL_OFF + cbI * V2_S_CTX), dg = dec.signed(V2_COL_OFF + (4 + cbI) * V2_S_CTX), db = dec.signed(V2_COL_OFF + (8 + cbI) * V2_S_CTX);
+            out[o + 5] = wrapAdd(pc[0], dr, 8, false); out[o + 6] = wrapAdd(pc[1], dg, 8, false); out[o + 7] = wrapAdd(pc[2], db, 8, false);
+            prevCol = Math.abs(dg) + Math.abs(dr) + Math.abs(db);
+          }
+          h.insert(i, x, y, z);
+        }
+      }
+    }
+  }
+  return { recs: out, n: nTotal, levelEnds };
+}
+
 // ============================================================ Optional Rust WebAssembly Accelerator (thread/rsi5_wasm.wasm)
 // 100% bit-exact compatible with encodePacketsSubdivCARC / decodePacketsSubdivCARC; works in both Node.js and browsers.
 let _wasmInst = null, _wasmInitPromise = null, _activeSnapFn = null;
@@ -1624,13 +2732,13 @@ export function decodePacketsSubdivWasm(bytes) {
   }
 }
 
-export function encodePacketsSubdivWasm(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false } = {}) {
-  if (!_wasmInst) return encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul, posBits, norBits, fast });
+export function encodePacketsSubdivWasm(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false, v2 = false } = {}) {
+  if (!_wasmInst) return encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul, posBits, norBits, fast, v2 });
   const ex = _wasmInst.exports;
   const minSepQ = Math.max(100, Math.min(2000, Math.round(minSepMul * 1000)));
-  const posShift = Math.max(0, Math.min(6, 16 - (posBits | 0)));
-  const norShift = Math.max(0, Math.min(8, 16 - (norBits | 0)));
-  const nLvPacked = (nLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9) | (fast ? 0x4000 : 0);
+  const posShift = Math.max(0, Math.min(8, 16 - (posBits | 0)));
+  const norShift = (v2 && (norBits | 0) === 0) ? 15 : Math.max(0, Math.min(8, 16 - (norBits | 0)));
+  const nLvPacked = (nLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9) | (fast ? 0x4000 : 0) | (v2 ? 0x8000 : 0);
   const d0 = [];
   for (let k = 1; k < lv0Len; k++) {
     const i0 = (k - 1) * 8, i1 = k * 8;

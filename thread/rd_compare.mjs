@@ -169,7 +169,7 @@ function rsi5(c, posBits = 16, norBits = 16, fast = false, v2 = false) {
   const d = decodePacketsSubdivWasm(r.bytes), n = d.n;
   const decMs = performance.now() - td0;
   // Verify 100% bit-exact JS/WASM cross-decode on every (posBits, norBits, fast) setting!
-  const dJs = v2 ? d : decodePacketsSubdivCARC(r.bytes);   // the second version has no JS mirror yet: WASM round trip only
+  const dJs = decodePacketsSubdivCARC(r.bytes);
   for (let i = 0; i < n * 8; i++) if (d.recs[i] !== r.recs[i] || dJs.recs[i] !== r.recs[i]) throw new Error(`RSI5(${posBits},${norBits},${fast ? 'fast' : 'full'}) mismatch at ${i>>3}:${i&7}`);
   const P = new Float32Array(n * 3), N = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const o = i * 8; for (let k = 0; k < 3; k++) P[i*3+k] = origin[k] + d.recs[o+k] / 65535 * surf.span; N.set(octDecI16(d.recs[o+3], d.recs[o+4]), i * 3); }
