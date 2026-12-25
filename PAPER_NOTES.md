@@ -639,3 +639,18 @@ Bunny, V2 with no normals stored, two-sided error in 1e-4 of the diagonal (KB; n
 | Draco mesh, no normals | 1.24 (34.6; 2.3) | 0.62 (42.0; 1.8) | 0.31 (51.6; 1.6) | 0.08 (74.2; 1.6) |
 
 Size at equal two-sided error, best RSI5 curve against Draco without normals: 1.4: 15.7 against 33.6 KB (Draco 2.1 times larger); 0.95: 21.5 against 37.3 (1.7 times); 0.6: 40.5 against 42.4 (level, 1.05); below 0.56 only Draco. Against the previous pass: normals at x2 from 3.6 to 2.1 deg; the size at 0.95 from 27.0 to 21.5 KB and at 0.6 from 49.1 to 40.5 KB. Draco's rebuilt normals remain better at 11 bits and up (1.6 to 1.8 deg); the adaptive rows have the worst RSI5 normals (2.5 to 2.9). Bunny only; the Armadillo has not been re-run with the larger starting set (`lv0` 2400) the agent recommends, and its two-sided figures are still unresolved (measure fragile on thin parts).
+
+### 2026-12-25, Armadillo re-run on the two-sided measure with the larger starting set (orchestrator; same command, `lv0` 2400, V2 pass 2, one run)
+
+The holes are gone (none reported) and the picture reverses from the earlier Armadillo run. V2 with no normals stored, two-sided error in 1e-4 of the diagonal (KB; normal error deg):
+
+| File | 10 bits | 11 bits | 12 bits | 14 bits |
+|---|---|---|---|---|
+| x1 points (172,974) | 1.93 (46.8; 4.6) | 1.30 (56.6; 4.3) | 1.25 (70.7; 3.9) | 1.47 (109.4; 3.6) |
+| x2 points | 1.56 (71.3; 3.9) | 0.82 (82.6; 3.6) | 0.88 (103.1; 3.5) | 0.64 (169.6; 3.4) |
+| adaptive, 11 bits | | x1.5: 0.78 (72.4; 3.9), x2: 0.78 (87.1; 3.8) | | |
+| Draco mesh, no normals | 1.41 (154.2; 5.8) | 0.69 (197.2; 4.4) | 0.34 (247.6; 3.9) | 0.08 (340.7; 3.7) |
+
+Read from the rows (the interpolated table is unreliable here because the RSI5 curves are not monotonic): near 1.3 to 1.4, RSI5 56.6 KB against Draco 154.2 KB (2.7 times); near 0.78, RSI5 72.4 KB against about 190 KB for Draco (interpolated between its 10 and 11 bit rows; 2.6 times); near 0.64, 169.6 KB against about 203 KB (1.2 times); below that only Draco. Normals are comparable on this model (3.4 to 3.9 deg against 3.9 to 4.4 at 11 and 12 bits; reference floor about 3.2).
+
+Caution: the measure still misbehaves. With the same points, 14 bits scores worse than 12 at x1 (1.47 against 1.25) and 12 worse than 11 at x2 (0.88 against 0.82), which cannot be real: the backward term (quadric fit through decoded positions) is noisy on thin parts. Differences smaller than about 0.2 in these tables mean nothing. The earlier Armadillo entry (floor 3.65) is superseded: it was mostly uncovered thin parts from too small a starting set.
