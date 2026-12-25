@@ -48,6 +48,18 @@
   <label class="check"><input type="checkbox" id="frustumCull" checked>GPU instance frustum culling</label>
   <label class="check"><input type="checkbox" id="progLod">Screen-space progressive prefix LoD</label>
   <label class="check"><input type="checkbox" id="fovOn">Detail follows the pointer (stand-in for gaze)</label>
+  <label class="check"><input type="checkbox" id="vrsOn">Periphery VRS (1 shaded px / b×b)</label>
+  <label>VRS fill<select id="vrsFill">
+    <option value="0">0 · Copy leader</option>
+    <option value="1">1 · Filter between leaders</option>
+    <option value="2">2 · Filter + packet noise</option>
+  </select></label>
+  <label>Skip R2 past<select id="skipR2">
+    <option value="0">Off</option>
+    <option value="2">2°</option>
+    <option value="5">5°</option>
+    <option value="10">10°</option>
+  </select></label>
   <label class="check"><input type="checkbox" id="fastKernel">Fast poly envelope + minimax sincos</label>
   <label class="check"><input type="checkbox" id="edgeAA" checked>Smooth silhouette edge coverage</label>
   <label class="check"><input type="checkbox" id="uvtex" checked>Per-pixel UV textures (textured models)</label>
@@ -55,12 +67,14 @@
   <label>Soft lamp <span id="softVal">0.00</span><input type="range" id="soft" min="0" max="0.25" step="0.01" value="0"></label>
   <div class="row">
     <button id="benchBtn">Measure 1080p</button>
+    <button id="vrsBenchBtn">VRS Bench</button>
     <button id="saveRsi">Save .rsi</button>
     <button id="loadRsi">Load .rsi</button>
   </div>
   <input id="fileIn" type="file" accept=".rsi" style="display:none">
   <div id="stats">Starting WebGPU compute engine…</div>
 </div>
+<pre id="vrsOut" style="display:none;position:fixed;right:14px;top:14px;max-width:52vw;max-height:calc(100vh - 28px);overflow:auto;margin:0;padding:10px 12px;background:#13151bf0;border:1px solid var(--line);border-radius:8px;color:var(--ink);font:11.5px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap;z-index:5"></pre>
 <div id="error" role="alert"></div>
 <script type="module">
 import { SHADER_BUILD, SHADER_CULL_INST, SHADER_PROJECT, SHADER_PROJECT_F16, SHADER_SCAN, SHADER_BIN, SHADER_GI_GATHER, SHADER_GI_SPREAD, SHADER_RESOLVE, SHADER_RESOLVE_F16, SHADER_BLIT, SHADER_TRI } from './compute-engine.js';
@@ -1090,10 +1104,12 @@ async function start() {
   const pBin = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_BIN }), entryPoint: 'csBin' } });
   const pGiGather = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_GI_GATHER }), entryPoint: 'csGiGather' } });
   const pGiSpread = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_GI_SPREAD }), entryPoint: 'csGiSpread' } });
-  const pDraw = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('draw') }), entryPoint: 'csMain' } });
+  const pDraw = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('draw', false) }), entryPoint: 'csMain' } });
+  const pDrawVrs = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('draw', true) }), entryPoint: 'csMain' } });
   const pShadow = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('shadow') }), entryPoint: 'csMain' } });
   const pProbe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('probe') }), entryPoint: 'csMain' } });
-  const pDraw16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('draw') }), entryPoint: 'csMain' } }) : null;
+  const pDraw16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('draw', false) }), entryPoint: 'csMain' } }) : null;
+  const pDraw16Vrs = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('draw', true) }), entryPoint: 'csMain' } }) : null;
   const pShadow16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('shadow') }), entryPoint: 'csMain' } }) : null;
   const pProbe16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('probe') }), entryPoint: 'csMain' } }) : null;
 
@@ -1114,8 +1130,8 @@ async function start() {
 
   const MAX_LOGICAL = 260000, MAX_TILES = 65536, MAX_REFS = 6 * 1024 * 1024, SH_RES = 1024;
   const GI_K = 1024, GI_M = 384, GI_G = 8, GI_CELLS = GI_G ** 3;
-  const camUbo = mkBuf(336, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const shUbo = mkBuf(336, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const camUbo = mkBuf(352, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const shUbo = mkBuf(352, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const giUbo = mkBuf(128, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const triUbo = mkBuf(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const projPktsBuf = mkBuf(MAX_LOGICAL * 112, GPUBufferUsage.STORAGE);
@@ -1165,11 +1181,12 @@ async function start() {
   let giPing = 0, giGridMin = [0,0,0], giGridSpan = 1, giNk = 0, giDiscR = .1, giInvReach2 = 4, giFrames = 0, giReset = true;
 
   const shadowTex = device.createTexture({ size: [SH_RES, SH_RES], format: 'r32float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
-  let outTex = null, triDepth = null, blitBind = null, drawBind = null, drawBind16 = null;
+  let outTex = null, triDepth = null, blitBind = null, drawBind = null, drawBindVrs = null, drawBind16 = null, drawBind16Vrs = null;
   const opts = { lodMinPx: 5.5,
     // gaze-following detail: x, y as fractions of the picture; ppd pixels per degree of the assumed viewer; slope growth of packet
-    // spacing per degree; e0 degrees kept at full detail; cap largest spacing ratio; minKeep fewest packets per instance
-    fov: { on: false, x: .5, y: .5, ppd: 40, slope: .88, e0: .2, cap: 1.8, minKeep: 300 } };
+    // spacing per degree; e0 degrees kept at full detail; cap largest spacing ratio; minKeep fewest packets per instance;
+    // vrs: 0 off / 1 on (1 shaded pixel per b x b peripheral block, independent of packet thinning); fill: 0 copy, 1 filter, 2 filter+pkt noise; skipR2Ecc: deg (0 off)
+    fov: { on: false, vrs: 0, fill: 0, skipR2Ecc: 0, x: .5, y: .5, ppd: 40, slope: .88, e0: .2, cap: 1.8, minKeep: 300 } };
 
   const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 20 });
   const qres = stamps && mkBuf(20 * 8, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC);
@@ -1178,18 +1195,18 @@ async function start() {
   function rebuildDrawBinds() {
     if (!outTex) return;
     const av = atlasTex.createView({ dimension: '2d-array' });
-    drawBind = device.createBindGroup({ layout: pDraw.getBindGroupLayout(0), entries: [
+    const drawEntries = [
       { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
       { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
       { binding: 4, resource: outTex.createView() }, { binding: 5, resource: shadowTex.createView() },
       { binding: 6, resource: { buffer: projGiBuf } }, { binding: 7, resource: { buffer: pktUvBuf } },
-      { binding: 8, resource: av }, { binding: 9, resource: atlasSmp }] });
-    if (pDraw16) drawBind16 = device.createBindGroup({ layout: pDraw16.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
-      { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
-      { binding: 4, resource: outTex.createView() }, { binding: 5, resource: shadowTex.createView() },
-      { binding: 6, resource: { buffer: projGiBuf } }, { binding: 7, resource: { buffer: pktUvBuf } },
-      { binding: 8, resource: av }, { binding: 9, resource: atlasSmp }] });
+      { binding: 8, resource: av }, { binding: 9, resource: atlasSmp }];
+    drawBind = device.createBindGroup({ layout: pDraw.getBindGroupLayout(0), entries: drawEntries });
+    drawBindVrs = device.createBindGroup({ layout: pDrawVrs.getBindGroupLayout(0), entries: drawEntries });
+    if (pDraw16) {
+      drawBind16 = device.createBindGroup({ layout: pDraw16.getBindGroupLayout(0), entries: drawEntries });
+      drawBind16Vrs = device.createBindGroup({ layout: pDraw16Vrs.getBindGroupLayout(0), entries: drawEntries });
+    }
     triBind = device.createBindGroup({ layout: pTri.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: av }, { binding: 2, resource: atlasSmp }] });
   }
@@ -1198,7 +1215,8 @@ async function start() {
     outTex?.destroy(); triDepth?.destroy();
     outTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
     triDepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
-    blitBind = device.createBindGroup({ layout: pBlit.getBindGroupLayout(0), entries: [{ binding: 0, resource: outTex.createView() }] });
+    blitBind = device.createBindGroup({ layout: pBlit.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: outTex.createView() }, { binding: 1, resource: { buffer: camUbo } }] });
     rebuildDrawBinds();
   }
 
@@ -1546,6 +1564,7 @@ async function start() {
     const fogOn = $('fog').checked ? (curScene.def.fog || 0) : 0;
     const cullOn = $('frustumCull').checked ? 1 : 0;
     const lodOn = $('progLod').checked ? 1 : 0;
+    const needGaze = !isShadow && (opts.fov.on || opts.fov.vrs || (opts.fov.skipR2Ecc || 0) > 0);
     device.queue.writeBuffer(ub, 0, new Float32Array([
       ...basis.pos, tanX, ...basis.right, tanY, ...basis.up, .05, ...basis.fwd, 50,
       w, h, tx, ty, K, 40, 2.6, isShadow ? 1.15 : 1.0,
@@ -1557,7 +1576,8 @@ async function start() {
       giOn, fogOn, $('fastKernel').checked ? 1 : 0, isShadow ? 0 : +$('mode').value,
       cullOn, lodOn, opts.lodMinPx, curScene.insts.length,
       !isShadow && hasAtlas && $('uvtex').checked ? 1 : 0, atlasSize * 2 * tanY / h, 0, 0,
-      ...(!isShadow && opts.fov.on ? [opts.fov.x * w, opts.fov.y * h, opts.fov.ppd, opts.fov.slope, opts.fov.cap, opts.fov.e0, opts.fov.minKeep, 0] : [0, 0, 0, 0, 0, 0, 0, 0]),
+      ...(needGaze ? [opts.fov.x * w, opts.fov.y * h, opts.fov.on ? opts.fov.ppd : 0, opts.fov.slope, opts.fov.cap, opts.fov.e0, opts.fov.minKeep, 0] : [0, 0, 0, 0, 0, 0, 0, 0]),
+      ...(!isShadow ? [opts.fov.vrs ? 1 : 0, opts.fov.fill | 0, opts.fov.ppd, opts.fov.skipR2Ecc || 0] : [0, 0, 0, 0]),
     ]));
     return { tx, ty };
   }
@@ -1653,8 +1673,11 @@ async function start() {
       cs.setPipeline(pGiSpread); cs.setBindGroup(0, giPing === 0 ? giSpreadBindA : giSpreadBindB); cs.dispatchWorkgroups(Math.ceil(logicalCount / 64)); cs.end();
       giPing ^= 1; giReset = false; if (giFrames > 0) giFrames--;
     }
+    const useVrsPipe = !!opts.fov.vrs;
+    const rPipe = f16 ? (useVrsPipe ? pDraw16Vrs : pDraw16) : (useVrsPipe ? pDrawVrs : pDraw);
+    const rBind = f16 ? (useVrsPipe ? drawBind16Vrs : drawBind16) : (useVrsPipe ? drawBindVrs : drawBind);
     const { tx, ty } = writeCamUniforms(camUbo, cb, w, h, .8, false);
-    encodeComputeView(enc, camUbo, cullCamBind, f16 ? pProj16 : pProj, f16 ? projCamBind16 : projCamBind, scanCamBind, binCamBind, f16 ? pDraw16 : pDraw, f16 ? drawBind16 : drawBind, tx, ty, timed ? 0 : -1);
+    encodeComputeView(enc, camUbo, cullCamBind, f16 ? pProj16 : pProj, f16 ? projCamBind16 : projCamBind, scanCamBind, binCamBind, rPipe, rBind, tx, ty, timed ? 0 : -1);
     const rp = enc.beginRenderPass({
       colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
       ...(timed ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 6, endOfPassWriteIndex: 7 } } : {}),
@@ -1789,8 +1812,13 @@ async function start() {
       await device.queue.onSubmittedWorkDone(); render(false, false, w, h);
       g2.drawImage(canvas, 0, 0); const d = g2.getImageData(0, 0, w, h).data, L = new Float32Array(w * h);
       for (let i = 0; i < w * h; i++) L[i] = (.2126 * d[i*4] + .7152 * d[i*4+1] + .0722 * d[i*4+2]) / 255; return L; };
-    opts.fov.on = false; const full = await shot();
+    opts.fov.on = false; opts.fov.vrs = 0; opts.fov.skipR2Ecc = 0; const full = await shot();
     opts.fov.on = true; opts.fov.cap = 1.8; const thin18 = await shot(); opts.fov.cap = 3; const thin3 = await shot();
+    opts.fov.on = false; opts.fov.vrs = 1;
+    opts.fov.fill = 0; const vrsCopy = await shot();
+    opts.fov.fill = 1; const vrsFilter = await shot();
+    opts.fov.fill = 2; const vrsNoise = await shot();
+    opts.fov.vrs = 0; opts.fov.skipR2Ecc = 2; const skipR2_2 = await shot();
     Object.assign(opts.fov, keepFov); $('anim').checked = keepAnim; canvas.width = keepW; canvas.height = keepH; ensureScreen(keepW, keepH); shadowDirty = true;
     const ppd = opts.fov.ppd, gx = gaze[0] * w, gy = gaze[1] * h, W1 = w + 1;
     const ecc = (x, y) => Math.hypot(x - gx, y - gy) / ppd, blk = e => e < 2 ? 1 : e < 5 ? 2 : e < 10 ? 4 : 8;
@@ -1821,7 +1849,111 @@ async function start() {
       const sum = (a, i0, i1) => { let v = 0; for (let i = i0; i < i1; i++) v += a[i]; return v; };
       return { mean: +(d[0] / ref.length).toFixed(4), contrastPct: +(100 * d[1] / t[1]).toFixed(1), midPct: +(100 * sum(d, 2, 6) / sum(t, 2, 6)).toFixed(1), coarsePct: +(100 * sum(d, 6, 10) / sum(t, 6, 10)).toFixed(1) }; };
     return { scene: curName, w, h, ppd, windows: ref.length, shadedShare: +(shaded / (w * h)).toFixed(3),
-      thin18: score(thin18), thin3: score(thin3), blocky: score(blocky), smooth: score(smooth), filled: score(filled) };
+      thin18: score(thin18), thin3: score(thin3), blocky: score(blocky), smooth: score(smooth), filled: score(filled),
+      vrsCopy: score(vrsCopy), vrsFilter: score(vrsFilter), vrsNoise: score(vrsNoise), skipR2_2: score(skipR2_2) };
+  }
+
+  // GPU timing for peripheral variable-rate shading (vrs off vs fills 0/1/2 + optional skipR2).
+  // Reports both median and mean across n frames to expose 0.1 ms timestamp quantisation.
+  async function vrsCompare(w = 1920, h = 1080, gaze = [.5, .5], n = 40) {
+    if (!stamps) return null;
+    const keepW = canvas.width, keepH = canvas.height, keepAnim = $('anim').checked, keepFov = { ...opts.fov };
+    $('anim').checked = false; canvas.width = w; canvas.height = h; ensureScreen(w, h);
+    opts.fov.x = gaze[0]; opts.fov.y = gaze[1]; opts.fov.on = false;
+    const med = a => +a.slice().sort((x, y) => x - y)[a.length >> 1].toFixed(3);
+    const mean = a => +(a.reduce((s, v) => s + v, 0) / a.length).toFixed(3);
+    const measure = async forceAll => {
+      shadowDirty = true; giFrames = $('gi').checked ? 10 : 0; giReset = true;
+      for (let s = 0; s < (!forceAll && $('gi').checked ? 14 : 4); s++) render(false, false, w, h);
+      await device.queue.onSubmittedWorkDone();
+      const tot = [], res = [], bl = [];
+      for (let i = 0; i < n + 6; i++) {
+        const { didSh, didGi } = render(forceAll, true, w, h);
+        await qread.mapAsync(GPUMapMode.READ);
+        const q = new BigUint64Array(qread.getMappedRange().slice(0));
+        qread.unmap();
+        if (i >= 6) {
+          const p = Number(q[1]-q[0])/1e6, b = Number(q[3]-q[2])/1e6, r = Number(q[5]-q[4])/1e6, l = Number(q[7]-q[6])/1e6;
+          const sh = didSh ? (Number(q[9]-q[8]) + Number(q[11]-q[10]) + Number(q[13]-q[12])) / 1e6 : 0;
+          const gi = didGi ? (Number(q[15]-q[14]) + Number(q[17]-q[16])) / 1e6 : 0;
+          tot.push(p + b + r + l + sh + gi); res.push(r); bl.push(l);
+        }
+      }
+      return { totalMean: mean(tot), totalMed: med(tot), resolveMean: mean(res), resolveMed: med(res), blitMean: mean(bl) };
+    };
+    const cases = [
+      ['off',       { vrs: 0, fill: 0, skipR2Ecc: 0 }],
+      ['copy',      { vrs: 1, fill: 0, skipR2Ecc: 0 }],
+      ['filter',    { vrs: 1, fill: 1, skipR2Ecc: 0 }],
+      ['noise',     { vrs: 1, fill: 2, skipR2Ecc: 0 }],
+      ['skipR2_2',  { vrs: 0, fill: 0, skipR2Ecc: 2 }],
+      ['skipR2_5',  { vrs: 0, fill: 0, skipR2Ecc: 5 }],
+      ['noise_r2',  { vrs: 1, fill: 2, skipR2Ecc: 2 }],
+    ];
+    const rows = {};
+    for (const [name, cfg] of cases) {
+      Object.assign(opts.fov, cfg);
+      rows[name] = { stat: await measure(false), dyn: await measure(true) };
+    }
+    Object.assign(opts.fov, keepFov); $('anim').checked = keepAnim; canvas.width = keepW; canvas.height = keepH; ensureScreen(keepW, keepH); shadowDirty = true;
+    return { scene: curName, w, h, f16: hasF16 && $('useF16').checked && (curScene.maxObjId ?? 0) <= 2048, n, gaze, ppd: opts.fov.ppd, rows };
+  }
+
+  // Temporal flicker under a slow camera orbit (stepDeg per frame, frames steps):
+  // mean absolute luminance change per pixel between consecutive frames in the periphery (>= 2 deg), plus per-band breakdown.
+  async function flickerCompare(w = 1920, h = 1080, gaze = [.5, .5], stepDeg = .2, frames = 30) {
+    const keepW = canvas.width, keepH = canvas.height, keepAnim = $('anim').checked, keepFov = { ...opts.fov }, keepYaw = cam.yaw;
+    $('anim').checked = false; canvas.width = w; canvas.height = h; ensureScreen(w, h);
+    opts.fov.x = gaze[0]; opts.fov.y = gaze[1]; opts.fov.on = false; opts.fov.skipR2Ecc = 0;
+    const c2 = new OffscreenCanvas(w, h), g2 = c2.getContext('2d', { willReadFrequently: true });
+    const ppd = opts.fov.ppd, gx = gaze[0] * w, gy = gaze[1] * h;
+    const bandIdx = new Uint8Array(w * h);
+    const bandCnt = new Float64Array(4); // 0: <2 (fovea), 1: 2-5, 2: 5-10, 3: >=10
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const e = Math.hypot(x - gx, y - gy) / ppd;
+      const b = e < 2 ? 0 : e < 5 ? 1 : e < 10 ? 2 : 3;
+      bandIdx[y * w + x] = b; bandCnt[b]++;
+    }
+    const periphCnt = bandCnt[1] + bandCnt[2] + bandCnt[3];
+    const stepRad = stepDeg * Math.PI / 180;
+    const runCfg = async cfg => {
+      Object.assign(opts.fov, cfg);
+      cam.yaw = keepYaw; shadowDirty = true; giFrames = $('gi').checked ? 10 : 0; giReset = true;
+      for (let s = 0; s < 14; s++) render(false, false, w, h);
+      await device.queue.onSubmittedWorkDone();
+      let prev = null;
+      const sumBand = new Float64Array(4);
+      for (let f = 0; f < frames; f++) {
+        cam.yaw = keepYaw + f * stepRad;
+        render(false, false, w, h);
+        g2.drawImage(canvas, 0, 0);
+        await device.queue.onSubmittedWorkDone();
+        const d = g2.getImageData(0, 0, w, h).data, cur = new Float32Array(w * h);
+        for (let i = 0; i < w * h; i++) cur[i] = (.2126 * d[i*4] + .7152 * d[i*4+1] + .0722 * d[i*4+2]) / 255;
+        if (prev) {
+          for (let i = 0; i < w * h; i++) sumBand[bandIdx[i]] += Math.abs(cur[i] - prev[i]);
+        }
+        prev = cur;
+      }
+      const pairs = frames - 1;
+      const periph = (sumBand[1] + sumBand[2] + sumBand[3]) / (periphCnt * pairs);
+      return {
+        periph: +periph.toFixed(5),
+        fovea: +(sumBand[0] / (bandCnt[0] * pairs)).toFixed(5),
+        b2_5: +(sumBand[1] / (bandCnt[1] * pairs)).toFixed(5),
+        b5_10: +(sumBand[2] / (bandCnt[2] * pairs)).toFixed(5),
+        b10up: +(sumBand[3] / (bandCnt[3] * pairs)).toFixed(5),
+      };
+    };
+    const out = {
+      scene: curName, w, h, stepDeg, frames, ppd,
+      full: await runCfg({ vrs: 0, fill: 0 }),
+      copy: await runCfg({ vrs: 1, fill: 0 }),
+      filter: await runCfg({ vrs: 1, fill: 1 }),
+      noise: await runCfg({ vrs: 1, fill: 2 }),
+    };
+    cam.yaw = keepYaw; Object.assign(opts.fov, keepFov); $('anim').checked = keepAnim; canvas.width = keepW; canvas.height = keepH; ensureScreen(keepW, keepH); shadowDirty = true;
+    return out;
   }
 
   function buildCurrentTriWorldPos(sc) {
@@ -1943,14 +2075,50 @@ async function start() {
       `FastPoly static: ${r.fastStatic.total} ms | dyn: ${r.fastDyn.total} ms (res ${r.fastDyn.resolve})\n` +
       `Triangles: ${r.tri} ms | Screen+Sh VRAM: ${r.screenVramMB} MB`;
   });
+  async function runVrsSuite(includeF32 = false) {
+    const outEl = $('vrsOut');
+    outEl.style.display = 'block';
+    outEl.textContent = `Running VRS suite on ${curName}…`;
+    const res = { scene: curName };
+    res.vrs = await vrsCompare(1920, 1080, [.5, .5], 40);
+    outEl.textContent = `vrsCompare done on ${curName}; running statCompare…`;
+    res.stat = await statCompare(1920, 1080, [.5, .5]);
+    outEl.textContent = `statCompare done on ${curName}; running flickerCompare…`;
+    res.flicker = await flickerCompare(1920, 1080, [.5, .5], .2, 30);
+    if (includeF32) {
+      outEl.textContent = `flickerCompare done; checking f32 path…`;
+      const keepF16 = $('useF16').checked;
+      $('useF16').checked = false;
+      res.vrsF32 = await vrsCompare(1920, 1080, [.5, .5], 20);
+      $('useF16').checked = keepF16;
+    }
+    const json = JSON.stringify(res, null, 2);
+    outEl.textContent = json;
+    outEl.dataset.done = '1';
+    return res;
+  }
+  $('vrsBenchBtn').addEventListener('click', () => runVrsSuite(true));
   $('fovOn').addEventListener('change', () => { opts.fov.on = $('fovOn').checked; });
+  $('vrsOn').addEventListener('change', () => { opts.fov.vrs = $('vrsOn').checked ? 1 : 0; });
+  $('vrsFill').addEventListener('change', () => { opts.fov.fill = +$('vrsFill').value; });
+  $('skipR2').addEventListener('change', () => { opts.fov.skipR2Ecc = +$('skipR2').value; });
   let drag = null;
   canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; });
   canvas.addEventListener('pointermove', e => { if (!drag) { opts.fov.x = e.offsetX / canvas.clientWidth; opts.fov.y = e.offsetY / canvas.clientHeight; return; } cam.yaw -= (e.clientX - drag[0]) * .006; cam.pitch = Math.max(-.8, Math.min(1.45, cam.pitch + (e.clientY - drag[1]) * .006)); drag = [e.clientX, e.clientY]; });
   for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => drag = null);
   canvas.addEventListener('wheel', e => { e.preventDefault(); cam.dist = Math.max(1.2, Math.min(18, cam.dist * Math.exp(e.deltaY * .001))); }, { passive: false });
 
-  await loadScene(new URLSearchParams(location.search).get('scene') || 'show');
+  const q = new URLSearchParams(location.search);
+  if (q.get('hideui') === '1') $('panel').style.display = 'none';
+  if (q.has('anim')) $('anim').checked = q.get('anim') !== '0';
+  if (q.has('f16')) $('useF16').checked = q.get('f16') !== '0';
+  if (q.has('vrs')) { opts.fov.vrs = +q.get('vrs') ? 1 : 0; $('vrsOn').checked = !!opts.fov.vrs; }
+  if (q.has('fill')) { opts.fov.fill = +q.get('fill') | 0; $('vrsFill').value = String(opts.fov.fill); }
+  if (q.has('skipr2')) { opts.fov.skipR2Ecc = +q.get('skipr2') || 0; $('skipR2').value = String(opts.fov.skipR2Ecc); }
+  await loadScene(q.get('scene') || 'show');
+  if (q.get('vrsbench') === '1') {
+    setTimeout(() => runVrsSuite(q.get('f32') !== '0'), 200);
+  }
   let last = performance.now(), avg = 16, statAt = 0;
   function loop(ms) {
     requestAnimationFrame(loop);
@@ -1964,7 +2132,7 @@ async function start() {
         `Screen+Sh VRAM: ${((canvas.width*canvas.height*4 + SH_RES*SH_RES*4)/1048576).toFixed(1)} MB (zero MRT stack)`;
     }
   }
-  window.eng = { loadScene, bench, fovCompare, statCompare, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
+  window.eng = { loadScene, bench, fovCompare, statCompare, vrsCompare, flickerCompare, runVrsSuite, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
   requestAnimationFrame(loop);
 }
 start().catch(e => { console.error(e); fail(e.message); });
