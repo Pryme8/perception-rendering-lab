@@ -1451,7 +1451,7 @@ async function start() {
 
     let maxObjId = 0;
     for (const it of insts) if (it.objId > maxObjId) maxObjId = it.objId;
-    curScene = { def, insts, builtParts, triWorldPos, hasCrease: def.parts.some(p => p.crease > 0), maxObjId };
+    curScene = { def, insts, builtParts, refSoups: builtParts.map(b => b.soup ?? null), triWorldPos, hasCrease: def.parts.some(p => p.crease > 0), maxObjId };
     cam.yaw = def.cam.yaw; cam.pitch = def.cam.pitch; cam.dist = def.cam.dist; cam.target = [0, 0, 0];
     $('gi').checked = (def.gi ?? 0) > 0; $('fog').checked = (def.fog ?? 0) > 0;
     updateGiGatherers();
@@ -1666,6 +1666,26 @@ async function start() {
       gaussStatic, gaussDyn, fastStatic, fastDyn, tri: tri.total };
   }
 
+  function buildCurrentTriWorldPos(sc) {
+    const soups = sc.refSoups;
+    if (!soups || !soups.some(Boolean)) return sc.triWorldPos;
+    let total = 0;
+    for (const it of sc.insts) { const sp = soups[it.part]; if (sp) total += sp.nT * 3; }
+    if (!total) return sc.triWorldPos;
+    const out = new Float32Array(total * 3);
+    let tv = 0;
+    for (const it of sc.insts) {
+      const sp = soups[it.part]; if (!sp) continue;
+      for (let i = 0; i < sp.nT * 3; i++, tv++) {
+        const wp = qRot(it.quat, [sp.pos[i*3], sp.pos[i*3+1], sp.pos[i*3+2]]);
+        out[tv*3] = wp[0] * it.scale + it.pos[0];
+        out[tv*3+1] = wp[1] * it.scale + it.pos[1];
+        out[tv*3+2] = wp[2] * it.scale + it.pos[2];
+      }
+    }
+    return out;
+  }
+
   async function measureAccuracy(rays = 5000, w = 1280, h = 800, fastK = false) {
     const keepAnim = $('anim').checked, keepFk = $('fastKernel').checked;
     $('anim').checked = false; $('fastKernel').checked = fastK;
@@ -1687,7 +1707,7 @@ async function start() {
     probeRead.unmap(); probeBuf.destroy(); probeRead.destroy();
     $('anim').checked = keepAnim; $('fastKernel').checked = keepFk;
 
-    const q = curScene.triWorldPos, tanY = Math.tan(.4), tanX = tanY * (w / h), rnd = seeded(5);
+    const q = buildCurrentTriWorldPos(curScene), tanY = Math.tan(.4), tanX = tanY * (w / h), rnd = seeded(5);
     let both = 0, holes = 0, extra = 0, off = 0, sq = 0, ssq = 0, worst = 0, sworst = 0;
     const errs = [];
     for (let s = 0; s < rays; s++) {
@@ -1724,11 +1744,14 @@ async function start() {
   }
 
   async function testRSI() {
+    const prevSoups = curScene.refSoups, prevTri = curScene.triWorldPos;
     const enc = await encodeRSI(curScene);
     const dec = await decodeRSI(enc.bytes);
     const logical = logicalCount, canon = canonicalCount;
     const rawRspBytes = logical * 16;
     await mountDef(dec.def, curName + '.rsi');
+    if (prevSoups?.some(Boolean)) curScene.refSoups = prevSoups;
+    if (!curScene.triWorldPos.length && prevTri?.length) curScene.triWorldPos = prevTri;
     return { scene: curName, logical, canon, instances: dec.def.instances.length,
       rsiBytes: enc.bytes.byteLength, bytesPerLogicalPkt: +(enc.bytes.byteLength / logical).toFixed(3),
       vsFlatRspRatio: +(rawRspBytes / enc.bytes.byteLength).toFixed(2),
