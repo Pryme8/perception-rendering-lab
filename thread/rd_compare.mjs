@@ -16,7 +16,7 @@ process.env.RSI5_NO_RUN = '1';
 const S = await import('./subdiv_compress.mjs');
 const { cases, buildPoissonBase, octEncI16, octDecI16, toU8Col, dracoEncMod: E, dracoDecMod: D, FIT } = S;
 const { fastWalkIds } = await import('./fast_thread.mjs');
-const { initSubdivWasm, encodePacketsSubdivWasm, decodePacketsSubdivWasm } = await import('./packet_carc.mjs');
+const { initSubdivWasm, encodePacketsSubdivWasm, decodePacketsSubdivWasm, decodePacketsSubdivCARC } = await import('./packet_carc.mjs');
 await initSubdivWasm();
 
 const deg = 180 / Math.PI;
@@ -70,7 +70,7 @@ function dracoMesh(m, qp, qn) {
   const n = g.num_points(), r = { bytes: len, n, P: readAttr(dec, g, D.POSITION, n, 3), N: readAttr(dec, g, D.NORMAL, n, 3) }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
 }
 
-function rsi5(c) {
+function rsi5(c, posBits = 16, norBits = 16) {
   const { surf, target, lv0 } = c, base0 = buildPoissonBase(surf, lv0, 11), ord = fastWalkIds(base0.posF, Array.from({ length: base0.n }, (_, i) => i), -1);
   const lv0Recs = new Int32Array(base0.n * 8); for (let k = 0; k < base0.n; k++) lv0Recs.set(base0.recs.subarray(ord[k]*8, ord[k]*8 + 8), k * 8);
   const origin = [surf.x0, surf.y0, surf.z0];
@@ -81,26 +81,35 @@ function rsi5(c) {
     if (surf.isMesh) { nE = hit.n; cE = hit.col; } else { const q = [0, 0, 0]; q[bAx] = bW; q[cAx] = cW; q[ax] = origin[ax] + axQ / 65535 * surf.span; nE = surf.normal(q[0], q[1], q[2]); cE = surf.color(q[0], q[1], q[2], nE); }
     const [u, v] = octEncI16(nE[0], nE[1], nE[2]); return { axQ, qnu: u, qnv: v, cr: toU8Col(cE[0]), cg: toU8Col(cE[1]), cb: toU8Col(cE[2]) };
   };
-  const r = encodePacketsSubdivWasm(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72 }), d = decodePacketsSubdivWasm(r.bytes), n = d.n;
+  const r = encodePacketsSubdivWasm(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72, posBits, norBits });
+  const d = decodePacketsSubdivWasm(r.bytes), n = d.n;
+  // Verify 100% bit-exact JS/WASM cross-decode on every (posBits, norBits) setting!
+  const dJs = decodePacketsSubdivCARC(r.bytes);
+  for (let i = 0; i < n * 8; i++) if (d.recs[i] !== r.recs[i] || dJs.recs[i] !== r.recs[i]) throw new Error(`RSI5(${posBits},${norBits}) mismatch at ${i>>3}:${i&7}`);
   const P = new Float32Array(n * 3), N = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const o = i * 8; for (let k = 0; k < 3; k++) P[i*3+k] = origin[k] + d.recs[o+k] / 65535 * surf.span; N.set(octDecI16(d.recs[o+3], d.recs[o+4]), i * 3); }
   return { bytes: r.bytes.byteLength, n, P, N };
 }
 
 const SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], [16, 10], [16, 14]];   // [position bits, normal bits]
+const RSI5_SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], [16, 10], [16, 14], [16, 16]];
 const row = (name, r, e) => console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} |`);
 
 for (const c of cases.filter(c => c.target === 12000 && c.meshRef)) {
   const { surf, meshRef: m } = c, cell = Math.sqrt(surf.area / 12000) * 2;
   console.log(`\n### ${c.label}\n\n| Method | points | file KB | B/pt | surface err RMS % | max % | normal err RMS deg |\n|---|---:|---:|---:|---:|---:|---:|`);
-  const r5 = rsi5(c);
   // truth for mesh surfaces: a dense sampling of the mesh with its interpolated normals
   let oP = null, oN = null;
   if (surf.isMesh) { let s = 99; const rnd = () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32); const K = 400000; oP = new Float32Array(K * 3); oN = new Float32Array(K * 3);
     for (let i = 0; i < K; i++) { const q = surf.sampleWithAttrs(rnd); oP.set(q.p, i * 3); oN.set(q.n, i * 3); } }
   const tcell = surf.isMesh ? Math.sqrt(surf.area / 400000) * 3 : cell;
-  row('**RSI5**', r5, errors(surf, r5.n, r5.P, r5.N, oP, oN, tcell));
-  const pois = buildPoissonBase(surf, r5.n, 11), n = pois.n, pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Uint8Array(n * 3);
+  let r5Full = null;
+  for (const [qp, qn] of RSI5_SETTINGS) {
+    const r5 = rsi5(c, qp, qn);
+    if (qp === 16 && qn === 16) r5Full = r5;
+    row(`**RSI5, pos ${qp} bits, normal ${qn}**`, r5, errors(surf, r5.n, r5.P, r5.N, oP, oN, tcell));
+  }
+  const pois = buildPoissonBase(surf, r5Full.n, 11), n = pois.n, pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Uint8Array(n * 3);
   for (let i = 0; i < n; i++) { pos.set(pois.posF.subarray(i*3, i*3+3), i * 3); nor.set(octDecI16(pois.recs[i*8+3], pois.recs[i*8+4]), i * 3); col.set([pois.recs[i*8+5], pois.recs[i*8+6], pois.recs[i*8+7]], i * 3); }
   for (const [qp, qn] of SETTINGS) { const r = dracoKD(pos, nor, col, n, qp, qn); row(`Draco KD, pos ${qp} bits, normal ${qn}`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
   for (const [qp, qn] of SETTINGS) { const r = dracoMesh(m, qp, qn); row(`Draco mesh, pos ${qp} bits, normal ${qn}`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }

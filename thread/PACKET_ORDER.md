@@ -279,6 +279,22 @@ Measured via `node thread/subdiv_compress.mjs` on analytic surfaces (`12k` & `48
 | `knot (48k)` | 9.16 (`8.8 ms`; on RSI5: 9.14) | 3.69 (`173.0 KB`, `31.5 ms`) | 7.77 | **`0.89` (`41.8 KB`)** | **`10.26×`** | **`4.13×`** (`4.13×`/pt) | `0.00096%` | **1180 / 257 ms** (`663 ms`) |
 | `organic-mesh (48k)` | 9.09 (`9.6 ms`; on RSI5: 9.08) | 4.68 (`187.1 KB`, `24.9 ms`) | 7.75 | **`2.56` (`119.9 KB`)** | **`3.56×`** | **`1.56×`** (`1.83×`/pt) | `0.00097%` | **645 / 269 ms** (`715 ms`) |
 
+- **Fair Rate–Distortion comparison against properly-configured Draco Mesh (`node thread/rd_compare.mjs`, 2026-12-24):** In `subdiv_compress.mjs` above, Draco Mesh was fed pre-quantized integers with normals as `GENERIC`, which disabled Draco's built-in normal predictor and inflated Draco Mesh sizes (`45.9 / 61.1 / 62.7 KB`). Running Draco Mesh as intended (float `POSITION` + `NORMAL` attributes with `SetAttributeQuantization`) and adding backward-compatible variable bit depth (`posBits = 10..16`, `norBits = 8..16`) to `RSI5` (both JS and Rust WASM, 100% bit-exact cross-decoded across all 27 settings) gives the full matched-error curve (`12k` pts vs `10.2k–12k` mesh verts):
+
+| Shape (`12k`) | Setting (`pos, nor`) | Surf RMS% | Normal RMS° (`RSI5` / Draco Mesh) | **`RSI5` (KB, B/pt)** | Draco Mesh EB (KB, B/v) | Draco KD (KB) | **`RSI5` vs Draco Mesh (file / pt)** |
+|---|---|---:|---|---:|---:|---:|---:|
+| `sphere` | `10, 8` | `0.062%` | `0.370°` / `0.383°` | **`8.4`** (`0.72`) | `17.4` (`1.73`) | `76.9` | **`2.07×`** (`2.40×`/pt) |
+| `sphere` | `12, 10` | `0.016%` | `0.092°` / `0.109°` | **`8.2`** (`0.70`) | `20.8` (`2.08`) | `95.2` | **`2.54×`** (`2.97×`/pt) |
+| `sphere` | `16, 10` / `16, 16` | `0.001%` | `0.093°` / `0.109°` (`0.001°`) | **`9.2` / `8.8`** (`0.79`/`0.75`) | `35.2` (`3.52`) | `115.4` | **`3.83×`–`4.00×`** (`4.46×`/pt) |
+| `knot` | `10, 8` | `0.061%` | `0.387°` / `0.428°` | **`10.2`** (`0.87`) | `20.5` (`1.75`) | `79.6` | **`2.01×`** (`2.01×`/pt) |
+| `knot` | `12, 10` | `0.015%` | `0.097°` / `0.106°` | **`11.1`** (`0.94`) | `26.0` (`2.22`) | `97.9` | **`2.34×`** (`2.34×`/pt) |
+| `knot` | `16, 10` / `16, 14` | `0.001%` | `0.093°` / `0.092°` (`0.006°`/`0.007°`) | **`14.0` / `16.7`** (`1.20`/`1.42`) | `42.4` / `49.8` | `118.7` / `133.1` | **`3.03×` / `2.98×`** |
+| `organic-mesh` | `10, 8` | `0.062%` | `0.656°` / `0.668°` | **`12.9`** (`1.10`) | `20.1` (`2.01`) | `79.6` | **`1.56×`** (`1.83×`/pt) |
+| `organic-mesh` | `12, 8` / `12, 10` | `0.016%` | `0.649°` / `0.657°` (`0.545°`/`0.555°`) | **`13.9` / `17.9`** (`1.19`/`1.53`) | `25.3` / `26.2` | `91.2` / `98.3` | **`1.82×` / `1.46×`** (`2.13×`/`1.71×`/pt) |
+| `organic-mesh` | `14, 10` | `0.004%` | `0.544°` / `0.556°` | **`20.3`** (`1.73`) | `32.9` (`3.29`) | `108.8` | **`1.62×`** (`1.90×`/pt) |
+| `organic-mesh` | `16, 10` / `16, 14` | `0.001%` | `0.546°` / `0.556°` (`0.539°`/`0.549°`) | **`23.3` / `34.5`** (`1.99`/`2.95`) | `40.7` / `41.9` | `117.8` / `133.6` | **`1.75×` / `1.21×`** (`2.05×`/`1.42×`/pt) |
+
+  *(Quote these `rd_compare.mjs` ratios, not the handicapped `subdiv_compress.mjs` Draco Mesh column. Still owed: real scanned meshes with real textures/vertex colors.)*
 - **Key caveats (honest scope):**
   1. `RSI5` compresses *generated* Resonant surface packet clouds (where the encoder controls packet placement on a mesh or analytic surface, e.g. converting a mesh to `.rsi`). For *arbitrary pre-existing* scattered point clouds (LiDAR, external `.splat` scans) whose exact lateral coordinates must be preserved verbatim, `RSI4`/`Pred+CARC` (`5.00–6.23 B/pt` on surfaces, `2.66 B/pt` on LiDAR) remains the applicable codec.
   2. For flat low-poly meshes (`cube`, `arch-tower`), a raw indexed triangle mesh needs only `8–176` vertices (`< 1 KB`), whereas `RSI5` compresses `12,000` oriented surface packets; the Draco Mesh (Edgebreaker) column compares curved/sculpted meshes at matched vertex density (`10k–48k` vertices). On `organic-mesh`, `nor` stays higher (`1.77–2.27 B/pt`) because piecewise-linear triangle normals have $C^0$ slope kinks across triangle edges and sharp ridges.

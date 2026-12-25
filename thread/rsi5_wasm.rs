@@ -902,6 +902,27 @@ fn write_u32_le(buf: &mut [u8], off: usize, v: u32) {
     buf[off + 2] = ((v >> 16) & 0xff) as u8; buf[off + 3] = (v >> 24) as u8;
 }
 
+#[inline(always)]
+fn q_pos(v: i32, pos_shift: u32, p_half: i32, p_max: i32) -> i32 {
+    if pos_shift == 0 { return v; }
+    ((v + p_half) >> pos_shift).clamp(0, p_max)
+}
+#[inline(always)]
+fn dq_pos(q: i32, pos_shift: u32) -> i32 {
+    if pos_shift == 0 { return q; }
+    (q << pos_shift).min(65535)
+}
+#[inline(always)]
+fn q_nor(v: i32, nor_shift: u32, n_half: i32, n_max: i32) -> i32 {
+    if nor_shift == 0 { return v; }
+    ((v + n_half) >> nor_shift).clamp(-n_max, n_max)
+}
+#[inline(always)]
+fn dq_nor(q: i32, nor_shift: u32) -> i32 {
+    if nor_shift == 0 { return q; }
+    (q << nor_shift).clamp(-32767, 32767)
+}
+
 // ============================================================ Exported WASM Decoder (ZERO JS calls!)
 #[no_mangle]
 pub unsafe extern "C" fn decode_rsi5(
@@ -911,7 +932,16 @@ pub unsafe extern "C" fn decode_rsi5(
     out_lv_ends_ptr: *mut i32,
 ) -> i32 {
     let bytes = slice::from_raw_parts(in_ptr, in_len);
-    let n_lv = read_u16_le(bytes, 0) as usize;
+    let hdr0 = read_u16_le(bytes, 0) as usize;
+    let n_lv = hdr0 & 31;
+    let pos_shift = ((hdr0 >> 5) & 15) as u32;
+    let nor_shift = ((hdr0 >> 9) & 15) as u32;
+    let eff_pos_bits = 16 - pos_shift;
+    let eff_nor_bits = 16 - nor_shift;
+    let p_max = (65535u32 >> pos_shift) as i32;
+    let p_half = if pos_shift > 0 { 1i32 << (pos_shift - 1) } else { 0 };
+    let n_max = (1i32 << (eff_nor_bits - 1)) - 1;
+    let n_half = if nor_shift > 0 { 1i32 << (nor_shift - 1) } else { 0 };
     let lv0_len = read_u16_le(bytes, 2) as usize;
     let n_total = read_u32_le(bytes, 4) as usize;
     let eff_min_sep_mul = read_u16_le(bytes, 8) as f64 / 1000.0;
@@ -936,22 +966,24 @@ pub unsafe extern "C" fn decode_rsi5(
     let mut bi = [0usize; 20];
     let mut bd = [0.0f64; 20];
     let mut written = 0usize;
-    let (mut p0, mut p1, mut p2) = (32768i32, 32768i32, 32768i32);
+    let p_init = q_pos(32768, pos_shift, p_half, p_max);
+    let (mut p0, mut p1, mut p2) = (p_init, p_init, p_init);
     let mut prev_idx: i32 = -1;
 
     for _ in 0..lv0_len {
         if written >= n_total { break; }
         let idx = written; let o = idx * 8; let no = idx * 3;
-        let x = wrap_add(p0, dec.signed(0 * S_CTX), 16, false);
-        let y = wrap_add(p1, dec.signed(1 * S_CTX), 16, false);
-        let z = wrap_add(p2, dec.signed(2 * S_CTX), 16, false);
+        let xq = wrap_add(p0, dec.signed(0 * S_CTX), eff_pos_bits, false);
+        let yq = wrap_add(p1, dec.signed(1 * S_CTX), eff_pos_bits, false);
+        let zq = wrap_add(p2, dec.signed(2 * S_CTX), eff_pos_bits, false);
+        let x = dq_pos(xq, pos_shift); let y = dq_pos(yq, pos_shift); let z = dq_pos(zq, pos_shift);
         out[o] = x; out[o + 1] = y; out[o + 2] = z;
         let pred = if prev_idx >= 0 {
             let klen = h.knn(x, y, z, 12, 2, &mut bi, &mut bd);
             predict_attrs_subdiv(x, y, z, klen, &bi, &bd, out, nor_c, prev_idx as usize, false)
         } else { [0; 5] };
-        let qnu = wrap_add(pred[0], dec.signed(3 * S_CTX), 16, true);
-        let qnv = wrap_add(pred[1], dec.signed(4 * S_CTX), 16, true);
+        let qnu = dq_nor(wrap_add(q_nor(pred[0], nor_shift, n_half, n_max), dec.signed(3 * S_CTX), eff_nor_bits, true), nor_shift);
+        let qnv = dq_nor(wrap_add(q_nor(pred[1], nor_shift, n_half, n_max), dec.signed(4 * S_CTX), eff_nor_bits, true), nor_shift);
         out[o + 3] = qnu; out[o + 4] = qnv;
         out[o + 5] = wrap_add(pred[2], dec.signed(5 * S_CTX), 8, false);
         out[o + 6] = wrap_add(pred[3], dec.signed(6 * S_CTX), 8, false);
@@ -959,7 +991,7 @@ pub unsafe extern "C" fn decode_rsi5(
         let (dnx, dny, dnz) = oct_dec_i16(qnu, qnv);
         nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
         h.insert(idx, x, y, z);
-        p0 = x; p1 = y; p2 = z; prev_idx = idx as i32; written += 1;
+        p0 = xq; p1 = yq; p2 = zq; prev_idx = idx as i32; written += 1;
     }
     lv_ends[0] = written as i32;
 
@@ -1023,15 +1055,15 @@ pub unsafe extern "C" fn decode_rsi5(
 
                 let klen_h = h.knn(cand[0], cand[1], cand[2], 18, 1, &mut bi, &mut bd);
                 let pred_ax = predict_height_tangent_hermite(ax, b_ax, b_val, c_val, pred_ax0, par_nu, par_nv, n_arr, klen_h.min(14), &bi, &bd, out, nor_c, step);
-                let ax_q = wrap_add(pred_ax, dec.signed(lv_base), 16, false);
+                let ax_q = dq_pos(wrap_add(q_pos(pred_ax, pos_shift, p_half, p_max), dec.signed(lv_base), eff_pos_bits, false), pos_shift);
                 let mut cur_p = [0i32; 3];
                 cur_p[b_ax] = b_val; cur_p[c_ax] = c_val; cur_p[ax] = ax_q;
                 let idx = written; let o = idx * 8; let no = idx * 3;
                 out[o] = cur_p[0]; out[o + 1] = cur_p[1]; out[o + 2] = cur_p[2];
 
                 let pred = predict_attrs_subdiv(cur_p[0], cur_p[1], cur_p[2], klen_h, &bi, &bd, out, nor_c, c, true);
-                let qnu = wrap_add(pred[0], dec.signed(lv_base + 1 * S_CTX), 16, true);
-                let qnv = wrap_add(pred[1], dec.signed(lv_base + 2 * S_CTX), 16, true);
+                let qnu = dq_nor(wrap_add(q_nor(pred[0], nor_shift, n_half, n_max), dec.signed(lv_base + 1 * S_CTX), eff_nor_bits, true), nor_shift);
+                let qnv = dq_nor(wrap_add(q_nor(pred[1], nor_shift, n_half, n_max), dec.signed(lv_base + 2 * S_CTX), eff_nor_bits, true), nor_shift);
                 out[o + 3] = qnu; out[o + 4] = qnv;
                 out[o + 5] = wrap_add(pred[2], dec.signed(lv_base + 3 * S_CTX), 8, false);
                 out[o + 6] = wrap_add(pred[3], dec.signed(lv_base + 4 * S_CTX), 8, false);
@@ -1055,7 +1087,7 @@ pub unsafe extern "C" fn encode_rsi5(
     lv0_ptr: *const i32,
     lv0_len: usize,
     target: usize,
-    n_levels: usize,
+    n_levels_packed: usize,
     min_sep_q: u16,
     step0: u16,
     out_bytes_ptr: *mut u8,
@@ -1064,6 +1096,16 @@ pub unsafe extern "C" fn encode_rsi5(
     out_lv_ends_ptr: *mut i32,
     out_meta_ptr: *mut u32,
 ) -> usize {
+    let n_levels = n_levels_packed & 31;
+    let pos_shift = ((n_levels_packed >> 5) & 15) as u32;
+    let nor_shift = ((n_levels_packed >> 9) & 15) as u32;
+    let eff_pos_bits = 16 - pos_shift;
+    let eff_nor_bits = 16 - nor_shift;
+    let p_max = (65535u32 >> pos_shift) as i32;
+    let p_half = if pos_shift > 0 { 1i32 << (pos_shift - 1) } else { 0 };
+    let n_max = (1i32 << (eff_nor_bits - 1)) - 1;
+    let n_half = if nor_shift > 0 { 1i32 << (nor_shift - 1) } else { 0 };
+
     let lv0_recs = slice::from_raw_parts(lv0_ptr, lv0_len * 8);
     let out = slice::from_raw_parts_mut(out_recs_ptr, target * 8);
     let lv_ends = slice::from_raw_parts_mut(out_lv_ends_ptr, n_levels);
@@ -1095,33 +1137,40 @@ pub unsafe extern "C" fn encode_rsi5(
     let mut snap6 = [0i32; 6];
     let (mut b_occ, mut b_sag, mut b_nor, mut b_col) = (0u64, 0u64, 0u64, 0u64);
     let mut written = 0usize;
-    let (mut p0, mut p1, mut p2) = (32768i32, 32768i32, 32768i32);
+    let p_init = q_pos(32768, pos_shift, p_half, p_max);
+    let (mut p0, mut p1, mut p2) = (p_init, p_init, p_init);
     let mut prev_idx: i32 = -1;
 
     let bs0 = enc.cur_bits();
     for k in 0..lv0_len {
         if written >= target { break; }
         let src_o = k * 8; let idx = written; let o = idx * 8; let no = idx * 3;
-        let x = lv0_recs[src_o]; let y = lv0_recs[src_o + 1]; let z = lv0_recs[src_o + 2];
-        enc.signed(0 * S_CTX, wrap_sub(x, p0, 16));
-        enc.signed(1 * S_CTX, wrap_sub(y, p1, 16));
-        enc.signed(2 * S_CTX, wrap_sub(z, p2, 16));
+        let xq = q_pos(lv0_recs[src_o], pos_shift, p_half, p_max);
+        let yq = q_pos(lv0_recs[src_o + 1], pos_shift, p_half, p_max);
+        let zq = q_pos(lv0_recs[src_o + 2], pos_shift, p_half, p_max);
+        enc.signed(0 * S_CTX, wrap_sub(xq, p0, eff_pos_bits));
+        enc.signed(1 * S_CTX, wrap_sub(yq, p1, eff_pos_bits));
+        enc.signed(2 * S_CTX, wrap_sub(zq, p2, eff_pos_bits));
+        let x = dq_pos(xq, pos_shift); let y = dq_pos(yq, pos_shift); let z = dq_pos(zq, pos_shift);
         out[o] = x; out[o + 1] = y; out[o + 2] = z;
         let pred = if prev_idx >= 0 {
             let klen = h.knn(x, y, z, 12, 2, &mut bi, &mut bd);
             predict_attrs_subdiv(x, y, z, klen, &bi, &bd, out, nor_c, prev_idx as usize, false)
         } else { [0; 5] };
-        let qnu = lv0_recs[src_o + 3]; let qnv = lv0_recs[src_o + 4];
-        enc.signed(3 * S_CTX, wrap_sub(qnu, pred[0], 16));
-        enc.signed(4 * S_CTX, wrap_sub(qnv, pred[1], 16));
+        let qnu_q = q_nor(lv0_recs[src_o + 3], nor_shift, n_half, n_max);
+        let qnv_q = q_nor(lv0_recs[src_o + 4], nor_shift, n_half, n_max);
+        enc.signed(3 * S_CTX, wrap_sub(qnu_q, q_nor(pred[0], nor_shift, n_half, n_max), eff_nor_bits));
+        enc.signed(4 * S_CTX, wrap_sub(qnv_q, q_nor(pred[1], nor_shift, n_half, n_max), eff_nor_bits));
         enc.signed(5 * S_CTX, wrap_sub(lv0_recs[src_o + 5], pred[2], 8));
         enc.signed(6 * S_CTX, wrap_sub(lv0_recs[src_o + 6], pred[3], 8));
         enc.signed(7 * S_CTX, wrap_sub(lv0_recs[src_o + 7], pred[4], 8));
-        for f in 3..8 { out[o + f] = lv0_recs[src_o + f]; }
+        let qnu = dq_nor(qnu_q, nor_shift); let qnv = dq_nor(qnv_q, nor_shift);
+        out[o + 3] = qnu; out[o + 4] = qnv;
+        out[o + 5] = lv0_recs[src_o + 5]; out[o + 6] = lv0_recs[src_o + 6]; out[o + 7] = lv0_recs[src_o + 7];
         let (dnx, dny, dnz) = oct_dec_i16(qnu, qnv);
         nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
         h.insert(idx, x, y, z);
-        p0 = x; p1 = y; p2 = z; prev_idx = idx as i32; written += 1;
+        p0 = xq; p1 = yq; p2 = zq; prev_idx = idx as i32; written += 1;
     }
     let b_lv0 = enc.cur_bits() - bs0;
     lv_ends[0] = written as i32;
@@ -1205,18 +1254,22 @@ pub unsafe extern "C" fn encode_rsi5(
                 let pred_ax = predict_height_tangent_hermite(ax, b_ax, b_val, c_val, pred_ax0, par_nu, par_nv, n_arr, klen_h.min(14), &bi, &bd, out, nor_c, step);
 
                 let t_sag = enc.cur_bits();
-                enc.signed(lv_base, wrap_sub(snap6[0], pred_ax, 16));
+                let ax_qq = q_pos(snap6[0], pos_shift, p_half, p_max);
+                let pred_ax_q = q_pos(pred_ax, pos_shift, p_half, p_max);
+                enc.signed(lv_base, wrap_sub(ax_qq, pred_ax_q, eff_pos_bits));
                 b_sag += enc.cur_bits() - t_sag;
 
                 let mut cur_p = [0i32; 3];
-                cur_p[b_ax] = b_val; cur_p[c_ax] = c_val; cur_p[ax] = snap6[0];
+                cur_p[b_ax] = b_val; cur_p[c_ax] = c_val; cur_p[ax] = dq_pos(ax_qq, pos_shift);
                 let idx = written; let o = idx * 8; let no = idx * 3;
                 out[o] = cur_p[0]; out[o + 1] = cur_p[1]; out[o + 2] = cur_p[2];
 
                 let pred = predict_attrs_subdiv(cur_p[0], cur_p[1], cur_p[2], klen_h, &bi, &bd, out, nor_c, c, true);
+                let qnu_q = q_nor(snap6[1], nor_shift, n_half, n_max);
+                let qnv_q = q_nor(snap6[2], nor_shift, n_half, n_max);
                 let t_nor = enc.cur_bits();
-                enc.signed(lv_base + 1 * S_CTX, wrap_sub(snap6[1], pred[0], 16));
-                enc.signed(lv_base + 2 * S_CTX, wrap_sub(snap6[2], pred[1], 16));
+                enc.signed(lv_base + 1 * S_CTX, wrap_sub(qnu_q, q_nor(pred[0], nor_shift, n_half, n_max), eff_nor_bits));
+                enc.signed(lv_base + 2 * S_CTX, wrap_sub(qnv_q, q_nor(pred[1], nor_shift, n_half, n_max), eff_nor_bits));
                 b_nor += enc.cur_bits() - t_nor;
                 let t_col = enc.cur_bits();
                 enc.signed(lv_base + 3 * S_CTX, wrap_sub(snap6[3], pred[2], 8));
@@ -1224,9 +1277,10 @@ pub unsafe extern "C" fn encode_rsi5(
                 enc.signed(lv_base + 5 * S_CTX, wrap_sub(snap6[5], pred[4], 8));
                 b_col += enc.cur_bits() - t_col;
 
-                out[o + 3] = snap6[1]; out[o + 4] = snap6[2];
+                let qnu = dq_nor(qnu_q, nor_shift); let qnv = dq_nor(qnv_q, nor_shift);
+                out[o + 3] = qnu; out[o + 4] = qnv;
                 out[o + 5] = snap6[3]; out[o + 6] = snap6[4]; out[o + 7] = snap6[5];
-                let (dnx, dny, dnz) = oct_dec_i16(snap6[1], snap6[2]);
+                let (dnx, dny, dnz) = oct_dec_i16(qnu, qnv);
                 nor_c[no] = dnx; nor_c[no + 1] = dny; nor_c[no + 2] = dnz;
                 h.insert(idx, cur_p[0], cur_p[1], cur_p[2]);
                 written += 1;
@@ -1239,7 +1293,7 @@ pub unsafe extern "C" fn encode_rsi5(
     let body_len = enc.finish();
     let hdr_len = 10 + used_levels * 2;
     let out_bytes = slice::from_raw_parts_mut(out_bytes_ptr, hdr_len + body_len);
-    write_u16_le(out_bytes, 0, used_levels as u16);
+    write_u16_le(out_bytes, 0, ((used_levels & 31) | (((pos_shift as usize) & 15) << 5) | (((nor_shift as usize) & 15) << 9)) as u16);
     write_u16_le(out_bytes, 2, lv0_len.min(written) as u16);
     write_u32_le(out_bytes, 4, written as u32);
     write_u16_le(out_bytes, 8, min_sep_q);

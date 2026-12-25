@@ -1113,7 +1113,17 @@ function predictAttrsSubdiv(x, y, z, knn, outRecs, fallbackIdx, anchorParent = t
 // `snapFn(ax, bAx, cAx, bValQ, cValQ, predAxQ, maxDeltaQ, parNormal)`:
 //   returns `{ axQ, qnu, qnv, cr, cg, cb }` snapped to the exact surface along axis `ax` near `predAxQ`, or `null` if no hit.
 // `target`: desired total packet count (stops cleanly once written === target).
-export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72 } = {}) {
+export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16 } = {}) {
+  const posShift = Math.max(0, Math.min(6, 16 - (posBits | 0)));
+  const norShift = Math.max(0, Math.min(8, 16 - (norBits | 0)));
+  const effPosBits = 16 - posShift, effNorBits = 16 - norShift;
+  const pMax = 65535 >>> posShift, pHalf = posShift > 0 ? (1 << (posShift - 1)) : 0;
+  const nMax = (1 << (effNorBits - 1)) - 1, nHalf = norShift > 0 ? (1 << (norShift - 1)) : 0;
+  const qPos = v => { if (posShift === 0) return v; const q = (v + pHalf) >> posShift; return q < 0 ? 0 : (q > pMax ? pMax : q); };
+  const dqPos = q => posShift === 0 ? q : Math.min(65535, q << posShift);
+  const qNor = v => { if (norShift === 0) return v; const q = (v + nHalf) >> norShift; return q < -nMax ? -nMax : (q > nMax ? nMax : q); };
+  const dqNor = q => { if (norShift === 0) return q; const v = q << norShift; return v < -32767 ? -32767 : (v > 32767 ? 32767 : v); };
+
   const minSepQ = Math.max(100, Math.min(2000, Math.round(minSepMul * 1000)));
   const effMinSepMul = minSepQ / 1000;
   const d0 = [];
@@ -1141,28 +1151,31 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
   const bitCounts = { occ: 0, sag: 0, nor: 0, col: 0, lv0: 0 };
   const curBits = () => enc.bw.len * 8 + enc.bw.bits + enc.pending;
   const prefixBytes = [];
-  let written = 0, p0 = 32768, p1 = 32768, p2 = 32768, prevIdx = -1;
+  let written = 0, p0 = qPos(32768), p1 = qPos(32768), p2 = qPos(32768), prevIdx = -1;
 
   // Level 0: base thread walk + 360° 3D-Cubic MLS
   const bLv0 = curBits();
   for (let k = 0; k < lv0Len && written < target; k++) {
     const srcO = k * 8, idx = written, o = idx * 8;
-    const x = lv0Recs[srcO], y = lv0Recs[srcO + 1], z = lv0Recs[srcO + 2];
-    enc.signed(0 * S, wrapSub(x, p0, 16)); enc.signed(1 * S, wrapSub(y, p1, 16)); enc.signed(2 * S, wrapSub(z, p2, 16));
+    const xq = qPos(lv0Recs[srcO]), yq = qPos(lv0Recs[srcO + 1]), zq = qPos(lv0Recs[srcO + 2]);
+    enc.signed(0 * S, wrapSub(xq, p0, effPosBits)); enc.signed(1 * S, wrapSub(yq, p1, effPosBits)); enc.signed(2 * S, wrapSub(zq, p2, effPosBits));
+    const x = dqPos(xq), y = dqPos(yq), z = dqPos(zq);
     out[o] = x; out[o + 1] = y; out[o + 2] = z;
     let pnu = 0, pnv = 0, pr = 0, pg = 0, pb = 0;
     if (prevIdx >= 0) {
       const pred = predictAttrsSubdiv(x, y, z, h.knn(x, y, z, out, 12, 2), out, prevIdx, false);
       pnu = pred[0]; pnv = pred[1]; pr = pred[2]; pg = pred[3]; pb = pred[4];
     }
-    enc.signed(3 * S, wrapSub(lv0Recs[srcO + 3], pnu, 16));
-    enc.signed(4 * S, wrapSub(lv0Recs[srcO + 4], pnv, 16));
+    const qnuQ = qNor(lv0Recs[srcO + 3]), qnvQ = qNor(lv0Recs[srcO + 4]);
+    enc.signed(3 * S, wrapSub(qnuQ, qNor(pnu), effNorBits));
+    enc.signed(4 * S, wrapSub(qnvQ, qNor(pnv), effNorBits));
     enc.signed(5 * S, wrapSub(lv0Recs[srcO + 5], pr, 8));
     enc.signed(6 * S, wrapSub(lv0Recs[srcO + 6], pg, 8));
     enc.signed(7 * S, wrapSub(lv0Recs[srcO + 7], pb, 8));
-    for (let f = 3; f < 8; f++) out[o + f] = lv0Recs[srcO + f];
+    out[o + 3] = dqNor(qnuQ); out[o + 4] = dqNor(qnvQ);
+    out[o + 5] = lv0Recs[srcO + 5]; out[o + 6] = lv0Recs[srcO + 6]; out[o + 7] = lv0Recs[srcO + 7];
     h.insert(idx, x, y, z);
-    p0 = x; p1 = y; p2 = z; prevIdx = idx; written++;
+    p0 = xq; p1 = yq; p2 = zq; prevIdx = idx; written++;
   }
   bitCounts.lv0 = curBits() - bLv0;
   levelEnds.push(written);
@@ -1244,17 +1257,19 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
         const predAx = predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK, out, step);
 
         const bSag = curBits();
-        enc.signed(lvBase, wrapSub(snapped.axQ, predAx, 16));
+        const axQQ = qPos(snapped.axQ), predAxQ = qPos(predAx);
+        enc.signed(lvBase, wrapSub(axQQ, predAxQ, effPosBits));
         bitCounts.sag += curBits() - bSag;
 
-        const curP = [0, 0, 0]; curP[bAx] = bVal; curP[cAx] = cVal; curP[ax] = snapped.axQ;
+        const curP = [0, 0, 0]; curP[bAx] = bVal; curP[cAx] = cVal; curP[ax] = dqPos(axQQ);
         const idx = written, o = idx * 8;
         out[o] = curP[0]; out[o + 1] = curP[1]; out[o + 2] = curP[2];
 
         const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], nearK, out, c, true);
+        const qnuQ = qNor(snapped.qnu), qnvQ = qNor(snapped.qnv);
         const bNor = curBits();
-        enc.signed(lvBase + 1 * S, wrapSub(snapped.qnu, pred[0], 16));
-        enc.signed(lvBase + 2 * S, wrapSub(snapped.qnv, pred[1], 16));
+        enc.signed(lvBase + 1 * S, wrapSub(qnuQ, qNor(pred[0]), effNorBits));
+        enc.signed(lvBase + 2 * S, wrapSub(qnvQ, qNor(pred[1]), effNorBits));
         bitCounts.nor += curBits() - bNor;
         const bCol = curBits();
         enc.signed(lvBase + 3 * S, wrapSub(snapped.cr, pred[2], 8));
@@ -1262,7 +1277,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
         enc.signed(lvBase + 5 * S, wrapSub(snapped.cb, pred[4], 8));
         bitCounts.col += curBits() - bCol;
 
-        out[o + 3] = snapped.qnu; out[o + 4] = snapped.qnv;
+        out[o + 3] = dqNor(qnuQ); out[o + 4] = dqNor(qnvQ);
         out[o + 5] = snapped.cr; out[o + 6] = snapped.cg; out[o + 7] = snapped.cb;
         h.insert(idx, curP[0], curP[1], curP[2]);
         written++;
@@ -1277,7 +1292,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
   const hdrLen = 10 + usedLevels * 2;
   const bytes = new Uint8Array(hdrLen + body.length);
   const dv = new DataView(bytes.buffer);
-  dv.setUint16(0, usedLevels, true); dv.setUint16(2, Math.min(lv0Len, written), true);
+  dv.setUint16(0, (usedLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9), true); dv.setUint16(2, Math.min(lv0Len, written), true);
   dv.setUint32(4, written, true); dv.setUint16(8, minSepQ, true);
   for (let li = 0; li < usedLevels; li++) dv.setUint16(10 + li * 2, lvSteps[li], true);
   bytes.set(body, hdrLen);
@@ -1296,7 +1311,16 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
 
 export function decodePacketsSubdivCARC(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const nLv = dv.getUint16(0, true), lv0Len = dv.getUint16(2, true), nTotal = dv.getUint32(4, true);
+  const hdr0 = dv.getUint16(0, true);
+  const nLv = hdr0 & 31, posShift = (hdr0 >>> 5) & 15, norShift = (hdr0 >>> 9) & 15;
+  const effPosBits = 16 - posShift, effNorBits = 16 - norShift;
+  const pMax = 65535 >>> posShift, pHalf = posShift > 0 ? (1 << (posShift - 1)) : 0;
+  const nMax = (1 << (effNorBits - 1)) - 1, nHalf = norShift > 0 ? (1 << (norShift - 1)) : 0;
+  const qPos = v => { if (posShift === 0) return v; const q = (v + pHalf) >> posShift; return q < 0 ? 0 : (q > pMax ? pMax : q); };
+  const dqPos = q => posShift === 0 ? q : Math.min(65535, q << posShift);
+  const qNor = v => { if (norShift === 0) return v; const q = (v + nHalf) >> norShift; return q < -nMax ? -nMax : (q > nMax ? nMax : q); };
+  const dqNor = q => { if (norShift === 0) return q; const v = q << norShift; return v < -32767 ? -32767 : (v > 32767 ? 32767 : v); };
+  const lv0Len = dv.getUint16(2, true), nTotal = dv.getUint32(4, true);
   const effMinSepMul = dv.getUint16(8, true) / 1000;
   const lvSteps = new Uint16Array(nLv);
   for (let li = 0; li < nLv; li++) lvSteps[li] = dv.getUint16(10 + li * 2, true);
@@ -1305,26 +1329,27 @@ export function decodePacketsSubdivCARC(bytes) {
   const dec = new RangeDecoder14(bytes, hdrLen, 78 * S, 5);
   const out = new Int32Array(nTotal * 8), levelEnds = [];
   const h = new FastCausalHash(lvSteps[0] * 2.5, nTotal);
-  let written = 0, p0 = 32768, p1 = 32768, p2 = 32768, prevIdx = -1;
+  let written = 0, p0 = qPos(32768), p1 = qPos(32768), p2 = qPos(32768), prevIdx = -1;
 
   for (let k = 0; k < lv0Len && written < nTotal; k++) {
     const idx = written, o = idx * 8;
-    const x = wrapAdd(p0, dec.signed(0 * S), 16, 0);
-    const y = wrapAdd(p1, dec.signed(1 * S), 16, 0);
-    const z = wrapAdd(p2, dec.signed(2 * S), 16, 0);
+    const xq = wrapAdd(p0, dec.signed(0 * S), effPosBits, false);
+    const yq = wrapAdd(p1, dec.signed(1 * S), effPosBits, false);
+    const zq = wrapAdd(p2, dec.signed(2 * S), effPosBits, false);
+    const x = dqPos(xq), y = dqPos(yq), z = dqPos(zq);
     out[o] = x; out[o + 1] = y; out[o + 2] = z;
     let pnu = 0, pnv = 0, pr = 0, pg = 0, pb = 0;
     if (prevIdx >= 0) {
       const pred = predictAttrsSubdiv(x, y, z, h.knn(x, y, z, out, 12, 2), out, prevIdx, false);
       pnu = pred[0]; pnv = pred[1]; pr = pred[2]; pg = pred[3]; pb = pred[4];
     }
-    out[o + 3] = wrapAdd(pnu, dec.signed(3 * S), 16, 1);
-    out[o + 4] = wrapAdd(pnv, dec.signed(4 * S), 16, 1);
+    out[o + 3] = dqNor(wrapAdd(qNor(pnu), dec.signed(3 * S), effNorBits, true));
+    out[o + 4] = dqNor(wrapAdd(qNor(pnv), dec.signed(4 * S), effNorBits, true));
     out[o + 5] = wrapAdd(pr, dec.signed(5 * S), 8, 0);
     out[o + 6] = wrapAdd(pg, dec.signed(6 * S), 8, 0);
     out[o + 7] = wrapAdd(pb, dec.signed(7 * S), 8, 0);
     h.insert(idx, x, y, z);
-    p0 = x; p1 = y; p2 = z; prevIdx = idx; written++;
+    p0 = xq; p1 = yq; p2 = zq; prevIdx = idx; written++;
   }
   levelEnds.push(written);
 
@@ -1385,14 +1410,14 @@ export function decodePacketsSubdivCARC(bytes) {
 
         const nearK = h.knn(cand[0], cand[1], cand[2], out, 18, 1);
         const predAx = predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK, out, step);
-        const axQ = wrapAdd(predAx, dec.signed(lvBase), 16, 0);
+        const axQ = dqPos(wrapAdd(qPos(predAx), dec.signed(lvBase), effPosBits, false));
         const curP = [0, 0, 0]; curP[bAx] = bVal; curP[cAx] = cVal; curP[ax] = axQ;
         const idx = written, o = idx * 8;
         out[o] = curP[0]; out[o + 1] = curP[1]; out[o + 2] = curP[2];
 
         const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], nearK, out, c, true);
-        out[o + 3] = wrapAdd(pred[0], dec.signed(lvBase + 1 * S), 16, 1);
-        out[o + 4] = wrapAdd(pred[1], dec.signed(lvBase + 2 * S), 16, 1);
+        out[o + 3] = dqNor(wrapAdd(qNor(pred[0]), dec.signed(lvBase + 1 * S), effNorBits, true));
+        out[o + 4] = dqNor(wrapAdd(qNor(pred[1]), dec.signed(lvBase + 2 * S), effNorBits, true));
         out[o + 5] = wrapAdd(pred[2], dec.signed(lvBase + 3 * S), 8, 0);
         out[o + 6] = wrapAdd(pred[3], dec.signed(lvBase + 4 * S), 8, 0);
         out[o + 7] = wrapAdd(pred[4], dec.signed(lvBase + 5 * S), 8, 0);
@@ -1456,7 +1481,7 @@ export function decodePacketsSubdivWasm(bytes) {
   if (!_wasmInst) return decodePacketsSubdivCARC(bytes);
   const ex = _wasmInst.exports;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const nLv = dv.getUint16(0, true), nTotal = dv.getUint32(4, true);
+  const nLv = dv.getUint16(0, true) & 31, nTotal = dv.getUint32(4, true);
   const mark = ex.wasm_mark();
   try {
     const inPtr = ex.wasm_alloc(bytes.byteLength);
@@ -1473,10 +1498,13 @@ export function decodePacketsSubdivWasm(bytes) {
   }
 }
 
-export function encodePacketsSubdivWasm(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72 } = {}) {
-  if (!_wasmInst) return encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul });
+export function encodePacketsSubdivWasm(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16 } = {}) {
+  if (!_wasmInst) return encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul, posBits, norBits });
   const ex = _wasmInst.exports;
   const minSepQ = Math.max(100, Math.min(2000, Math.round(minSepMul * 1000)));
+  const posShift = Math.max(0, Math.min(6, 16 - (posBits | 0)));
+  const norShift = Math.max(0, Math.min(8, 16 - (norBits | 0)));
+  const nLvPacked = (nLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9);
   const d0 = [];
   for (let k = 1; k < lv0Len; k++) {
     const i0 = (k - 1) * 8, i1 = k * 8;
@@ -1494,7 +1522,7 @@ export function encodePacketsSubdivWasm(lv0Recs, lv0Len, target, snapFn, { nLeve
     const outLvPtr = ex.wasm_alloc(nLevels * 4);
     const outMetaPtr = ex.wasm_alloc(7 * 4);
     new Int32Array(ex.memory.buffer, lv0Ptr, lv0Len * 8).set(lv0Recs.subarray(0, lv0Len * 8));
-    const byteLen = ex.encode_rsi5(lv0Ptr, lv0Len, target, nLevels, minSepQ, step0, outBytesPtr, outCap, outRecsPtr, outLvPtr, outMetaPtr);
+    const byteLen = ex.encode_rsi5(lv0Ptr, lv0Len, target, nLvPacked, minSepQ, step0, outBytesPtr, outCap, outRecsPtr, outLvPtr, outMetaPtr);
     const meta = new Uint32Array(ex.memory.buffer, outMetaPtr, 7);
     const written = meta[0], usedLevels = meta[1];
     const bytes = new Uint8Array(byteLen);
