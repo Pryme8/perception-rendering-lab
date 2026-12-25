@@ -575,3 +575,20 @@ Size of Draco divided by size of RSI5 at equal surface error:
 | lidar, regular grid | 0.93 to 0.95 | 0.70 to 0.79 |
 
 Reading: on the bunny RSI5 is level with Draco once Draco is not charged for normals; the earlier "1.2 to 1.4 times" holds only against stored normals. Armadillo not yet run with this row. RSI5 still quantises over a 3-unit box where Draco uses the model's bounds (a handicap to RSI5, fix pending), and RSI5's geometry-only normals (second agent, in progress) are not yet measured.
+
+### 2026-12-25, scans with the tight quantisation cube and Draco without stored normals (orchestrator; `RD_SCANS=bunny,armadillo node --max-old-space-size=8192 thread/rd_compare.mjs`, one run, one-sided error)
+
+RSI5 now quantises over the model's bounding cube (bunny 1.7123, Armadillo 1.8750 units; was a fixed 3). At the same bit setting its error falls (bunny 12 bits 0.0158% to 0.0090%) and its file grows (61.6 to 62.7 KB); size at equal error is unchanged, so this is not a gain, only a fairer equal-bit row.
+
+| Scan | Setting | RSI5 KB (err %) | Draco mesh KB (err %) | Draco, no normals stored KB (normal err deg) |
+|---|---|---|---|---|
+| Bunny | 12 / 10 | 62.7 (0.0090) | 77.1 (0.0105) | 51.6 (1.61) |
+| Bunny | 14 / 10 | 71.2 (0.0024) | 91.4 (0.0026) | 74.2 (1.56) |
+| Bunny | 16 / 10 | 80.4 (0.0006) | 117.0 (0.0007) | 100.6 (1.55) |
+| Armadillo | 12 / 10 | 289.0 (0.0097) | 425.2 (0.0115) | 247.6 (3.91) |
+| Armadillo | 14 / 10 | 322.1 (0.0026) | 448.7 (0.0029) | 340.7 (3.75) |
+| Armadillo | 16 / 10 | 363.9 (0.0006) | 500.7 (0.0007) | 418.4 (3.73) |
+
+Size divided by RSI5's at equal surface error (0.008%, 0.004%, 0.002%, 0.0012%): bunny, Draco with normals 1.26, 1.28, 1.32, 1.39; Draco without 0.87, 0.98, 1.09, 1.17; G-PCC octree 1.35, 1.45 (first two). Armadillo, Draco with normals 1.47, 1.42, 1.40, 1.40; Draco without 0.92, 1.01, 1.09, 1.13; G-PCC octree 1.12, 1.26. RSI5 normal error 1.32 to 1.34 deg (bunny) and 3.21 deg (Armadillo), at or near the reference floor. Decode times not quoted: other runs shared the machine.
+
+Reading: against Draco rebuilding its normals, RSI5 is level on both scans (smaller only at fine precision, by 9% to 17%). A two-sided error (surface between the stored points) is being added; first runs put every point output on a floor that bits do not lower, so these one-sided ratios describe the stored points only.

@@ -40,7 +40,7 @@ WebGPU demos and measured against references.
    detail. As a renderer it is point splatting; as a storage order for the packets of method 1 it reduces a
    packet from 16 bytes to 8.51 (12k synthetic shapes; 7.2 on a 169k-packet town) and beats both Morton and
    3D Hilbert curves on unordered point clouds and real Gaussian splats. A re-sampling packet codec built on it, `RSI5`, makes
-   files 1.2 to 1.4 times smaller than Draco's mesh mode on two standard scans at equal surface error,
+   files 1.2 to 1.4 times smaller than Draco's mesh mode on two standard scans at equal surface error (against Draco storing normals; when Draco rebuilds normals from its triangles it is level with RSI5, 0.87 to 1.17 times RSI5's size),
    decoding 4 to 8 times slower; it returns new points, not the original mesh, and its principle is
    that of normal meshes and progressive point set surfaces (Section 5.1).
 

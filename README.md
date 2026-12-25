@@ -16,7 +16,7 @@ perception links are analogies, not tested claims.
 - **The most checkable result so far is a file format, `RSI5`.** On two standard scans it makes files about
   1.2 to 1.4 times smaller than Draco's mesh mode at equal surface error, and decodes 4 to 8 times slower.
   That is against Draco storing normals. When Draco stores none and rebuilds them from its triangles (fair on
-  these scans, at about 0.3 degrees more normal error), it is level with RSI5 on the bunny: 0.87 to 1.17 times
+  these scans, at about 0.3 degrees more normal error), it is level with RSI5 on both scans: 0.87 to 1.17 times
   RSI5's size, smaller at coarse precision and larger at fine. So RSI5 is not yet shown to be ahead on scans. It solves an easier problem than Draco and its idea is not new; see [the section below](#rsi5-what-was-measured).
 - Everything here is early: weeks of work, one machine, demos rather than engines, nothing peer reviewed.
   Film, forum posts and some figures in the report predate the latest measurements.

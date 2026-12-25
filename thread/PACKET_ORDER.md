@@ -4,7 +4,7 @@
 > The sections below are a running log; several ratios in them are superseded. In particular, every "times smaller
 > than Draco mesh" figure from `subdiv_compress.mjs` (5.2, 3.1, 1.55) used a handicapped Draco setup, and the 2 to 4
 > times figures from `rd_compare.mjs` are for smooth shapes we generated. What stands:
-> - On the Stanford bunny and Armadillo `RSI5` is 1.2 to 1.4 times smaller than Draco mesh at equal surface error, 1.25 to 1.5 times at the same bit setting
+> - On the Stanford bunny and Armadillo `RSI5` is 1.2 to 1.4 times smaller than Draco mesh with stored normals at equal surface error (level, 0.87 to 1.17, against Draco rebuilding normals from its triangles), 1.25 to 1.5 times at the same bit setting
 >   (Armadillo 357 against 501 KB at 16-bit positions, 10-bit normals) and decodes 4 to 8 times slower.
 > - Against MPEG G-PCC (octree, positions only) it is smaller at 14 bits and larger at 12 bits on the Armadillo.
 > - Simple re-sampling coders of our own (`resample_baseline.mjs`) beat it at fine precision on shapes laid out on

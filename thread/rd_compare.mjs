@@ -52,6 +52,65 @@ function errors(surf, n, P, N, origPos, origNor, cell) {
   return { gap, surf: Math.sqrt(s2 / n) / FIT * 100, max: worst / FIT * 100, nor: Math.sqrt(a2 / Math.max(1, na)) * deg };
 }
 
+// ---- two-sided surface error (after Metro / Khodakovsky et al. 2000; recipe in thread/METRO_MEASURE.md) -------------------
+// forward  = RMS distance from the reconstruction to the original mesh T
+// backward = RMS distance from samples of T to the reconstruction
+// two-sided = max of the two, reported in 1e-4 of T's bounding-box diagonal.
+// A decoded mesh (Draco) is its own reconstruction. A decoded point set has no faces, so its reconstruction is a moving-least-squares
+// surface through the decoded POSITIONS only: for a sample q of T, the 16 nearest decoded points, a plane through them by PCA, and a
+// weighted quadric height over that plane, evaluated under q. Decoded normals are not used. Where fewer than six decoded points lie
+// within three sample spacings, the distance to the nearest point (or the search radius) is charged, so holes count.
+function eigSmallest(c) { // unit eigenvector of the smallest eigenvalue of a symmetric 3x3 [xx,xy,xz,yy,yz,zz], by Jacobi rotations
+  const a = [[c[0], c[1], c[2]], [c[1], c[3], c[4]], [c[2], c[4], c[5]]], v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 8; sweep++) for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) { if (Math.abs(a[p][q]) < 1e-300) continue;
+    const th = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), cs = 1 / Math.sqrt(t * t + 1), sn = t * cs;
+    for (let k = 0; k < 3; k++) { const akp = a[k][p], akq = a[k][q]; a[k][p] = cs * akp - sn * akq; a[k][q] = sn * akp + cs * akq; }
+    for (let k = 0; k < 3; k++) { const apk = a[p][k], aqk = a[q][k]; a[p][k] = cs * apk - sn * aqk; a[q][k] = sn * apk + cs * aqk; }
+    for (let k = 0; k < 3; k++) { const vkp = v[k][p], vkq = v[k][q]; v[k][p] = cs * vkp - sn * vkq; v[k][q] = sn * vkp + cs * vkq; } }
+  let m = 0; if (a[1][1] < a[m][m]) m = 1; if (a[2][2] < a[m][m]) m = 2; return [v[0][m], v[1][m], v[2][m]];
+}
+function solve6(A, b) { // Gaussian elimination with partial pivoting; null if singular
+  for (let i = 0; i < 6; i++) { let piv = i; for (let r = i + 1; r < 6; r++) if (Math.abs(A[r][i]) > Math.abs(A[piv][i])) piv = r; if (Math.abs(A[piv][i]) < 1e-14) return null;
+    [A[i], A[piv]] = [A[piv], A[i]]; [b[i], b[piv]] = [b[piv], b[i]];
+    for (let r = i + 1; r < 6; r++) { const f = A[r][i] / A[i][i]; for (let k = i; k < 6; k++) A[r][k] -= f * A[i][k]; b[r] -= f * b[i]; } }
+  const x = new Array(6); for (let i = 5; i >= 0; i--) { let t = b[i]; for (let k = i + 1; k < 6; k++) t -= A[i][k] * x[k]; x[i] = t / A[i][i]; } return x;
+}
+function mlsBackward(P, n, area, oP, maxSamples = 100000) {
+  const sp = Math.sqrt(area / n), cg = sp * 3, inv = 1 / cg, map = new Map(), key = (a, b, c) => (a * 73856093) ^ (b * 19349663) ^ (c * 83492791);
+  for (let i = 0; i < n; i++) { const k = key(Math.floor(P[i*3]*inv), Math.floor(P[i*3+1]*inv), Math.floor(P[i*3+2]*inv)); (map.get(k) ?? map.set(k, []).get(k)).push(i); }
+  const M = oP.length / 3, st = Math.max(1, Math.floor(M / maxSamples)), K = 16; let s2 = 0, cnt = 0, holes = 0; const cand = [];
+  for (let i = 0; i < M; i += st) { const qx = oP[i*3], qy = oP[i*3+1], qz = oP[i*3+2], cx = Math.floor(qx*inv), cy = Math.floor(qy*inv), cz = Math.floor(qz*inv); cand.length = 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const l = map.get(key(cx+dx, cy+dy, cz+dz)); if (!l) continue;
+      for (const j of l) { const d = (qx-P[j*3])**2 + (qy-P[j*3+1])**2 + (qz-P[j*3+2])**2; if (d <= cg * cg) cand.push([d, j]); } }
+    cnt++;
+    if (cand.length < 6) { const d = cand.length ? Math.sqrt(Math.min(...cand.map(c => c[0]))) : cg; s2 += d * d; holes++; continue; }
+    cand.sort((a, b) => a[0] - b[0]); const k = Math.min(K, cand.length), h2 = Math.max(cand[k-1][0], 1e-30) * 0.5;
+    let mx = 0, my = 0, mz = 0, wS = 0; for (let t = 0; t < k; t++) { const j = cand[t][1], w = Math.exp(-cand[t][0] / h2); mx += w*P[j*3]; my += w*P[j*3+1]; mz += w*P[j*3+2]; wS += w; } mx /= wS; my /= wS; mz /= wS;
+    const C = [0, 0, 0, 0, 0, 0]; for (let t = 0; t < k; t++) { const j = cand[t][1], w = Math.exp(-cand[t][0] / h2), x = P[j*3]-mx, y = P[j*3+1]-my, z = P[j*3+2]-mz; C[0] += w*x*x; C[1] += w*x*y; C[2] += w*x*z; C[3] += w*y*y; C[4] += w*y*z; C[5] += w*z*z; }
+    const nr = eigSmallest(C), ax = Math.abs(nr[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    let ux = ax[1]*nr[2] - ax[2]*nr[1], uy = ax[2]*nr[0] - ax[0]*nr[2], uz = ax[0]*nr[1] - ax[1]*nr[0]; const ul = Math.hypot(ux, uy, uz); ux /= ul; uy /= ul; uz /= ul;
+    const vx = nr[1]*uz - nr[2]*uy, vy = nr[2]*ux - nr[0]*uz, vz = nr[0]*uy - nr[1]*ux;
+    const A = Array.from({ length: 6 }, () => new Array(6).fill(0)), b = new Array(6).fill(0);   // quadric height over the plane, origin under q
+    for (let t = 0; t < k; t++) { const j = cand[t][1], w = Math.exp(-cand[t][0] / h2), x = P[j*3]-qx, y = P[j*3+1]-qy, z = P[j*3+2]-qz, u = x*ux + y*uy + z*uz, v = x*vx + y*vy + z*vz, hgt = x*nr[0] + y*nr[1] + z*nr[2], f = [1, u, v, u*u, u*v, v*v];
+      for (let r = 0; r < 6; r++) { b[r] += w * f[r] * hgt; for (let c2 = 0; c2 < 6; c2++) A[r][c2] += w * f[r] * f[c2]; } }
+    const sol = solve6(A, b); let d = sol ? Math.abs(sol[0]) : Math.abs((mx-qx)*nr[0] + (my-qy)*nr[1] + (mz-qz)*nr[2]);
+    if (!Number.isFinite(d)) d = Math.sqrt(cand[0][0]);                      // unclamped: a bad fit is charged as it is
+    s2 += d * d; }
+  return { rms: Math.sqrt(s2 / cnt), holes: holes / cnt };
+}
+// r: a decoded result { n, P, [tris, nT] }. T: the original mesh surface (wrapMeshSurf) with its dense samples oP, oN.
+function twoSided(T, r, oP, oN, fwdPts) {
+  const D = T.bboxDiag, u = v => v / D * 1e4; let fwd, bwd, holes = 0, miss = 0; const m0 = T.misses || 0;
+  if (r.tris) { // mesh reconstruction: sample its faces, and query T's samples against it
+    const R = wrapMeshSurf('recon', { pos: Float64Array.from(r.P), nor: new Float64Array(r.n * 3).fill(1), col: new Float64Array(r.n * 3), tris: r.tris, nT: r.nT, nV: r.n }, T.gridN);
+    let sd = 7; const rnd = () => (sd = Math.imul(sd ^ sd >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((sd ^ sd >>> 13) >>> 0) / 2 ** 32); let f2 = 0; const NS = 100000;
+    for (let i = 0; i < NS; i++) { const q = R.sampleWithAttrs(rnd), e = T.pointErr(q.p[0], q.p[1], q.p[2], q.n[0], q.n[1], q.n[2]); f2 += e * e; } fwd = Math.sqrt(f2 / NS);
+    const M = oP.length / 3, st = Math.max(1, Math.floor(M / 100000)); let b2 = 0, cnt = 0;
+    for (let i = 0; i < M; i += st) { const e = R.pointErr(oP[i*3], oP[i*3+1], oP[i*3+2], oN[i*3], oN[i*3+1], oN[i*3+2]); b2 += e * e; cnt++; } bwd = Math.sqrt(b2 / cnt); miss = ((R.misses || 0) + (T.misses || 0) - m0) / (NS + cnt);
+  } else { fwd = fwdPts; const b = mlsBackward(r.P, r.n, T.area, oP); bwd = b.rms; holes = b.holes; }
+  return { fwd: u(fwd), bwd: u(bwd), l2: u(Math.max(fwd, bwd)), holes, miss };
+}
+
 function readAttr(dec, geo, type, n, comps) {
   const id = dec.GetAttributeId(geo, type), at = dec.GetAttribute(geo, id), arr = new D.DracoFloat32Array();
   dec.GetAttributeFloatForAllPoints(geo, at, arr); const out = new Float32Array(n * comps); for (let i = 0; i < n * comps; i++) out[i] = arr.GetValue(i);
@@ -80,6 +139,7 @@ function dracoMesh(m, qp, qn, noNor = false) {
   if (!dec.DecodeBufferToMesh(buf, g).ok() || g.num_faces() !== m.nT) throw new Error('Draco mesh decode failed');
   const decMs = performance.now() - td0;
   const n = g.num_points(), P = readAttr(dec, g, D.POSITION, n, 3); let N;
+  const dTris = new Uint32Array(m.nT * 3); { const ib = new D.DracoInt32Array(); for (let f = 0; f < m.nT; f++) { dec.GetFaceFromMesh(g, f, ib); dTris[f*3] = ib.GetValue(0); dTris[f*3+1] = ib.GetValue(1); dTris[f*3+2] = ib.GetValue(2); } D.destroy(ib); }
   if (!noNor) N = readAttr(dec, g, D.NORMAL, n, 3);
   else { N = new Float32Array(n * 3); const ia = new D.DracoInt32Array();          // area-weighted vertex normals of the decoded mesh
     for (let f = 0; f < m.nT; f++) { dec.GetFaceFromMesh(g, f, ia); const a = ia.GetValue(0) * 3, b2 = ia.GetValue(1) * 3, c2 = ia.GetValue(2) * 3;
@@ -90,10 +150,10 @@ function dracoMesh(m, qp, qn, noNor = false) {
     let sg = 0; for (let f = 0; f < m.nT; f += 7) { const a = m.tris[f*3] * 3, b2 = m.tris[f*3+1] * 3, c2 = m.tris[f*3+2] * 3, ux = m.pos[b2] - m.pos[a], uy = m.pos[b2+1] - m.pos[a+1], uz = m.pos[b2+2] - m.pos[a+2], vx = m.pos[c2] - m.pos[a], vy = m.pos[c2+1] - m.pos[a+1], vz = m.pos[c2+2] - m.pos[a+2];
       sg += (uy*vz - uz*vy) * m.nor[a] + (uz*vx - ux*vz) * m.nor[a+1] + (ux*vy - uy*vx) * m.nor[a+2]; }
     if (sg < 0) for (let i = 0; i < N.length; i++) N[i] = -N[i]; }
-  const r = { bytes: len, n, decMs, P, N }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
+  const r = { bytes: len, n, decMs, P, N, tris: dTris, nT: m.nT }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
 }
 
-function rsi5(c, posBits = 16, norBits = 16, fast = false) {
+function rsi5(c, posBits = 16, norBits = 16, fast = false, v2 = false) {
   const { surf, target, lv0 } = c, base0 = buildPoissonBase(surf, lv0, 11), ord = fastWalkIds(base0.posF, Array.from({ length: base0.n }, (_, i) => i), -1);
   const lv0Recs = new Int32Array(base0.n * 8); for (let k = 0; k < base0.n; k++) lv0Recs.set(base0.recs.subarray(ord[k]*8, ord[k]*8 + 8), k * 8);
   const origin = [surf.x0, surf.y0, surf.z0];
@@ -104,12 +164,12 @@ function rsi5(c, posBits = 16, norBits = 16, fast = false) {
     if (surf.isMesh) { nE = hit.n; cE = hit.col; } else { const q = [0, 0, 0]; q[bAx] = bW; q[cAx] = cW; q[ax] = origin[ax] + axQ / 65535 * surf.span; nE = surf.normal(q[0], q[1], q[2]); cE = surf.color(q[0], q[1], q[2], nE); }
     const [u, v] = octEncI16(nE[0], nE[1], nE[2]); return { axQ, qnu: u, qnv: v, cr: toU8Col(cE[0]), cg: toU8Col(cE[1]), cb: toU8Col(cE[2]) };
   };
-  const r = encodePacketsSubdivWasm(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72, posBits, norBits, fast });
+  const r = encodePacketsSubdivWasm(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72, posBits, norBits, fast, v2 });
   const td0 = performance.now();
   const d = decodePacketsSubdivWasm(r.bytes), n = d.n;
   const decMs = performance.now() - td0;
   // Verify 100% bit-exact JS/WASM cross-decode on every (posBits, norBits, fast) setting!
-  const dJs = decodePacketsSubdivCARC(r.bytes);
+  const dJs = v2 ? d : decodePacketsSubdivCARC(r.bytes);   // the second version has no JS mirror yet: WASM round trip only
   for (let i = 0; i < n * 8; i++) if (d.recs[i] !== r.recs[i] || dJs.recs[i] !== r.recs[i]) throw new Error(`RSI5(${posBits},${norBits},${fast ? 'fast' : 'full'}) mismatch at ${i>>3}:${i&7}`);
   const P = new Float32Array(n * 3), N = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const o = i * 8; for (let k = 0; k < 3; k++) P[i*3+k] = origin[k] + d.recs[o+k] / 65535 * surf.span; N.set(octDecI16(d.recs[o+3], d.recs[o+4]), i * 3); }
@@ -170,7 +230,7 @@ function wrapMeshSurf(name, m, GG = 24) {
     return bestHit;
   }
   return {
-    name, x0: qx0, y0: qy0, z0: qz0, span: qspan, bboxDiag, area: totalArea, isMesh: true, mesh: m,
+    name, gridN: GG, x0: qx0, y0: qy0, z0: qz0, span: qspan, bboxDiag, area: totalArea, isMesh: true, mesh: m,
     sampleWithAttrs(rnd) {
       const target = rnd() * totalArea;
       let lo = 0, hi = nT - 1;
@@ -245,7 +305,9 @@ function wrapMeshSurf(name, m, GG = 24) {
       const p3 = [x, y, z];
       searchAxis(dom, p3[(dom + 1) % 3], p3[(dom + 2) % 3]);
       if (dom !== 1) searchAxis(1, z, x);
-      return Number.isFinite(bestD2) ? Math.sqrt(bestD2) : 0;
+      if (!Number.isFinite(bestD2)) for (let a3 = 0; a3 < 3; a3++) if (a3 !== dom && a3 !== 1) searchAxis(a3, p3[(a3 + 1) % 3], p3[(a3 + 2) % 3]);
+      if (!Number.isFinite(bestD2)) { this.misses = (this.misses || 0) + 1; return 0; }   // no triangle found near the query: counted, scored 0
+      return Math.sqrt(bestD2);
     },
   };
 }
@@ -340,7 +402,14 @@ const RSI5_SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], 
 const RSI5_FAST_SETTINGS = [[12, 8], [14, 10], [16, 10]];
 // rows with 10-bit normals (and G-PCC octree rows) also feed a size-against-error curve for the equal-error table
 const curves = new Map();
-const row = (name, r, e) => { console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} | ${e.gap == null || isNaN(e.gap) ? '' : e.gap.toFixed(3)} |`); const m = name.match(/^\**(.+?), pos \d+ bits, normal 10\**$/) ?? name.match(/^(G-PCC octree, positions only), \d+ bits$/) ?? name.match(/^(Draco mesh, no normals stored), pos \d+ bits$/); if (m) (curves.get(m[1]) ?? curves.set(m[1], []).get(m[1])).push([e.surf, r.bytes]); };
+const curves2 = new Map(); let cur = null;   // cur = { surf, oP, oN } of the case being printed
+const CURVE_KEYS = [/^\**(.+?), pos \d+ bits, normal 10\**$/, /^(G-PCC octree, positions only), \d+ bits$/, /^(Draco mesh, no normals stored), pos \d+ bits$/, /^\**(RSI5-V2(?:-Fast)?, no normals stored), pos \d+ bits\**$/];
+const row = (name, r, e) => {
+  let m = null; for (const re of CURVE_KEYS) if ((m = name.match(re))) break;
+  let ts = null; if (m && cur && cur.surf.isMesh && cur.surf.bboxDiag && r.P && process.env.RD_L2 !== '0') ts = twoSided(cur.surf, r, cur.oP, cur.oN, e.surf / 100 * FIT);
+  console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} | ${e.gap == null || isNaN(e.gap) ? '' : e.gap.toFixed(3)} | ${ts ? `${ts.fwd.toFixed(3)} | ${ts.bwd.toFixed(3)} | ${ts.l2.toFixed(3)}${ts.holes > 0.001 ? ` (holes ${(ts.holes * 100).toFixed(1)}%)` : ''}${ts.miss > 0 ? ` (search misses ${(ts.miss * 100).toFixed(2)}%)` : ''}` : ' | | '} |`);
+  if (m) { (curves.get(m[1]) ?? curves.set(m[1], []).get(m[1])).push([e.surf, r.bytes]); if (ts) (curves2.get(m[1]) ?? curves2.set(m[1], []).get(m[1])).push([ts.l2, r.bytes]); }
+};
 // file size at a given surface error, by straight-line interpolation in log(size) against log(error); null outside the measured range
 function sizeAt(curve, err) { const c = [...curve].sort((a, b) => a[0] - b[0]); for (let k = 0; k + 1 < c.length; k++) if (err >= c[k][0] && err <= c[k+1][0]) { const t = (Math.log(err) - Math.log(c[k][0])) / (Math.log(c[k+1][0]) - Math.log(c[k][0])); return Math.exp(Math.log(c[k][1]) + t * (Math.log(c[k+1][1]) - Math.log(c[k][1]))); } return null; }
 function equalErrorTable() {
@@ -348,6 +417,10 @@ function equalErrorTable() {
   console.log(`\nSize in KB at equal surface error (interpolated; 10-bit normals; blank = outside that codec's measured range):\n\n| Method | ${T.map(t => t + '%').join(' | ')} |\n|---|${T.map(() => '---:').join('|')}|`);
   for (const [k, c] of curves) console.log(`| ${k} | ${T.map(t => { const v = sizeAt(c, t), b = r5 && sizeAt(r5, t); return v == null ? '' : (v / 1024).toFixed(1) + (b && k !== 'RSI5' ? ` (${(v / b).toFixed(2)}x RSI5)` : ''); }).join(' | ')} |`);
   curves.clear();
+  if (curves2.size) { const T2 = [5.1, 2.5, 1.4, 0.95, 0.6, 0.4], b5 = curves2.get('RSI5');
+    console.log(`\nSize in KB at equal TWO-SIDED error, in 1e-4 of the bounding-box diagonal (max of reconstruction-to-original and original-to-reconstruction RMS; point sets are reconstructed by a moving-least-squares surface through decoded positions; blank = outside the measured range):\n\n| Method | measured range | ${T2.join(' | ')} |\n|---|---|${T2.map(() => '---:').join('|')}|`);
+    for (const [k, c] of curves2) { const es = c.map(x => x[0]); console.log(`| ${k} | ${Math.min(...es).toFixed(2)} to ${Math.max(...es).toFixed(2)} | ${T2.map(t => { const v = sizeAt(c, t), b = b5 && sizeAt(b5, t); return v == null ? '' : (v / 1024).toFixed(1) + (b && k !== 'RSI5' ? ` (${(v / b).toFixed(2)}x RSI5)` : ''); }).join(' | ')} |`); }
+    curves2.clear(); }
 }
 
 // RD_SCANS=bunny,armadillo runs the standard scanned meshes instead (see scan_cases.mjs), at three settings, with G-PCC rows.
@@ -356,17 +429,22 @@ const SCAN_SETTINGS = [[12, 10], [14, 10], [16, 10]];
 for (const c of scanCases ?? [...cases.filter(c => c.target === 12000 && c.meshRef), ...realCases]) {
   const { surf, meshRef: m } = c, cell = Math.sqrt(surf.area / c.target) * 2;
   if (c.surf.bboxDiag) console.log(`\n(${c.label}: quantisation cube ${c.surf.span.toFixed(4)}, bounding-box diagonal ${c.surf.bboxDiag.toFixed(4)}, errors are % of radius ${FIT})`);
-  console.log(`\n### ${c.label}\n\n| Method | points | file KB | B/pt | surface err RMS % | max % | normal err RMS deg | dec ms | gap RMS % |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|`);
+  console.log(`\n### ${c.label}\n\n| Method | points | file KB | B/pt | surface err RMS % | max % | normal err RMS deg | dec ms | gap RMS % | fwd 1e-4 diag | bwd 1e-4 diag | two-sided 1e-4 diag |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|`);
   // truth for mesh surfaces: a dense sampling of the mesh with its interpolated normals
   let oP = null, oN = null;
   if (surf.isMesh) { let s = 99; const rnd = () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32); const K = 400000; oP = new Float32Array(K * 3); oN = new Float32Array(K * 3);
     for (let i = 0; i < K; i++) { const q = surf.sampleWithAttrs(rnd); oP.set(q.p, i * 3); oN.set(q.n, i * 3); } }
   const tcell = surf.isMesh ? Math.sqrt(surf.area / 400000) * 3 : cell;
+  cur = { surf, oP, oN };
   let r5Full = null;
   for (const [qp, qn] of c.scan ? SCAN_SETTINGS : RSI5_SETTINGS) {
     const r5 = rsi5(c, qp, qn, false);
     if (qp === 16 && (qn === 16 || c.scan)) r5Full = r5;
     row(`**RSI5, pos ${qp} bits, normal ${qn}**`, r5, errors(surf, r5.n, r5.P, r5.N, oP, oN, tcell));
+  }
+  if (process.env.RD_V2) for (const fastV of [false, true]) {   // the second agent's version in progress
+    for (const qp of [10, 12, 14, 16]) { const r = rsi5(c, qp, 0, fastV, true); row(`**RSI5-V2${fastV ? '-Fast' : ''}, no normals stored, pos ${qp} bits**`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
+    for (const qp of [12, 14, 16]) { const r = rsi5(c, qp, 10, fastV, true); row(`**RSI5-V2${fastV ? '-Fast' : ''}, pos ${qp} bits, normal 10**`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
   }
   for (const [qp, qn] of c.scan ? [[14, 10]] : RSI5_FAST_SETTINGS) {
     const r5f = rsi5(c, qp, qn, true);
