@@ -724,3 +724,22 @@ Times are means of 40 frames with timestamps quantised to 0.1 ms. With everythin
 Reading. (1) Shading 22 times fewer pixels buys about 1.4 times on the resolve pass (1.6 to 1.7 with the second round skipped on the town), not 22: the per-tile packet work and the foveal tiles remain. (2) The packet-derived noise does what it was meant to on textured content: on the town it brings the filtered periphery from 4.9% / 32% / 17.5% to 2.2% / 17% / 9.5%, most of the way to the bound that reads the full picture (1.0 / 12.6 / 6.8), using only what the tile already holds. On `show`, whose surfaces are nearly one colour, it changes little (31.9 to 31.2 at 4 px). (3) It costs stability: frame-to-frame change under a 0.2 degree a frame orbit is 2 to 8 times that of full detail on `show` (the second agent reports 2.0 times on the town over the whole periphery; not re-run), worst at 2 to 5 degrees. (4) Copy still scores best on the static model and equal to full detail on the temporal one; the temporal number is a mean absolute change per pixel, which a block of copied pixels reproduces by construction, so it does not capture block-sized flicker. Neither measure can rank copy against noise. Known defects: stepped silhouettes and shadow edges in the periphery, a visible step where the block size doubles.
 
 Standing: a working variable-rate periphery with a content-statistics fill taken from the primitives. Variable-rate shading and content-driven peripheral noise are published (Patney 2016; Tariq, Tursun and Didyk 2022); taking the noise strength from the splat list before shading was not searched for. No viewers.
+
+### 2026-12-25, periphery update: contrast stored on packets, and thinning combined with fewer shaded pixels (second agent, hand-off 11; re-run by the orchestrator at the base pose, same settings as the previous entry)
+
+Changed: the noise strength is now a local albedo contrast computed per packet at build time and carried to the shaded pixels, replacing the per-tile variance loop; noise is applied only where blocks are 4 pixels or more (5 degrees outward). New rows combine packet thinning with the fewer-pixels periphery.
+
+Orchestrator's run (GPU ms, still scene total, resolve in brackets; everything redone):
+
+| | show | town |
+|---|---|---|
+| off | 1.02 (0.93); 1.73 | 1.39 (1.27); 2.75 |
+| filter | 0.84 (0.75); 1.55 | 1.16 (1.03); 2.52 |
+| filter + noise | 0.85 (0.75); 1.57 | 1.16 (1.03); 2.52 |
+| thinning 1.8 + noise | 0.60 (0.53); 1.32 | 0.62 (0.53); 2.08 |
+| the same, second round skipped past 2 deg | 0.59 (0.52); 1.31 | 0.53 (0.44); 1.86 |
+| thinning 3 + noise | 0.52 (0.47); 1.25 | 0.45 (0.39); 1.81 |
+
+Pooled statistics on the town (contrast, 4 px, 12 px, % difference): filter 4.9, 32.2, 17.5; noise 3.2, 21.0, 11.8; thinning 1.8 + noise 3.2, 19.5, 11.6 (mean luminance off by 0.002); thinning 3 + noise 5.7, 21.8, 16.9. On `show`: noise 1.6, 29.7, 12.1 against filter 1.8, 31.9, 13.3. Frame-to-frame change over the periphery: town full 0.00484, filter 0.00402, noise 0.00656, thinning + noise 0.00651 (2 to 5 deg 0.0216 to 0.0235 against 0.0269 for full; 5 to 10 deg 0.0187 against 0.0115); `show` full 0.00075, noise 0.00154. The second agent's figures agree with these within 0.1 ms and to the digit on statistics and flicker. Off-state rows unchanged from the two previous commits.
+
+Reading. The combination gives 1.7 times on `show` and 2.25 times on the town for a still scene (2.6 with the second round skipped, 3.1 at ratio 3), where either part alone gave 1.2 to 1.5. Against the previous entry the noise is steadier (town 1.35 times full instead of 2.0) and recovers less (3.2 / 21 / 11.8 instead of 2.2 / 17.2 / 9.5): a trade, not a free gain. The fewer-pixels modes alone are slower than in the previous entry (town copy 1.15 against 1.05 ms, `show` 0.83 against 0.74); not explained. Thinning alone keeps the town's statistics better (2.4 / 9.6 / 7.8) than thinning plus the periphery does. Still about 7 to 9 times the town's textured triangles (0.066 ms). Not checked: f32 path, `measureAccuracy`, a moving gaze, byte identity of the off state.

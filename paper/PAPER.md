@@ -417,6 +417,42 @@ Wall-clock times in the page, one run each. Choosing the packets is still on the
 download, of which 6 s is reading the scene's meshes and textures; the "32 s" in the table above was measured
 before this change, at 168,831 packets.
 
+### 2.9 Gaze-dependent detail (added 2026-12-25)
+
+Three experiments ask whether the tile renderer can spend less away from a gaze point. They are perception-inspired: the scores are
+models of acuity and of pooled peripheral statistics, the gaze is a fixed point (the picture centre) or the pointer, and there were no
+viewers and no eye tracker. All figures are one run at 1920 by 1080 with an assumed 40 pixels per degree, GPU time from timestamp queries
+quantised to 0.1 ms and averaged over 40 frames, on the showcase scene and on Hill Valley with its textures.
+
+**Thinning packets.** A packet is kept only if its index lies inside the prefix its own eccentricity allows; parts are stored in
+progressive order, so one stream thins smoothly. With packet spacing allowed to grow 1.8 times, 3.2 times fewer packets are drawn for 1.5
+times less time on a still showcase scene (0.98 to 0.66 ms): what remains is per-pixel work. Beyond a ratio of about 1.8 silhouettes go
+ragged, because the packets that carry edge cuts are dropped while the rest widen.
+
+**Shading fewer pixels.** Each 16 by 16 tile shades one pixel per block of 1, 2, 4 or 8 pixels (under 2, 5, 10 and over 10 degrees; 4.6%
+of all pixels) and fills the rest by copying, by filtering, or by filtering plus noise fixed in world space. The noise strength is a local
+albedo contrast computed once per packet when the scene is built, so it needs no full-resolution picture. Alone this cuts the still-scene
+time by about 1.2 times: what remains is per-tile packet work.
+
+**Both together.** The two limits are complementary, and together they give 1.7 times on the showcase (1.02 to 0.60 ms) and 2.3 times on
+the town (1.39 to 0.62 ms; 2.6 times with the second evaluation round skipped past 2 degrees, 3.1 times at a spacing ratio of 3). With
+everything redone each frame the town goes from 2.75 to 2.08 ms. The town's textured triangles take 0.066 ms, so the renderer remains
+about 7 to 9 times slower than triangles in the best of these modes.
+
+**What the periphery keeps.** Against the full picture, in statistics pooled over discs half as wide as their eccentricity, on the town:
+filtering loses 4.9% of contrast and 32% and 17.5% of gradient energy at 4 and 12 pixels; the packet-derived noise brings these to 3.2%,
+21% and 11.8%, and thinning plus noise to 3.2%, 19.5% and 11.6%. A fill that reads the full picture's variance, which no renderer has,
+reaches 1.0%, 12.6% and 6.8%. On the showcase, whose surfaces are nearly one colour, the noise changes little. Under a camera orbit of 0.2
+degrees a frame the mean change per peripheral pixel is 1.35 times that of full detail on the town and 2 times on the showcase with the
+noise on. Copying the shaded pixel scores best on the static model, and equal to full detail on the temporal one by construction, so
+neither measure can rank copying against noise.
+
+**Standing.** Nested point subsets by eccentricity (RTGS / MetaSapiens, 2024), variable-rate shading, contrast-preserving foveation
+(Patney et al. 2016), statistics-matched peripheries (Walton et al. 2021) and content-driven peripheral noise (Tariq, Tursun and Didyk
+2022) are published. What is particular here is small: the noise strength is stored on the primitives and the thinning comes from the
+storage order. Whether that is new was not searched. Known defects: stepped silhouettes and shadow edges in the periphery, a visible step
+where the block size doubles, grain that moves faster than its own width between 5 and 10 degrees.
+
 ## 3. Light gathered by the packets
 
 Direct light and shadows are per pixel. Everything else (sky, bounces, light from glowing objects) is

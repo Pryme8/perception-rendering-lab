@@ -1234,6 +1234,7 @@ async function start() {
       keys[i] = ((Math.imul(f(0), 73856093) ^ Math.imul(f(1), 19349663) ^ Math.imul(f(2), 83492791)) >>> 0) & mask;
       start[keys[i] + 1]++;
       pd.set(pts.pos.subarray(j, j + 3), i * 8); pd[i * 8 + 3] = amp * ampScale[i]; pd.set(pts.nor.subarray(j, j + 3), i * 8 + 4);
+      pd[i * 8 + 7] = .2126 * pts.col[j] + .7152 * pts.col[j + 1] + .0722 * pts.col[j + 2];
     }
     for (let k = 0; k < M; k++) start[k + 1] += start[k];
     const at = start.slice(0, M); for (let i = 0; i < n; i++) order[at[keys[i]]++] = i;
@@ -1286,7 +1287,7 @@ async function start() {
       packed[o] = pts.pos[j]; packed[o+1] = pts.pos[j+1]; packed[o+2] = pts.pos[j+2]; packed[o+3] = st;
       packed[o+4] = pts.nor[j]; packed[o+5] = pts.nor[j+1]; packed[o+6] = pts.nor[j+2]; packed[o+7] = sn;
       packed[o+8] = def.crease > 0 ? ph[i*2+1] : ph[i*2]; packed[o+9] = amp * ampScale[i]; packed[o+10] = info[i*4]; packed[o+11] = 0;
-      packed[o+12] = pts.col[j]; packed[o+13] = pts.col[j+1]; packed[o+14] = pts.col[j+2]; packed[o+15] = 0;
+      packed[o+12] = pts.col[j]; packed[o+13] = pts.col[j+1]; packed[o+14] = pts.col[j+2]; packed[o+15] = info[i*4+3];
       if (pts.clip) {
         for (let q = 0; q < 8; q++) packed[o+16+q] = pts.clip[i*8+q];
       } else if ((!soup || def.skipClips) && def.crease > 0) {
@@ -1818,7 +1819,9 @@ async function start() {
     opts.fov.fill = 0; const vrsCopy = await shot();
     opts.fov.fill = 1; const vrsFilter = await shot();
     opts.fov.fill = 2; const vrsNoise = await shot();
-    opts.fov.vrs = 0; opts.fov.skipR2Ecc = 2; const skipR2_2 = await shot();
+    opts.fov.on = true; opts.fov.cap = 1.8; const vrsThin18 = await shot();
+    opts.fov.cap = 3; const vrsThin3 = await shot();
+    opts.fov.on = false; opts.fov.vrs = 0; opts.fov.skipR2Ecc = 2; const skipR2_2 = await shot();
     Object.assign(opts.fov, keepFov); $('anim').checked = keepAnim; canvas.width = keepW; canvas.height = keepH; ensureScreen(keepW, keepH); shadowDirty = true;
     const ppd = opts.fov.ppd, gx = gaze[0] * w, gy = gaze[1] * h, W1 = w + 1;
     const ecc = (x, y) => Math.hypot(x - gx, y - gy) / ppd, blk = e => e < 2 ? 1 : e < 5 ? 2 : e < 10 ? 4 : 8;
@@ -1850,7 +1853,8 @@ async function start() {
       return { mean: +(d[0] / ref.length).toFixed(4), contrastPct: +(100 * d[1] / t[1]).toFixed(1), midPct: +(100 * sum(d, 2, 6) / sum(t, 2, 6)).toFixed(1), coarsePct: +(100 * sum(d, 6, 10) / sum(t, 6, 10)).toFixed(1) }; };
     return { scene: curName, w, h, ppd, windows: ref.length, shadedShare: +(shaded / (w * h)).toFixed(3),
       thin18: score(thin18), thin3: score(thin3), blocky: score(blocky), smooth: score(smooth), filled: score(filled),
-      vrsCopy: score(vrsCopy), vrsFilter: score(vrsFilter), vrsNoise: score(vrsNoise), skipR2_2: score(skipR2_2) };
+      vrsCopy: score(vrsCopy), vrsFilter: score(vrsFilter), vrsNoise: score(vrsNoise),
+      vrsThin18: score(vrsThin18), vrsThin3: score(vrsThin3), skipR2_2: score(skipR2_2) };
   }
 
   // GPU timing for peripheral variable-rate shading (vrs off vs fills 0/1/2 + optional skipR2).
@@ -1882,13 +1886,15 @@ async function start() {
       return { totalMean: mean(tot), totalMed: med(tot), resolveMean: mean(res), resolveMed: med(res), blitMean: mean(bl) };
     };
     const cases = [
-      ['off',       { vrs: 0, fill: 0, skipR2Ecc: 0 }],
-      ['copy',      { vrs: 1, fill: 0, skipR2Ecc: 0 }],
-      ['filter',    { vrs: 1, fill: 1, skipR2Ecc: 0 }],
-      ['noise',     { vrs: 1, fill: 2, skipR2Ecc: 0 }],
-      ['skipR2_2',  { vrs: 0, fill: 0, skipR2Ecc: 2 }],
-      ['skipR2_5',  { vrs: 0, fill: 0, skipR2Ecc: 5 }],
-      ['noise_r2',  { vrs: 1, fill: 2, skipR2Ecc: 2 }],
+      ['off',       { on: false, vrs: 0, fill: 0, skipR2Ecc: 0 }],
+      ['copy',      { on: false, vrs: 1, fill: 0, skipR2Ecc: 0 }],
+      ['filter',    { on: false, vrs: 1, fill: 1, skipR2Ecc: 0 }],
+      ['noise',     { on: false, vrs: 1, fill: 2, skipR2Ecc: 0 }],
+      ['vrsThin18', { on: true,  cap: 1.8, vrs: 1, fill: 2, skipR2Ecc: 0 }],
+      ['vrsThin3',  { on: true,  cap: 3.0, vrs: 1, fill: 2, skipR2Ecc: 0 }],
+      ['skipR2_2',  { on: false, vrs: 0, fill: 0, skipR2Ecc: 2 }],
+      ['noise_r2',  { on: false, vrs: 1, fill: 2, skipR2Ecc: 2 }],
+      ['combo_r2',  { on: true,  cap: 1.8, vrs: 1, fill: 2, skipR2Ecc: 2 }],
     ];
     const rows = {};
     for (const [name, cfg] of cases) {
@@ -1947,10 +1953,11 @@ async function start() {
     };
     const out = {
       scene: curName, w, h, stepDeg, frames, ppd,
-      full: await runCfg({ vrs: 0, fill: 0 }),
-      copy: await runCfg({ vrs: 1, fill: 0 }),
-      filter: await runCfg({ vrs: 1, fill: 1 }),
-      noise: await runCfg({ vrs: 1, fill: 2 }),
+      full: await runCfg({ on: false, vrs: 0, fill: 0 }),
+      copy: await runCfg({ on: false, vrs: 1, fill: 0 }),
+      filter: await runCfg({ on: false, vrs: 1, fill: 1 }),
+      noise: await runCfg({ on: false, vrs: 1, fill: 2 }),
+      vrsThin18: await runCfg({ on: true, cap: 1.8, vrs: 1, fill: 2 }),
     };
     cam.yaw = keepYaw; Object.assign(opts.fov, keepFov); $('anim').checked = keepAnim; canvas.width = keepW; canvas.height = keepH; ensureScreen(keepW, keepH); shadowDirty = true;
     return out;

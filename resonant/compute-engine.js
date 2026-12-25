@@ -681,7 +681,7 @@ ${kind === 'draw' ? '@group(0) @binding(4) var outTex: texture_storage_2d<rgba8u
 
 const BATCH = 64u;
 var<workgroup> shPkts: array<ProjPkt, 64>;
-${kind === 'draw' ? 'var<workgroup> shGi: array<vec4f, 64>;\nvar<workgroup> shAnyGlass: atomic<u32>;\nvar<workgroup> shGlassU: u32;' + (withVrs ? '\nvar<workgroup> shLeadCol: array<vec4f, 64>;\nvar<workgroup> shLeadPos: array<vec4f, 64>;\nvar<workgroup> shLeadNor: array<vec4f, 64>;\nvar<workgroup> shPktCnt: atomic<u32>;\nvar<workgroup> shPktSum: atomic<u32>;\nvar<workgroup> shPktSq: atomic<u32>;\nvar<workgroup> shTileSigma: f32;' : '') : ''}
+${kind === 'draw' ? 'var<workgroup> shGi: array<vec4f, 64>;\nvar<workgroup> shAnyGlass: atomic<u32>;\nvar<workgroup> shGlassU: u32;' + (withVrs ? '\nvar<workgroup> shLeadCol: array<vec4f, 64>;\nvar<workgroup> shLeadPos: array<vec4f, 64>;\nvar<workgroup> shLeadNor: array<vec4f, 64>;' : '') : ''}
 var<workgroup> shAnyHit: atomic<u32>;
 var<workgroup> shNeedR2: atomic<u32>;
 var<workgroup> shMinT: atomic<u32>;
@@ -694,7 +694,7 @@ var<workgroup> shHitU: u32;
 var<workgroup> shR2U: u32;
 var<workgroup> shSlabU: u32;
 
-struct EvalRes { a: vec4f, n: vec3f, c: vec3f, g: vec3f, bestP: vec3f, bestSrc: u32 };
+struct EvalRes { a: vec4f, n: vec3f, c: vec3f, g: vec3f, bestP: vec3f, bestSrc: u32, rel: f32 };
 
 fn fastSinCos(ph: f32) -> vec2f {
   let x = ph - round(ph * 0.15915494) * 6.2831853;
@@ -734,7 +734,7 @@ fn evalSumAt(
 ) -> EvalRes {
   var re = 0.; var im = 0.; var grown = 0.; var env = 0.;
   var nSum = vec3f(0.); var cSum = vec3f(0.); var gSum = vec3f(0.);
-  var bestW = -1.; var bestP = vec3f(0.); var bestSrc = 0xffffffffu;
+  var bestW = -1.; var bestP = vec3f(0.); var bestSrc = 0xffffffffu; var relSum = 0.;
   let K = uR.wave.x; let shScale = uR.wave.y; let gateCos = uR.opt.z;
   let maxRefs = u32(uR.opt.y);
   let valid = obj0 > -.5;
@@ -787,13 +787,13 @@ fn evalSumAt(
         nSum += w * pk.n_sn.xyz;
         if (computeColor) {
           cSum += w * pk.col_mat.rgb;
-          ${kind === 'draw' ? 'gSum += w * shGi[k].rgb;\n          if (uvOn && w > bestW) { bestW = w; bestP = pk.p_st.xyz; bestSrc = pk.src_pad.x; }' : ''}
+          ${kind === 'draw' ? 'gSum += w * shGi[k].rgb;\n          if (uvOn && w > bestW) { bestW = w; bestP = pk.p_st.xyz; bestSrc = pk.src_pad.x; }' + (withVrs ? '\n          if (uR.vrs.y > 1.5) { relSum += w * bitcast<f32>(pk.src_pad.y); }' : '') : ''}
         }
       }
     }
     if (!cachedInShared) { workgroupBarrier(); }
   }
-  return EvalRes(vec4f(re, im, grown, env), nSum, cSum, gSum, bestP, bestSrc);
+  return EvalRes(vec4f(re, im, grown, env), nSum, cSum, gSum, bestP, bestSrc, relSum);
 }
 ${kind === 'draw' ? `
 fn skyCol(d: vec3f) -> vec3f {
@@ -924,7 +924,7 @@ fn csMain(
     atomicStore(&shMinT, 0x7f7fffffu);
     atomicStore(&shMaxT, 0u);
     atomicStore(&shSlabCnt, 0u);
-    ${kind === 'draw' ? 'atomicStore(&shAnyGlass, 0u);' + (withVrs ? '\n    atomicStore(&shPktCnt, 0u);\n    atomicStore(&shPktSum, 0u);\n    atomicStore(&shPktSq, 0u);' : '') : ''}
+    ${kind === 'draw' ? 'atomicStore(&shAnyGlass, 0u);' : ''}
   }
   let tStart = workgroupUniformLoad(&shTStart);
   let tEnd = workgroupUniformLoad(&shTEnd);
@@ -1106,7 +1106,7 @@ fn csMain(
   }
   var colOut = ${kind === 'draw' ? 'bg' : 'vec3f(0.)'};
   var tHit = 50.; var drawn = false;
-  ${kind === 'draw' && withVrs ? 'var pSurf = ro + rd * 50.; var nSurf = -rd;' : ''}
+  ${kind === 'draw' && withVrs ? 'var pSurf = ro + rd * 50.; var nSurf = -rd; var relSurf = 0.;' : ''}
 
   // -------- OPAQUE LAYER (full resolution, even behind glass!)
   if (anyOp) {
@@ -1168,7 +1168,7 @@ fn csMain(
         let giCol = s2.g / max(A2.z, 1e-20);
         let lit = shadeSurface(pHit, n2, baseCol, giCol, mat0, rd, vec2f(workPx));
         colOut = mix(bg, lit.d + lit.s, cov); tHit = t; drawn = true;
-        ${withVrs ? 'pSurf = pHit; nSurf = select(n2, -n2, dot(n2, rd) > 0.);' : ''}
+        ${withVrs ? 'pSurf = pHit; nSurf = select(n2, -n2, dot(n2, rd) > 0.); relSurf = s2.rel / max(A2.z, 1e-20);' : ''}
       }`}
     }
   }
@@ -1225,7 +1225,7 @@ fn csMain(
         let glassCol = front.d * alphaGl + front.s + colOut * (1. - alphaGl) * (1. - fres) * mix(vec3f(1.), gBase, .45);
         colOut = mix(colOut, glassCol, gCov);
         tHit = min(tHit, tg); drawn = true;
-        ${withVrs ? 'pSurf = gp; nSurf = gn;' : ''}
+        ${withVrs ? 'pSurf = gp; nSurf = gn; relSurf = mix(relSurf, 0., gCov);' : ''}
       }
     }
   }
@@ -1247,83 +1247,21 @@ fn csMain(
     let dither = fract(52.9829189 * fract(dot(vec2f(workPx), vec2f(.06711056, .00583715)))) - .5;
     let outRgb = clamp(pow(1. - exp(-max(colOut, vec3f(0.))), vec3f(1. / 2.2)) + dither / 255., vec3f(0.), vec3f(1.));
     let lum = dot(outRgb, vec3f(.2126, .7152, .0722));
+    let bScale = select(select(0., .75, b == 4u), 1., b >= 8u);
+    let leadSigma = select(0., clamp((lum / 2.2) * relSurf * bScale, 0., .18), drawn && b >= 4u);
     shLeadCol[lid] = vec4f(outRgb, select(0., 1., drawn));
     shLeadPos[lid] = vec4f(pSurf, tHit);
-    shLeadNor[lid] = vec4f(nSurf, lum);
+    shLeadNor[lid] = vec4f(nSurf, leadSigma);
   }
   workgroupBarrier();
-  if (uR.vrs.y > 1.5) {
-    let tileMinPx = vec2f(wid.xy * 16u);
-    for (var off = lid; off < effCount; off += 256u) {
-      var pPos: vec3f; var pwn: vec3f; var pcol: vec3f;
-      if (effCached) {
-        let pk = shPkts[off]; pPos = pk.p_st.xyz; pwn = pk.n_sn.xyz; pcol = pk.col_mat.rgb;
-      } else if (useSlab) {
-        let pk = rPkts[shSlabVid[off]]; pPos = pk.p_st.xyz; pwn = pk.n_sn.xyz; pcol = pk.col_mat.rgb;
-      } else {
-        let pk = rPkts[rTilePkts[min(tStart + off, maxRefs - 1u)]]; pPos = pk.p_st.xyz; pwn = pk.n_sn.xyz; pcol = pk.col_mat.rgb;
-      }
-      let relP = pPos - ro;
-      let czP = dot(relP, uR.fwd_far.xyz);
-      if (czP > uR.up_near.w) {
-        let locX = (dot(relP, uR.right_tanY.xyz) / (czP * uR.pos_tanX.w) * .5 + .5) * uR.view.x - tileMinPx.x;
-        let locY = (.5 - dot(relP, uR.up_near.xyz) / (czP * uR.right_tanY.w) * .5) * uR.view.y - tileMinPx.y;
-        if (locX >= 0. && locX < 16. && locY >= 0. && locY < 16.) {
-          let pIdx = (u32(locY) / b) * grid + (u32(locX) / b);
-          let lc = shLeadCol[pIdx];
-          let lp = shLeadPos[pIdx];
-          let ln = shLeadNor[pIdx].xyz;
-          if (lc.w > .5 && dot(pwn, ln) > .35 && abs(length(relP) - lp.w) < max(.2, .08 * lp.w)) {
-            let lAlb = clamp(dot(pcol, vec3f(.2126, .7152, .0722)), 0., 1.);
-            atomicAdd(&shPktCnt, 1u);
-            atomicAdd(&shPktSum, u32(lAlb * 1024. + .5));
-            atomicAdd(&shPktSq, u32(lAlb * lAlb * 1024. + .5));
-          }
-        }
-      }
-    }
-    workgroupBarrier();
-    if (lid == 0u) {
-      var lSum = 0.; var lCnt = 0.;
-      for (var i = 0u; i < nLeaders; i++) {
-        if (shLeadCol[i].w > .5) { lSum += shLeadNor[i].w; lCnt += 1.; }
-      }
-      var sSum = 0.; var sSq = 0.; var sCnt = 0.;
-      for (var cy = 0u; cy + 1u < grid; cy++) {
-        for (var cx = 0u; cx + 1u < grid; cx++) {
-          let i00 = cy * grid + cx; let i10 = i00 + 1u; let i01 = i00 + grid; let i11 = i01 + 1u;
-          if (shLeadCol[i00].w > .5 && shLeadCol[i10].w > .5 && shLeadCol[i01].w > .5 && shLeadCol[i11].w > .5) {
-            let la = shLeadNor[i00].w; let lb = shLeadNor[i10].w; let lc = shLeadNor[i01].w; let ld = shLeadNor[i11].w;
-            sSum += (la + lb + lc + ld) * .25;
-            sSq += (4. * (la*la + lb*lb + lc*lc + ld*ld) + 4. * (la*lb + la*lc + lb*ld + lc*ld) + 2. * (la*ld + lb*lc)) * (1. / 36.);
-            sCnt += 1.;
-          }
-        }
-      }
-      let mLead = select(0., lSum / lCnt, lCnt > .5);
-      var varSmooth = 0.;
-      if (sCnt > .5) { let ms = sSum / sCnt; varSmooth = max(0., sSq / sCnt - ms * ms); }
-      let pCnt = f32(atomicLoad(&shPktCnt));
-      var varPktSrgb = 0.;
-      if (pCnt > 2.5 && mLead > .01) {
-        let mAlb = f32(atomicLoad(&shPktSum)) / (1024. * pCnt);
-        let sqAlb = f32(atomicLoad(&shPktSq)) / (1024. * pCnt);
-        let vAlb = max(0., sqAlb - mAlb * mAlb);
-        let stdSrgb = (mLead / 2.2) * sqrt(vAlb) / max(mAlb, .08);
-        varPktSrgb = stdSrgb * stdSrgb;
-      }
-      shTileSigma = min(sqrt(max(0., varPktSrgb - varSmooth)), .18);
-    }
-    workgroupBarrier();
-  }
   if (!inBounds) { return; }
   let lIdx = (lid2.y / b) * grid + (lid2.x / b);
   let leadC = shLeadCol[lIdx];
   var outA = 1.;
   if (uR.vrs.y > 1.5) {
     var dNoise = 0.;
-    let sigma = shTileSigma;
-    if (sigma > 1e-4 && leadC.w > .5) {
+    let sigma = shLeadNor[lIdx].w;
+    if (b >= 4u && sigma > 1e-4 && leadC.w > .5) {
       let pUv = (vec2f(px) + .5) / uR.view.xy;
       let pNdc = vec2f(pUv.x * 2. - 1., 1. - pUv.y * 2.);
       let pRd = normalize(uR.fwd_far.xyz + pNdc.x * uR.pos_tanX.w * uR.right_tanY.xyz + pNdc.y * uR.right_tanY.w * uR.up_near.xyz);
@@ -1411,7 +1349,7 @@ ${kind === 'draw' ? '@group(0) @binding(4) var outTex: texture_storage_2d<rgba8u
 const BATCH = 64u;
 var<workgroup> shPkts: array<ProjEval16, 64>;
 var<workgroup> shClips: array<ProjClip16, 64>;
-${kind === 'draw' ? 'var<workgroup> shSrc: array<u32, 64>;\nvar<workgroup> shAnyGlass: atomic<u32>;\nvar<workgroup> shGlassU: u32;' + (withVrs ? '\nvar<workgroup> shLeadCol: array<vec4<f16>, 64>;\nvar<workgroup> shLeadPos: array<vec4f, 64>;\nvar<workgroup> shLeadNor: array<vec4<f16>, 64>;\nvar<workgroup> shPktCnt: atomic<u32>;\nvar<workgroup> shPktSum: atomic<u32>;\nvar<workgroup> shPktSq: atomic<u32>;\nvar<workgroup> shTileSigma: f32;' : '') : ''}
+${kind === 'draw' ? 'var<workgroup> shSrc: array<u32, 64>;\nvar<workgroup> shAnyGlass: atomic<u32>;\nvar<workgroup> shGlassU: u32;' + (withVrs ? '\nvar<workgroup> shLeadCol: array<vec4<f16>, 64>;\nvar<workgroup> shLeadPos: array<vec4f, 64>;\nvar<workgroup> shLeadNor: array<vec4<f16>, 64>;' : '') : ''}
 var<workgroup> shAnyHit: atomic<u32>;
 var<workgroup> shNeedR2: atomic<u32>;
 var<workgroup> shMinT: atomic<u32>;
@@ -1424,7 +1362,7 @@ var<workgroup> shHitU: u32;
 var<workgroup> shR2U: u32;
 var<workgroup> shSlabU: u32;
 
-struct EvalRes { a: vec4f, n: vec3f, c: vec3f, g: vec3f, bestP: vec3f, bestSrc: u32 };
+struct EvalRes { a: vec4f, n: vec3f, c: vec3f, g: vec3f, bestP: vec3f, bestSrc: u32, rel: f32 };
 
 fn fastSinCos(ph: f32) -> vec2f {
   let x = ph - round(ph * 0.15915494) * 6.2831853;
@@ -1464,7 +1402,7 @@ fn evalSumAt(
 ) -> EvalRes {
   var re = 0.; var im = 0.; var grown = 0.; var env = 0.;
   var nSum = vec3f(0.); var cSum = vec3f(0.); var gSum = vec3f(0.);
-  var bestW = -1.; var bestP = vec3f(0.); var bestSrc = 0xffffffffu;
+  var bestW = -1.; var bestP = vec3f(0.); var bestSrc = 0xffffffffu; var relSum = 0.;
   let K = uR.wave.x; let shScale = f16(uR.wave.y); let gateCos = f16(uR.opt.z);
   let maxRefs = u32(uR.opt.y);
   let valid = obj0 > -.5;
@@ -1479,7 +1417,7 @@ fn evalSumAt(
       if (lid < cnt) {
         let vid = select(rTilePkts[min(tStart + base + lid, maxRefs - 1u)], shSlabVid[base + lid], useSlab);
         shPkts[lid] = rPkts[vid];
-        ${kind === 'draw' ? 'if (uvOn) { shSrc[lid] = rClips[vid].srcIdx; }' : ''}
+        ${kind === 'draw' ? 'if (uvOn' + (withVrs ? ' || uR.vrs.y > 1.5' : '') + ') { shSrc[lid] = rClips[vid].srcIdx; }' : ''}
       }
       workgroupBarrier();
     }
@@ -1524,13 +1462,13 @@ fn evalSumAt(
         nSum += w * vec3f(wn);
         if (computeColor) {
           cSum += w * vec3f(pk.col_m.xyz);
-          ${kind === 'draw' ? 'gSum += w * vec3f(pk.gi_obj.xyz);\n          if (uvOn && w > bestW) { bestW = w; bestP = pk.p_ph.xyz; bestSrc = shSrc[k]; }' : ''}
+          ${kind === 'draw' ? 'gSum += w * vec3f(pk.gi_obj.xyz);\n          let rawSrc = shSrc[k];\n          if (uvOn && w > bestW) { bestW = w; bestP = pk.p_ph.xyz; bestSrc = rawSrc & 0xffffffu; }' + (withVrs ? '\n          if (uR.vrs.y > 1.5) { relSum += w * (f32(rawSrc >> 24u) * (1. / 127.)); }' : '') : ''}
         }
       }
     }
     if (!cachedInShared) { workgroupBarrier(); }
   }
-  return EvalRes(vec4f(re, im, grown, env), nSum, cSum, gSum, bestP, bestSrc);
+  return EvalRes(vec4f(re, im, grown, env), nSum, cSum, gSum, bestP, bestSrc, relSum);
 }
 ${kind === 'draw' ? `
 fn skyCol(d: vec3f) -> vec3f {
@@ -1661,7 +1599,7 @@ fn csMain(
     atomicStore(&shMinT, 0x7f7fffffu);
     atomicStore(&shMaxT, 0u);
     atomicStore(&shSlabCnt, 0u);
-    ${kind === 'draw' ? 'atomicStore(&shAnyGlass, 0u);' + (withVrs ? '\n    atomicStore(&shPktCnt, 0u);\n    atomicStore(&shPktSum, 0u);\n    atomicStore(&shPktSq, 0u);' : '') : ''}
+    ${kind === 'draw' ? 'atomicStore(&shAnyGlass, 0u);' : ''}
   }
   let tStart = workgroupUniformLoad(&shTStart);
   let tEnd = workgroupUniformLoad(&shTEnd);
@@ -1737,7 +1675,7 @@ fn csMain(
       shPkts[lid] = rPkts[vid];
       let clL = rClips[vid];
       shClips[lid] = clL;
-      ${kind === 'draw' ? 'if (uR.uvTex.x > .5) { shSrc[lid] = clL.srcIdx; }' : ''}
+      ${kind === 'draw' ? 'if (uR.uvTex.x > .5' + (withVrs ? ' || uR.vrs.y > 1.5' : '') + ') { shSrc[lid] = clL.srcIdx; }' : ''}
     }
     workgroupBarrier();
     if (workInBounds) {
@@ -1840,7 +1778,7 @@ fn csMain(
         if (lid < slabCnt) {
           let vid = shSlabVid[lid];
           shPkts[lid] = rPkts[vid];
-          ${kind === 'draw' ? 'if (uR.uvTex.x > .5) { shSrc[lid] = rClips[vid].srcIdx; }' : ''}
+          ${kind === 'draw' ? 'if (uR.uvTex.x > .5' + (withVrs ? ' || uR.vrs.y > 1.5' : '') + ') { shSrc[lid] = rClips[vid].srcIdx; }' : ''}
         }
         workgroupBarrier();
         effCached = true;
@@ -1849,7 +1787,7 @@ fn csMain(
   }
   var colOut = ${kind === 'draw' ? 'bg' : 'vec3f(0.)'};
   var tHit = 50.; var drawn = false;
-  ${kind === 'draw' && withVrs ? 'var pSurf = ro + rd * 50.; var nSurf = -rd;' : ''}
+  ${kind === 'draw' && withVrs ? 'var pSurf = ro + rd * 50.; var nSurf = -rd; var relSurf = 0.;' : ''}
 
   if (anyOp) {
     let s1 = evalSumAt(ro + rd * t0, obj0, n0, tStart, effCount, effCached, useSlab, lid, ${kind === 'draw' ? 'true' : 'false'});
@@ -1910,7 +1848,7 @@ fn csMain(
         let giCol = s2.g / max(A2.z, 1e-20);
         let lit = shadeSurface(pHit, n2, baseCol, giCol, mat0, rd, vec2f(workPx));
         colOut = mix(bg, lit.d + lit.s, cov); tHit = t; drawn = true;
-        ${withVrs ? 'pSurf = pHit; nSurf = select(n2, -n2, dot(n2, rd) > 0.);' : ''}
+        ${withVrs ? 'pSurf = pHit; nSurf = select(n2, -n2, dot(n2, rd) > 0.); relSurf = s2.rel / max(A2.z, 1e-20);' : ''}
       }`}
     }
   }
@@ -1966,7 +1904,7 @@ fn csMain(
         let glassCol = front.d * alphaGl + front.s + colOut * (1. - alphaGl) * (1. - fres) * mix(vec3f(1.), gBase, .45);
         colOut = mix(colOut, glassCol, gCov);
         tHit = min(tHit, tg); drawn = true;
-        ${withVrs ? 'pSurf = gp; nSurf = gn;' : ''}
+        ${withVrs ? 'pSurf = gp; nSurf = gn; relSurf = mix(relSurf, 0., gCov);' : ''}
       }
     }
   }
@@ -1988,83 +1926,21 @@ fn csMain(
     let dither = fract(52.9829189 * fract(dot(vec2f(workPx), vec2f(.06711056, .00583715)))) - .5;
     let outRgb = clamp(pow(1. - exp(-max(colOut, vec3f(0.))), vec3f(1. / 2.2)) + dither / 255., vec3f(0.), vec3f(1.));
     let lum = dot(outRgb, vec3f(.2126, .7152, .0722));
+    let bScale = select(select(0., .75, b == 4u), 1., b >= 8u);
+    let leadSigma = select(0., clamp((lum / 2.2) * relSurf * bScale, 0., .18), drawn && b >= 4u);
     shLeadCol[lid] = vec4<f16>(vec3<f16>(outRgb), select(0.h, 1.h, drawn));
     shLeadPos[lid] = vec4f(pSurf, tHit);
-    shLeadNor[lid] = vec4<f16>(vec3<f16>(nSurf), f16(lum));
+    shLeadNor[lid] = vec4<f16>(vec3<f16>(nSurf), f16(leadSigma));
   }
   workgroupBarrier();
-  if (uR.vrs.y > 1.5) {
-    let tileMinPx = vec2f(wid.xy * 16u);
-    for (var off = lid; off < effCount; off += 256u) {
-      var pPos: vec3f; var pwn: vec3f; var pcol: vec3f;
-      if (effCached) {
-        let pk = shPkts[off]; pPos = pk.p_ph.xyz; pwn = vec3f(pk.n_rc2.xyz); pcol = vec3f(pk.col_m.xyz);
-      } else if (useSlab) {
-        let pk = rPkts[shSlabVid[off]]; pPos = pk.p_ph.xyz; pwn = vec3f(pk.n_rc2.xyz); pcol = vec3f(pk.col_m.xyz);
-      } else {
-        let pk = rPkts[rTilePkts[min(tStart + off, maxRefs - 1u)]]; pPos = pk.p_ph.xyz; pwn = vec3f(pk.n_rc2.xyz); pcol = vec3f(pk.col_m.xyz);
-      }
-      let relP = pPos - ro;
-      let czP = dot(relP, uR.fwd_far.xyz);
-      if (czP > uR.up_near.w) {
-        let locX = (dot(relP, uR.right_tanY.xyz) / (czP * uR.pos_tanX.w) * .5 + .5) * uR.view.x - tileMinPx.x;
-        let locY = (.5 - dot(relP, uR.up_near.xyz) / (czP * uR.right_tanY.w) * .5) * uR.view.y - tileMinPx.y;
-        if (locX >= 0. && locX < 16. && locY >= 0. && locY < 16.) {
-          let pIdx = (u32(locY) / b) * grid + (u32(locX) / b);
-          let lc = shLeadCol[pIdx];
-          let lp = shLeadPos[pIdx];
-          let ln = vec3f(shLeadNor[pIdx].xyz);
-          if (lc.w > 0.5h && dot(pwn, ln) > .35 && abs(length(relP) - lp.w) < max(.2, .08 * lp.w)) {
-            let lAlb = clamp(dot(pcol, vec3f(.2126, .7152, .0722)), 0., 1.);
-            atomicAdd(&shPktCnt, 1u);
-            atomicAdd(&shPktSum, u32(lAlb * 1024. + .5));
-            atomicAdd(&shPktSq, u32(lAlb * lAlb * 1024. + .5));
-          }
-        }
-      }
-    }
-    workgroupBarrier();
-    if (lid == 0u) {
-      var lSum = 0.; var lCnt = 0.;
-      for (var i = 0u; i < nLeaders; i++) {
-        if (shLeadCol[i].w > 0.5h) { lSum += f32(shLeadNor[i].w); lCnt += 1.; }
-      }
-      var sSum = 0.; var sSq = 0.; var sCnt = 0.;
-      for (var cy = 0u; cy + 1u < grid; cy++) {
-        for (var cx = 0u; cx + 1u < grid; cx++) {
-          let i00 = cy * grid + cx; let i10 = i00 + 1u; let i01 = i00 + grid; let i11 = i01 + 1u;
-          if (shLeadCol[i00].w > 0.5h && shLeadCol[i10].w > 0.5h && shLeadCol[i01].w > 0.5h && shLeadCol[i11].w > 0.5h) {
-            let la = f32(shLeadNor[i00].w); let lb = f32(shLeadNor[i10].w); let lc = f32(shLeadNor[i01].w); let ld = f32(shLeadNor[i11].w);
-            sSum += (la + lb + lc + ld) * .25;
-            sSq += (4. * (la*la + lb*lb + lc*lc + ld*ld) + 4. * (la*lb + la*lc + lb*ld + lc*ld) + 2. * (la*ld + lb*lc)) * (1. / 36.);
-            sCnt += 1.;
-          }
-        }
-      }
-      let mLead = select(0., lSum / lCnt, lCnt > .5);
-      var varSmooth = 0.;
-      if (sCnt > .5) { let ms = sSum / sCnt; varSmooth = max(0., sSq / sCnt - ms * ms); }
-      let pCnt = f32(atomicLoad(&shPktCnt));
-      var varPktSrgb = 0.;
-      if (pCnt > 2.5 && mLead > .01) {
-        let mAlb = f32(atomicLoad(&shPktSum)) / (1024. * pCnt);
-        let sqAlb = f32(atomicLoad(&shPktSq)) / (1024. * pCnt);
-        let vAlb = max(0., sqAlb - mAlb * mAlb);
-        let stdSrgb = (mLead / 2.2) * sqrt(vAlb) / max(mAlb, .08);
-        varPktSrgb = stdSrgb * stdSrgb;
-      }
-      shTileSigma = min(sqrt(max(0., varPktSrgb - varSmooth)), .18);
-    }
-    workgroupBarrier();
-  }
   if (!inBounds) { return; }
   let lIdx = (lid2.y / b) * grid + (lid2.x / b);
   let leadC = shLeadCol[lIdx];
   var outA = 1.;
   if (uR.vrs.y > 1.5) {
     var dNoise = 0.;
-    let sigma = shTileSigma;
-    if (sigma > 1e-4 && leadC.w > 0.5h) {
+    let sigma = f32(shLeadNor[lIdx].w);
+    if (b >= 4u && sigma > 1e-4 && leadC.w > 0.5h) {
       let pUv = (vec2f(px) + .5) / uR.view.xy;
       let pNdc = vec2f(pUv.x * 2. - 1., 1. - pUv.y * 2.);
       let pRd = normalize(uR.fwd_far.xyz + pNdc.x * uR.pos_tanX.w * uR.right_tanY.xyz + pNdc.y * uR.right_tanY.w * uR.up_near.xyz);
