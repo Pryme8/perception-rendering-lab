@@ -50,7 +50,7 @@ fn writePartFromBody(b: Body, wa: f32, wb: f32) -> Part {
     vec4f(c0, b.pos_r.x), vec4f(c1, b.pos_r.y), vec4f(c2, b.pos_r.z),
     vec4f(b.pos_r.w, b.shape.x, b.shape.y, 0.),
     vec4f(wa, wb, 0., 0.),
-    vec4f(b.col_pad.rgb, 0.)
+    vec4f(b.col_pad.rgb, select(0., 1., b.col_pad.w >= 1.))
   );
 }
 fn closestTri(a: vec3f, b: vec3f, c: vec3f) -> vec3f {
@@ -75,9 +75,13 @@ fn csPrep(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= u32(u.nBodies)) { return; }
   var b = bodies[i];
+  let mm = i32(b.shape.z);
+  if (mm == 0 && b.col_pad.w >= 1.) {
+    atomicMax(&cnts[3], bitcast<u32>(max(b.pos_r.w, 0.)));
+    return;
+  }
   b.vel_im.y -= u.gravity * u.dt;
   var wa = b.w_bnd.x; var wb = b.w_bnd.y;
-  let mm = i32(b.shape.z);
   if (mm == 1 || mm == 2) {
     let phase = fract((u.time * .25 + b.shape.w) * .5) * 2.;
     let s = ease(abs(phase - 1.));
@@ -223,8 +227,12 @@ fn csPhysGjk(@builtin(global_invocation_id) id: vec3u) {
   let PA = parts[ia]; let PB = parts[ib];
   let origin = vec3f(PA.m0.w, PA.m1.w, PA.m2.w);
   var v = origin - vec3f(PB.m0.w, PB.m1.w, PB.m2.w); if (dot(v, v) < 1e-12) { v = vec3f(1., 0., 0.); }
-  gs[0] = mkPair(PA, PB, origin, -normalize(v)); gn = 1; gl = vec4f(1., 0., 0., 0.); v = gs[0].p;
-  for (var it = 0; it < 28; it++) {
+  let dir0 = normalize(v);
+  gs[0] = mkPair(PA, PB, origin, -dir0);
+  // Exact convex separating-axis early-out: min dist(A, B) >= dot(supA(-dir0) - supB(dir0), dir0)
+  if (dot(gs[0].p, dir0) >= MARGIN) { return; }
+  gn = 1; gl = vec4f(1., 0., 0., 0.); v = gs[0].p;
+  for (var it = 0; it < 20; it++) {
     let d2 = dot(v, v); if (d2 < 1e-10) { break; }
     let w = mkPair(PA, PB, origin, -v / sqrt(d2));
     var done = d2 - dot(v, w.p) <= max(1e-6 * d2, 1e-10);
@@ -261,7 +269,7 @@ ${useTex ? '@group(0) @binding(2) var maps: texture_2d_array<f32>;\n@group(0) @b
 ` + GPU_PHYS_MAPS_WGSL(useTex) + /* wgsl */`
 
 struct Face { ijk: u32, d: f32, n: vec3f };
-var<private> ev: array<V, 36>; var<private> ef: array<Face, 72>; var<private> ee: array<u32, 56>;
+var<private> ev: array<V, 24>; var<private> ef: array<Face, 44>; var<private> ee: array<u32, 36>;
 fn mkPair(PA: Part, PB: Part, origin: vec3f, d: vec3f) -> V { let a = wsupPart(PA, origin, d); return V(a - wsupPart(PB, origin, -d), a); }
 fn span(gn: i32) -> f32 {
   if (gn == 2) { return length(ev[1].p - ev[0].p); }
@@ -270,7 +278,7 @@ fn span(gn: i32) -> f32 {
   return 1.;
 }
 fn addFace(nf: ptr<function, u32>, i: u32, j0: u32, k0: u32, inside: vec3f) {
-  var j = j0; var k = k0; var n = cross(ev[j].p - ev[i].p, ev[k].p - ev[i].p); let l = length(n); if (l < 1e-9 || *nf >= 72u) { return; }
+  var j = j0; var k = k0; var n = cross(ev[j].p - ev[i].p, ev[k].p - ev[i].p); let l = length(n); if (l < 1e-9 || *nf >= 44u) { return; }
   n /= l; if (dot(n, ev[i].p - inside) < 0.) { n = -n; j = k0; k = j0; }
   ef[*nf] = Face(i | (j << 8u) | (k << 16u), dot(n, ev[i].p), n); *nf += 1u;
 }
@@ -294,9 +302,9 @@ fn csPhysEpa(@builtin(global_invocation_id) id: vec3u) {
   let inside = (ev[0].p + ev[1].p + ev[2].p + ev[3].p) * .25;
   var nv = 4u; var nf = 0u; addFace(&nf, 0u, 1u, 2u, inside); addFace(&nf, 0u, 3u, 1u, inside); addFace(&nf, 0u, 2u, 3u, inside); addFace(&nf, 1u, 3u, 2u, inside);
   var best: Face;
-  for (var steps = 0; steps < 28 && nv < 35u; steps++) {
+  for (var steps = 0; steps < 20 && nv < 23u; steps++) {
     best = ef[0]; for (var f = 1u; f < nf; f++) { if (ef[f].d < best.d) { best = ef[f]; } }
-    let w = mkPair(PA, PB, origin, best.n); if (dot(w.p, best.n) - best.d < 3e-5) { break; }
+    let w = mkPair(PA, PB, origin, best.n); if (dot(w.p, best.n) - best.d < 5e-4) { break; }
     ev[nv] = w; var ne = 0u; var keep = 0u;
     for (var f = 0u; f < nf; f++) {
       let F = ef[f]; let fi = F.ijk & 255u; let fj = (F.ijk >> 8u) & 255u; let fk = (F.ijk >> 16u) & 255u;
@@ -306,7 +314,7 @@ fn csPhysEpa(@builtin(global_invocation_id) id: vec3u) {
           let rev = ed[e].y | (ed[e].x << 8u); let fwd = ed[e].x | (ed[e].y << 8u);
           var found = false;
           for (var g = 0u; g < ne; g++) { if (ee[g] == rev) { ee[g] = ee[ne - 1u]; ne--; found = true; break; } }
-          if (!found && ne < 56u) { ee[ne] = fwd; ne++; }
+          if (!found && ne < 36u) { ee[ne] = fwd; ne++; }
         }
       } else { ef[keep] = F; keep++; }
     }
@@ -370,6 +378,8 @@ fn csSolveContacts(@builtin(global_invocation_id) id: vec3u) {
   let vn = dot(rv, n);
   let tgtVn = select(select(0., -.15 * vn, vn < -1.5), c.depth / u.dt, c.depth < 0.);
   let jn = max(0., (tgtVn - vn) / max(kn, 1e-6));
+  let pushK = max(0., c.depth - SLOP) * .18;
+  if (jn <= 1e-6 && pushK <= 1e-6) { return; }
   // Coulomb friction
   let t1 = normalize(cross(n, select(vec3f(1.,0.,0.), vec3f(0.,1.,0.), abs(n.x) > .7)));
   let t2 = cross(n, t1);
@@ -385,7 +395,6 @@ fn csSolveContacts(@builtin(global_invocation_id) id: vec3u) {
   let maxJt = u.mu * jn;
   if (jtl > maxJt && jtl > 1e-6) { let s = maxJt / jtl; jt1 *= s; jt2 *= s; }
   let J = n * jn + t1 * jt1 + t2 * jt2;
-  let pushK = max(0., c.depth - SLOP) * .18;
   let totIm = B.vel_im.w + imA;
   let dpB = n * (pushK * B.vel_im.w / max(totIm, 1e-6));
   addAcc(c.ib, J * B.vel_im.w, cross(rb, J) * B.ang_iI.w, dpB);
@@ -405,9 +414,14 @@ fn csSolveApply(@builtin(global_invocation_id) id: vec3u) {
   if (cnt == 0u) { return; }
   let s = .7 / max(1., f32(cnt));
   var b = bodies[i];
-  b.vel_im = vec4f(b.vel_im.xyz + dv * s, b.vel_im.w);
-  b.ang_iI = vec4f(b.ang_iI.xyz + dw * s, b.ang_iI.w);
-  b.pos_r = vec4f(b.pos_r.xyz + dp * s, b.pos_r.w);
+  let adv = dv * s; let adw = dw * s; let adp = dp * s;
+  if (b.col_pad.w >= 1.) {
+    if (dot(adv, adv) < 4e-4 && dot(adw, adw) < 1.6e-3 && dot(adp, adp) < 3.6e-5) { return; }
+    b.col_pad.w = 0.;
+  }
+  b.vel_im = vec4f(b.vel_im.xyz + adv, b.vel_im.w);
+  b.ang_iI = vec4f(b.ang_iI.xyz + adw, b.ang_iI.w);
+  b.pos_r = vec4f(b.pos_r.xyz + adp, b.pos_r.w);
   bodies[i] = b;
 }
 
@@ -415,6 +429,8 @@ fn csSolveApply(@builtin(global_invocation_id) id: vec3u) {
 fn csIntegrate(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x; if (i >= u32(u.nBodies)) { return; }
   var b = bodies[i];
+  let mm = i32(b.shape.z);
+  if (mm == 0 && b.col_pad.w >= 1.) { return; }
   var v = b.vel_im.xyz * .997;
   var w = b.ang_iI.xyz * .993;
   let vl = length(v); if (vl > 25.) { v *= 25. / vl; }
@@ -431,6 +447,16 @@ fn csIntegrate(@builtin(global_invocation_id) id: vec3u) {
     q.w + h * (-w.x * q.x - w.y * q.y - w.z * q.z)
   );
   nq = normalize(nq);
+  if (mm == 0) {
+    if (vl < .055 && wl < .11) {
+      b.col_pad.w = min(1., b.col_pad.w + u.dt * 2.5);
+      if (b.col_pad.w >= 1.) { v = vec3f(0.); w = vec3f(0.); }
+    } else if (vl > .09 || wl > .18) {
+      b.col_pad.w = 0.;
+    }
+  } else {
+    b.col_pad.w = 0.;
+  }
   b.pos_r = vec4f(pos, b.pos_r.w);
   b.vel_im = vec4f(v, b.vel_im.w);
   b.ang_iI = vec4f(w, b.ang_iI.w);
@@ -510,7 +536,7 @@ fn csGridFill(@builtin(global_invocation_id) id: vec3u) {
   let c = bodyCell(pi, cs);
   let slot = atomicAdd(&gridCursors[cellFlat(c)], 1u);
   gridIdx[slot] = i;
-  gridPosR[slot] = vec4f(pi, P.a.x);
+  gridPosR[slot] = vec4f(pi, select(P.a.x, -P.a.x, P.col.w > .5));
 }
 
 @compute @workgroup_size(64)
@@ -520,24 +546,30 @@ fn csGridBroad(@builtin(global_invocation_id) id: vec3u) {
   let P = parts[i];
   let pi = vec3f(P.m0.w, P.m1.w, P.m2.w);
   let ri = P.a.x;
+  let asleepI = P.col.w > .5;
   let H = u.half;
-  var wN = array<vec3f, 5>(vec3f(0.,1.,0.), vec3f(1.,0.,0.), vec3f(-1.,0.,0.), vec3f(0.,0.,1.), vec3f(0.,0.,-1.));
-  var wD = array<f32, 5>(0., -H, -H, -H, -H);
-  var tilts = array<vec2f, 4>(vec2f(.04, 0.), vec2f(-.04, 0.), vec2f(0., .04), vec2f(0., -.04));
-  let maxC = u32(u.maxContacts);
-  for (var wi = 0; wi < 5; wi++) {
-    let wn = wN[wi]; let wd = wD[wi];
-    if (dot(pi, wn) - ri > wd + MARGIN) { continue; }
-    let down = -wn;
-    let e1 = normalize(cross(down, select(vec3f(1.,0.,0.), vec3f(0.,1.,0.), abs(down.x) > .7)));
-    let e2 = cross(down, e1);
-    for (var ti = 0; ti < 4; ti++) {
-      let dir = normalize(down + e1 * tilts[ti].x + e2 * tilts[ti].y);
-      let pt = wsupPart(P, vec3f(0.), dir);
-      let depth = wd - dot(pt, wn);
-      if (depth > -MARGIN) {
-        let slot = atomicAdd(&cnts[2], 1u);
-        if (slot < maxC) { contacts[slot] = Contact(-1, i32(i), depth, 0., vec4f(wn, 0.), vec4f(pt, 0.)); }
+  if (!asleepI) {
+    var wN = array<vec3f, 5>(vec3f(0.,1.,0.), vec3f(1.,0.,0.), vec3f(-1.,0.,0.), vec3f(0.,0.,1.), vec3f(0.,0.,-1.));
+    var wD = array<f32, 5>(0., -H, -H, -H, -H);
+    var tilts = array<vec2f, 4>(vec2f(.04, 0.), vec2f(-.04, 0.), vec2f(0., .04), vec2f(0., -.04));
+    let maxC = u32(u.maxContacts);
+    for (var wi = 0; wi < 5; wi++) {
+      let wn = wN[wi]; let wd = wD[wi];
+      if (dot(pi, wn) - ri > wd + MARGIN) { continue; }
+      let down = -wn;
+      // Fast center-down probe rejects bodies hovering clear of the wall in 1 lookup instead of 4
+      let pt0 = wsupPart(P, vec3f(0.), down);
+      if (wd - dot(pt0, wn) <= -MARGIN - .04) { continue; }
+      let e1 = normalize(cross(down, select(vec3f(1.,0.,0.), vec3f(0.,1.,0.), abs(down.x) > .7)));
+      let e2 = cross(down, e1);
+      for (var ti = 0; ti < 4; ti++) {
+        let dir = normalize(down + e1 * tilts[ti].x + e2 * tilts[ti].y);
+        let pt = wsupPart(P, vec3f(0.), dir);
+        let depth = wd - dot(pt, wn);
+        if (depth > -MARGIN) {
+          let slot = atomicAdd(&cnts[2], 1u);
+          if (slot < maxC) { contacts[slot] = Contact(-1, i32(i), depth, 0., vec4f(wn, 0.), vec4f(pt, 0.)); }
+        }
       }
     }
   }
@@ -556,8 +588,9 @@ fn csGridBroad(@builtin(global_invocation_id) id: vec3u) {
           let j = gridIdx[t];
           if (j <= i) { continue; }
           let pr = gridPosR[t];
+          if (asleepI && pr.w < 0.) { continue; }
           let d = pi - pr.xyz;
-          let r = ri + pr.w + MARGIN;
+          let r = ri + abs(pr.w) + MARGIN;
           if (dot(d, d) <= r * r) {
             let slot = atomicAdd(&cnts[0], 1u);
             if (slot < maxP) { pairs[slot] = vec2u(i, j); }

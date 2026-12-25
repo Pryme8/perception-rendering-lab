@@ -26,8 +26,10 @@
   <label>Sealed: max parts per object<select id="most"><option>8</option><option selected>24</option><option>96</option></select></label>
   <label>Sealed: fill<select id="rays"><option value="0">Flood from outside</option><option value="4">Flood + 4 of 6 rays</option></select></label>
   <label>Map size<select id="size"><option selected>32</option><option>64</option></select></label>
+  <label>Shadows<input type="checkbox" id="shadows"></label>
+  <label>Soft shadow<input type="range" id="soft" min="0" max="0.08" step="0.005" value="0.03"></label>
   <button id="measure" disabled>Measure speed and error</button>
-  <div id="stats">Pick a file or load the town. Each part gets one flat colour (sampled from its texture); no textures, shadows, transparency or animation.</div>
+  <div id="stats">Pick a file or load the town. Each part gets one flat colour (sampled from its texture); optional light-space tiled hard/soft shadows.</div>
 </div>
 <script>
 // Babylon.js from node_modules on the local dev server, from a pinned CDN copy on the published site.
@@ -39,7 +41,7 @@
 </script>
 <script type="module">
 import { icosphere, staticMesh, polytope } from './mesh.js';
-import { WGSL, SHADE, PROXY } from './support-shaders.js';
+import { WGSL, SHADE, PROXY, buildShadowTiles } from './support-shaders.js';
 import { SEAL, objectsOf, sealObject } from './seal.js';
 const $ = id => document.getElementById(id), canvas = $('c');
 const status = s => { $('stats').textContent = s; };
@@ -197,10 +199,41 @@ function finishPart(p) {
 let device, ctx, format, S = 32, built = null, data = null;
 const cam = { yaw: .7, pitch: .5, zoom: 1 };
 const TRI = SHADE => `
-struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, opt: vec4f, sun: vec4f, dbg: vec4f };
+struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, opt: vec4f, sun: vec4f, dbg: vec4f, shU: vec4f, shV: vec4f, shInfo: vec4f, shZ: vec4f };
 @group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var shMap: texture_depth_2d;
+@group(0) @binding(2) var shSmp: sampler_comparison;
 fn camRay(uv: vec2f) -> vec3f { return normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz); }
 ${SHADE}
+fn triShadow(p: vec3f, n: vec3f) -> f32 {
+  if (u.opt.y < .5 || u.shInfo.w < .5) { return 1.; }
+  let L = normalize(u.sun.xyz);
+  let q = p + n * .03;
+  let su = (dot(q, u.shU.xyz) - u.shU.w) * u.shInfo.x / u.shInfo.z;
+  let sv = (dot(q, u.shV.xyz) - u.shV.w) * u.shInfo.y / u.shInfo.z;
+  let sz = (u.shZ.z - dot(q, L)) / max(u.shZ.z - u.shZ.x, 1e-3);
+  let inB = su >= 0. && su <= 1. && sv >= 0. && sv <= 1. && sz >= 0. && sz <= 1.;
+  let uv = vec2f(su, 1. - sv);
+  let refZ = clamp(sz - .0015, 0., 1.);
+  if (u.sun.w <= 0.) {
+    let s = textureSampleCompareLevel(shMap, shSmp, uv, refZ);
+    return select(1., s, inB);
+  }
+  let r = clamp(u.sun.w * 28., .5, 4.) / 2048.;
+  var acc = textureSampleCompareLevel(shMap, shSmp, uv, refZ);
+  acc += textureSampleCompareLevel(shMap, shSmp, uv + vec2f(r, 0.), refZ);
+  acc += textureSampleCompareLevel(shMap, shSmp, uv + vec2f(-r, 0.), refZ);
+  acc += textureSampleCompareLevel(shMap, shSmp, uv + vec2f(0., r), refZ);
+  acc += textureSampleCompareLevel(shMap, shSmp, uv + vec2f(0., -r), refZ);
+  return select(1., acc * .2, inB);
+}
+@vertex fn vsSh(@location(0) p: vec3f) -> @builtin(position) vec4f {
+  let L = normalize(u.sun.xyz);
+  let su = (dot(p, u.shU.xyz) - u.shU.w) * u.shInfo.x / u.shInfo.z;
+  let sv = (dot(p, u.shV.xyz) - u.shV.w) * u.shInfo.y / u.shInfo.z;
+  let sz = (u.shZ.z - dot(p, L)) / max(u.shZ.z - u.shZ.x, 1e-3);
+  return vec4f(su * 2. - 1., sv * 2. - 1., sz, 1.);
+}
 struct V { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) col: vec3f };
 @vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) col: vec3f) -> V {
   var o: V; o.p = p; o.n = n; o.col = col; let r = p - u.pos.xyz; let z = dot(r, u.fwd.xyz);
@@ -209,12 +242,13 @@ struct V { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) n
 @fragment fn fs(v: V) -> @location(0) vec4f {
   let rd = normalize(v.p - u.pos.xyz); var n = normalize(v.n); if (dot(n, rd) > 0.) { n = -n; }
   if (u.opt.x == 1.) { return tone(n * .5 + .5, v.clip.xy); }
-  return tone(lit(v.p, n, v.col, 0., rd, max(dot(n, normalize(u.sun.xyz)), 0.)), v.clip.xy);
+  let sun = max(dot(n, normalize(u.sun.xyz)), 0.) * triShadow(v.p, n);
+  return tone(lit(v.p, n, v.col, 0., rd, sun), v.clip.xy);
 }
 @vertex fn vsBack(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 1., 1.); }
 @fragment fn fsBack(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.); let ro = u.pos.xyz; let rd = camRay(uv); var col = sky(rd);
-  if (rd.y < -1e-5) { let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.); col = lit(p, n, groundAlb(p), 0., rd, max(dot(n, normalize(u.sun.xyz)), 0.)); }
+  if (rd.y < -1e-5) { let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.); let sun = max(dot(n, normalize(u.sun.xyz)), 0.) * triShadow(p, n); col = lit(p, n, groundAlb(p), 0., rd, sun); }
   return tone(col, frag.xy);
 }`;
 // The baked textures already hold the lighting, so the sun is weak and there is no fog. Same function for both renderers.
@@ -245,13 +279,14 @@ fn cs(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) ng: vec
   }
 }`;
 function proxyCode() {
-  let c = WGSL(true).replace('texture_2d_array<f32>', 'texture_2d<f32>');
+  let c = WGSL(true, false, true, true).replace('texture_2d_array<f32>', 'texture_2d<f32>');
+  c = c.replace('shInfo: vec4f }', 'shInfo: vec4f, shZ: vec4f }');
   c = c.replace(/fn smap\([\s\S]*?\n}\n/, `fn smap(layer: i32, n: vec3f) -> vec3f {
   let S = ${S}.; let row = ${Math.floor(4096 / S)}; let tile = vec2f(f32(layer % row), f32(layer / row)) * S;
   return textureSampleLevel(maps, smp, (tile + octEnc(n) * (S - 1.) + .5) / vec2f(textureDimensions(maps)), 0.).xyz;
 }
 `);
-  // All scene parts have identity rotation/scale: skip 3x3 matrix ops in partHit and toWorld.
+  // All scene parts have identity rotation/scale: skip 3x3 matrix ops in partHit, shadowPart, and toWorld.
   c = c.replace(/fn partHit\([\s\S]*?\n}\n/, `fn partHit(pi: i32, o: vec3f, d: vec3f, rev: bool, useExact: bool) -> Hit {
   let P = parts[pi]; let ol = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
   var h = enter(pi, ol, select(d, -d, rev), rev);
@@ -259,7 +294,43 @@ function proxyCode() {
   return h;
 }
 `);
-  let p = flatLight(PROXY(false));
+  c = c.replace(
+    'let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));\n  let dl = vec3f(dot(P.m0.xyz, dw), dot(P.m1.xyz, dw), dot(P.m2.xyz, dw)); let len = length(dl); let d = dl / len;',
+    'let ol = q; let len = 1.; let d = dw;'
+  );
+  // Z-sorted 64x64 light-space tiled shadows: entries packed as (zHiQ << 16 | idx) sorted descending by zHi -> early break!
+  c = c.replace(/fn sunlight\([\s\S]*?\n}\n/, `fn sunlight(p: vec3f, l: vec3f, useExact: bool, own: i32) -> f32 {
+  if (u.shInfo.w < .5) { return 1.; }
+  let amp = u.sun.w;
+  let G = i32(u.shInfo.z);
+  let cu = i32(floor((dot(p, u.shU.xyz) - u.shU.w) * u.shInfo.x));
+  let cv = i32(floor((dot(p, u.shV.xyz) - u.shV.w) * u.shInfo.y));
+  if (cu < 0 || cu >= G || cv < 0 || cv >= G) { return 1.; }
+  let cell = shGrid[u32(cv * G + cu)];
+  let zP = dot(p, l) + 1e-3;
+  if (amp <= 0.) {
+    for (var k = 0u; k < cell.y; k++) {
+      let entry = shList[cell.x + k];
+      let zHi = u.shZ.x + f32(entry >> 16u) * u.shZ.y;
+      if (zHi <= zP) { break; }
+      let i = i32(entry & 0xffffu); if (i == own) { continue; }
+      if (shadowPart(i, p, l, 0., false) <= 0.) { return 0.; }
+    }
+    return 1.;
+  }
+  var vis = 1.;
+  for (var k = 0u; k < cell.y; k++) {
+    let entry = shList[cell.x + k];
+    let zHi = u.shZ.x + f32(entry >> 16u) * u.shZ.y;
+    if (zHi <= zP) { break; }
+    let i = i32(entry & 0xffffu); if (i == own) { continue; }
+    vis = min(vis, shadowPart(i, p, l, amp, false));
+    if (vis <= 0.) { return 0.; }
+  }
+  return vis;
+}
+`);
+  let p = flatLight(PROXY(false, false));
   p = p.replace(/fn toWorld\([\s\S]*?\n}\n/, `fn toWorld(pi: u32, local: vec3f) -> vec3f {
   let P = parts[pi]; return vec3f(P.m0.w, P.m1.w, P.m2.w) + local;
 }
@@ -282,6 +353,51 @@ fn inFrustum(pi: u32) -> bool {
   return proj(toWorld(k, parts[k].mid.xyz + (p - parts[k].mid.xyz) * .998));
 }
 `);
+  // Deferred G-buffer geometry pass + full-screen deferred tiled-shadow lighting pass (zero shadowed overdraw)
+  p += /* wgsl */`
+struct GOut { @location(0) posId: vec4f, @location(1) norm: vec4f, @location(2) alb: vec4f, @builtin(frag_depth) depth: f32 };
+fn geomPart(v: V, cull: bool) -> GOut {
+  var o: GOut;
+  if (cull && v.clip.z > textureLoad(hidden, vec2i(v.clip.xy), 0)) { discard; return o; }
+  let ro = u.pos.xyz; let rd = normalize(v.p - ro);
+  let h = traceOne(i32(v.pi), ro, rd, false, 1e8);
+  if (h.t >= 1e8) { discard; return o; }
+  let wp = ro + h.t * rd; let z = dot(wp - ro, u.fwd.xyz);
+  o.depth = (z - .1) * 100. / 99.9 / z;
+  o.posId = vec4f(wp, h.id);
+  o.norm = vec4f(h.n, 0.);
+  o.alb = vec4f(h.col.rgb, 1.);
+  return o;
+}
+@fragment fn fsGeom(v: V, @builtin(front_facing) isFront: bool) -> GOut { return geomPart(v, isFront); }
+@fragment fn fsGeomInside(v: V) -> GOut { return geomPart(v, false); }
+@group(1) @binding(0) var gbPos: texture_2d<f32>;
+@group(1) @binding(1) var gbNorm: texture_2d<f32>;
+@group(1) @binding(2) var gbAlb: texture_2d<f32>;
+@fragment fn fsDefLit(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let ij = vec2i(frag.xy);
+  let alb = textureLoad(gbAlb, ij, 0);
+  let ro = u.pos.xyz; let L = normalize(u.sun.xyz);
+  if (alb.a < .5) {
+    let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.);
+    let rd = camRay(uv); var col = sky(rd);
+    if (rd.y < -1e-5) {
+      let gp = ro - ro.y / rd.y * rd; let gn = vec3f(0., 1., 0.);
+      var sun = max(dot(gn, L), 0.);
+      if (u.opt.y > .5 && sun > 0.) { sun *= sunlight(gp + gn * 8e-3, L, false, -1); }
+      col = lit(gp, gn, groundAlb(gp), .1, rd, sun);
+    }
+    return tone(col, frag.xy);
+  }
+  let posId = textureLoad(gbPos, ij, 0);
+  let n = normalize(textureLoad(gbNorm, ij, 0).xyz);
+  if (u.opt.x == 1.) { return tone(n * .5 + .5, frag.xy); }
+  let p = posId.xyz; let rd = normalize(p - ro);
+  var sun = max(dot(n, L), 0.);
+  if (u.opt.y > .5 && sun > 0.) { sun *= sunlight(p + n * 8e-3, L, false, i32(posId.w)); }
+  return tone(lit(p, n, alb.rgb, 0., rd, sun), frag.xy);
+}
+`;
   return c + p;
 }
 async function init() {
@@ -294,12 +410,16 @@ async function init() {
   ctx = canvas.getContext('webgpu'); format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
 }
 const buffer = (arr, usage) => { const b = device.createBuffer({ size: Math.max(16, arr.byteLength), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, arr); return b; };
-let ubo, depthHide, depthOut, qs, qres, qread, bakePipe;
+let ubo, depthHide, depthOut, gbPos, gbNorm, gbAlb, triShMap, triShSmp, qs, qres, qread, bakePipe;
 function targets() {
   if (ubo) return;
-  ubo = device.createBuffer({ size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const make = () => device.createTexture({ size: [1280, 800], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
+  ubo = device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const make = (w = 1280, h = 800) => device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
+  const mkG = fmt => device.createTexture({ size: [1280, 800], format: fmt, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
   depthHide = make(); depthOut = make();
+  gbPos = mkG('rgba32float'); gbNorm = mkG('rgba16float'); gbAlb = mkG('rgba8unorm');
+  triShMap = make(2048, 2048);
+  triShSmp = device.createSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' });
   bakePipe = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: BAKE_ATLAS }) } });
   if (device.features.has('timestamp-query')) {
     qs = device.createQuerySet({ type: 'timestamp', count: 2 });
@@ -375,6 +495,33 @@ async function build(model, method) {
   device.queue.submit([benc.finish()]); await device.queue.onSubmittedWorkDone();
   [bpBuf, dirsBuf, ptsBuf, infoBuf, atlasBuf].forEach(b => b.destroy());
   const pbo = buffer(pdata, GPUBufferUsage.STORAGE), ivb = buffer(join(inV, Uint32Array), GPUBufferUsage.VERTEX), iib = buffer(join(inI, Uint32Array), GPUBufferUsage.INDEX), pvb = buffer(join(proxyV, Uint32Array), GPUBufferUsage.VERTEX);
+  // Build static 64x64 Z-sorted light-space shadow tiles once per scene (sorted descending by zHi for early break).
+  const SH_G = 64, SUN = [.45, .8, .35], sunL = norm(SUN);
+  const shTiles = buildShadowTiles(drawn, SUN, 0.08, p => p.c, p => p.bound, () => false, SH_G);
+  const zHiArr = new Float32Array(N);
+  let zMin = 1e9, zMax = -1e9;
+  for (let k = 0; k < N; k++) {
+    const zLo = dot(drawn[k].c, sunL) - drawn[k].bound - .05;
+    const zHi = dot(drawn[k].c, sunL) + drawn[k].bound + 1e-3;
+    zHiArr[k] = zHi;
+    if (zLo < zMin) zMin = zLo;
+    if (zHi > zMax) zMax = zHi;
+  }
+  const zStep = Math.max(zMax - zMin, 1e-3) / 65535;
+  const shPacked = new Uint32Array(Math.max(4, shTiles.total));
+  for (let cell = 0; cell < SH_G * SH_G; cell++) {
+    const off = shTiles.grid[cell * 2], cnt = shTiles.grid[cell * 2 + 1];
+    if (!cnt) continue;
+    const sub = Array.from(shTiles.list.subarray(off, off + cnt));
+    sub.sort((a, b) => zHiArr[b] - zHiArr[a]);
+    for (let j = 0; j < cnt; j++) {
+      const idx = sub[j];
+      const qz = Math.max(0, Math.min(65535, Math.ceil((zHiArr[idx] - zMin) / zStep)));
+      shPacked[off + j] = ((qz << 16) | (idx & 0xffff)) >>> 0;
+    }
+  }
+  const shGridBuf = buffer(shTiles.grid, GPUBufferUsage.STORAGE), shListBuf = buffer(shPacked, GPUBufferUsage.STORAGE);
+  const shUniform = shTiles.uniform, shZUniform = [zMin, zStep, zMax, 1];
   // conventional path: every source triangle, one draw, coloured by the part it went into
   const tv = [];
   for (const u of model.units) for (const t of u.tris) for (const p of t.p) tv.push(...p, ...t.n, ...parts[t.g].col);
@@ -382,37 +529,61 @@ async function build(model, method) {
 
   const mod = device.createShaderModule({ code: proxyCode() }), F = GPUShaderStage.FRAGMENT, V = GPUShaderStage.VERTEX;
   const bgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V | F, buffer: {} }, { binding: 1, visibility: V | F, buffer: { type: 'read-only-storage' } },
-    { binding: 2, visibility: F, texture: {} }, { binding: 3, visibility: F, sampler: {} }, { binding: 4, visibility: F, texture: { sampleType: 'depth' } }] });
+    { binding: 2, visibility: F, texture: {} }, { binding: 3, visibility: F, sampler: {} }, { binding: 4, visibility: F, texture: { sampleType: 'depth' } },
+    { binding: 6, visibility: F, buffer: { type: 'read-only-storage' } }, { binding: 7, visibility: F, buffer: { type: 'read-only-storage' } }] });
+  const gbgl = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: F, texture: { sampleType: 'unfilterable-float' } },
+    { binding: 1, visibility: F, texture: { sampleType: 'unfilterable-float' } },
+    { binding: 2, visibility: F, texture: { sampleType: 'unfilterable-float' } }] });
   const vbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V, buffer: {} }, { binding: 1, visibility: V, buffer: { type: 'read-only-storage' } }] });
   const attr = (loc, offset, fmt = 'float32x3') => ({ shaderLocation: loc, offset, format: fmt });
   const depth = (compare, write) => ({ format: 'depth32float', depthCompare: compare, depthWriteEnabled: write });
   const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
-  const pipe = (vs, fs, buffers, cullMode, compare, write) => device.createRenderPipelineAsync({ layout, vertex: { module: mod, entryPoint: vs, buffers },
-    fragment: { module: mod, entryPoint: fs, targets: [{ format }] }, primitive: { cullMode }, depthStencil: depth(compare, write) });
+  const defLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl, gbgl] });
+  const pipe = (vs, fs, buffers, cullMode, compare, write, tgts = [{ format }], lay = layout) => device.createRenderPipelineAsync({ layout: lay, vertex: { module: mod, entryPoint: vs, buffers },
+    fragment: { module: mod, entryPoint: fs, targets: tgts }, primitive: { cullMode }, ...(compare ? { depthStencil: depth(compare, write) } : {}) });
   const pbuf = [{ arrayStride: 16, attributes: [attr(0, 0), attr(1, 12, 'uint32')] }];
-  const outside = await pipe('vsProxy', 'fsProxy', pbuf, 'back', 'less', true), inside = await pipe('vsProxy', 'fsProxyInside', pbuf, 'front', 'less', true);
-  const back = await pipe('vsBack', 'fsBack', [], 'none', 'less-equal', false);
-  const hide = await device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [vbgl] }),
-    vertex: { module: mod, entryPoint: 'vsInner', buffers: pbuf }, primitive: { cullMode: 'back' }, depthStencil: depth('less', true) });
+  const gTgts = [{ format: 'rgba32float' }, { format: 'rgba16float' }, { format: 'rgba8unorm' }];
+  const [outside, inside, back, geomOut, geomIn, defLit, hide] = await Promise.all([
+    pipe('vsProxy', 'fsProxy', pbuf, 'back', 'less', true),
+    pipe('vsProxy', 'fsProxyInside', pbuf, 'front', 'less', true),
+    pipe('vsBack', 'fsBack', [], 'none', 'less-equal', false),
+    pipe('vsProxy', 'fsGeom', pbuf, 'back', 'less', true, gTgts),
+    pipe('vsProxy', 'fsGeomInside', pbuf, 'front', 'less', true, gTgts),
+    pipe('vsBack', 'fsDefLit', [], 'none', null, false, [{ format }], defLayout),
+    device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [vbgl] }),
+      vertex: { module: mod, entryPoint: 'vsInner', buffers: pbuf }, primitive: { cullMode: 'back' }, depthStencil: depth('less', true) }),
+  ]);
   const ent = [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }];
-  const bind = device.createBindGroup({ layout: bgl, entries: [...ent, { binding: 2, resource: tex.createView() }, { binding: 3, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) }, { binding: 4, resource: depthHide.createView() }] });
+  const bind = device.createBindGroup({ layout: bgl, entries: [...ent, { binding: 2, resource: tex.createView() }, { binding: 3, resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) }, { binding: 4, resource: depthHide.createView() }, { binding: 6, resource: { buffer: shGridBuf } }, { binding: 7, resource: { buffer: shListBuf } }] });
+  const gbind = device.createBindGroup({ layout: gbgl, entries: [{ binding: 0, resource: gbPos.createView() }, { binding: 1, resource: gbNorm.createView() }, { binding: 2, resource: gbAlb.createView() }] });
   const vbind = device.createBindGroup({ layout: vbgl, entries: ent });
   // All N parts batched into ONE draw call per pass (partId carried per vertex).
   const hb = device.createRenderBundleEncoder({ colorFormats: [], depthStencilFormat: 'depth32float' });
   hb.setPipeline(hide); hb.setBindGroup(0, vbind); hb.setVertexBuffer(0, ivb); hb.setIndexBuffer(iib, 'uint32'); hb.drawIndexed(ni);
   const sb = device.createRenderBundleEncoder({ colorFormats: [format], depthStencilFormat: 'depth32float' });
   sb.setPipeline(outside); sb.setBindGroup(0, bind); sb.setVertexBuffer(0, pvb); sb.draw(np);
+  const gb = device.createRenderBundleEncoder({ colorFormats: ['rgba32float', 'rgba16float', 'rgba8unorm'], depthStencilFormat: 'depth32float' });
+  gb.setPipeline(geomOut); gb.setBindGroup(0, bind); gb.setVertexBuffer(0, pvb); gb.draw(np);
 
   const tmod = device.createShaderModule({ code: TRI(shade) });
-  const tpipe = (vs, fs, buffers, compare, write) => device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: tmod, entryPoint: vs, buffers },
+  const tbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: V | F, buffer: {} }, { binding: 1, visibility: F, texture: { sampleType: 'depth' } }, { binding: 2, visibility: F, sampler: { type: 'comparison' } }] });
+  const tlay = device.createPipelineLayout({ bindGroupLayouts: [tbgl] });
+  const tpipe = (vs, fs, buffers, compare, write) => device.createRenderPipelineAsync({ layout: tlay, vertex: { module: tmod, entryPoint: vs, buffers },
     fragment: { module: tmod, entryPoint: fs, targets: [{ format }] }, depthStencil: depth(compare, write) });
-  const tri = await tpipe('vs', 'fs', [{ arrayStride: 36, attributes: [attr(0, 0), attr(1, 12), attr(2, 24)] }], 'less', true), tback = await tpipe('vsBack', 'fsBack', [], 'less-equal', false);
-  const tbind = p => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [ent[0]] });
+  const [tri, tback, triSh] = await Promise.all([
+    tpipe('vs', 'fs', [{ arrayStride: 36, attributes: [attr(0, 0), attr(1, 12), attr(2, 24)] }], 'less', true),
+    tpipe('vsBack', 'fsBack', [], 'less-equal', false),
+    device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: tmod, entryPoint: 'vsSh', buffers: [{ arrayStride: 36, attributes: [attr(0, 0)] }] }, depthStencil: depth('less', true) }),
+  ]);
+  const tbind = device.createBindGroup({ layout: tbgl, entries: [ent[0], { binding: 1, resource: triShMap.createView() }, { binding: 2, resource: triShSmp }] });
+  const tshBind = device.createBindGroup({ layout: triSh.getBindGroupLayout(0), entries: [ent[0]] });
 
   const bytes = atlasBytes;
   return { method, sealed, parts: parts.length, drawn: N, dropped, flat: drawn.filter(p => p.flat).length, splitMs, ntri, bytes,
-    bundles: { hide: hb.finish(), shade: sb.finish() }, drawnParts: drawn, centers, proxy, inside, back, bind, pvb, tri, tback, tvb, tbind: tbind(tri), tbbind: tbind(tback),
-    resources: [tex, pbo, ivb, iib, pvb, tvb] };
+    bundles: { hide: hb.finish(), shade: sb.finish(), geom: gb.finish() }, drawnParts: drawn, centers, proxy, inside, back, geomIn, defLit, bind, gbind, pvb,
+    tri, tback, triSh, tvb, tbind, tshBind, shUniform, shZUniform, shRefs: shTiles.total, shDirty: true,
+    resources: [tex, pbo, ivb, iib, pvb, tvb, shGridBuf, shListBuf] };
 }
 
 function camera() {
@@ -421,11 +592,12 @@ function camera() {
   return { pos: bk.map((a, i) => target[i] + a * dist), right, up: cross(bk, right), fwd: bk.map(a => -a), tan };
 }
 function uniforms(c, mode = 0) {
+  const shOn = $('shadows').checked ? 1 : 0, amp = shOn ? +$('soft').value : 0;
   device.queue.writeBuffer(ubo, 0, new Float32Array([...c.pos, 0, ...c.right, c.tan * 1.6, ...c.up, c.tan, ...c.fwd, 0,
-    1280, 800, built.drawn, 24, mode, 0, 2.5 / S, 0, .45, .8, .35, 0, 0, 3, 1, 0]));
+    1280, 800, built.drawn, 24, mode, shOn, 2.5 / S, 0, .45, .8, .35, amp, 0, 3, 1, 0, ...built.shUniform, ...built.shZUniform]));
 }
 function frame(which = $('renderer').value, timed = false, repeat = 1) {
-  const c = camera(), b = built; uniforms(c);
+  const c = camera(), b = built, shOn = $('shadows').checked; uniforms(c);
   const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
   const near = [];          // parts whose proxy may contain the camera need their far side drawn (zero heap allocations)
   if (which === 'proxy') {
@@ -445,17 +617,37 @@ function frame(which = $('renderer').value, timed = false, repeat = 1) {
     if (which === 'proxy') {
       const h = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: att(depthHide.createView()), ...stamp(r, true, false) });
       h.executeBundles([b.bundles.hide]); h.end();
-    }
-    const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: att(depthOut.createView()), ...stamp(r, which !== 'proxy', true) });
-    if (which === 'proxy') {
-      p.executeBundles([b.bundles.shade]);
-      if (near.length) { p.setPipeline(b.inside); p.setBindGroup(0, b.bind); p.setVertexBuffer(0, b.pvb); for (const k of near) p.draw(b.proxy[k].n, 1, b.proxy[k].first, k); }
-      p.setPipeline(b.back); p.setBindGroup(0, b.bind); p.draw(3);
+      if (shOn) {
+        const g = enc.beginRenderPass({
+          colorAttachments: [
+            { view: gbPos.createView(), clearValue: [0,0,0,-1], loadOp: 'clear', storeOp: 'store' },
+            { view: gbNorm.createView(), clearValue: [0,1,0,0], loadOp: 'clear', storeOp: 'store' },
+            { view: gbAlb.createView(), clearValue: [0,0,0,0], loadOp: 'clear', storeOp: 'store' },
+          ],
+          depthStencilAttachment: att(depthOut.createView()),
+        });
+        g.executeBundles([b.bundles.geom]);
+        if (near.length) { g.setPipeline(b.geomIn); g.setBindGroup(0, b.bind); g.setVertexBuffer(0, b.pvb); for (const k of near) g.draw(b.proxy[k].n, 1, b.proxy[k].first, k); }
+        g.end();
+        const l = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], ...stamp(r, false, true) });
+        l.setPipeline(b.defLit); l.setBindGroup(0, b.bind); l.setBindGroup(1, b.gbind); l.draw(3); l.end();
+      } else {
+        const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: att(depthOut.createView()), ...stamp(r, false, true) });
+        p.executeBundles([b.bundles.shade]);
+        if (near.length) { p.setPipeline(b.inside); p.setBindGroup(0, b.bind); p.setVertexBuffer(0, b.pvb); for (const k of near) p.draw(b.proxy[k].n, 1, b.proxy[k].first, k); }
+        p.setPipeline(b.back); p.setBindGroup(0, b.bind); p.draw(3);
+        p.end();
+      }
     } else {
+      if (shOn) {
+        const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: att(triShMap.createView()), ...stamp(r, true, false) });
+        sp.setPipeline(b.triSh); sp.setBindGroup(0, b.tshBind); sp.setVertexBuffer(0, b.tvb); sp.draw(b.ntri * 3); sp.end();
+      }
+      const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: att(depthOut.createView()), ...stamp(r, !shOn, true) });
       p.setPipeline(b.tri); p.setBindGroup(0, b.tbind); p.setVertexBuffer(0, b.tvb); p.draw(b.ntri * 3);
-      p.setPipeline(b.tback); p.setBindGroup(0, b.tbbind); p.draw(3);
+      p.setPipeline(b.tback); p.setBindGroup(0, b.tbind); p.draw(3);
+      p.end();
     }
-    p.end();
   }
   if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
   device.queue.submit([enc.finish()]);
@@ -493,7 +685,7 @@ async function measure() {
 }
 const describe = () => (built.sealed ? `${built.sealed.objects.toLocaleString()} objects, ${built.sealed.long} voxels, up to ${built.sealed.maxParts} parts each\n` : '') + `${data.total.toLocaleString()} source triangles (${built.ntri.toLocaleString()} drawn, degenerate ones skipped)\n${built.parts.toLocaleString()} convex parts (${built.flat.toLocaleString()} flat)` +
   (built.dropped ? `, ${built.dropped} NOT drawn (atlas full)` : '') + `\n${data.units.length} meshes, ${(built.bytes / 1e6).toFixed(0)} MB of ${S}² maps, split ${(built.splitMs / 1000).toFixed(1)} s` +
-  `\nNot drawn: ${data.skipped.transparent} see-through submeshes. Flat colour per part. No textures, shadows, transparency or animation.`;
+  `\n64² Z-sorted shadow tiles: ${built.shRefs.toLocaleString()} refs (${(built.shRefs / 4096).toFixed(1)}/tile). Flat colour per part.`;
 
 let running = false;
 async function rebuild() {
