@@ -113,6 +113,7 @@ struct PktUv {
   tu: vec4f,           // xyz: dU/dp, w: u0
   tv: vec4f,           // xyz: dV/dp, w: v0
   tx: vec4f,           // x: atlas layer (<0 untextured), yzw: plain tint rgb
+  uvLim: vec4f,        // x: uMin, y: vMin, z: uMax, w: vMax (triangle UV clamp prevents black atlas-gutter bleed)
 };
 struct ProjPkt {
   p_st: vec4f,
@@ -250,6 +251,8 @@ fn csProject(@builtin(global_invocation_id) id: vec3u) {
   let cz = dot(rel, u.fwd_far.xyz);
   let rMax = max(u.wave.z * st, 3. * sn);
   if (cz + rMax <= u.up_near.w || cz - rMax >= u.fwd_far.w) { return; }
+  let bfCone = select(.55, .35, u.opt.z > -1.);
+  if (dot(wn, rel) > rMax + bfCone * length(rel)) { return; }
   let cx = dot(rel, u.right_tanY.xyz);
   let cy = dot(rel, u.up_near.xyz);
   let nc = vec3f(dot(wn, u.right_tanY.xyz), dot(wn, u.up_near.xyz), dot(wn, u.fwd_far.xyz));
@@ -349,6 +352,8 @@ fn csProject(@builtin(global_invocation_id) id: vec3u) {
   let cz = dot(rel, u.fwd_far.xyz);
   let rMax = max(u.wave.z * st, 3. * sn);
   if (cz + rMax <= u.up_near.w || cz - rMax >= u.fwd_far.w) { return; }
+  let bfCone = select(.55, .35, u.opt.z > -1.);
+  if (dot(wn, rel) > rMax + bfCone * length(rel)) { return; }
   let cx = dot(rel, u.right_tanY.xyz);
   let cy = dot(rel, u.up_near.xyz);
   let nc = vec3f(dot(wn, u.right_tanY.xyz), dot(wn, u.up_near.xyz), dot(wn, u.fwd_far.xyz));
@@ -642,10 +647,17 @@ var<workgroup> shPkts: array<ProjPkt, 64>;
 ${kind === 'draw' ? 'var<workgroup> shGi: array<vec4f, 64>;\nvar<workgroup> shAnyGlass: atomic<u32>;\nvar<workgroup> shGlassU: u32;' : ''}
 var<workgroup> shAnyHit: atomic<u32>;
 var<workgroup> shNeedR2: atomic<u32>;
+var<workgroup> shMinT: atomic<u32>;
+var<workgroup> shMaxT: atomic<u32>;
+var<workgroup> shSlabCnt: atomic<u32>;
+var<workgroup> shSlabVid: array<u32, 256>;
 var<workgroup> shTStart: u32;
 var<workgroup> shTEnd: u32;
 var<workgroup> shHitU: u32;
 var<workgroup> shR2U: u32;
+var<workgroup> shSlabU: u32;
+
+struct EvalRes { a: vec4f, n: vec3f, c: vec3f, g: vec3f, bestP: vec3f, bestSrc: u32 };
 
 fn fastSinCos(ph: f32) -> vec2f {
   let x = ph - round(ph * 0.15915494) * 6.2831853;
@@ -680,23 +692,23 @@ fn clipReject(q: vec3f, cA: vec4f, cB: vec4f, rad: f32) -> vec2f {
 
 fn evalSumAt(
   p: vec3f, obj0: f32, n0: vec3f,
-  tStart: u32, tCount: u32, cachedInShared: bool, lid: u32,
+  tStart: u32, tCount: u32, cachedInShared: bool, useSlab: bool, lid: u32,
   computeColor: bool
-) -> array<vec4f, 4> {
+) -> EvalRes {
   var re = 0.; var im = 0.; var grown = 0.; var env = 0.;
   var nSum = vec3f(0.); var cSum = vec3f(0.); var gSum = vec3f(0.);
+  var bestW = -1.; var bestP = vec3f(0.); var bestSrc = 0xffffffffu;
   let K = uR.wave.x; let shScale = uR.wave.y; let gateCos = uR.opt.z;
   let maxRefs = u32(uR.opt.y);
   let valid = obj0 > -.5;
   let fastK = uR.env.z > .5;
-  ${kind === 'draw' ? 'let distP = length(p - uR.pos_tanX.xyz); let uvOn = uR.uvTex.x > .5;' : ''}
+  ${kind === 'draw' ? 'let uvOn = uR.uvTex.x > .5;' : ''}
 
   for (var base = 0u; base < tCount; base += BATCH) {
     let cnt = min(BATCH, tCount - base);
     if (!cachedInShared) {
       if (lid < cnt) {
-        let slot = min(tStart + base + lid, maxRefs - 1u);
-        let vid = rTilePkts[slot];
+        let vid = select(rTilePkts[min(tStart + base + lid, maxRefs - 1u)], shSlabVid[base + lid], useSlab);
         shPkts[lid] = rPkts[vid];
         ${kind === 'draw' ? 'shGi[lid] = rProjGi[vid];' : ''}
       }
@@ -737,23 +749,14 @@ fn evalSumAt(
         grown += w; env += a;
         nSum += w * pk.n_sn.xyz;
         if (computeColor) {
-          var col = pk.col_mat.rgb;
-          ${kind === 'draw' ? `if (uvOn) {
-            let uvr = rPktUv[pk.src_pad.x];
-            if (uvr.tx.x > -.5) {
-              let uv = vec2f(uvr.tu.w + dot(uvr.tu.xyz, q), uvr.tv.w + dot(uvr.tv.xyz, q));
-              let lod = log2(max(max(length(uvr.tu.xyz), length(uvr.tv.xyz)) * distP * uR.uvTex.y, 1.));
-              col = pow(textureSampleLevel(atlasTex, atlasSmp, uv, i32(uvr.tx.x + .5), lod).rgb, vec3f(2.2)) * uvr.tx.yzw;
-            }
-          }` : ''}
-          cSum += w * col;
-          ${kind === 'draw' ? 'gSum += w * shGi[k].rgb;' : ''}
+          cSum += w * pk.col_mat.rgb;
+          ${kind === 'draw' ? 'gSum += w * shGi[k].rgb;\n          if (uvOn && w > bestW) { bestW = w; bestP = pk.p_st.xyz; bestSrc = pk.src_pad.x; }' : ''}
         }
       }
     }
     if (!cachedInShared) { workgroupBarrier(); }
   }
-  return array<vec4f, 4>(vec4f(re, im, grown, env), vec4f(nSum, 0.), vec4f(cSum, 0.), vec4f(gSum, 0.));
+  return EvalRes(vec4f(re, im, grown, env), nSum, cSum, gSum, bestP, bestSrc);
 }
 ${kind === 'draw' ? `
 fn skyCol(d: vec3f) -> vec3f {
@@ -864,6 +867,9 @@ fn csMain(
     shTEnd = min(rOffsets[tileId + 1u], u32(uR.opt.y));
     atomicStore(&shAnyHit, 0u);
     atomicStore(&shNeedR2, 0u);
+    atomicStore(&shMinT, 0x7f7fffffu);
+    atomicStore(&shMaxT, 0u);
+    atomicStore(&shSlabCnt, 0u);
     ${kind === 'draw' ? 'atomicStore(&shAnyGlass, 0u);' : ''}
   }
   let tStart = workgroupUniformLoad(&shTStart);
@@ -936,8 +942,13 @@ fn csMain(
     }
     if (!cachedInShared) { workgroupBarrier(); }
   }
-  if (inBounds && obj0 > -.5) { atomicStore(&shAnyHit, 1u); }
-  ${kind === 'draw' ? 'if (inBounds && objGl > -.5 && tGl < t0) { atomicStore(&shAnyGlass, 1u); }' : ''}
+  if (inBounds && obj0 > -.5) {
+    atomicStore(&shAnyHit, 1u);
+    let tb = bitcast<u32>(t0);
+    atomicMin(&shMinT, tb);
+    atomicMax(&shMaxT, tb);
+  }
+  ${kind === 'draw' ? 'if (inBounds && objGl > -.5 && tGl < 50.) { atomicStore(&shAnyGlass, 1u); let tgb = bitcast<u32>(tGl); atomicMin(&shMinT, tgb); atomicMax(&shMaxT, tgb); }' : ''}
   workgroupBarrier();
   if (lid == 0u) {
     shHitU = atomicLoad(&shAnyHit);
@@ -957,15 +968,50 @@ fn csMain(
   }
 
   let K = uR.wave.x;
+  var effCached = cachedInShared;
+  var effCount = tCount;
+  var useSlab = false;
+  if (!cachedInShared) {
+    let tileMinT = bitcast<f32>(atomicLoad(&shMinT));
+    let tileMaxT = bitcast<f32>(atomicLoad(&shMaxT));
+    let maxShift = 12.6 / K;
+    for (var off = lid; off < tCount; off += 256u) {
+      let vid = rTilePkts[min(tStart + off, maxRefs - 1u)];
+      let pk = rPkts[vid];
+      let rCut = sqrt(max(7.5 * pk.p_st.w * pk.p_st.w, 9.5 * pk.n_sn.w * pk.n_sn.w));
+      let d = length(pk.p_st.xyz - ro);
+      let pad = rCut + maxShift;
+      if (d + pad >= tileMinT && d - pad <= tileMaxT) {
+        let s = atomicAdd(&shSlabCnt, 1u);
+        if (s < 256u) { shSlabVid[s] = vid; }
+      }
+    }
+    workgroupBarrier();
+    if (lid == 0u) { shSlabU = atomicLoad(&shSlabCnt); }
+    let slabCnt = workgroupUniformLoad(&shSlabU);
+    if (slabCnt <= 256u) {
+      useSlab = true;
+      effCount = slabCnt;
+      if (slabCnt <= BATCH) {
+        if (lid < slabCnt) {
+          let vid = shSlabVid[lid];
+          shPkts[lid] = rPkts[vid];
+          ${kind === 'draw' ? 'shGi[lid] = rProjGi[vid];' : ''}
+        }
+        workgroupBarrier();
+        effCached = true;
+      }
+    }
+  }
   var colOut = ${kind === 'draw' ? 'bg' : 'vec3f(0.)'};
   var tHit = 50.; var drawn = false;
 
   // -------- OPAQUE LAYER (full resolution, even behind glass!)
   if (anyOp) {
-    let s1 = evalSumAt(ro + rd * t0, obj0, n0, tStart, tCount, cachedInShared, lid, ${kind === 'draw' ? 'true' : 'false'});
+    let s1 = evalSumAt(ro + rd * t0, obj0, n0, tStart, effCount, effCached, useSlab, lid, ${kind === 'draw' ? 'true' : 'false'});
     var t1 = t0; var ok1 = false; var conv = false;
     if (inBounds && obj0 > -.5) {
-      let A = s1[0]; let B = s1[1].xyz;
+      let A = s1.a; let B = s1.n;
       let norm = A.w / max(A.z, 1e-20);
       let len1 = length(A.xy); let str1 = len1 * norm; let th1 = atan2(A.y, A.x);
       let n1 = normalize(B + vec3f(1e-12));
@@ -984,11 +1030,11 @@ fn csMain(
     var s2 = s1;
     if (needR2) {
       let obj1 = select(-1., obj0, ok1 && !conv);
-      let s2n = evalSumAt(ro + rd * t1, obj1, n0, tStart, tCount, cachedInShared, lid, ${kind === 'draw' ? 'true' : 'false'});
+      let s2n = evalSumAt(ro + rd * t1, obj1, n0, tStart, effCount, effCached, useSlab, lid, ${kind === 'draw' ? 'true' : 'false'});
       if (!conv) { s2 = s2n; }
     }
     if (inBounds && ok1) {
-      let A2 = s2[0]; let B2 = s2[1].xyz;
+      let A2 = s2.a; let B2 = s2.n;
       let norm2 = A2.w / max(A2.z, 1e-20);
       let len2 = length(A2.xy); let str2 = len2 * norm2; let th2 = atan2(A2.y, A2.x);
       let n2 = normalize(B2 + vec3f(1e-12));
@@ -996,31 +1042,43 @@ fn csMain(
       let slope2 = min(dot(rd, B2) / max(len2, 1e-20), -uR.test.w);
       let lim2 = 3.14159 / K / max(-slope2, .25);
       let t = select(t1 - clamp((th2 / K) / slope2, -lim2, lim2), t1, conv);
-      ${kind === 'shadow' ? 'if (ok) { tHit = t; drawn = true; }'
-      : kind === 'probe' ? 'if (ok) { probeOut[px.y * W + px.x] = vec4f(ro + rd * t, 1.); return; }'
+      ${kind === 'shadow' || kind === 'probe' ? 'if (ok) { tHit = t; drawn = true; }'
       : `let cStr = smoothstep(.6 * uR.test.x, 1.2 * uR.test.x, str2);
       let cGrz = smoothstep(.45 * uR.test.y, 1.5 * uR.test.y, -dot(rd, n2));
       let cPh = select(1. - smoothstep(.65 * uR.test.z, 1.15 * uR.test.z, abs(th2)), 1., conv);
       let cov = select(f32(ok), select(0., cStr * cGrz * cPh, dot(B2, B2) > 1e-12), uR.mat0.w > .5);
       if (cov > .01) {
-        let baseCol = s2[2].xyz / max(A2.z, 1e-20);
-        let giCol = s2[3].xyz / max(A2.z, 1e-20);
-        let lit = shadeSurface(ro + rd * t, n2, baseCol, giCol, mat0, rd, vec2f(px));
+        let pHit = ro + rd * t;
+        var baseCol = s2.c / max(A2.z, 1e-20);
+        if (uR.uvTex.x > .5 && s2.bestSrc != 0xffffffffu) {
+          let uvr = rPktUv[s2.bestSrc];
+          if (uvr.tx.x > -.5) {
+            let qf = pHit - s2.bestP;
+            let uvRaw = vec2f(uvr.tu.w + dot(uvr.tu.xyz, qf), uvr.tv.w + dot(uvr.tv.xyz, qf));
+            let uv = clamp(uvRaw, uvr.uvLim.xy, uvr.uvLim.zw);
+            let distP = length(pHit - ro);
+            let lod = log2(max(max(length(uvr.tu.xyz), length(uvr.tv.xyz)) * distP * uR.uvTex.y, 1.));
+            let texel = textureSampleLevel(atlasTex, atlasSmp, uv, i32(uvr.tx.x + .5), lod);
+            if (texel.a >= .4) { baseCol = pow(texel.rgb, vec3f(2.2)) * uvr.tx.yzw; }
+          }
+        }
+        let giCol = s2.g / max(A2.z, 1e-20);
+        let lit = shadeSurface(pHit, n2, baseCol, giCol, mat0, rd, vec2f(px));
         colOut = mix(bg, lit.d + lit.s, cov); tHit = t; drawn = true;
       }`}
     }
   }
   ${kind === 'shadow' ? 'if (inBounds) { textureStore(outShadow, vec2i(px), vec4f(select(6e4, tHit, drawn), 0., 0., 0.)); } return;'
-  : kind === 'probe' ? 'if (inBounds) { probeOut[px.y * W + px.x] = vec4f(t0, 0., 0., -1.); } return;' : `
+  : kind === 'probe' ? 'if (inBounds) { probeOut[px.y * W + px.x] = select(vec4f(t0, 0., 0., -1.), vec4f(ro + rd * tHit, 1.), drawn); } return;' : `
   // -------- FULL-RESOLUTION GLASS LAYER (only executes on tiles containing glass — ZERO checkerboard!)
   if (anyGl) {
     if (lid == 0u) { atomicStore(&shNeedR2, 0u); }
     workgroupBarrier();
     let hasGl = inBounds && objGl > -.5 && tGl < tHit;
-    let sg1 = evalSumAt(ro + rd * tGl, select(-1., objGl, hasGl), nGl, tStart, tCount, cachedInShared, lid, true);
+    let sg1 = evalSumAt(ro + rd * tGl, select(-1., objGl, hasGl), nGl, tStart, effCount, effCached, useSlab, lid, true);
     var tGl1 = tGl; var okG1 = false; var convG = false;
     if (hasGl) {
-      let A = sg1[0]; let B = sg1[1].xyz;
+      let A = sg1.a; let B = sg1.n;
       let norm = A.w / max(A.z, 1e-20);
       let len1 = length(A.xy); let str1 = len1 * norm; let th1 = atan2(A.y, A.x);
       let n1 = normalize(B + vec3f(1e-12));
@@ -1036,11 +1094,11 @@ fn csMain(
     let needGR2 = workgroupUniformLoad(&shR2U) > 0u;
     var sg2 = sg1;
     if (needGR2) {
-      let sg2n = evalSumAt(ro + rd * tGl1, select(-1., objGl, okG1 && !convG), nGl, tStart, tCount, cachedInShared, lid, true);
+      let sg2n = evalSumAt(ro + rd * tGl1, select(-1., objGl, okG1 && !convG), nGl, tStart, effCount, effCached, useSlab, lid, true);
       if (!convG) { sg2 = sg2n; }
     }
     if (okG1) {
-      let A2 = sg2[0]; let B2 = sg2[1].xyz;
+      let A2 = sg2.a; let B2 = sg2.n;
       let norm2 = A2.w / max(A2.z, 1e-20);
       let len2 = length(A2.xy); let str2 = len2 * norm2; let th2 = atan2(A2.y, A2.x);
       var gn = normalize(B2 + vec3f(1e-12));
@@ -1054,8 +1112,8 @@ fn csMain(
         let lim2 = 3.14159 / K / max(-slope2, .25);
         let tg = select(tGl1 - clamp((th2 / K) / slope2, -lim2, lim2), tGl1, convG);
         let gp = ro + rd * tg;
-        let gBase = sg2[2].xyz / max(A2.z, 1e-20);
-        let gGi = sg2[3].xyz / max(A2.z, 1e-20);
+        let gBase = sg2.c / max(A2.z, 1e-20);
+        let gGi = sg2.g / max(A2.z, 1e-20);
         let front = shadeSurface(gp, gn, gBase, gGi, matGl, rd, vec2f(px));
         if (dot(gn, rd) > 0.) { gn = -gn; }
         let fres = .04 + .96 * pow(1. - max(dot(gn, -rd), 0.), 5.);
@@ -1113,10 +1171,17 @@ var<workgroup> shClips: array<ProjClip16, 64>;
 ${kind === 'draw' ? 'var<workgroup> shSrc: array<u32, 64>;\nvar<workgroup> shAnyGlass: atomic<u32>;\nvar<workgroup> shGlassU: u32;' : ''}
 var<workgroup> shAnyHit: atomic<u32>;
 var<workgroup> shNeedR2: atomic<u32>;
+var<workgroup> shMinT: atomic<u32>;
+var<workgroup> shMaxT: atomic<u32>;
+var<workgroup> shSlabCnt: atomic<u32>;
+var<workgroup> shSlabVid: array<u32, 256>;
 var<workgroup> shTStart: u32;
 var<workgroup> shTEnd: u32;
 var<workgroup> shHitU: u32;
 var<workgroup> shR2U: u32;
+var<workgroup> shSlabU: u32;
+
+struct EvalRes { a: vec4f, n: vec3f, c: vec3f, g: vec3f, bestP: vec3f, bestSrc: u32 };
 
 fn fastSinCos(ph: f32) -> vec2f {
   let x = ph - round(ph * 0.15915494) * 6.2831853;
@@ -1151,25 +1216,25 @@ fn clipReject16(dq: vec3<f16>, cA: vec4<f16>, cB: vec4<f16>, rad: f16) -> vec2f 
 
 fn evalSumAt(
   p: vec3f, obj0: f32, n0: vec3f,
-  tStart: u32, tCount: u32, cachedInShared: bool, lid: u32,
+  tStart: u32, tCount: u32, cachedInShared: bool, useSlab: bool, lid: u32,
   computeColor: bool
-) -> array<vec4f, 4> {
+) -> EvalRes {
   var re = 0.; var im = 0.; var grown = 0.; var env = 0.;
   var nSum = vec3f(0.); var cSum = vec3f(0.); var gSum = vec3f(0.);
+  var bestW = -1.; var bestP = vec3f(0.); var bestSrc = 0xffffffffu;
   let K = uR.wave.x; let shScale = f16(uR.wave.y); let gateCos = f16(uR.opt.z);
   let maxRefs = u32(uR.opt.y);
   let valid = obj0 > -.5;
   let obj0h = f16(obj0);
   let n0h = vec3<f16>(n0);
   let fastK = uR.env.z > .5;
-  ${kind === 'draw' ? 'let distP = length(p - uR.pos_tanX.xyz); let uvOn = uR.uvTex.x > .5;' : ''}
+  ${kind === 'draw' ? 'let uvOn = uR.uvTex.x > .5;' : ''}
 
   for (var base = 0u; base < tCount; base += BATCH) {
     let cnt = min(BATCH, tCount - base);
     if (!cachedInShared) {
       if (lid < cnt) {
-        let slot = min(tStart + base + lid, maxRefs - 1u);
-        let vid = rTilePkts[slot];
+        let vid = select(rTilePkts[min(tStart + base + lid, maxRefs - 1u)], shSlabVid[base + lid], useSlab);
         shPkts[lid] = rPkts[vid];
         ${kind === 'draw' ? 'if (uvOn) { shSrc[lid] = rClips[vid].srcIdx; }' : ''}
       }
@@ -1215,23 +1280,14 @@ fn evalSumAt(
         grown += w; env += a;
         nSum += w * vec3f(wn);
         if (computeColor) {
-          var col = vec3f(pk.col_m.xyz);
-          ${kind === 'draw' ? `if (uvOn) {
-            let uvr = rPktUv[shSrc[k]];
-            if (uvr.tx.x > -.5) {
-              let uv = vec2f(uvr.tu.w + dot(uvr.tu.xyz, qf), uvr.tv.w + dot(uvr.tv.xyz, qf));
-              let lod = log2(max(max(length(uvr.tu.xyz), length(uvr.tv.xyz)) * distP * uR.uvTex.y, 1.));
-              col = pow(textureSampleLevel(atlasTex, atlasSmp, uv, i32(uvr.tx.x + .5), lod).rgb, vec3f(2.2)) * uvr.tx.yzw;
-            }
-          }` : ''}
-          cSum += w * col;
-          ${kind === 'draw' ? 'gSum += w * vec3f(pk.gi_obj.xyz);' : ''}
+          cSum += w * vec3f(pk.col_m.xyz);
+          ${kind === 'draw' ? 'gSum += w * vec3f(pk.gi_obj.xyz);\n          if (uvOn && w > bestW) { bestW = w; bestP = pk.p_ph.xyz; bestSrc = shSrc[k]; }' : ''}
         }
       }
     }
     if (!cachedInShared) { workgroupBarrier(); }
   }
-  return array<vec4f, 4>(vec4f(re, im, grown, env), vec4f(nSum, 0.), vec4f(cSum, 0.), vec4f(gSum, 0.));
+  return EvalRes(vec4f(re, im, grown, env), nSum, cSum, gSum, bestP, bestSrc);
 }
 ${kind === 'draw' ? `
 fn skyCol(d: vec3f) -> vec3f {
@@ -1342,6 +1398,9 @@ fn csMain(
     shTEnd = min(rOffsets[tileId + 1u], u32(uR.opt.y));
     atomicStore(&shAnyHit, 0u);
     atomicStore(&shNeedR2, 0u);
+    atomicStore(&shMinT, 0x7f7fffffu);
+    atomicStore(&shMaxT, 0u);
+    atomicStore(&shSlabCnt, 0u);
     ${kind === 'draw' ? 'atomicStore(&shAnyGlass, 0u);' : ''}
   }
   let tStart = workgroupUniformLoad(&shTStart);
@@ -1420,8 +1479,13 @@ fn csMain(
     }
     if (!cachedInShared) { workgroupBarrier(); }
   }
-  if (inBounds && obj0 > -.5) { atomicStore(&shAnyHit, 1u); }
-  ${kind === 'draw' ? 'if (inBounds && objGl > -.5 && tGl < t0) { atomicStore(&shAnyGlass, 1u); }' : ''}
+  if (inBounds && obj0 > -.5) {
+    atomicStore(&shAnyHit, 1u);
+    let tb = bitcast<u32>(t0);
+    atomicMin(&shMinT, tb);
+    atomicMax(&shMaxT, tb);
+  }
+  ${kind === 'draw' ? 'if (inBounds && objGl > -.5 && tGl < 50.) { atomicStore(&shAnyGlass, 1u); let tgb = bitcast<u32>(tGl); atomicMin(&shMinT, tgb); atomicMax(&shMaxT, tgb); }' : ''}
   workgroupBarrier();
   if (lid == 0u) {
     shHitU = atomicLoad(&shAnyHit);
@@ -1441,14 +1505,49 @@ fn csMain(
   }
 
   let K = uR.wave.x;
+  var effCached = cachedInShared;
+  var effCount = tCount;
+  var useSlab = false;
+  if (!cachedInShared) {
+    let tileMinT = bitcast<f32>(atomicLoad(&shMinT));
+    let tileMaxT = bitcast<f32>(atomicLoad(&shMaxT));
+    let maxShift = 12.6 / K;
+    for (var off = lid; off < tCount; off += 256u) {
+      let vid = rTilePkts[min(tStart + off, maxRefs - 1u)];
+      let pk = rPkts[vid];
+      let rCut = sqrt(max(f32(pk.n_rc2.w), 0.));
+      let d = length(pk.p_ph.xyz - ro);
+      let pad = rCut + maxShift;
+      if (d + pad >= tileMinT && d - pad <= tileMaxT) {
+        let s = atomicAdd(&shSlabCnt, 1u);
+        if (s < 256u) { shSlabVid[s] = vid; }
+      }
+    }
+    workgroupBarrier();
+    if (lid == 0u) { shSlabU = atomicLoad(&shSlabCnt); }
+    let slabCnt = workgroupUniformLoad(&shSlabU);
+    if (slabCnt <= 256u) {
+      useSlab = true;
+      effCount = slabCnt;
+      if (slabCnt <= BATCH) {
+        if (lid < slabCnt) {
+          let vid = shSlabVid[lid];
+          shPkts[lid] = rPkts[vid];
+          ${kind === 'draw' ? 'if (uR.uvTex.x > .5) { shSrc[lid] = rClips[vid].srcIdx; }' : ''}
+        }
+        workgroupBarrier();
+        effCached = true;
+      }
+    }
+  }
   var colOut = ${kind === 'draw' ? 'bg' : 'vec3f(0.)'};
   var tHit = 50.; var drawn = false;
 
   if (anyOp) {
-    let s1 = evalSumAt(ro + rd * t0, obj0, n0, tStart, tCount, cachedInShared, lid, ${kind === 'draw' ? 'true' : 'false'});
+    let s1 = evalSumAt(ro + rd * t0, obj0, n0, tStart, effCount, effCached, useSlab, lid, ${kind === 'draw' ? 'true' : 'false'});
     var t1 = t0; var ok1 = false; var conv = false;
     if (inBounds && obj0 > -.5) {
-      let A = s1[0]; let B = s1[1].xyz;
+      let A = s1.a; let B = s1.n;
       let norm = A.w / max(A.z, 1e-20);
       let len1 = length(A.xy); let str1 = len1 * norm; let th1 = atan2(A.y, A.x);
       let n1 = normalize(B + vec3f(1e-12));
@@ -1467,11 +1566,11 @@ fn csMain(
     var s2 = s1;
     if (needR2) {
       let obj1 = select(-1., obj0, ok1 && !conv);
-      let s2n = evalSumAt(ro + rd * t1, obj1, n0, tStart, tCount, cachedInShared, lid, ${kind === 'draw' ? 'true' : 'false'});
+      let s2n = evalSumAt(ro + rd * t1, obj1, n0, tStart, effCount, effCached, useSlab, lid, ${kind === 'draw' ? 'true' : 'false'});
       if (!conv) { s2 = s2n; }
     }
     if (inBounds && ok1) {
-      let A2 = s2[0]; let B2 = s2[1].xyz;
+      let A2 = s2.a; let B2 = s2.n;
       let norm2 = A2.w / max(A2.z, 1e-20);
       let len2 = length(A2.xy); let str2 = len2 * norm2; let th2 = atan2(A2.y, A2.x);
       let n2 = normalize(B2 + vec3f(1e-12));
@@ -1479,30 +1578,42 @@ fn csMain(
       let slope2 = min(dot(rd, B2) / max(len2, 1e-20), -uR.test.w);
       let lim2 = 3.14159 / K / max(-slope2, .25);
       let t = select(t1 - clamp((th2 / K) / slope2, -lim2, lim2), t1, conv);
-      ${kind === 'shadow' ? 'if (ok) { tHit = t; drawn = true; }'
-      : kind === 'probe' ? 'if (ok) { probeOut[px.y * W + px.x] = vec4f(ro + rd * t, 1.); return; }'
+      ${kind === 'shadow' || kind === 'probe' ? 'if (ok) { tHit = t; drawn = true; }'
       : `let cStr = smoothstep(.6 * uR.test.x, 1.2 * uR.test.x, str2);
       let cGrz = smoothstep(.45 * uR.test.y, 1.5 * uR.test.y, -dot(rd, n2));
       let cPh = select(1. - smoothstep(.65 * uR.test.z, 1.15 * uR.test.z, abs(th2)), 1., conv);
       let cov = select(f32(ok), select(0., cStr * cGrz * cPh, dot(B2, B2) > 1e-12), uR.mat0.w > .5);
       if (cov > .01) {
-        let baseCol = s2[2].xyz / max(A2.z, 1e-20);
-        let giCol = s2[3].xyz / max(A2.z, 1e-20);
-        let lit = shadeSurface(ro + rd * t, n2, baseCol, giCol, mat0, rd, vec2f(px));
+        let pHit = ro + rd * t;
+        var baseCol = s2.c / max(A2.z, 1e-20);
+        if (uR.uvTex.x > .5 && s2.bestSrc != 0xffffffffu) {
+          let uvr = rPktUv[s2.bestSrc];
+          if (uvr.tx.x > -.5) {
+            let qf = pHit - s2.bestP;
+            let uvRaw = vec2f(uvr.tu.w + dot(uvr.tu.xyz, qf), uvr.tv.w + dot(uvr.tv.xyz, qf));
+            let uv = clamp(uvRaw, uvr.uvLim.xy, uvr.uvLim.zw);
+            let distP = length(pHit - ro);
+            let lod = log2(max(max(length(uvr.tu.xyz), length(uvr.tv.xyz)) * distP * uR.uvTex.y, 1.));
+            let texel = textureSampleLevel(atlasTex, atlasSmp, uv, i32(uvr.tx.x + .5), lod);
+            if (texel.a >= .4) { baseCol = pow(texel.rgb, vec3f(2.2)) * uvr.tx.yzw; }
+          }
+        }
+        let giCol = s2.g / max(A2.z, 1e-20);
+        let lit = shadeSurface(pHit, n2, baseCol, giCol, mat0, rd, vec2f(px));
         colOut = mix(bg, lit.d + lit.s, cov); tHit = t; drawn = true;
       }`}
     }
   }
   ${kind === 'shadow' ? 'if (inBounds) { textureStore(outShadow, vec2i(px), vec4f(select(6e4, tHit, drawn), 0., 0., 0.)); } return;'
-  : kind === 'probe' ? 'if (inBounds) { probeOut[px.y * W + px.x] = vec4f(t0, 0., 0., -1.); } return;' : `
+  : kind === 'probe' ? 'if (inBounds) { probeOut[px.y * W + px.x] = select(vec4f(t0, 0., 0., -1.), vec4f(ro + rd * tHit, 1.), drawn); } return;' : `
   if (anyGl) {
     if (lid == 0u) { atomicStore(&shNeedR2, 0u); }
     workgroupBarrier();
     let hasGl = inBounds && objGl > -.5 && tGl < tHit;
-    let sg1 = evalSumAt(ro + rd * tGl, select(-1., objGl, hasGl), nGl, tStart, tCount, cachedInShared, lid, true);
+    let sg1 = evalSumAt(ro + rd * tGl, select(-1., objGl, hasGl), nGl, tStart, effCount, effCached, useSlab, lid, true);
     var tGl1 = tGl; var okG1 = false; var convG = false;
     if (hasGl) {
-      let A = sg1[0]; let B = sg1[1].xyz;
+      let A = sg1.a; let B = sg1.n;
       let norm = A.w / max(A.z, 1e-20);
       let len1 = length(A.xy); let str1 = len1 * norm; let th1 = atan2(A.y, A.x);
       let n1 = normalize(B + vec3f(1e-12));
@@ -1518,11 +1629,11 @@ fn csMain(
     let needGR2 = workgroupUniformLoad(&shR2U) > 0u;
     var sg2 = sg1;
     if (needGR2) {
-      let sg2n = evalSumAt(ro + rd * tGl1, select(-1., objGl, okG1 && !convG), nGl, tStart, tCount, cachedInShared, lid, true);
+      let sg2n = evalSumAt(ro + rd * tGl1, select(-1., objGl, okG1 && !convG), nGl, tStart, effCount, effCached, useSlab, lid, true);
       if (!convG) { sg2 = sg2n; }
     }
     if (okG1) {
-      let A2 = sg2[0]; let B2 = sg2[1].xyz;
+      let A2 = sg2.a; let B2 = sg2.n;
       let norm2 = A2.w / max(A2.z, 1e-20);
       let len2 = length(A2.xy); let str2 = len2 * norm2; let th2 = atan2(A2.y, A2.x);
       var gn = normalize(B2 + vec3f(1e-12));
@@ -1536,8 +1647,8 @@ fn csMain(
         let lim2 = 3.14159 / K / max(-slope2, .25);
         let tg = select(tGl1 - clamp((th2 / K) / slope2, -lim2, lim2), tGl1, convG);
         let gp = ro + rd * tg;
-        let gBase = sg2[2].xyz / max(A2.z, 1e-20);
-        let gGi = sg2[3].xyz / max(A2.z, 1e-20);
+        let gBase = sg2.c / max(A2.z, 1e-20);
+        let gGi = sg2.g / max(A2.z, 1e-20);
         let front = shadeSurface(gp, gn, gBase, gGi, matGl, rd, vec2f(px));
         if (dot(gn, rd) > 0.) { gn = -gn; }
         let fres = .04 + .96 * pow(1. - max(dot(gn, -rd), 0.), 5.);
