@@ -43,6 +43,9 @@
   <label class="check"><input type="checkbox" id="shadows" checked>Shadows (1024² FP32 compute)</label>
   <label class="check"><input type="checkbox" id="gi" checked>Compute GI (64-ray + 8³ grid)</label>
   <label class="check"><input type="checkbox" id="fog" checked>Shadowed volumetric mist</label>
+  <label class="check"><input type="checkbox" id="useF16" checked>FP16 split tile storage (3 KB eval)</label>
+  <label class="check"><input type="checkbox" id="frustumCull" checked>GPU instance frustum culling</label>
+  <label class="check"><input type="checkbox" id="progLod">Screen-space progressive prefix LoD</label>
   <label class="check"><input type="checkbox" id="fastKernel">Fast poly envelope + minimax sincos</label>
   <label class="check"><input type="checkbox" id="edgeAA" checked>Smooth silhouette edge coverage</label>
   <label class="check"><input type="checkbox" id="anim" checked>Animate rigid instances</label>
@@ -57,7 +60,7 @@
 </div>
 <div id="error" role="alert"></div>
 <script type="module">
-import { SHADER_BUILD, SHADER_PROJECT, SHADER_SCAN, SHADER_BIN, SHADER_GI_GATHER, SHADER_GI_SPREAD, SHADER_RESOLVE, SHADER_BLIT, SHADER_TRI } from './compute-engine.js';
+import { SHADER_BUILD, SHADER_CULL_INST, SHADER_PROJECT, SHADER_PROJECT_F16, SHADER_SCAN, SHADER_BIN, SHADER_GI_GATHER, SHADER_GI_SPREAD, SHADER_RESOLVE, SHADER_RESOLVE_F16, SHADER_BLIT, SHADER_TRI } from './compute-engine.js';
 import { fastWalkIds } from '../thread/fast_thread.mjs';
 
 const $ = id => document.getElementById(id);
@@ -488,7 +491,7 @@ async function decodeRSI(u8) {
       nor[k*3] = nx/nl; nor[k*3+1] = ny/nl; nor[k*3+2] = nz/nl;
       col[k*3] = (cur[5]/255)**2; col[k*3+1] = (cur[6]/255)**2; col[k*3+2] = (cur[7]/255)**2;
     }
-    parts.push({ pts: { n, pos, nor, col, area, clip }, soup: null, crease, fine, lambda: lam });
+    parts.push({ pts: { n, pos, nor, col, area, clip, fromRsi: true }, soup: null, crease, fine, lambda: lam });
   }
   return { def: { parts, instances, graze, lambda, mats, fog, gi, cam: { yaw: -.55, pitch: .5, dist: 4.5 } }, decodeMs: performance.now() - t0 };
 }
@@ -613,9 +616,11 @@ async function start() {
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) return fail('No WebGPU adapter available.');
   const stamps = adapter.features.has('timestamp-query');
+  const hasF16 = adapter.features.has('shader-f16');
+  if (!hasF16) { $('useF16').checked = false; $('useF16').disabled = true; }
   const device = await adapter.requestDevice({
-    requiredFeatures: stamps ? ['timestamp-query'] : [],
-    requiredLimits: { maxStorageBuffersPerShaderStage: Math.min(10, adapter.limits.maxStorageBuffersPerShaderStage) }
+    requiredFeatures: [...(stamps ? ['timestamp-query'] : []), ...(hasF16 ? ['shader-f16'] : [])],
+    requiredLimits: { maxStorageBuffersPerShaderStage: Math.min(12, adapter.limits.maxStorageBuffersPerShaderStage) }
   });
   device.addEventListener('uncapturederror', e => console.error('WebGPU error:', e.error.message));
 
@@ -626,7 +631,9 @@ async function start() {
   const pSharp = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: buildMod, entryPoint: 'csSharp' } });
   const pLock = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: buildMod, entryPoint: 'csLock' } });
 
+  const pCull = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_CULL_INST }), entryPoint: 'csCullInst' } });
   const pProj = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PROJECT }), entryPoint: 'csProject' } });
+  const pProj16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PROJECT_F16 }), entryPoint: 'csProject' } }) : null;
   const pScan = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SCAN }), entryPoint: 'csScan' } });
   const pBin = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_BIN }), entryPoint: 'csBin' } });
   const pGiGather = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_GI_GATHER }), entryPoint: 'csGiGather' } });
@@ -634,6 +641,9 @@ async function start() {
   const pDraw = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('draw') }), entryPoint: 'csMain' } });
   const pShadow = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('shadow') }), entryPoint: 'csMain' } });
   const pProbe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('probe') }), entryPoint: 'csMain' } });
+  const pDraw16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('draw') }), entryPoint: 'csMain' } }) : null;
+  const pShadow16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('shadow') }), entryPoint: 'csMain' } }) : null;
+  const pProbe16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('probe') }), entryPoint: 'csMain' } }) : null;
 
   const blitMod = device.createShaderModule({ code: SHADER_BLIT });
   const pBlit = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: blitMod, entryPoint: 'vs' }, fragment: { module: blitMod, entryPoint: 'fs', targets: [{ format }] } });
@@ -651,12 +661,12 @@ async function start() {
 
   const MAX_LOGICAL = 140000, MAX_TILES = 65536, MAX_REFS = 4 * 1024 * 1024, SH_RES = 1024;
   const GI_K = 1024, GI_M = 384, GI_G = 8, GI_CELLS = GI_G ** 3;
-  const camUbo = mkBuf(256, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const shUbo = mkBuf(256, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const camUbo = mkBuf(288, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const shUbo = mkBuf(288, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const giUbo = mkBuf(128, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const triUbo = mkBuf(96, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const projPktsBuf = mkBuf(MAX_LOGICAL * 96, GPUBufferUsage.STORAGE);
-  const projGiBuf = mkBuf(MAX_LOGICAL * 16, GPUBufferUsage.STORAGE);
+  const projGiBuf = mkBuf(MAX_LOGICAL * 24, GPUBufferUsage.STORAGE);
   const pktGiBuf = mkBuf(MAX_LOGICAL * 16, ST);
   const projBoundsBuf = mkBuf(MAX_LOGICAL * 16, GPUBufferUsage.STORAGE);
   const visCountBuf = mkBuf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
@@ -674,7 +684,8 @@ async function start() {
   let giPing = 0, giGridMin = [0,0,0], giGridSpan = 1, giNk = 0, giDiscR = .1, giInvReach2 = 4, giFrames = 0, giReset = true;
 
   const shadowTex = device.createTexture({ size: [SH_RES, SH_RES], format: 'r32float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
-  let outTex = null, triDepth = null, blitBind = null, drawBind = null;
+  let outTex = null, triDepth = null, blitBind = null, drawBind = null, drawBind16 = null;
+  const opts = { lodMinPx: 5.5 };
 
   const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 20 });
   const qres = stamps && mkBuf(20 * 8, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC);
@@ -687,6 +698,11 @@ async function start() {
     triDepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
     blitBind = device.createBindGroup({ layout: pBlit.getBindGroupLayout(0), entries: [{ binding: 0, resource: outTex.createView() }] });
     drawBind = device.createBindGroup({ layout: pDraw.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
+      { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
+      { binding: 4, resource: outTex.createView() }, { binding: 5, resource: shadowTex.createView() },
+      { binding: 6, resource: { buffer: projGiBuf } }] });
+    if (pDraw16) drawBind16 = device.createBindGroup({ layout: pDraw16.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
       { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
       { binding: 4, resource: outTex.createView() }, { binding: 5, resource: shadowTex.createView() },
@@ -838,20 +854,23 @@ async function start() {
     device.queue.writeBuffer(giIdxBuf, 0, giIdxArr, 0, at);
   }
 
-  let curScene = null, curName = 'show', canonicalBuf = null, instBuf = null, instOfPktBuf = null, triVbo = null, triVerts = 0;
-  let projCamBind = null, projShBind = null, scanCamBind = null, scanShBind = null, binCamBind = null, binShBind = null, shResolveBind = null;
+  let curScene = null, curName = 'show', canonicalBuf = null, instBuf = null, instVisBuf = null, instOfPktBuf = null, triVbo = null, triVerts = 0;
+  let cullCamBind = null, cullShBind = null, projCamBind = null, projShBind = null, projCamBind16 = null, projShBind16 = null;
+  let scanCamBind = null, scanShBind = null, binCamBind = null, binShBind = null, shResolveBind = null, shResolveBind16 = null;
   let giGatherBindA = null, giGatherBindB = null, giSpreadBindA = null, giSpreadBindB = null;
   let canonicalCount = 0, logicalCount = 0, buildMs = 0, shadowDirty = true, time = 0;
-  const cam = { yaw: -.5, pitch: .45, dist: 3.1 };
+  const cam = { yaw: -.5, pitch: .45, dist: 3.1, target: [0, 0, 0] };
 
   function packInstances(insts) {
-    const buf = new ArrayBuffer(insts.length * 64), f = new Float32Array(buf), u = new Uint32Array(buf);
+    const buf = new ArrayBuffer(insts.length * 96), f = new Float32Array(buf), u = new Uint32Array(buf);
     insts.forEach((it, i) => {
-      const o = i * 16;
+      const o = i * 24;
       f[o] = it.pos[0]; f[o+1] = it.pos[1]; f[o+2] = it.pos[2]; f[o+3] = it.scale;
       f[o+4] = it.quat[0]; f[o+5] = it.quat[1]; f[o+6] = it.quat[2]; f[o+7] = it.quat[3];
       u[o+8] = it.pktStart; u[o+9] = it.pktCount; u[o+10] = it.objId; u[o+11] = it.matId;
       f[o+12] = it.tint[0]; f[o+13] = it.tint[1]; f[o+14] = it.tint[2]; f[o+15] = it.alpha ?? 1;
+      f[o+16] = it.bc[0]; f[o+17] = it.bc[1]; f[o+18] = it.bc[2]; f[o+19] = it.br;
+      f[o+20] = it.baseH; f[o+21] = it.isProg ? 1 : 0; f[o+22] = 0; f[o+23] = 0;
     });
     return buf;
   }
@@ -865,7 +884,20 @@ async function start() {
     for (const p of def.parts) {
       const pts = p.pts ?? scatterAndProgressive(p.soup, p.target, p.inside);
       const b = await gpuBuildPart(pts, p.soup, p);
-      builtParts.push({ ...b, start: canonOff, soup: p.soup });
+      let x0=1e9,y0=1e9,z0=1e9,x1=-1e9,y1=-1e9,z1=-1e9;
+      for (let i = 0; i < pts.n; i++) {
+        const x = pts.pos[i*3], y = pts.pos[i*3+1], z = pts.pos[i*3+2];
+        if (x<x0)x0=x; if (x>x1)x1=x; if (y<y0)y0=y; if (y>y1)y1=y; if (z<z0)z0=z; if (z>z1)z1=z;
+      }
+      const cx = (x0+x1)*.5, cy = (y0+y1)*.5, cz = (z0+z1)*.5;
+      let r2 = 0;
+      for (let i = 0; i < pts.n; i++) {
+        const dx = pts.pos[i*3]-cx, dy = pts.pos[i*3+1]-cy, dz = pts.pos[i*3+2]-cz;
+        const d2 = dx*dx + dy*dy + dz*dz; if (d2 > r2) r2 = d2;
+      }
+      const br = Math.sqrt(r2) + Math.max(4.8 * b.st, 3.0 * b.sn);
+      const baseH = Math.sqrt(pts.area / Math.max(b.n, 1));
+      builtParts.push({ ...b, start: canonOff, soup: p.soup, bc: [cx, cy, cz], br, baseH, isProg: !pts.fromRsi });
       canonOff += b.n;
     }
     canonicalCount = canonOff;
@@ -875,7 +907,7 @@ async function start() {
     let logTotal = 0;
     const insts = def.instances.map(it => {
       const bp = builtParts[it.part]; logTotal += bp.n;
-      return { ...it, basePos: it.pos.slice(), baseQuat: it.quat.slice(), pktStart: bp.start, pktCount: bp.n };
+      return { ...it, basePos: it.pos.slice(), baseQuat: it.quat.slice(), pktStart: bp.start, pktCount: bp.n, bc: bp.bc, br: bp.br, baseH: bp.baseH, isProg: bp.isProg };
     });
     logicalCount = logTotal;
     const instMap = new Uint32Array(logicalCount * 2);
@@ -899,18 +931,30 @@ async function start() {
     }
     triVerts = totalTriVerts;
 
-    canonicalBuf?.destroy(); instBuf?.destroy(); instOfPktBuf?.destroy(); triVbo?.destroy();
+    canonicalBuf?.destroy(); instBuf?.destroy(); instVisBuf?.destroy(); instOfPktBuf?.destroy(); triVbo?.destroy();
     canonicalBuf = mkBuf(allCanon.byteLength, ST); device.queue.writeBuffer(canonicalBuf, 0, allCanon);
-    instBuf = mkBuf(insts.length * 64, ST); device.queue.writeBuffer(instBuf, 0, packInstances(insts));
+    instBuf = mkBuf(insts.length * 96, ST); device.queue.writeBuffer(instBuf, 0, packInstances(insts));
+    instVisBuf = mkBuf(insts.length * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
     instOfPktBuf = mkBuf(instMap.byteLength, ST); device.queue.writeBuffer(instOfPktBuf, 0, instMap);
     triVbo = mkBuf(triData.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST); device.queue.writeBuffer(triVbo, 0, triData);
 
+    const mkCull = ub => device.createBindGroup({ layout: pCull.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: instBuf } },
+      { binding: 2, resource: { buffer: instVisBuf } }] });
     const mkProj = ub => device.createBindGroup({ layout: pProj.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: canonicalBuf } },
       { binding: 2, resource: { buffer: instBuf } }, { binding: 3, resource: { buffer: instOfPktBuf } },
       { binding: 4, resource: { buffer: projPktsBuf } }, { binding: 5, resource: { buffer: projBoundsBuf } },
       { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } },
-      { binding: 8, resource: { buffer: pktGiBuf } }, { binding: 9, resource: { buffer: projGiBuf } }] });
+      { binding: 8, resource: { buffer: pktGiBuf } }, { binding: 9, resource: { buffer: projGiBuf } },
+      { binding: 10, resource: { buffer: instVisBuf } }] });
+    const mkProj16 = ub => pProj16 && device.createBindGroup({ layout: pProj16.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: canonicalBuf } },
+      { binding: 2, resource: { buffer: instBuf } }, { binding: 3, resource: { buffer: instOfPktBuf } },
+      { binding: 4, resource: { buffer: projPktsBuf } }, { binding: 5, resource: { buffer: projBoundsBuf } },
+      { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } },
+      { binding: 8, resource: { buffer: pktGiBuf } }, { binding: 9, resource: { buffer: projGiBuf } },
+      { binding: 10, resource: { buffer: instVisBuf } }] });
     const mkScan = ub => device.createBindGroup({ layout: pScan.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: tileCountsBuf } },
       { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
@@ -919,13 +963,19 @@ async function start() {
       { binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: visCountBuf } },
       { binding: 2, resource: { buffer: projBoundsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
       { binding: 4, resource: { buffer: tilePktsBuf } }] });
+    cullCamBind = mkCull(camUbo); cullShBind = mkCull(shUbo);
     projCamBind = mkProj(camUbo); projShBind = mkProj(shUbo);
+    projCamBind16 = mkProj16(camUbo); projShBind16 = mkProj16(shUbo);
     scanCamBind = mkScan(camUbo); scanShBind = mkScan(shUbo);
     binCamBind = mkBin(camUbo); binShBind = mkBin(shUbo);
     shResolveBind = device.createBindGroup({ layout: pShadow.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: shUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
       { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
       { binding: 4, resource: shadowTex.createView() }] });
+    if (pShadow16) shResolveBind16 = device.createBindGroup({ layout: pShadow16.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: shUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
+      { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
+      { binding: 4, resource: shadowTex.createView() }, { binding: 6, resource: { buffer: projGiBuf } }] });
 
     const mkGiG = (prev, next) => device.createBindGroup({ layout: pGiGather.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: giPtsBuf } },
@@ -940,8 +990,10 @@ async function start() {
     giGatherBindA = mkGiG(giValA, giValB); giGatherBindB = mkGiG(giValB, giValA);
     giSpreadBindA = mkGiS(giValB); giSpreadBindB = mkGiS(giValA);
 
-    curScene = { def, insts, builtParts, triWorldPos, hasCrease: def.parts.some(p => p.crease > 0) };
-    cam.yaw = def.cam.yaw; cam.pitch = def.cam.pitch; cam.dist = def.cam.dist;
+    let maxObjId = 0;
+    for (const it of insts) if (it.objId > maxObjId) maxObjId = it.objId;
+    curScene = { def, insts, builtParts, triWorldPos, hasCrease: def.parts.some(p => p.crease > 0), maxObjId };
+    cam.yaw = def.cam.yaw; cam.pitch = def.cam.pitch; cam.dist = def.cam.dist; cam.target = [0, 0, 0];
     $('gi').checked = (def.gi ?? 0) > 0; $('fog').checked = (def.fog ?? 0) > 0;
     updateGiGatherers();
     buildMs = performance.now() - t0; shadowDirty = true; giFrames = 10; giReset = true; time = 0;
@@ -956,8 +1008,8 @@ async function start() {
     return { pos, fwd: [fx, fy, fz], right: [rx, ry, rz], up: [ux, uy, uz] };
   }
   function camBasis() {
-    const cp = Math.cos(cam.pitch);
-    return makeBasis([Math.sin(cam.yaw)*cp*cam.dist, Math.sin(cam.pitch)*cam.dist, Math.cos(cam.yaw)*cp*cam.dist], [0, 0, 0]);
+    const cp = Math.cos(cam.pitch), t = cam.target || [0, 0, 0];
+    return makeBasis([t[0] + Math.sin(cam.yaw)*cp*cam.dist, t[1] + Math.sin(cam.pitch)*cam.dist, t[2] + Math.cos(cam.yaw)*cp*cam.dist], t);
   }
   function lightBasis() {
     const ldist = curName === 'arch64' ? 14 : 6, l = [-.45, .8, -.4], ll = Math.hypot(...l);
@@ -968,6 +1020,8 @@ async function start() {
     const tx = Math.ceil(w / 16), ty = Math.ceil(h / 16), K = 2 * Math.PI / curScene.def.lambda, m = curScene.def.mats;
     const giOn = $('gi').checked ? Math.max(curScene.def.gi || 1.0, .5) : 0;
     const fogOn = $('fog').checked ? (curScene.def.fog || 0) : 0;
+    const cullOn = $('frustumCull').checked ? 1 : 0;
+    const lodOn = $('progLod').checked ? 1 : 0;
     device.queue.writeBuffer(ub, 0, new Float32Array([
       ...basis.pos, tanX, ...basis.right, tanY, ...basis.up, .05, ...basis.fwd, 50,
       w, h, tx, ty, K, 40, 2.6, isShadow ? 1.15 : 1.0,
@@ -977,6 +1031,7 @@ async function start() {
       m[0][0], m[0][1], m[0][2], $('edgeAA').checked ? 1 : 0,
       m[1][0], m[1][1], m[1][2], 0, m[2][0], m[2][1], m[2][2], 0,
       giOn, fogOn, $('fastKernel').checked ? 1 : 0, isShadow ? 0 : +$('mode').value,
+      cullOn, lodOn, opts.lodMinPx, curScene.insts.length,
     ]));
     return { tx, ty };
   }
@@ -1017,12 +1072,14 @@ async function start() {
     return moved;
   }
 
-  function encodeComputeView(enc, ubo, projBg, scanBg, binBg, resolvePipe, resolveBg, tx, ty, tsBase = -1) {
+  function encodeComputeView(enc, ubo, cullBg, projPipe, projBg, scanBg, binBg, resolvePipe, resolveBg, tx, ty, tsBase = -1) {
     enc.clearBuffer(visCountBuf, 0, 16);
     enc.clearBuffer(tileCountsBuf, 0, tx * ty * 4);
+    const gInst = Math.max(1, Math.ceil(curScene.insts.length / 64));
     const gPkt = Math.ceil(logicalCount / 64);
     const c1 = enc.beginComputePass(tsBase >= 0 ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: tsBase, endOfPassWriteIndex: tsBase + 1 } } : {});
-    c1.setPipeline(pProj); c1.setBindGroup(0, projBg); c1.dispatchWorkgroups(gPkt); c1.end();
+    c1.setPipeline(pCull); c1.setBindGroup(0, cullBg); c1.dispatchWorkgroups(gInst);
+    c1.setPipeline(projPipe); c1.setBindGroup(0, projBg); c1.dispatchWorkgroups(gPkt); c1.end();
     const c2 = enc.beginComputePass(tsBase >= 0 ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: tsBase + 2, endOfPassWriteIndex: tsBase + 3 } } : {});
     c2.setPipeline(pScan); c2.setBindGroup(0, scanBg); c2.dispatchWorkgroups(1);
     c2.setPipeline(pBin); c2.setBindGroup(0, binBg); c2.dispatchWorkgroups(gPkt); c2.end();
@@ -1037,6 +1094,7 @@ async function start() {
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     ensureScreen(w, h);
     const mode = +$('mode').value, shOn = $('shadows').checked, giOn = $('gi').checked;
+    const f16 = hasF16 && $('useF16').checked && (curScene.maxObjId ?? 0) <= 2048;
     const cb = camBasis(), enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
 
     if (mode === 2) {
@@ -1056,7 +1114,7 @@ async function start() {
     const runShadow = shOn && (shadowDirty || forceAll);
     if (runShadow) {
       const { tx: stx, ty: sty } = writeCamUniforms(shUbo, lightBasis(), SH_RES, SH_RES, .72, true);
-      encodeComputeView(enc, shUbo, projShBind, scanShBind, binShBind, pShadow, shResolveBind, stx, sty, timed ? 8 : -1);
+      encodeComputeView(enc, shUbo, cullShBind, f16 ? pProj16 : pProj, f16 ? projShBind16 : projShBind, scanShBind, binShBind, f16 ? pShadow16 : pShadow, f16 ? shResolveBind16 : shResolveBind, stx, sty, timed ? 8 : -1);
       shadowDirty = false;
     }
     const runGi = giOn && (giFrames > 0 || forceAll);
@@ -1069,7 +1127,7 @@ async function start() {
       giPing ^= 1; giReset = false; if (giFrames > 0) giFrames--;
     }
     const { tx, ty } = writeCamUniforms(camUbo, cb, w, h, .8, false);
-    encodeComputeView(enc, camUbo, projCamBind, scanCamBind, binCamBind, pDraw, drawBind, tx, ty, timed ? 0 : -1);
+    encodeComputeView(enc, camUbo, cullCamBind, f16 ? pProj16 : pProj, f16 ? projCamBind16 : projCamBind, scanCamBind, binCamBind, f16 ? pDraw16 : pDraw, f16 ? drawBind16 : drawBind, tx, ty, timed ? 0 : -1);
     const rp = enc.beginRenderPass({
       colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
       ...(timed ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 6, endOfPassWriteIndex: 7 } } : {}),
@@ -1078,6 +1136,31 @@ async function start() {
     if (timed) { enc.resolveQuerySet(qs, 0, 18, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 18 * 8); }
     device.queue.submit([enc.finish()]);
     return { didSh: runShadow, didGi: runGi };
+  }
+
+  async function readVisStats(w = 1920, h = 1080) {
+    const cb = camBasis(), { tx, ty } = writeCamUniforms(camUbo, cb, w, h, .8, false);
+    const f16 = hasF16 && $('useF16').checked && (curScene.maxObjId ?? 0) <= 2048;
+    const enc = device.createCommandEncoder();
+    encodeComputeView(enc, camUbo, cullCamBind, f16 ? pProj16 : pProj, f16 ? projCamBind16 : projCamBind, scanCamBind, binCamBind, f16 ? pDraw16 : pDraw, f16 ? drawBind16 : drawBind, tx, ty, -1);
+    const rVis = mkBuf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const rInst = mkBuf(curScene.insts.length * 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const rStats = mkBuf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    enc.copyBufferToBuffer(visCountBuf, 0, rVis, 0, 16);
+    enc.copyBufferToBuffer(instVisBuf, 0, rInst, 0, curScene.insts.length * 16);
+    enc.copyBufferToBuffer(statsBuf, 0, rStats, 0, 16);
+    device.queue.submit([enc.finish()]);
+    await Promise.all([rVis.mapAsync(GPUMapMode.READ), rInst.mapAsync(GPUMapMode.READ), rStats.mapAsync(GPUMapMode.READ)]);
+    const visPkts = new Uint32Array(rVis.getMappedRange().slice(0))[0];
+    const iv = new Float32Array(rInst.getMappedRange().slice(0));
+    const tileRefs = new Uint32Array(rStats.getMappedRange().slice(0))[1];
+    rVis.unmap(); rInst.unmap(); rStats.unmap();
+    rVis.destroy(); rInst.destroy(); rStats.destroy();
+    let visInst = 0, activeBudget = 0, minPxH = 1e9, maxPxH = 0;
+    for (let i = 0; i < curScene.insts.length; i++) {
+      if (iv[i*4+2] > .5) { visInst++; activeBudget += iv[i*4]; minPxH = Math.min(minPxH, iv[i*4+3]); maxPxH = Math.max(maxPxH, iv[i*4+3]); }
+    }
+    return { instances: curScene.insts.length, visInst, logicalCount, activeBudget, visPkts, tileRefs, minPxH: +minPxH.toFixed(2), maxPxH: +maxPxH.toFixed(2) };
   }
 
   async function bench(w = 1920, h = 1080, n = 25) {
@@ -1125,15 +1208,17 @@ async function start() {
   async function measureAccuracy(rays = 5000, w = 1280, h = 800, fastK = false) {
     const keepAnim = $('anim').checked, keepFk = $('fastKernel').checked;
     $('anim').checked = false; $('fastKernel').checked = fastK;
+    const f16 = hasF16 && $('useF16').checked && (curScene.maxObjId ?? 0) <= 2048;
+    const probePipe = f16 ? pProbe16 : pProbe;
     const probeBuf = mkBuf(w * h * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
     const probeRead = mkBuf(w * h * 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-    const probeBind = device.createBindGroup({ layout: pProbe.getBindGroupLayout(0), entries: [
+    const probeBind = device.createBindGroup({ layout: probePipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
       { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
-      { binding: 4, resource: { buffer: probeBuf } }] });
+      { binding: 4, resource: { buffer: probeBuf } }, ...(f16 ? [{ binding: 6, resource: { buffer: projGiBuf } }] : [])] });
     const cb = camBasis(), { tx, ty } = writeCamUniforms(camUbo, cb, w, h, .8, false);
     const enc = device.createCommandEncoder();
-    encodeComputeView(enc, camUbo, projCamBind, scanCamBind, binCamBind, pProbe, probeBind, tx, ty, -1);
+    encodeComputeView(enc, camUbo, cullCamBind, f16 ? pProj16 : pProj, f16 ? projCamBind16 : projCamBind, scanCamBind, binCamBind, probePipe, probeBind, tx, ty, -1);
     enc.copyBufferToBuffer(probeBuf, 0, probeRead, 0, w * h * 16);
     device.queue.submit([enc.finish()]);
     await probeRead.mapAsync(GPUMapMode.READ);
@@ -1192,6 +1277,7 @@ async function start() {
   $('scene').addEventListener('change', e => loadScene(e.target.value));
   $('shadows').addEventListener('change', () => { shadowDirty = true; giFrames = 10; giReset = true; });
   $('gi').addEventListener('change', () => { if ($('gi').checked) { giFrames = 10; giReset = true; } });
+  for (const id of ['useF16', 'frustumCull', 'progLod']) $(id).addEventListener('change', () => { shadowDirty = true; });
   $('soft').addEventListener('input', e => { $('softVal').textContent = (+e.target.value).toFixed(2); });
   $('saveRsi').addEventListener('click', async () => {
     const { bytes } = await encodeRSI(curScene);
@@ -1233,7 +1319,7 @@ async function start() {
         `Screen+Sh VRAM: ${((canvas.width*canvas.height*4 + SH_RES*SH_RES*4)/1048576).toFixed(1)} MB (zero MRT stack)`;
     }
   }
-  window.eng = { loadScene, bench, measureAccuracy, testRSI, encodeRSI, decodeRSI, cam, get scene() { return curScene; }, device };
+  window.eng = { loadScene, bench, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
   requestAnimationFrame(loop);
 }
 start().catch(e => { console.error(e); fail(e.message); });
