@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Non-Triangle Baseline: Analytic SDF Sphere Tracing (Hart 1996)</title>
+<title>Non-Triangle Baseline: Analytic SDF Sphere Tracing (Linear &amp; Proxy-Bounded)</title>
 <style>
   :root { color-scheme: dark; --ink:#e9e6df; --dim:#9d9890; --line:#ffffff22; --hot:#7fc4b8; }
   html,body { margin:0; height:100%; overflow:hidden; background:#0c0d10; color:var(--ink); font:13.5px/1.4 "Segoe UI",system-ui,sans-serif; }
   canvas { position:fixed; inset:0; width:100%; height:100%; }
-  #panel { position:fixed; left:14px; top:14px; width:290px; background:#14151ae8; border:1px solid var(--line); border-radius:8px; padding:12px 14px; display:grid; gap:8px; }
+  #panel { position:fixed; left:14px; top:14px; width:304px; background:#14151ae8; border:1px solid var(--line); border-radius:8px; padding:12px 14px; display:grid; gap:8px; }
   select, button { font:inherit; color:inherit; background:#22242b; border:1px solid var(--line); border-radius:6px; padding:5px 8px; cursor:pointer; }
   label { display:flex; gap:8px; align-items:center; justify-content:space-between; }
   label.check { justify-content:flex-start; }
@@ -19,33 +19,40 @@
 <canvas id="c"></canvas>
 <div id="panel">
   <strong>Analytic SDF Sphere Tracing Baseline</strong>
-  <div style="color:var(--dim);font-size:11.5px">Hart (1996) sphere tracing on the exact same scenes &amp; GPU as Support Maps and Resonant Surfaces</div>
+  <div style="color:var(--dim);font-size:11.5px">Hart (1996) sphere tracing (linear scan vs apples-to-apples OBB proxy + 32×32 tiled shadows) on the exact same scenes &amp; GPU</div>
   <label>Scene<select id="scene">
     <option value="car">Car (19 rounded/box/cyl parts + 4 CSG cuts)</option>
     <option value="test">Test (3 shapes: ellipsoid, box, cylinder)</option>
     <option value="bench">100 shapes (box/cyl/ell grid)</option>
     <option value="c60">Molecule C60 (60 spheres)</option>
   </select></label>
+  <label>Mode<select id="accel">
+    <option value="proxy" selected>Proxy-bounded + 32×32 tiled shadows</option>
+    <option value="linear">Linear-scan SDF (unaccelerated)</option>
+  </select></label>
   <label class="check"><input type="checkbox" id="shadows" checked>SDF shadows</label>
   <label class="check"><input type="checkbox" id="soft" checked>Soft penumbra (IQ k=16)</label>
-  <button id="benchBtn">Measure 1280×800 &amp; 1080p</button>
+  <button id="benchBtn">Measure Linear &amp; Proxy</button>
   <div id="stats">Starting…</div>
 </div>
 <script type="module">
+import { buildShadowTiles } from './support-shaders.js';
 const $ = id => document.getElementById(id);
 
-// Exact analytic SDF scenes matching wild/index.html (car, test, bench) and resonant (c60)
-const WGSL = /* wgsl */`
+const SDF_COMMON = /* wgsl */`
 struct U {
   pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f,
-  view: vec4f,  // w, h, nParts, nCuts
-  opt: vec4f,   // shadows, soft, sceneKind, floorOn
-  sun: vec4f,   // xyz, pad
+  view: vec4f,   // w, h, nParts, nCuts
+  opt: vec4f,    // shadows, soft, sceneKind, floorOn
+  sun: vec4f,    // xyz, pad
+  shU: vec4f,    // light-space U axis, uMin
+  shV: vec4f,    // light-space V axis, vMin
+  shInfo: vec4f, // invU, invV, G, enabled
 };
 struct Prim {
   m0: vec4f, m1: vec4f, m2: vec4f, // world-to-local rotation rows, w = world center
   dims: vec4f,                     // xyz = half-extents / (r, h, rRound), w = kind (0=box, 1=cyl, 2=ell, 3=sphere, 4=rbox)
-  col: vec4f,                      // rgb, w = cutFlag (1=cutter, 0=solid)
+  col: vec4f,                      // rgb, w = cutFlag (1=cutted, 0=solid)
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> prims: array<Prim>;
@@ -63,10 +70,7 @@ fn sdEll(p: vec3f, r: vec3f) -> f32 {
   let k1 = length(p / (r * r));
   return select(0., k0 * (k0 - 1.) / max(k1, 1e-6), k0 > 1e-6);
 }
-fn evalPrim(i: u32, wp: vec3f) -> f32 {
-  let P = prims[i];
-  let q = wp - vec3f(P.m0.w, P.m1.w, P.m2.w);
-  let p = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
+fn evalPrimLocal(P: Prim, p: vec3f) -> f32 {
   let k = i32(P.dims.w);
   if (k == 0) { return sdBox(p, P.dims.xyz); }
   if (k == 1) { return sdCyl(p, P.dims.x, P.dims.y); }
@@ -74,11 +78,46 @@ fn evalPrim(i: u32, wp: vec3f) -> f32 {
   if (k == 3) { return length(p) - P.dims.x; }
   return sdBox(p, max(P.dims.xyz - vec3f(.08), vec3f(.01))) - .08;
 }
-fn mapScene(p: vec3f) -> vec2f { // (dist, hitIdx; -1 = floor)
+fn evalPrim(i: u32, wp: vec3f) -> f32 {
+  let P = prims[i];
+  let q = wp - vec3f(P.m0.w, P.m1.w, P.m2.w);
+  let p = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
+  return evalPrimLocal(P, p);
+}
+fn evalOneCut(i: u32, wp: vec3f) -> f32 {
+  var d = evalPrim(i, wp);
+  let np = u32(u.view.z); let nc = u32(u.view.w);
+  if (nc > 0u && prims[i].col.w > .5) {
+    var cutD = -1e9;
+    for (var c = np; c < np + nc; c++) { cutD = max(cutD, -evalPrim(c, wp)); }
+    d = max(d, cutD);
+  }
+  return d;
+}
+fn halfExt(P: Prim) -> vec3f {
+  let k = i32(P.dims.w);
+  if (k == 1) { return vec3f(P.dims.x, P.dims.y, P.dims.x); }
+  if (k == 3) { return vec3f(P.dims.x); }
+  if (k == 4) { return max(P.dims.xyz, vec3f(.09)); }
+  return P.dims.xyz;
+}
+fn skyCol(rd: vec3f) -> vec3f {
+  if (u.opt.w < .5) { return vec3f(.012, .012, .016); }
+  return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(rd.y * 1.4 + .15, 0., 1.));
+}
+fn shadeCol(alb: vec3f, n: vec3f, rd: vec3f, L: vec3f, sun: f32) -> vec4f {
+  let spec = pow(max(dot(n, normalize(L - rd)), 0.), 48.) * .35;
+  let col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
+  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)), 1.);
+}
+`;
+
+// 1. Unaccelerated linear-scan SDF sphere tracing (Hart 1996)
+const WGSL_LINEAR = SDF_COMMON + /* wgsl */`
+fn mapScene(p: vec3f) -> vec2f {
   var d = select(1e9, p.y, u.opt.w > .5);
   var id = -1.;
-  let np = u32(u.view.z);
-  let nc = u32(u.view.w);
+  let np = u32(u.view.z); let nc = u32(u.view.w);
   var cutD = -1e9;
   for (var c = np; c < np + nc; c++) { cutD = max(cutD, -evalPrim(c, p)); }
   for (var i = 0u; i < np; i++) {
@@ -120,30 +159,160 @@ fn softShadow(ro: vec3f, rd: vec3f, softOn: bool) -> f32 {
     t += h.x;
     if (t > 40.) { break; }
   }
-  var col = mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(rd.y * 1.4 + .15, 0., 1.));
-  if (u.opt.w < .5) { col = vec3f(.012, .012, .016); }
-  if (id >= -1.5) {
-    let p = ro + rd * t;
-    let n = select(calcNormal(p), vec3f(0., 1., 0.), id < -.5);
-    var alb = vec3f(.4);
-    if (id < -.5) {
-      let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
-      alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch);
-    } else { alb = prims[u32(id)].col.rgb; }
-    let L = normalize(u.sun.xyz);
-    var sun = max(dot(n, L), 0.);
-    if (u.opt.x > .5 && sun > 0.) { sun *= softShadow(p + n * 4e-3, L, u.opt.y > .5); }
-    let spec = pow(max(dot(n, normalize(L - rd)), 0.), 48.) * .35;
-    col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
+  if (id < -1.5) {
+    let bg = skyCol(rd);
+    return vec4f(pow(bg / (1. + .25 * bg), vec3f(1. / 2.2)), 1.);
   }
-  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)), 1.);
+  let p = ro + rd * t;
+  let n = select(calcNormal(p), vec3f(0., 1., 0.), id < -.5);
+  var alb = vec3f(.4);
+  if (id < -.5) {
+    let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
+    alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch);
+  } else { alb = prims[u32(id)].col.rgb; }
+  let L = normalize(u.sun.xyz);
+  var sun = max(dot(n, L), 0.);
+  if (u.opt.x > .5 && sun > 0.) { sun *= softShadow(p + n * 4e-3, L, u.opt.y > .5); }
+  return shadeCol(alb, n, rd, L, sun);
 }
 `;
+
+// 2. Apples-to-apples Proxy-Bounded Analytic SDF (per-primitive OBB proxy + bounded ray march + 32x32 light-space tiled shadows)
+const WGSL_PROXY = (allowShadows) => SDF_COMMON + /* wgsl */`
+${allowShadows ? '@group(0) @binding(2) var<storage, read> shGrid: array<vec2u>;\n@group(0) @binding(3) var<storage, read> shList: array<u32>;' : ''}
+
+fn proj(p: vec3f) -> vec4f {
+  let r = p - u.pos.xyz; let z = dot(r, u.fwd.xyz);
+  return vec4f(dot(r, u.right.xyz) / u.right.w, dot(r, u.up.xyz) / u.up.w, (z - .1) * 100. / 99.9, z);
+}
+struct V { @builtin(position) clip: vec4f, @location(0) @interpolate(flat) pi: u32 };
+@vertex fn vsProxy(@location(0) bv: vec3f, @builtin(instance_index) k: u32) -> V {
+  let P = prims[k];
+  let he = halfExt(P) + vec3f(.005);
+  let loc = bv * he;
+  let wp = P.m0.xyz * loc.x + P.m1.xyz * loc.y + P.m2.xyz * loc.z + vec3f(P.m0.w, P.m1.w, P.m2.w);
+  var o: V; o.clip = proj(wp); o.pi = k; return o;
+}
+fn normalOne(pi: u32, p: vec3f) -> vec3f {
+  let e = vec2f(1e-3, -1e-3);
+  return normalize(
+    e.xyy * evalOneCut(pi, p + e.xyy) + e.yyx * evalOneCut(pi, p + e.yyx) +
+    e.yxy * evalOneCut(pi, p + e.yxy) + e.xxx * evalOneCut(pi, p + e.xxx)
+  );
+}
+${allowShadows ? `
+fn softShadowTiled(ro: vec3f, rd: vec3f, softOn: bool) -> f32 {
+  let G = i32(u.shInfo.z);
+  let cu = i32(floor((dot(ro, u.shU.xyz) - u.shU.w) * u.shInfo.x));
+  let cv = i32(floor((dot(ro, u.shV.xyz) - u.shV.w) * u.shInfo.y));
+  if (u.shInfo.w < .5 || cu < 0 || cu >= G || cv < 0 || cv >= G) { return 1.; }
+  let cell = shGrid[u32(cv * G + cu)];
+  if (cell.y == 0u) { return 1.; }
+  let end = cell.x + cell.y;
+  let np = u32(u.view.z); let nc = u32(u.view.w);
+  var res = 1.; var t = .015;
+  for (var step = 0; step < 48; step++) {
+    let p = ro + rd * t;
+    var h = select(1e9, p.y, u.opt.w > .5);
+    var cutD = -1e9; var cutDone = false;
+    for (var k = cell.x; k < end; k++) {
+      let idx = shList[k];
+      var di = evalPrim(idx, p);
+      if (nc > 0u && prims[idx].col.w > .5) {
+        if (!cutDone) {
+          for (var c = np; c < np + nc; c++) { cutD = max(cutD, -evalPrim(c, p)); }
+          cutDone = true;
+        }
+        di = max(di, cutD);
+      }
+      if (di < h) { h = di; }
+    }
+    if (h < 1e-4) { return 0.; }
+    if (softOn) { res = min(res, 16. * h / t); }
+    t += clamp(h, .005, .5);
+    if (t > 12.) { break; }
+  }
+  return clamp(res, 0., 1.);
+}` : ''}
+
+struct Out { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 };
+@fragment fn fsProxy(v: V) -> Out {
+  var o: Out;
+  let pi = v.pi; let P = prims[pi];
+  let uv = (v.clip.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.);
+  let ro = u.pos.xyz;
+  let rd = normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz);
+  // Exact ray-OBB slab interval in primitive local space
+  let q0 = ro - vec3f(P.m0.w, P.m1.w, P.m2.w);
+  let ol = vec3f(dot(P.m0.xyz, q0), dot(P.m1.xyz, q0), dot(P.m2.xyz, q0));
+  let dl = vec3f(dot(P.m0.xyz, rd), dot(P.m1.xyz, rd), dot(P.m2.xyz, rd));
+  let he = halfExt(P) + vec3f(.005);
+  let invD = 1. / select(dl, vec3f(1e-8), abs(dl) < vec3f(1e-8));
+  let s0 = (-he - ol) * invD; let s1 = (he - ol) * invD;
+  let tEnter = max(max(min(s0.x, s1.x), min(s0.y, s1.y)), max(min(s0.z, s1.z), 0.));
+  let tExit = min(min(max(s0.x, s1.x), max(s0.y, s1.y)), max(s0.z, s1.z));
+  if (tEnter > tExit) { discard; return o; }
+
+  let hasCut = u.view.w > .5 && P.col.w > .5;
+  var t = tEnter; var hit = false;
+  for (var i = 0; i < 64; i++) {
+    let h = select(evalPrimLocal(P, ol + dl * t), evalOneCut(pi, ro + rd * t), hasCut);
+    if (h < 5e-4) { hit = true; break; }
+    t += h;
+    if (t > tExit + .01) { break; }
+  }
+  if (!hit) { discard; return o; }
+  let p = ro + rd * t;
+  let z = dot(p - ro, u.fwd.xyz);
+  o.depth = (z - .1) * 100. / 99.9 / z;
+  let n = normalOne(pi, p);
+  let L = normalize(u.sun.xyz);
+  var sun = max(dot(n, L), 0.);
+  ${allowShadows ? 'if (u.opt.x > .5 && sun > 0.) { sun *= softShadowTiled(p + n * 4e-3, L, u.opt.y > .5); }' : ''}
+  o.col = shadeCol(P.col.rgb, n, rd, L, sun);
+  return o;
+}
+
+@vertex fn vsBack(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 1., 1.);
+}
+@fragment fn fsBack(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.);
+  let ro = u.pos.xyz;
+  let rd = normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz);
+  if (u.opt.w > .5 && rd.y < -1e-5) {
+    let t = -ro.y / rd.y;
+    if (t > 0. && t < 40.) {
+      let p = ro + rd * t;
+      let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
+      let alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch);
+      let L = normalize(u.sun.xyz);
+      var sun = max(L.y, 0.);
+      ${allowShadows ? 'if (u.opt.x > .5 && sun > 0.) { sun *= softShadowTiled(p + vec3f(0., 4e-3, 0.), L, u.opt.y > .5); }' : ''}
+      return shadeCol(alb, vec3f(0., 1., 0.), rd, L, sun);
+    }
+  }
+  let bg = skyCol(rd);
+  return vec4f(pow(bg / (1. + .25 * bg), vec3f(1. / 2.2)), 1.);
+}
+`;
+
+// Unit cube vertices (36 verts, CCW outward faces)
+const CUBE_VERTS = new Float32Array([
+  -1,-1, 1,  1,-1, 1,  1, 1, 1,  -1,-1, 1,  1, 1, 1, -1, 1, 1, // +Z
+   1,-1,-1, -1,-1,-1, -1, 1,-1,   1,-1,-1, -1, 1,-1,  1, 1,-1, // -Z
+   1,-1, 1,  1,-1,-1,  1, 1,-1,   1,-1, 1,  1, 1,-1,  1, 1, 1, // +X
+  -1,-1,-1, -1,-1, 1, -1, 1, 1,  -1,-1,-1, -1, 1, 1, -1, 1,-1, // -X
+  -1, 1, 1,  1, 1, 1,  1, 1,-1,  -1, 1, 1,  1, 1,-1, -1, 1,-1, // +Y
+  -1,-1,-1,  1,-1,-1,  1,-1, 1,  -1,-1,-1,  1,-1, 1, -1,-1, 1, // -Y
+]);
 
 function rotY(a) { const c = Math.cos(a), s = Math.sin(a); return [[c,0,s],[0,1,0],[-s,0,c]]; }
 function rotZ(a) { const c = Math.cos(a), s = Math.sin(a); return [[c,-s,0],[s,c,0],[0,0,1]]; }
 const ID = [[1,0,0],[0,1,0],[0,0,1]];
 const prim = (kind, c, dims, col, R = ID, cutted = 0) => ({ kind, c, dims, col, R, cutted });
+const primRadius = p => p.kind === 1 ? Math.hypot(p.dims[0], p.dims[1]) : p.kind === 2 ? Math.max(p.dims[0], p.dims[1], p.dims[2]) : p.kind === 3 ? p.dims[0] : p.kind === 4 ? Math.hypot(Math.max(p.dims[0], .09), Math.max(p.dims[1], .09), Math.max(p.dims[2], .09)) : Math.hypot(p.dims[0], p.dims[1], p.dims[2]);
+
 const SCENES = {
   test() {
     return { floor: 1, dist: 5.5, target: [0, .7, 0], nCuts: 0, prims: [
@@ -196,18 +365,64 @@ async function start() {
   const adapter = await navigator.gpu.requestAdapter();
   const stamps = adapter.features.has('timestamp-query');
   const device = await adapter.requestDevice({ requiredFeatures: stamps ? ['timestamp-query'] : [] });
+  device.addEventListener('uncapturederror', e => console.error('WebGPU error:', e.error.message));
   const canvas = $('c'), ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format, alphaMode: 'opaque' });
-  const mod = device.createShaderModule({ code: WGSL });
-  const pipe = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: mod, entryPoint: 'vs' }, fragment: { module: mod, entryPoint: 'fs', targets: [{ format }] } });
-  const ubo = device.createBuffer({ size: 112, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+
+  const linMod = device.createShaderModule({ code: WGSL_LINEAR });
+  const linPipe = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: linMod, entryPoint: 'vs' }, fragment: { module: linMod, entryPoint: 'fs', targets: [{ format }] } });
+
+  const pxModSh = device.createShaderModule({ code: WGSL_PROXY(true) });
+  const pxModNoSh = device.createShaderModule({ code: WGSL_PROXY(false) });
+  const vbuf = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }];
+  const bglSh = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
+    { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+    { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+  ]});
+  const bglNoSh = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
+    { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+  ]});
+  const plSh = device.createPipelineLayout({ bindGroupLayouts: [bglSh] });
+  const plNoSh = device.createPipelineLayout({ bindGroupLayouts: [bglNoSh] });
+  const pxPipeSh = await device.createRenderPipelineAsync({ layout: plSh, vertex: { module: pxModSh, entryPoint: 'vsProxy', buffers: vbuf }, fragment: { module: pxModSh, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'front' }, depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true } });
+  const pxBackSh = await device.createRenderPipelineAsync({ layout: plSh, vertex: { module: pxModSh, entryPoint: 'vsBack' }, fragment: { module: pxModSh, entryPoint: 'fsBack', targets: [{ format }] }, primitive: { cullMode: 'none' }, depthStencil: { format: 'depth32float', depthCompare: 'less-equal', depthWriteEnabled: false } });
+  const pxPipeNoSh = await device.createRenderPipelineAsync({ layout: plNoSh, vertex: { module: pxModNoSh, entryPoint: 'vsProxy', buffers: vbuf }, fragment: { module: pxModNoSh, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'front' }, depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true } });
+  const pxBackNoSh = await device.createRenderPipelineAsync({ layout: plNoSh, vertex: { module: pxModNoSh, entryPoint: 'vsBack' }, fragment: { module: pxModNoSh, entryPoint: 'fsBack', targets: [{ format }] }, primitive: { cullMode: 'none' }, depthStencil: { format: 'depth32float', depthCompare: 'less-equal', depthWriteEnabled: false } });
+
+  const SH_G = 32;
+  const ubo = device.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const pbo = device.createBuffer({ size: 128 * 80, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-  const bind = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }] });
+  const cubeVbo = device.createBuffer({ size: CUBE_VERTS.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(cubeVbo, 0, CUBE_VERTS);
+  const MAX_SH_REFS = 65536;
+  const shGridBuf = device.createBuffer({ size: SH_G * SH_G * 8, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const shListBuf = device.createBuffer({ size: MAX_SH_REFS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+
+  const linBind = device.createBindGroup({ layout: linPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }] });
+  const pxBindSh = device.createBindGroup({ layout: bglSh, entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }, { binding: 2, resource: { buffer: shGridBuf } }, { binding: 3, resource: { buffer: shListBuf } }] });
+  const pxBindNoSh = device.createBindGroup({ layout: bglNoSh, entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }] });
+
   const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 2 });
   const qres = stamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
   const qread = stamps && device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
 
-  let cur = SCENES.car();
+  let cur = SCENES.car(), shCache = null, shUniform = [1,0,0,0, 0,1,0,0, 1,1,SH_G,0], depthTex = null;
+  function rebuildTiles() {
+    const np = cur.prims.length - cur.nCuts;
+    const solids = cur.prims.slice(0, np);
+    const amp = $('soft').checked ? 0.068 : 0.005;
+    shCache = buildShadowTiles(solids, [.45, .8, .35], amp, p => p.c, primRadius, () => false, SH_G, shCache);
+    shUniform = shCache.uniform;
+    if (shCache.total <= MAX_SH_REFS) {
+      device.queue.writeBuffer(shGridBuf, 0, shCache.grid);
+      if (shCache.total > 0) device.queue.writeBuffer(shListBuf, 0, shCache.list, 0, shCache.total);
+    } else {
+      shUniform = [...shCache.uniform.slice(0, 11), 0];
+    }
+  }
   function upload(name) {
     cur = SCENES[name](); $('scene').value = name;
     const d = new Float32Array(cur.prims.length * 20);
@@ -217,31 +432,50 @@ async function start() {
         p.dims[0],p.dims[1],p.dims[2],p.kind, p.col[0],p.col[1],p.col[2],p.cutted], o);
     });
     device.queue.writeBuffer(pbo, 0, d);
+    rebuildTiles();
   }
   function draw(w, h, timed = false, repeat = 1) {
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    if (!depthTex || depthTex.width !== w || depthTex.height !== h) {
+      depthTex?.destroy();
+      depthTex = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    }
     const yaw = .65, pitch = .38, cp = Math.cos(pitch);
     const back = [Math.sin(yaw)*cp, Math.sin(pitch), Math.cos(yaw)*cp];
     const right = [Math.cos(yaw), 0, -Math.sin(yaw)];
     const up = [back[1]*right[2]-back[2]*right[1], back[2]*right[0]-back[0]*right[2], back[0]*right[1]-back[1]*right[0]];
     const pos = cur.target.map((v, k) => v + back[k]*cur.dist), tan = .36, asp = w / h;
+    const np = cur.prims.length - cur.nCuts, shOn = $('shadows').checked, proxyMode = $('accel').value === 'proxy';
     device.queue.writeBuffer(ubo, 0, new Float32Array([
       ...pos, 0, ...right, tan*asp, ...up, tan, -back[0], -back[1], -back[2], 0,
-      w, h, cur.prims.length - cur.nCuts, cur.nCuts,
-      $('shadows').checked ? 1 : 0, $('soft').checked ? 1 : 0, 0, cur.floor,
-      .45, .8, .35, 0
+      w, h, np, cur.nCuts,
+      shOn ? 1 : 0, $('soft').checked ? 1 : 0, 0, cur.floor,
+      .45, .8, .35, 0,
+      ...shUniform
     ]));
-    const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
+    const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView(), dview = depthTex.createView();
     for (let r = 0; r < repeat; r++) {
       const stamp = timed && (r === 0 || r === repeat - 1) ? { timestampWrites: { querySet: qs, ...(r === 0 ? { beginningOfPassWriteIndex: 0 } : {}), ...(r === repeat - 1 ? { endOfPassWriteIndex: 1 } : {}) } } : {};
-      const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], ...stamp });
-      p.setPipeline(pipe); p.setBindGroup(0, bind); p.draw(3); p.end();
+      if (proxyMode) {
+        const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...stamp });
+        p.setBindGroup(0, shOn ? pxBindSh : pxBindNoSh);
+        p.setPipeline(shOn ? pxPipeSh : pxPipeNoSh);
+        p.setVertexBuffer(0, cubeVbo);
+        p.draw(36, np);
+        p.setPipeline(shOn ? pxBackSh : pxBackNoSh);
+        p.draw(3);
+        p.end();
+      } else {
+        const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], ...stamp });
+        p.setPipeline(linPipe); p.setBindGroup(0, linBind); p.draw(3); p.end();
+      }
     }
     if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
     device.queue.submit([enc.finish()]);
   }
-  async function bench(name, w, h, sh, soft, n = 25, repeat = 4) {
-    upload(name); $('shadows').checked = sh; $('soft').checked = soft;
+  async function bench(name, w, h, sh, soft, accel = $('accel').value, n = 25, repeat = 4) {
+    $('accel').value = accel; $('shadows').checked = sh; $('soft').checked = soft;
+    upload(name);
     const v = [];
     for (let i = 0; i < n + 3; i++) {
       draw(w, h, true, repeat);
@@ -253,16 +487,20 @@ async function start() {
   }
   upload('car');
   $('scene').addEventListener('change', e => upload(e.target.value));
+  $('soft').addEventListener('change', () => rebuildTiles());
   $('benchBtn').addEventListener('click', async () => {
-    $('stats').textContent = 'Measuring SDF sphere tracing…';
+    $('stats').textContent = 'Measuring Linear & Proxy-Bounded SDF…';
     const out = {};
     for (const sc of ['test', 'car', 'bench', 'c60']) {
       const w = sc === 'c60' ? 1920 : 1280, h = sc === 'c60' ? 1080 : 800;
-      out[sc] = { off: await bench(sc, w, h, false, false), hard: await bench(sc, w, h, true, false), soft: await bench(sc, w, h, true, true) };
+      out[sc] = {
+        linear: { off: await bench(sc, w, h, false, false, 'linear'), hard: await bench(sc, w, h, true, false, 'linear'), soft: await bench(sc, w, h, true, true, 'linear') },
+        proxy: { off: await bench(sc, w, h, false, false, 'proxy'), hard: await bench(sc, w, h, true, false, 'proxy'), soft: await bench(sc, w, h, true, true, 'proxy') },
+      };
     }
     $('stats').textContent = JSON.stringify(out, null, 2);
   });
-  window.sdf = { bench, upload };
+  window.sdf = { bench, upload, draw, setDist: d => { cur.dist = d; } };
   function loop() { requestAnimationFrame(loop); draw(Math.max(1, innerWidth), Math.max(1, innerHeight)); }
   requestAnimationFrame(loop);
 }

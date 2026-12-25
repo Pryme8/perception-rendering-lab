@@ -68,12 +68,11 @@ export const SHADER_PHYS_PREP = (S) => GPU_PHYS_WGSL(S) + /* wgsl */`
 @group(0) @binding(0) var<uniform> u: PhysU;
 @group(0) @binding(1) var<storage, read_write> bodies: array<Body>;
 @group(0) @binding(2) var<storage, read_write> parts: array<Part>;
-@group(0) @binding(3) var<storage, read_write> cnts: array<u32>; // [pairCnt, epaCnt, contactCnt, 0]
+@group(0) @binding(3) var<storage, read_write> cnts: array<atomic<u32>>; // [pairCnt, epaCnt, contactCnt, maxRadBits]
 
 @compute @workgroup_size(64)
 fn csPrep(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
-  if (i == 0u) { cnts[0] = 0u; cnts[1] = 0u; cnts[2] = 0u; }
   if (i >= u32(u.nBodies)) { return; }
   var b = bodies[i];
   b.vel_im.y -= u.gravity * u.dt;
@@ -88,6 +87,7 @@ fn csPrep(@builtin(global_invocation_id) id: vec3u) {
     wa = 1.; wb = .03 + .24 * ease(abs(phase - 1.));
   }
   b.pos_r.w = wa * b.w_bnd.z + wb * b.w_bnd.w;
+  atomicMax(&cnts[3], bitcast<u32>(max(b.pos_r.w, 0.)));
   bodies[i] = b;
   parts[i] = writePartFromBody(b, wa, wb);
 }
@@ -437,5 +437,284 @@ fn csIntegrate(@builtin(global_invocation_id) id: vec3u) {
   bodies[i] = b;
   let oldW = parts[i].w;
   parts[i] = writePartFromBody(b, oldW.x, oldW.y);
+}
+`;
+
+// Exact 3D uniform spatial grid broad phase (16x16x16 = 4,096 cells, cellSize >= 2*maxR + MARGIN).
+// Clamping cell coords to [0..15] preserves |c_i - c_j| <= 1 for all overlapping pairs: zero missed pairs, zero duplicates.
+export const SHADER_PHYS_GRID_BROAD = (S) => GPU_PHYS_WGSL(S) + /* wgsl */`
+const GRID_G = 16i;
+const GRID_N = 4096u;
+@group(0) @binding(0) var<uniform> u: PhysU;
+@group(0) @binding(1) var<storage, read> parts: array<Part>;
+@group(0) @binding(2) var<storage, read> maps: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> pairs: array<vec2u>;
+@group(0) @binding(4) var<storage, read_write> contacts: array<Contact>;
+@group(0) @binding(5) var<storage, read_write> cnts: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> gridCounts: array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read_write> gridCells: array<vec2u>;
+@group(0) @binding(8) var<storage, read_write> gridCursors: array<atomic<u32>>;
+@group(0) @binding(9) var<storage, read_write> gridIdx: array<u32>;
+` + GPU_PHYS_MAPS_WGSL + /* wgsl */`
+
+fn gridCellSize() -> f32 {
+  let maxR = bitcast<f32>(atomicLoad(&cnts[3]));
+  return max(max(2. * maxR + MARGIN + 1e-3, (2. * u.half) / f32(GRID_G)), 0.5);
+}
+fn bodyCell(p: vec3f, cs: f32) -> vec3i {
+  let o = vec3f(-u.half, 0., -u.half);
+  return clamp(vec3i(floor((p - o) / cs)), vec3i(0), vec3i(GRID_G - 1));
+}
+fn cellFlat(c: vec3i) -> u32 { return u32((c.z * GRID_G + c.y) * GRID_G + c.x); }
+
+@compute @workgroup_size(64)
+fn csGridCount(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= u32(u.nBodies)) { return; }
+  let P = parts[i]; let cs = gridCellSize();
+  let c = bodyCell(vec3f(P.m0.w, P.m1.w, P.m2.w), cs);
+  atomicAdd(&gridCounts[cellFlat(c)], 1u);
+}
+
+var<workgroup> shGScan: array<u32, 256>;
+@compute @workgroup_size(256)
+fn csGridScan(@builtin(local_invocation_id) lid: vec3u) {
+  let tid = lid.x;
+  let lo = tid * 16u; let hi = lo + 16u;
+  var sum = 0u;
+  for (var i = lo; i < hi; i++) { sum += atomicLoad(&gridCounts[i]); }
+  shGScan[tid] = sum;
+  workgroupBarrier();
+  for (var off = 1u; off < 256u; off <<= 1u) {
+    var val = 0u;
+    if (tid >= off) { val = shGScan[tid - off]; }
+    workgroupBarrier();
+    shGScan[tid] += val;
+    workgroupBarrier();
+  }
+  var acc = select(0u, shGScan[tid - 1u], tid > 0u);
+  for (var i = lo; i < hi; i++) {
+    let cnt = atomicLoad(&gridCounts[i]);
+    gridCells[i] = vec2u(acc, cnt);
+    atomicStore(&gridCursors[i], acc);
+    acc += cnt;
+  }
+}
+
+@compute @workgroup_size(64)
+fn csGridFill(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= u32(u.nBodies)) { return; }
+  let P = parts[i]; let cs = gridCellSize();
+  let c = bodyCell(vec3f(P.m0.w, P.m1.w, P.m2.w), cs);
+  let slot = atomicAdd(&gridCursors[cellFlat(c)], 1u);
+  gridIdx[slot] = i;
+}
+
+@compute @workgroup_size(64)
+fn csGridBroad(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; let n = u32(u.nBodies);
+  if (i >= n) { return; }
+  let P = parts[i];
+  let pi = vec3f(P.m0.w, P.m1.w, P.m2.w);
+  let ri = P.a.x;
+  let H = u.half;
+  var wN = array<vec3f, 5>(vec3f(0.,1.,0.), vec3f(1.,0.,0.), vec3f(-1.,0.,0.), vec3f(0.,0.,1.), vec3f(0.,0.,-1.));
+  var wD = array<f32, 5>(0., -H, -H, -H, -H);
+  var tilts = array<vec2f, 4>(vec2f(.04, 0.), vec2f(-.04, 0.), vec2f(0., .04), vec2f(0., -.04));
+  let maxC = u32(u.maxContacts);
+  for (var wi = 0; wi < 5; wi++) {
+    let wn = wN[wi]; let wd = wD[wi];
+    if (dot(pi, wn) - ri > wd + MARGIN) { continue; }
+    let down = -wn;
+    let e1 = normalize(cross(down, select(vec3f(1.,0.,0.), vec3f(0.,1.,0.), abs(down.x) > .7)));
+    let e2 = cross(down, e1);
+    for (var ti = 0; ti < 4; ti++) {
+      let dir = normalize(down + e1 * tilts[ti].x + e2 * tilts[ti].y);
+      let pt = wsupPart(P, vec3f(0.), dir);
+      let depth = wd - dot(pt, wn);
+      if (depth > -MARGIN) {
+        let slot = atomicAdd(&cnts[2], 1u);
+        if (slot < maxC) { contacts[slot] = Contact(-1, i32(i), depth, 0., vec4f(wn, 0.), vec4f(pt, 0.)); }
+      }
+    }
+  }
+  let cs = gridCellSize();
+  let c0 = bodyCell(pi, cs);
+  let lo = max(c0 - vec3i(1), vec3i(0));
+  let hi = min(c0 + vec3i(1), vec3i(GRID_G - 1));
+  let maxP = u32(u.maxPairs);
+  for (var cz = lo.z; cz <= hi.z; cz++) {
+    for (var cy = lo.y; cy <= hi.y; cy++) {
+      let row = (cz * GRID_G + cy) * GRID_G;
+      for (var cx = lo.x; cx <= hi.x; cx++) {
+        let cell = gridCells[u32(row + cx)];
+        let end = cell.x + cell.y;
+        for (var t = cell.x; t < end; t++) {
+          let j = gridIdx[t];
+          if (j <= i) { continue; }
+          let Q = parts[j];
+          let d = pi - vec3f(Q.m0.w, Q.m1.w, Q.m2.w);
+          let r = ri + Q.a.x + MARGIN;
+          if (dot(d, d) <= r * r) {
+            let slot = atomicAdd(&cnts[0], 1u);
+            if (slot < maxP) { pairs[slot] = vec2u(i, j); }
+          }
+        }
+      }
+    }
+  }
+}
+`;
+
+// 100% GPU-resident 32x32 light-space shadow tile binner (zero CPU readback).
+// Exact GPU counterpart of buildShadowTiles() in support-shaders.js.
+export const SHADER_GPU_SHADOW_BIN = /* wgsl */`
+struct ShBinU {
+  sun: vec4f,   // xyz: normalized sunDir, w: amp
+  uAx: vec4f,   // xyz: shU axis, w: nBodies
+  vAx: vec4f,   // xyz: shV axis, w: G (32)
+  opt: vec4f,   // x: maxRefs, y: invLy, z: enabled, w: pad
+};
+struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, w: vec4f, col: vec4f };
+
+@group(0) @binding(0) var<uniform> sb: ShBinU;
+@group(0) @binding(1) var<storage, read> parts: array<Part>;
+@group(0) @binding(2) var<storage, read_write> shTmp: array<vec4f>;     // (cu, cv, cr, 0) per body
+@group(0) @binding(3) var<storage, read_write> shMeta: array<vec4f, 4>; // [0]=shU, [1]=shV, [2]=shInfo, [3]=pad
+@group(0) @binding(4) var<storage, read_write> shCounts: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read_write> shCursors: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> shGrid: array<vec2u>;
+@group(0) @binding(7) var<storage, read_write> shList: array<u32>;
+
+var<workgroup> shRed0: array<f32, 256>;
+var<workgroup> shRed1: array<f32, 256>;
+var<workgroup> shRed2: array<f32, 256>;
+var<workgroup> shRed3: array<f32, 256>;
+
+@compute @workgroup_size(256)
+fn csShBounds(@builtin(local_invocation_id) lid: vec3u) {
+  let tid = lid.x;
+  let n = u32(sb.uAx.w);
+  let G = u32(sb.vAx.w);
+  let nCells = G * G;
+  for (var t = tid; t < nCells; t += 256u) { atomicStore(&shCounts[t], 0u); }
+
+  var yMin = 0.;
+  for (var i = tid; i < n; i += 256u) {
+    let P = parts[i];
+    yMin = min(yMin, P.m1.w - P.a.x);
+  }
+  shRed0[tid] = yMin;
+  workgroupBarrier();
+  for (var s = 128u; s > 0u; s >>= 1u) {
+    if (tid < s) { shRed0[tid] = min(shRed0[tid], shRed0[tid + s]); }
+    workgroupBarrier();
+  }
+  let gYMin = shRed0[0];
+
+  var uMin = 1e9; var uMax = -1e9; var vMin = 1e9; var vMax = -1e9;
+  let amp = sb.sun.w; let invLy = sb.opt.y;
+  for (var i = tid; i < n; i += 256u) {
+    let P = parts[i];
+    let c = vec3f(P.m0.w, P.m1.w, P.m2.w);
+    let rw = P.a.x;
+    let maxT = max(0., (c.y + rw - gYMin) * invLy) + rw;
+    let r = rw + amp * maxT * 1.08 + 0.02;
+    let cu = dot(c, sb.uAx.xyz);
+    let cv = dot(c, sb.vAx.xyz);
+    shTmp[i] = vec4f(cu, cv, r, 0.);
+    uMin = min(uMin, cu - r); uMax = max(uMax, cu + r);
+    vMin = min(vMin, cv - r); vMax = max(vMax, cv + r);
+  }
+  shRed0[tid] = uMin; shRed1[tid] = uMax; shRed2[tid] = vMin; shRed3[tid] = vMax;
+  workgroupBarrier();
+  for (var s = 128u; s > 0u; s >>= 1u) {
+    if (tid < s) {
+      shRed0[tid] = min(shRed0[tid], shRed0[tid + s]);
+      shRed1[tid] = max(shRed1[tid], shRed1[tid + s]);
+      shRed2[tid] = min(shRed2[tid], shRed2[tid + s]);
+      shRed3[tid] = max(shRed3[tid], shRed3[tid + s]);
+    }
+    workgroupBarrier();
+  }
+  if (tid == 0u) {
+    let gF = sb.vAx.w;
+    if (n == 0u || sb.opt.z < .5) {
+      shMeta[0] = vec4f(sb.uAx.xyz, 0.);
+      shMeta[1] = vec4f(sb.vAx.xyz, 0.);
+      shMeta[2] = vec4f(1., 1., gF, 0.);
+    } else {
+      let invU = gF / max(shRed1[0] - shRed0[0], 1e-3);
+      let invV = gF / max(shRed3[0] - shRed2[0], 1e-3);
+      shMeta[0] = vec4f(sb.uAx.xyz, shRed0[0]);
+      shMeta[1] = vec4f(sb.vAx.xyz, shRed2[0]);
+      shMeta[2] = vec4f(invU, invV, gF, 1.);
+    }
+  }
+}
+
+@compute @workgroup_size(64)
+fn csShCount(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= u32(sb.uAx.w) || sb.opt.z < .5) { return; }
+  let t = shTmp[i];
+  let m0 = shMeta[0]; let m1 = shMeta[1]; let m2 = shMeta[2];
+  let G = i32(m2.z);
+  let x0 = clamp(i32(floor((t.x - t.z - m0.w) * m2.x)), 0, G - 1);
+  let x1 = clamp(i32(floor((t.x + t.z - m0.w) * m2.x)), 0, G - 1);
+  let y0 = clamp(i32(floor((t.y - t.z - m1.w) * m2.y)), 0, G - 1);
+  let y1 = clamp(i32(floor((t.y + t.z - m1.w) * m2.y)), 0, G - 1);
+  for (var y = y0; y <= y1; y++) {
+    let row = y * G;
+    for (var x = x0; x <= x1; x++) { atomicAdd(&shCounts[u32(row + x)], 1u); }
+  }
+}
+
+var<workgroup> shSScan: array<u32, 256>;
+@compute @workgroup_size(256)
+fn csShScan(@builtin(local_invocation_id) lid: vec3u) {
+  let tid = lid.x;
+  let nCells = u32(sb.vAx.w) * u32(sb.vAx.w);
+  let per = (nCells + 255u) / 256u;
+  let lo = tid * per; let hi = min(lo + per, nCells);
+  var sum = 0u;
+  for (var i = lo; i < hi; i++) { sum += atomicLoad(&shCounts[i]); }
+  shSScan[tid] = sum;
+  workgroupBarrier();
+  for (var off = 1u; off < 256u; off <<= 1u) {
+    var val = 0u;
+    if (tid >= off) { val = shSScan[tid - off]; }
+    workgroupBarrier();
+    shSScan[tid] += val;
+    workgroupBarrier();
+  }
+  var acc = select(0u, shSScan[tid - 1u], tid > 0u);
+  for (var i = lo; i < hi; i++) {
+    let cnt = atomicLoad(&shCounts[i]);
+    shGrid[i] = vec2u(acc, cnt);
+    atomicStore(&shCursors[i], acc);
+    acc += cnt;
+  }
+  if (tid == 255u && shSScan[255] > u32(sb.opt.x)) {
+    shMeta[2].w = 0.;
+  }
+}
+
+@compute @workgroup_size(64)
+fn csShFill(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= u32(sb.uAx.w) || sb.opt.z < .5) { return; }
+  let m0 = shMeta[0]; let m1 = shMeta[1]; let m2 = shMeta[2];
+  if (m2.w < .5) { return; }
+  let t = shTmp[i];
+  let G = i32(m2.z); let maxRefs = u32(sb.opt.x);
+  let x0 = clamp(i32(floor((t.x - t.z - m0.w) * m2.x)), 0, G - 1);
+  let x1 = clamp(i32(floor((t.x + t.z - m0.w) * m2.x)), 0, G - 1);
+  let y0 = clamp(i32(floor((t.y - t.z - m1.w) * m2.y)), 0, G - 1);
+  let y1 = clamp(i32(floor((t.y + t.z - m1.w) * m2.y)), 0, G - 1);
+  for (var y = y0; y <= y1; y++) {
+    let row = y * G;
+    for (var x = x0; x <= x1; x++) {
+      let slot = atomicAdd(&shCursors[u32(row + x)], 1u);
+      if (slot < maxRefs) { shList[slot] = i; }
+    }
+  }
 }
 `;

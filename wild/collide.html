@@ -32,7 +32,9 @@
   <label>Bodies<select id="bodyCount">
     <option value="36" selected>36</option>
     <option value="128">128</option>
-    <option value="256">256</option></select></label>
+    <option value="256">256</option>
+    <option value="512">512</option>
+    <option value="1024">1024</option></select></label>
   <label class="check"><input type="checkbox" id="run" checked>Run</label>
   <label class="check"><input type="checkbox" id="shadows" checked>Shadows</label>
   <label>Lamp size (0 = hard shadows) <input type="range" id="soft" min="0" max="0.2" step="0.005" value="0.06"></label>
@@ -43,7 +45,7 @@
 <script type="module">
 import { icosphere, polytope } from './mesh.js';
 import { buildShadowTiles } from './support-shaders.js';
-import { SHADER_PHYS_PREP, SHADER_PHYS_BROAD, SHADER_PHYS_INDIRECT, SHADER_PHYS_GJK, SHADER_PHYS_EPA, SHADER_PHYS_SOLVE } from './gpu-physics.js';
+import { SHADER_PHYS_PREP, SHADER_PHYS_BROAD, SHADER_PHYS_GRID_BROAD, SHADER_PHYS_INDIRECT, SHADER_PHYS_GJK, SHADER_PHYS_EPA, SHADER_PHYS_SOLVE, SHADER_GPU_SHADOW_BIN } from './gpu-physics.js';
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
 
@@ -223,16 +225,23 @@ function epa(A, B, s) {
 }
 
 // ============================================================ a small rigid-body world
-const HALF = 2.6, G = 9.8, DT = 1/120;
-const WALLS = [{ n: [0,1,0], d: 0 }, { n: [1,0,0], d: -HALF }, { n: [-1,0,0], d: -HALF }, { n: [0,0,1], d: -HALF }, { n: [0,0,-1], d: -HALF }];
+const G = 9.8, DT = 1/120;
+let HALF = 2.6;
+const arenaHalf = n => n > 512 ? 4.8 : n > 256 ? 3.6 : 2.6;
+const makeWalls = h => [{ n: [0,1,0], d: 0 }, { n: [1,0,0], d: -h }, { n: [-1,0,0], d: -h }, { n: [0,0,1], d: -h }, { n: [0,0,-1], d: -h }];
+let WALLS = makeWalls(HALF);
 const ORDER = ['box','morph','roundBox','ell','can','breathe','tetra','cone','morph2','octa','coin','roundTetra'];
 let world, simTime = 0, onResetGpu = null;
 function reset(n = +($('bodyCount')?.value || 36), sd = 7) {
   seed = sd; simTime = 0; world = []; cache = new Map();
+  HALF = arenaHalf(n); WALLS = makeWalls(HALF);
   if (n <= 36) {
     for (let i = 0; i < n; i++) world.push(makeBody(ORDER[i % 12], [(i % 3 - 1)*1.35 + (rnd()-.5)*.3, .9 + Math.floor(i/9)*1.05 + rnd()*.2, (Math.floor(i/3) % 3 - 1)*1.35 + (rnd()-.5)*.3], rndQuat()));
-  } else {
+  } else if (n <= 256) {
     for (let i = 0; i < n; i++) world.push(makeBody(ORDER[i % 12], [(i % 5 - 2)*.92 + (rnd()-.5)*.14, .75 + Math.floor(i/25)*.95 + rnd()*.12, (Math.floor(i/5) % 5 - 2)*.92 + (rnd()-.5)*.14], rndQuat()));
+  } else {
+    const side = n > 512 ? 9 : 7, layer = side * side, sp = (HALF * 1.72) / (side - 1), mid = (side - 1) * .5;
+    for (let i = 0; i < n; i++) world.push(makeBody(ORDER[i % 12], [((i % side) - mid)*sp + (rnd()-.5)*.12, .75 + Math.floor(i/layer)*.96 + rnd()*.12, ((Math.floor(i/side) % side) - mid)*sp + (rnd()-.5)*.12], rndQuat()));
   }
   onResetGpu?.();
 }
@@ -785,12 +794,17 @@ async function start() {
   const meas = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: MEASURE }) } });
   const buf = (size, usage) => device.createBuffer({ size, usage });
   const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
-  const SH_G = 32, MAX_BODIES = 512, MAX_PAIRS = 16384, MAX_CONTACTS = 16384;
+  const SH_G = 32, MAX_BODIES = 1024, MAX_PAIRS = 65536, MAX_CONTACTS = 65536, MAX_SH_REFS = 262144, GRID_CELLS = 4096;
   const ubo = buf(144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), pbo = buf(96 * MAX_BODIES, ST | GPUBufferUsage.COPY_SRC), mbo = buf(maps.byteLength, ST);
-  const shGridBuf = buf(SH_G * SH_G * 8, ST), shListBuf = buf(SH_G * SH_G * 64 * 4, ST);
+  const shGridBuf = buf(SH_G * SH_G * 8, ST), shListBuf = buf(MAX_SH_REFS * 4, ST);
   // GPU-resident rigid-body physics pipelines & buffers (zero CPU readback per frame)
   const physPrepPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_PREP(S) }), entryPoint: 'csPrep' } });
   const physBroadPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_BROAD(S) }), entryPoint: 'csBroad' } });
+  const physGridMod = device.createShaderModule({ code: SHADER_PHYS_GRID_BROAD(S) });
+  const physGridCountPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridCount' } });
+  const physGridScanPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridScan' } });
+  const physGridFillPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridFill' } });
+  const physGridBroadPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridBroad' } });
   const physIndPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_INDIRECT }), entryPoint: 'csPrepInd' } });
   const physGjkPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_GJK(S) }), entryPoint: 'csPhysGjk' } });
   const physEpaPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_EPA(S) }), entryPoint: 'csPhysEpa' } });
@@ -798,6 +812,12 @@ async function start() {
   const physSolvePipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csSolveContacts' } });
   const physApplyPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csSolveApply' } });
   const physIntPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csIntegrate' } });
+  // GPU-resident 32x32 light-space shadow tile binner (zero CPU readback)
+  const shBinMod = device.createShaderModule({ code: SHADER_GPU_SHADOW_BIN });
+  const shBoundsPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShBounds' } });
+  const shCountPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShCount' } });
+  const shScanPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShScan' } });
+  const shFillPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShFill' } });
   const physUbo0 = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), physUbo1 = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const physBodies = buf(MAX_BODIES * 112, ST | GPUBufferUsage.COPY_SRC);
   const physPairs = buf(MAX_PAIRS * 8, GPUBufferUsage.STORAGE);
@@ -806,15 +826,55 @@ async function start() {
   const physCnts = buf(16, ST | GPUBufferUsage.COPY_SRC);
   const physInd = buf(36, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT);
   const physAcc = buf(MAX_BODIES * 40, ST);
+  const gridCountsBuf = buf(GRID_CELLS * 4, ST);
+  const gridCellsBuf = buf(GRID_CELLS * 8, GPUBufferUsage.STORAGE);
+  const gridCursorsBuf = buf(GRID_CELLS * 4, GPUBufferUsage.STORAGE);
+  const gridIdxBuf = buf(MAX_BODIES * 4, GPUBufferUsage.STORAGE);
+  const shBinUbo = buf(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const shTmpBuf = buf(MAX_BODIES * 16, GPUBufferUsage.STORAGE);
+  const shMetaBuf = buf(64, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const shCountsBuf = buf(SH_G * SH_G * 4, GPUBufferUsage.STORAGE);
+  const shCursorsBuf = buf(SH_G * SH_G * 4, GPUBufferUsage.STORAGE);
   const mkBg = (pipe, arr) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: arr.map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
   const bgPhysPrep = [mkBg(physPrepPipe, [[0, physUbo0], [1, physBodies], [2, pbo], [3, physCnts]]), mkBg(physPrepPipe, [[0, physUbo1], [1, physBodies], [2, pbo], [3, physCnts]])];
   const bgPhysBroad = mkBg(physBroadPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physPairs], [4, physContacts], [5, physCnts]]);
+  const bgGridCount = mkBg(physGridCountPipe, [[0, physUbo0], [1, pbo], [5, physCnts], [6, gridCountsBuf]]);
+  const bgGridScan = mkBg(physGridScanPipe, [[6, gridCountsBuf], [7, gridCellsBuf], [8, gridCursorsBuf]]);
+  const bgGridFill = mkBg(physGridFillPipe, [[0, physUbo0], [1, pbo], [5, physCnts], [8, gridCursorsBuf], [9, gridIdxBuf]]);
+  const bgGridBroad = mkBg(physGridBroadPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physPairs], [4, physContacts], [5, physCnts], [7, gridCellsBuf], [9, gridIdxBuf]]);
   const bgPhysInd = mkBg(physIndPipe, [[0, physCnts], [1, physInd]]);
   const bgPhysGjk = mkBg(physGjkPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physPairs], [4, physJobs], [5, physContacts], [6, physCnts]]);
   const bgPhysEpa = mkBg(physEpaPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physJobs], [4, physContacts], [5, physCnts]]);
   const bgPhysSolve = mkBg(physSolvePipe, [[0, physUbo0], [1, physBodies], [2, physContacts], [3, physCnts], [4, physAcc]]);
   const bgPhysApply = mkBg(physApplyPipe, [[0, physUbo0], [1, physBodies], [4, physAcc]]);
   const bgPhysInt = mkBg(physIntPipe, [[0, physUbo0], [1, physBodies], [5, pbo]]);
+  const bgShBounds = mkBg(shBoundsPipe, [[0, shBinUbo], [1, pbo], [2, shTmpBuf], [3, shMetaBuf], [4, shCountsBuf]]);
+  const bgShCount = mkBg(shCountPipe, [[0, shBinUbo], [2, shTmpBuf], [3, shMetaBuf], [4, shCountsBuf]]);
+  const bgShScan = mkBg(shScanPipe, [[0, shBinUbo], [3, shMetaBuf], [4, shCountsBuf], [5, shCursorsBuf], [6, shGridBuf]]);
+  const bgShFill = mkBg(shFillPipe, [[0, shBinUbo], [2, shTmpBuf], [3, shMetaBuf], [5, shCursorsBuf], [7, shListBuf]]);
+  const opts = { shTiles: true, gpuShTiles: true, gridBroad: true };
+  function encodeGpuShadowBin(enc, sunDir, amp, nBodies, enabled, stampBoth = false) {
+    const sl = Math.hypot(sunDir[0], sunDir[1], sunDir[2]) || 1;
+    const lx = sunDir[0]/sl, ly = sunDir[1]/sl, lz = sunDir[2]/sl;
+    const ax = Math.abs(lx) > .7 ? 0 : 1, ay = Math.abs(lx) > .7 ? 1 : 0;
+    let ux = -lz*ay, uy = lz*ax, uz = lx*ay - ly*ax;
+    const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+    const vx = ly*uz - lz*uy, vy = lz*ux - lx*uz, vz = lx*uy - ly*ux;
+    const shLim = Math.min(opts.maxShRefs ?? MAX_SH_REFS, MAX_SH_REFS);
+    device.queue.writeBuffer(shBinUbo, 0, new Float32Array([
+      lx, ly, lz, amp, ux, uy, uz, nBodies, vx, vy, vz, SH_G, shLim, 1 / Math.max(ly, .05), enabled ? 1 : 0, 0
+    ]));
+    const wgN = Math.max(1, Math.ceil(nBodies / 64));
+    const cp = enc.beginComputePass(stampBoth ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : {});
+    cp.setPipeline(shBoundsPipe); cp.setBindGroup(0, bgShBounds); cp.dispatchWorkgroups(1);
+    if (enabled && nBodies > 0) {
+      cp.setPipeline(shCountPipe); cp.setBindGroup(0, bgShCount); cp.dispatchWorkgroups(wgN);
+      cp.setPipeline(shScanPipe); cp.setBindGroup(0, bgShScan); cp.dispatchWorkgroups(1);
+      cp.setPipeline(shFillPipe); cp.setBindGroup(0, bgShFill); cp.dispatchWorkgroups(wgN);
+    }
+    cp.end();
+    enc.copyBufferToBuffer(shMetaBuf, 0, ubo, 96, 48);
+  }
   let gpuSimTime = 0, gpuBodyCount = 0;
   function syncBodiesToGpu() {
     if (!world || !world.length) return;
@@ -840,13 +900,23 @@ async function start() {
   onResetGpu = syncBodiesToGpu;
   function encodeGpuPhysSubsteps(enc, substeps = 2, stampFirst = false, stampLast = false) {
     const n = gpuBodyCount, wgN = Math.ceil(n / 64);
+    const useGrid = opts.gridBroad !== false;
     for (let s = 0; s < substeps; s++) {
       gpuSimTime += DT;
       const uBuf = s === 0 ? physUbo0 : physUbo1;
       device.queue.writeBuffer(uBuf, 0, new Float32Array([DT, gpuSimTime, HALF, n, MAX_PAIRS, MAX_CONTACTS, G, MU]));
+      enc.clearBuffer(physCnts, 0, 16);
+      if (useGrid) enc.clearBuffer(gridCountsBuf, 0, GRID_CELLS * 4);
       const p1 = enc.beginComputePass(stampFirst && s === 0 ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } } : {});
       p1.setPipeline(physPrepPipe); p1.setBindGroup(0, bgPhysPrep[s === 0 ? 0 : 1]); p1.dispatchWorkgroups(wgN);
-      p1.setPipeline(physBroadPipe); p1.setBindGroup(0, bgPhysBroad); p1.dispatchWorkgroups(wgN);
+      if (useGrid) {
+        p1.setPipeline(physGridCountPipe); p1.setBindGroup(0, bgGridCount); p1.dispatchWorkgroups(wgN);
+        p1.setPipeline(physGridScanPipe); p1.setBindGroup(0, bgGridScan); p1.dispatchWorkgroups(1);
+        p1.setPipeline(physGridFillPipe); p1.setBindGroup(0, bgGridFill); p1.dispatchWorkgroups(wgN);
+        p1.setPipeline(physGridBroadPipe); p1.setBindGroup(0, bgGridBroad); p1.dispatchWorkgroups(wgN);
+      } else {
+        p1.setPipeline(physBroadPipe); p1.setBindGroup(0, bgPhysBroad); p1.dispatchWorkgroups(wgN);
+      }
       p1.setPipeline(physIndPipe); p1.setBindGroup(0, bgPhysInd); p1.dispatchWorkgroups(1);
       p1.end();
       const p2 = enc.beginComputePass();
@@ -866,7 +936,6 @@ async function start() {
       p4.end();
     }
   }
-  const opts = { shTiles: true };
   let shCache = null, shUniform = [1, 0, 0, 0, 0, 1, 0, 0, 1, 1, SH_G, 0];
   device.queue.writeBuffer(mbo, 0, maps);
   let mtex = null;
@@ -910,24 +979,52 @@ async function start() {
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     if (!pdepth || pdepth.width !== w || pdepth.height !== h) { pdepth?.destroy(); pdepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); }
     const aspect = w/h, tan = .36, cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw)*cp, Math.sin(cam.pitch), Math.cos(cam.yaw)*cp];
-    const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7, 0], mul(back, dist));
+    const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*(HALF/2.6)*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7*(HALF/2.6), 0], mul(back, dist));
     const shOn = $('shadows').checked, softVal = +$('soft').value, gpuOn = $('gpuPhys').checked;
-    const useTiles = !gpuOn && opts.shTiles !== false;
-    if (shOn && useTiles) {
+    const useCpuTiles = !gpuOn && opts.shTiles !== false;
+    const useGpuTiles = gpuOn && shOn && opts.gpuShTiles !== false;
+    let cpuTilesOk = false;
+    if (shOn && useCpuTiles) {
       shCache = buildShadowTiles(world, [.45, .8, .35], softVal, b => b.pos, b => b.r, () => false, SH_G, shCache);
       shUniform = shCache.uniform;
-      device.queue.writeBuffer(shGridBuf, 0, shCache.grid);
-      if (shCache.total > 0) device.queue.writeBuffer(shListBuf, 0, shCache.list, 0, shCache.total);
+      if (shCache.total <= MAX_SH_REFS) {
+        device.queue.writeBuffer(shGridBuf, 0, shCache.grid);
+        if (shCache.total > 0) device.queue.writeBuffer(shListBuf, 0, shCache.list, 0, shCache.total);
+        cpuTilesOk = true;
+      }
     }
     if (!gpuOn) device.queue.writeBuffer(pbo, 0, packParts(world));
     device.queue.writeBuffer(ubo, 0, new Float32Array([...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), softVal,
-      w, h, world.length, shOn ? 1 : 0, .45, .8, .35, HALF, ...shUniform.slice(0, 11), useTiles ? shUniform[11] : 0]));
+      w, h, world.length, shOn ? 1 : 0, .45, .8, .35, HALF, ...shUniform.slice(0, 11), cpuTilesOk ? shUniform[11] : 0]));
     const proxies = world.map((b, bi) => proxyFor(b, bi, gpuOn));
     const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView(), dview = pdepth.createView();
     if (gpuOn && gpuSubsteps > 0) encodeGpuPhysSubsteps(enc, gpuSubsteps, timed && repeat === 0, timed && repeat === 0);
+    let binStamped = false;
+    if (useGpuTiles) {
+      const binStart = timed && gpuSubsteps === 0 && repeat === 1;
+      if (binStart) {
+        const sl = Math.hypot(.45, .8, .35), lx = .45/sl, ly = .8/sl, lz = .35/sl;
+        const ax = Math.abs(lx) > .7 ? 0 : 1, ay = Math.abs(lx) > .7 ? 1 : 0;
+        let ux = -lz*ay, uy = lz*ax, uz = lx*ay - ly*ax; const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+        const vx = ly*uz - lz*uy, vy = lz*ux - lx*uz, vz = lx*uy - ly*ux;
+        const shLim = Math.min(opts.maxShRefs ?? MAX_SH_REFS, MAX_SH_REFS);
+        device.queue.writeBuffer(shBinUbo, 0, new Float32Array([lx, ly, lz, softVal, ux, uy, uz, gpuBodyCount, vx, vy, vz, SH_G, shLim, 1 / Math.max(ly, .05), 1, 0]));
+        const wgN = Math.max(1, Math.ceil(gpuBodyCount / 64));
+        const cp = enc.beginComputePass({ timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } });
+        cp.setPipeline(shBoundsPipe); cp.setBindGroup(0, bgShBounds); cp.dispatchWorkgroups(1);
+        cp.setPipeline(shCountPipe); cp.setBindGroup(0, bgShCount); cp.dispatchWorkgroups(wgN);
+        cp.setPipeline(shScanPipe); cp.setBindGroup(0, bgShScan); cp.dispatchWorkgroups(1);
+        cp.setPipeline(shFillPipe); cp.setBindGroup(0, bgShFill); cp.dispatchWorkgroups(wgN);
+        cp.end();
+        enc.copyBufferToBuffer(shMetaBuf, 0, ubo, 96, 48);
+        binStamped = true;
+      } else {
+        encodeGpuShadowBin(enc, [.45, .8, .35], softVal, gpuBodyCount, true, false);
+      }
+    }
     const pOut = shOn ? drawOut : drawOutNoSh, pIn = shOn ? drawIn : drawInNoSh, pBack = shOn ? drawBack : drawBackNoSh;
     for (let r = 0; r < repeat; r++) {
-      const startStamp = timed && r === 0 && gpuSubsteps === 0;
+      const startStamp = timed && r === 0 && gpuSubsteps === 0 && !binStamped;
       const endStamp = timed && r === repeat - 1;
       const stamp = (startStamp || endStamp) ? { timestampWrites: { querySet: qs, ...(startStamp ? { beginningOfPassWriteIndex: 0 } : {}), ...(endStamp ? { endOfPassWriteIndex: 1 } : {}) } } : {};
       const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...stamp });
@@ -938,7 +1035,7 @@ async function start() {
         if (!gpuOn) {
           const q = sub(pos, b.pos);
           near = len(q) < b.r * 2 + .24 && outer.every((n, k) => { const R = b.R; const lx = R[0]*q[0]+R[3]*q[1]+R[6]*q[2], ly = R[1]*q[0]+R[4]*q[1]+R[7]*q[2], lz = R[2]*q[0]+R[5]*q[1]+R[8]*q[2]; return lx*n[0]+ly*n[1]+lz*n[2] <= x.hs[k] + .24; });
-        } else { near = dist < 4.5; }
+        } else { near = dist < 4.5 * (HALF / 2.6); }
         p.setPipeline(near ? pIn : pOut); p.setVertexBuffer(0, x.v); p.draw(x.n, 1, 0, bi);
       }
       p.setPipeline(pBack); p.draw(3); p.end();
@@ -971,6 +1068,18 @@ async function start() {
       }
       v.sort((a, b) => a - b); return +v[v.length >> 1].toFixed(3);
     };
+    const timeShBin = async (amp = 0.06) => {
+      const v = [];
+      for (let i = 0; i < nFrames + 3; i++) {
+        const enc = device.createCommandEncoder();
+        encodeGpuShadowBin(enc, [.45, .8, .35], amp, gpuBodyCount, true, true);
+        enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16);
+        device.queue.submit([enc.finish()]);
+        await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap();
+        if (i >= 3) v.push(Number(q[1] - q[0]) / 1e6);
+      }
+      v.sort((a, b) => a - b); return +v[v.length >> 1].toFixed(3);
+    };
     const timeRend = async (sh, soft, substeps = 0) => {
       $('shadows').checked = sh; $('soft').value = String(soft);
       const v = [];
@@ -982,19 +1091,25 @@ async function start() {
       v.sort((a, b) => a - b); return +v[v.length >> 1].toFixed(3);
     };
     const phys2SubMs = await timePhys();
+    const shBinMs = opts.gpuShTiles ? await timeShBin(0.06) : 0;
     const renderOffMs = await timeRend(false, 0, 0);
     const renderHardMs = await timeRend(true, 0, 0);
     const renderSoftMs = await timeRend(true, 0.06, 0);
-    // Combined: 2 GPU physics substeps + soft render in one encoder (0 CPU readback)
+    // Combined: 2 GPU physics substeps + GPU shadow tile bin + soft render in one encoder (0 CPU readback)
     const combinedSoftMs = await (async () => {
       $('shadows').checked = true; $('soft').value = '0.06';
       const v = [];
+      const aspect = w/h, tan = .36, cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw)*cp, Math.sin(cam.pitch), Math.cos(cam.yaw)*cp];
+      const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*(HALF/2.6)*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7*(HALF/2.6), 0], mul(back, dist));
+      device.queue.writeBuffer(ubo, 0, new Float32Array([...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), 0.06,
+        w, h, world.length, 1, .45, .8, .35, HALF, ...shUniform.slice(0, 11), 0]));
+      const proxies = world.map((b, bi) => proxyFor(b, bi, true));
       for (let i = 0; i < nFrames + 3; i++) {
         const enc = device.createCommandEncoder();
         encodeGpuPhysSubsteps(enc, 2, true, false);
+        if (opts.gpuShTiles) encodeGpuShadowBin(enc, [.45, .8, .35], 0.06, gpuBodyCount, true, false);
         const view = ctx.getCurrentTexture().createView(), dview = pdepth.createView();
         const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, timestampWrites: { querySet: qs, endOfPassWriteIndex: 1 } });
-        const proxies = world.map((b, bi) => proxyFor(b, bi, true));
         p.setBindGroup(0, drawBind);
         for (let bi = 0; bi < world.length; bi++) { p.setPipeline(drawOut); p.setVertexBuffer(0, proxies[bi].v); p.draw(proxies[bi].n, 1, 0, bi); }
         p.setPipeline(drawBack); p.draw(3); p.end();
@@ -1026,7 +1141,8 @@ async function start() {
     frame(false, 1, 0, [w, h]);
     $('shadows').checked = prevSh; $('soft').value = prevSoft;
     $('gpuPhys').checked = prevGpu; $('run').checked = prevRun; $('bodyCount').value = prevCnt;
-    return { bodies: nBodies, w, h, phys2SubMs, renderOffMs, renderHardMs, renderSoftMs, combinedSoftMs,
+    return { bodies: nBodies, w, h, gridBroad: opts.gridBroad !== false, gpuShTiles: opts.gpuShTiles !== false,
+      phys2SubMs, shBinMs, renderOffMs, renderHardMs, renderSoftMs, combinedSoftMs,
       pairs: cntArr[0], epaJobs: cntArr[1], contacts: cntArr[2], minY: +minY.toFixed(3), maxY: +maxY.toFixed(3), nanCnt, oobCnt };
   }
   async function gpuTime(n = 25, repeat = 10) {

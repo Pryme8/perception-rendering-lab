@@ -402,15 +402,21 @@ Other settings tried: splitting threshold 1% instead of 5% (32, flood) gave 10,2
 | 100 shapes (`0.06`) | 61,941 / 3,082 | 0.0015 / 0.0085 | 0.9995 | 0.0305 / 0.0382 | −0.0092 / 0.0680 |
 | Morph (`0.06`) | 62,976 / 471 | 0.0002 / 0.0032 | 0.9997 | 0.0297 / 0.0366 | −0.0023 / 0.0622 |
 
-## Non-triangle baseline: analytic SDF sphere tracing (`wild/sdf-baseline.html`, 2026-12-24)
+## Non-triangle baseline: analytic SDF sphere tracing — linear scan & proxy-bounded (`wild/sdf-baseline.html`, 2026-12-24)
 
-Measured alone on RTX 5080 (`Hart 1996` sphere tracing, 96 primary steps, 48-step hard / IQ $k=16$ soft shadows, unaccelerated linear primitive scan without a BVH) on the same scenes and resolutions:
+Measured alone on RTX 5080 (`Hart 1996` sphere tracing) in two modes on the exact same scenes and resolutions:
+1. **Unaccelerated linear scan:** 96 primary steps, 48-step hard / IQ $k=16$ soft shadows over all primitives.
+2. **Apples-to-apples proxy-bounded SDF:** single instanced draw of tight OBB proxies per primitive, slab-bounded per-primitive sphere tracing (up to 64 steps), 4-tap single-primitive normals, specialized shadowless pipelines, and the exact same `32×32` light-space shadow tile binner (`buildShadowTiles`).
 
-| Scene (resolution) | Analytic SDF off / hard / soft | Support Maps (tiled) or Resonant Compute | Ratio |
-|---|---:|---:|---:|
-| `test` 3 shapes (1280×800) | 0.520 / 0.945 / 0.939 ms | Support Maps: ~0.09 / ~0.18 / ~0.28 ms | ~3–6× faster |
-| `car` 19 parts + 4 CSG cuts (1280×800) | 3.561 / 6.292 / 6.236 ms | Support Maps: **0.168 / 0.337 / 0.468 ms** | **21× / 19× / 13×** |
-| `bench` 100 shapes (1280×800) | 14.896 / 26.280 / 26.400 ms | Support Maps: **0.160 / 0.270 / 0.394 ms** | **93× / 97× / 67×** |
-| `c60` 60 spheres (1920×1080) | 11.943 / 18.564 / 19.048 ms | Resonant Compute (sh+GI): **0.889 / 1.780 ms** | **10–21×** |
+| Scene (resolution) | Linear SDF (off / hard / soft) | **Proxy-bounded SDF + 32×32 tiles (off / hard / soft)** | **Support Maps (tiled) or Resonant Compute** | vs Proxy SDF |
+|---|---:|---:|---:|---|
+| `test` 3 shapes (1280×800) | 0.555 / 1.222 / 1.221 ms | **0.038 / 0.151 / 0.168 ms** | Support Maps: **0.053 / 0.109 / 0.147 ms** | Proxy SDF `1.39×` faster off; **SM `1.39×` / `1.14×` faster hard / soft** |
+| `car` 19 parts + 4 CSG cuts (1280×800) | 3.742 / 8.423 / 8.435 ms | **0.142 / 0.868 / 1.075 ms** | Support Maps: **0.174 / 0.334 / 0.453 ms** | Proxy SDF `1.23×` faster off; **SM `2.60×` / `2.37×` faster hard / soft** |
+| `bench` 100 shapes (1280×800) | 15.728 / 39.515 / 39.458 ms | **0.090 / 0.454 / 0.576 ms** | Support Maps: **0.161 / 0.269 / 0.389 ms** | Proxy SDF `1.79×` faster off; **SM `1.69×` / `1.48×` faster hard / soft** |
+| `c60` 60 spheres (1920×1080) | 11.824 / 23.915 / 23.897 ms | **0.305 / 2.266 / 4.058 ms** | Resonant Compute (sh+GI): **0.869–0.879 / 1.752–1.794 ms** | Proxy SDF faster off; **Resonant `2.3–4.7×` faster than proxy SDF soft shadows (with GI)** |
 
-*Note:* The SDF baseline uses a plain linear loop over primitives (no BVH or rasterized bounding proxy), while Support Maps use 42-plane proxies + `32×32` light-space tiles; a BVH-accelerated SDF renderer would close much of this gap.
+Without shadows, closed-form analytic SDF primitives beat Support Maps by `1.2–1.8×` (though analytic SDFs cannot handle arbitrary convex hulls or exact Minkowski morphs). With shadows enabled, Support Maps beat even proxy-bounded + `32×32`-tiled analytic SDF by **`1.1–2.6×` across every scene** because Support Maps resolve both hard and physically centered two-sided soft shadows directly in 2D without stepping along the shadow ray.
+
+## Negative ablation: WebGPU `subgroups` quad-portal sharing (`wild/support-shaders.js`, 2026-12-24, tested & reverted)
+
+Tested two subgroup-cooperative primary-ray strategies using `quadBroadcast` in `fsProxy` on RTX 5080 (`1280×800`): (1) parallel 4-lane silhouette diamond (1 parallel `sup()` per lane instead of 3–5 serial Phase-1 reads) and (2) leader-quad flat-face zero-lookup broadcast. Both regressed speed across every scene (`car` off `0.174 → 0.188 / 0.222 ms`, `bench` off `0.161 → 0.208 / 0.266 ms`, `torus` `0.090 → 0.102 / 0.139 ms`, `test` `0.053 → 0.059 / 0.080 ms`), and leader-quad broadcast degraded cylinder rim accuracy (`tCyl` `surfRms 0.062% → 7.10%`). Tint's subgroup uniformity rules disallow `quadBroadcast` after per-fragment hidden-depth `discard` (hurting occlusion culling on `bench`), while Blackwell's L1 texture cache already serves coherent 2×2 quad fetches cheaply. Reverted cleanly.

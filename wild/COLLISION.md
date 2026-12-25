@@ -177,16 +177,18 @@ Measured alone on RTX 5080 at 1280×800 against base commit `24f4c13` (`paper/vi
   - 16,384 pairs: `2.25–2.29 ms` GPU (`7,142–7,269 pairs/ms`, round trip `5.1–6.3 ms`, CPU `227.6–236.2 ms`; base `2.818 ms` GPU, `+23–25%` faster).
   - Agreement vs CPU (4,096 pairs): `0` touching disagreements, `0` EPA failures, separation difference median `0`, p95 `0.00002`, normal angle median `0.00987°` (identical to base).
 
-## Full GPU-resident rigid-body physics (`wild/gpu-physics.js`, 2026-12-24)
+## Full GPU-resident rigid-body physics, 3D spatial grid broad phase, and GPU shadow tile binning (`wild/gpu-physics.js`, 2026-12-24)
 
-Closes the earlier "nothing downstream of it runs on the GPU" limitation. Checking **"Physics on GPU (zero readback)"** in `wild/collide.html` runs the entire physics step (`csPrep` → `csBroad` with 5 arena walls + sphere pairs → `csPrepInd` → `csPhysGjk` → indirect `csPhysEpa` → 6 iterations of fixed-point `i32` atomic relaxed-Jacobi `csSolveContacts` + `csSolveApply` → `csIntegrate`) directly into the renderer's shared `parts` (`pbo`) storage buffer with **zero CPU readback per frame** (morphing shapes update their weights live on GPU inside conservative static 42-plane proxies).
+Closes the earlier "nothing downstream of it runs on the GPU" limitation. Checking **"Physics on GPU (zero readback)"** in `wild/collide.html` runs the entire physics step (`csPrep` → exact `16×16×16` 3D uniform spatial grid broad phase `csGridCount`/`csGridScan`/`csGridFill`/`csGridBroad` with 5 arena walls → `csPrepInd` → `csPhysGjk` → indirect `csPhysEpa` → 6 iterations of fixed-point `i32` atomic relaxed-Jacobi `csSolveContacts` + `csSolveApply` → `csIntegrate`) plus a 100% GPU-resident `32×32` light-space shadow tile binner (`csShBounds`/`csShCount`/`csShScan`/`csShFill` + `copyBufferToBuffer` into `ubo`, `0.028–0.046 ms`, verified **`0 / 1,024,000` pixel difference**, `maxD = 0`, vs untiled hard and soft shadows) directly on the renderer's shared `parts` (`pbo`) storage buffer with **zero CPU readback per frame** (morphing shapes update their weights live on GPU inside conservative static 42-plane proxies).
 
-Measured alone on RTX 5080 at `1280×800` via `col.gpuWorldBench(n, 90, 25, 1280, 800)` (2 substeps/frame, `0` NaN, `0` out-of-bounds across all runs):
+Measured alone on RTX 5080 at `1280×800` via `col.gpuWorldBench(n, 90, 25, 1280, 800)` (2 substeps/frame, `0` NaN, `0` out-of-bounds across all runs; exact pair/EPA/contact count parity verified against $O(N^2)$ brute-force broad phase across 256–1,024 bodies):
 
-| Bodies | GPU physics (2 substeps) | Render off | Render hard (untiled) | Render soft 0.06 (untiled) | Combined GPU (phys + soft) | Pairs / EPA / contacts |
-|---:|---:|---:|---:|---:|---:|---:|
-| 36 | **0.820 ms** | 0.088 ms | 0.355 ms | 0.525 ms | **1.552 ms** | 68 / 38 / 187 |
-| 128 | **1.875 ms** | 0.233 ms | 1.741 ms | 2.475 ms | **4.621 ms** | 787 / 416 / 917 |
-| 256 | **2.360 ms** | 0.433 ms | 5.411 ms | 7.543 ms | **10.144 ms** | 2,958 / 1,553 / 2,571 |
+| Bodies | GPU physics (2 substeps, 3D grid) | GPU sh bin | Render off | Render hard (GPU tiled) | Render soft 0.06 (GPU tiled) | Combined GPU (phys + bin + soft) | Pairs / EPA / contacts |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 36 | **0.846 ms** | 0.046 ms | 0.087 ms | 0.256 ms (was 0.355) | 0.426 ms (was 0.525) | **1.512 ms** | 68 / 38 / 187 |
+| 128 | **1.903 ms** | 0.044 ms | 0.233 ms | 0.961 ms (was 1.741) | 1.714 ms (was 2.475) | **4.064 ms** | 787 / 416 / 917 |
+| 256 | **2.463 ms** | 0.041 ms | 0.430 ms | **2.441 ms** (`2.21×` vs 5.406) | **4.906 ms** (`1.54×` vs 7.539) | **7.443 ms** (was 10.242) | 2,958 / 1,553 / 2,571 |
+| 512 | **2.759 ms** | 0.033 ms | 0.520 ms | 3.124 ms | 6.356 ms | **9.330 ms** | 6,031 / 3,109 / 4,877 |
+| 1,024 | **2.968 ms** (vs 3.102 brute) | 0.028 ms | 0.672 ms | 4.350 ms | 9.288 ms | **12.250 ms** | 13,861 / 7,215 / 10,182 |
 
-Limits: GPU-resident shadow binning is not yet moved onto the GPU, so shadows in GPU-physics mode fall back to the untiled `O(N)` loop (`7.54 ms` at 256 bodies vs `0.433 ms` render without shadows); broad phase is currently $O(N^2)$ bounding spheres per body thread (`2.36 ms` total physics at 256 bodies) and would need a uniform grid / LBVH for thousands of bodies.
+At 256 bodies, GPU-side `32×32` shadow tile binning saves `2.80 ms/frame` (`10.242 → 7.443 ms`, `134 FPS`), and with the `16×16×16` 3D spatial grid broad phase the simulation scales to **1,024 live-morphing support-map rigid bodies** (`13,861` pairs, `7,215` EPA jobs, `10,182` contacts) in **`2.968 ms` physics** and **`12.250 ms` combined (`81 FPS`)** with zero CPU readback. Limits: the fixed `16×16×16` grid is sized to the arena and uses a cell size of `max(2*maxR + MARGIN, 2*HALF/16)`; multi-scale scenes with extreme size ratios would need a hierarchical grid or LBVH.
