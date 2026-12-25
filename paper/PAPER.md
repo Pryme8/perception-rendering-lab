@@ -588,52 +588,68 @@ Drawn vs collider separation over 2,990 random pairs agrees to **0.00017** units
 the 95th percentile, **0.00586** at the 99th, and **0.0629** worst (`0` EPA failures, after guarding degenerate
 silhouette portals in `refine()`).
 
-**Full GPU-resident rigid-body physics (`wild/gpu-physics.js`, `wild/collide.html`).** To eliminate the CPU–GPU
+**Full GPU-resident rigid-body physics, 3D spatial grid broad phase, and GPU shadow tile binning (`wild/gpu-physics.js`, `wild/collide.html`).** To eliminate the CPU–GPU
 readback bottleneck that kept the earlier narrow-phase shader slower than the CPU below a few hundred pairs, we
-moved the entire rigid-body simulation loop onto the GPU (`csPrep` → `csBroad` with 5 arena walls + body–body
-sphere pairs → `csPrepInd` → `csPhysGjk` → `csPhysEpa` via indirect dispatch → 6 iterations of fixed-point
-`i32` atomic relaxed-Jacobi `csSolveContacts` + `csSolveApply` → `csIntegrate`), reading and writing the
+moved the entire rigid-body simulation loop onto the GPU (`csPrep` → `16×16×16` exact 3D uniform spatial grid broad
+phase `csGridCount`/`csGridScan`/`csGridFill`/`csGridBroad` with 5 arena walls → `csPrepInd` → `csPhysGjk` →
+`csPhysEpa` via indirect dispatch → 6 iterations of fixed-point `i32` atomic relaxed-Jacobi
+`csSolveContacts`/`csSolveApply` → `csIntegrate`), plus a 100% GPU-resident `32×32` light-space shadow tile binner
+(`csShBounds` → `csShCount` → `csShScan` → `csShFill` → `copyBufferToBuffer` into `ubo`, `0.028–0.046 ms`, verified
+**0 pixel difference** out of 1,024,000 pixels vs untiled hard and soft shadows), reading and writing the
 renderer's shared `parts` (`pbo`) storage buffer directly with **zero CPU readback per frame** (morphing shapes
 update their support weights live on GPU inside static conservative 42-plane bounding proxies). Measured alone on
-RTX 5080 at `1280×800` after 90 warm-up frames (2 substeps/frame, `0` NaN and `0` out-of-bounds across all runs):
+RTX 5080 at `1280×800` after 90 warm-up frames (2 substeps/frame, `0` NaN and `0` out-of-bounds across all runs;
+exact pair/EPA/contact count parity verified against $O(N^2)$ brute-force broad phase across 256–1,024 bodies):
 
-| Bodies | GPU physics (2 substeps) | Render (no sh) | Render (hard, untiled) | Render (soft 0.06, untiled) | Combined GPU (phys + soft) | Active pairs / EPA / contacts |
-|---:|---:|---:|---:|---:|---:|---:|
-| 36 | **0.820 ms** | 0.088 ms | 0.355 ms | 0.525 ms | **1.552 ms** | 68 / 38 / 187 |
-| 128 | **1.875 ms** | 0.233 ms | 1.741 ms | 2.475 ms | **4.621 ms** | 787 / 416 / 917 |
-| 256 | **2.360 ms** | 0.433 ms | 5.411 ms | 7.543 ms | **10.144 ms** | 2,958 / 1,553 / 2,571 |
+| Bodies | GPU physics (2 substeps, 3D grid) | GPU sh bin | Render (no sh) | Render (hard, GPU tiled) | Render (soft 0.06, GPU tiled) | Combined GPU (phys + bin + soft) | Active pairs / EPA / contacts |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 36 | **0.846 ms** | 0.046 ms | 0.087 ms | 0.256 ms (was 0.355) | 0.426 ms (was 0.525) | **1.512 ms** | 68 / 38 / 187 |
+| 128 | **1.903 ms** | 0.044 ms | 0.233 ms | 0.961 ms (was 1.741) | 1.714 ms (was 2.475) | **4.064 ms** | 787 / 416 / 917 |
+| 256 | **2.463 ms** | 0.041 ms | 0.430 ms | **2.441 ms** (2.21× vs 5.406) | **4.906 ms** (1.54× vs 7.539) | **7.443 ms** (was 10.242) | 2,958 / 1,553 / 2,571 |
+| 512 | **2.759 ms** | 0.033 ms | 0.520 ms | 3.124 ms | 6.356 ms | **9.330 ms** | 6,031 / 3,109 / 4,877 |
+| 1,024 | **2.968 ms** (vs 3.102 brute) | 0.028 ms | 0.672 ms | 4.350 ms | 9.288 ms | **12.250 ms** | 13,861 / 7,215 / 10,182 |
 
-At 256 bodies, the entire rigid + morphing physics step (2,958 broad-phase pairs, 1,553 EPA jobs, 2,571 contacts)
-takes **2.360 ms** and primary proxy rendering takes **0.433 ms** (`2.79 ms` combined without shadows); untiled
-`O(N)` soft shadows over 256 GPU-owned bodies dominate the remaining `7.54 ms`, showing that GPU-side shadow tile
-binning is the next scaling lever past ~100 GPU-resident bodies.
+At 256 bodies, GPU-side `32×32` shadow tile binning cuts hard shadows by `2.21×` (`5.406 → 2.441 ms`), soft shadows
+by `1.54×` (`7.539 → 4.906 ms`), and combined simulation + soft-shadow rendering from `10.242` to **`7.443 ms`**
+(`134 FPS`). Scaling to **1,024 morphing rigid bodies** (13,861 pairs, 7,215 EPA jobs, 10,182 contacts) runs
+physics in **`2.968 ms`** and full simulation + soft-shadow rendering in **`12.250 ms`** (`81 FPS`, zero CPU
+readback).
 
 ![256 GPU-simulated support-map bodies](figures/sm-collide-gpu256.png)
 
 *Figure 4b. 256 rigid and live-morphing support-map bodies simulated 100% on the GPU (`wild/collide.html`, zero
-CPU readback, 2.36 ms GPU physics + 7.54 ms untiled soft-shadow render at 1280×800).*
+CPU readback; with GPU-resident 32×32 shadow tile binning: 2.46 ms physics + 4.91 ms soft-shadow render = 7.44 ms
+combined at 1280×800; scales to 1,024 bodies in 12.25 ms).*
 
-**Non-triangle baseline: analytic SDF sphere tracing (`wild/sdf-baseline.html`).** To compare against a widely
+**Non-triangle baseline: analytic SDF sphere tracing — linear scan & apples-to-apples proxy-bounded (`wild/sdf-baseline.html`).** To compare against a widely
 used non-triangle implicit representation on the exact same GPU and scenes (addressing Threat to Validity #5), we
-implemented Hart (1996) sphere tracing (96 primary steps, 48-step hard / IQ $k=16$ soft shadows, unaccelerated
-linear primitive scan without a BVH) on `test` (3 shapes), `car` (19 rounded/box/cylinder parts + 4 CSG wheel-well
-cuts), `bench` (100 shapes) at `1280×800`, and `c60` (60 spheres) at `1920×1080`:
+implemented Hart (1996) sphere tracing in two modes: (a) **unaccelerated linear scan** (96 primary steps, 48-step
+hard / IQ $k=16$ soft shadows over all primitives) and (b) **apples-to-apples proxy-bounded SDF** (single instanced
+draw of tight OBB proxies per primitive, slab-bounded per-primitive sphere tracing up to 64 steps, 4-tap single-primitive
+normals, specialized shadowless pipelines, and the exact same `32×32` light-space shadow tile binner from
+`support-shaders.js`) on `test` (3 shapes), `car` (19 rounded/box/cylinder parts + 4 CSG wheel-well cuts), `bench`
+(100 shapes) at `1280×800`, and `c60` (60 spheres) at `1920×1080`:
 
-| Scene (resolution) | Analytic SDF off / hard / soft | Ours (Support Maps or Resonant Compute) | Speedup vs linear SDF |
-|---|---:|---:|---:|
-| `test` 3 shapes (1280×800) | 0.520 / 0.945 / 0.939 ms | Support Maps: ~0.09 / ~0.18 / ~0.28 ms | ~3–6× |
-| `car` 19 parts + 4 CSG cuts (1280×800) | 3.561 / 6.292 / 6.236 ms | Support Maps (tiled): **0.168 / 0.337 / 0.468 ms** | **21× / 19× / 13×** |
-| `bench` 100 shapes (1280×800) | 14.896 / 26.280 / 26.400 ms | Support Maps (tiled): **0.160 / 0.270 / 0.394 ms** | **93× / 97× / 67×** |
-| `c60` 60 spheres (1920×1080) | 11.943 / 18.564 / 19.048 ms | Resonant Compute (28.3k pkts, sh+GI): **0.889 static / 1.780 dyn** | **10–21×** |
+| Scene (resolution) | Linear SDF (off / hard / soft) | **Proxy-bounded SDF + 32×32 tiles (off / hard / soft)** | **Ours: Support Maps or Resonant Compute** | Comparison vs proxy SDF |
+|---|---:|---:|---:|---|
+| `test` 3 shapes (1280×800) | 0.555 / 1.222 / 1.221 ms | **0.038 / 0.151 / 0.168 ms** | Support Maps: **0.053 / 0.109 / 0.147 ms** | Proxy SDF `1.39×` faster off; **SM `1.39×` / `1.14×` faster hard / soft** |
+| `car` 19 parts + 4 CSG cuts (1280×800) | 3.742 / 8.423 / 8.435 ms | **0.142 / 0.868 / 1.075 ms** | Support Maps: **0.174 / 0.334 / 0.453 ms** | Proxy SDF `1.23×` faster off; **SM `2.60×` / `2.37×` faster hard / soft** |
+| `bench` 100 shapes (1280×800) | 15.728 / 39.515 / 39.458 ms | **0.090 / 0.454 / 0.576 ms** | Support Maps: **0.161 / 0.269 / 0.389 ms** | Proxy SDF `1.79×` faster off; **SM `1.69×` / `1.48×` faster hard / soft** |
+| `c60` 60 spheres (1920×1080) | 11.824 / 23.915 / 23.897 ms | **0.305 / 2.266 / 4.058 ms** | Resonant Compute (sh+GI): **0.869–0.879 static / 1.752–1.794 dyn** | Proxy SDF faster off; **Resonant `2.3–4.7×` faster than proxy SDF soft shadows (while adding multi-bounce GI)** |
 
-*Fairness note:* This SDF baseline is a straightforward linear primitive loop (no BVH or bounding-proxy
-rasterization), whereas Support Maps use 42-plane rasterized proxies + `32×32` light-space tiles and Resonant uses
-`16×16` screen-space compute tiles; a BVH- or proxy-accelerated SDF renderer would narrow these gaps substantially.
+The apples-to-apples proxy-bounded SDF comparison yields a clean separation of strengths: without shadows, closed-form
+analytic SDF primitives beat Support Maps by `1.2–1.8×` (evaluating one algebraic formula beats ~12 texture reads per
+hit pixel), though analytic SDFs cannot represent arbitrary convex hulls (like Hill Valley's 10,096 sealed solids) or
+exact Minkowski blends/morphs. **With shadows enabled, Support Maps beat even proxy-bounded + 32×32-tiled analytic SDF
+by `1.1–2.6×` across every scene** (`car`: `0.334` vs `0.868 ms` hard, `0.453` vs `1.075 ms` soft), because SDF shadow
+rays must still march 48 steps along the ray through the tile's primitives, whereas Support Maps' 2D silhouette outline
++ 2D EPA/GJK clearance resolves both hard and physically centered two-sided soft shadows directly in 2D without ray
+stepping.
 
 ![Analytic SDF car baseline](figures/sm-sdf-car.png)
 
 *Figure 4c. Analytic SDF sphere-traced car baseline (`wild/sdf-baseline.html`, 19 primitives + 4 CSG wheel-well
-cuts, 6.24 ms soft shadows vs 0.47 ms for Support Maps on the same GPU).*
+cuts; linear scan 8.44 ms soft, proxy-bounded + 32×32 tiled 1.08 ms soft, vs 0.45 ms for Support Maps on the same GPU).*
 
 **Centered two-sided soft shadows, light-space tile binning, and 64-ray area-light reference.** An initial
 one-sided version only softened outside the hard shadow (growing shadows with lamp size) because its inward search
@@ -937,6 +953,12 @@ in FP32 registers (no checkerboard), compute multi-bounce GI, shadowed volumetri
 from a 52.5 KB `.rsi` (`RSI2`) file with sparse exact crease clips (`0.579` bytes per logical packet, 1.40 ms
 static / 2.78 ms dynamic at 1080p).*
 
+**Additional GPU ablations in the compute tile engine (`resonant/compute-engine.js`, `resonant/engine.html`, 1920×1080, RTX 5080):**
+- **GPU instance frustum culling (`csCullInst`):** Exact 4-plane + near/far bounding-sphere culling runs per instance before `csProject`. On a zoomed/panned view of `arch64` (`dist = 3.8`, `target = [2.2, 0, 1.8]`), it culls 25/65 offscreen buildings (`65 → 40`), nearly halves tile references (`4.99M → 2.59M`, preventing near-plane `az <= 1e-5` ellipsoid full-screen tile explosions), and speeds up resolve **`4.215 → 3.244 ms` (`1.30×`)** and total static frame **`6.384 → 5.369 ms` (`1.19×`)** at negligible cost when all instances are onscreen.
+- **Screen-space progressive prefix LoD (`progLod`, `lodMinPx = 5.5`):** Exploits the progressive Poisson-disc packet ordering in each canonical slice by keeping a prefix `keepCnt` and scaling tangent width `st *= sqrt(N / keepCnt)` when projected packet spacing falls below `lodMinPx` pixels (capped at `1.45×` spacing on sharp-creased parts). On `show` (`dist = 3.1`), hero camera accuracy stays intact (`holes 0.081% → 0.000%`, `surfRms 0.0900% → 0.0910%`) while dynamic frame time drops **`2.547 → 1.932 ms` (`1.32×`)** via automatic prefix LoD in the 1024² shadow map. On `arch64`, dynamic time drops `2.737 → 2.512 ms` (`dist = 9.5`, `surfRms 0.050% → 0.064%`) and at `dist = 15` static drops **`0.855 → 0.660 ms` (`1.30×`)** and dynamic **`1.914 → 1.565 ms` (`1.22×`, `surfRms 0.045% → 0.079%`)** with unchanged `0.0001%` median error.
+- **`shader-f16` split-SoA shared-memory tiles (`ProjEval16` 48 B + Round-0-only `ProjClip16` 24 B, `f32` `pos`/`phase`):** Cuts `evalSumAt` workgroup shared memory **`2.33×` (`7 KB → 3 KB`)** and eliminates per-packet divisions with identical 5,000-ray surface accuracy (`show` `0.1608%` RMS exact match; `cube` `0.0000%`; `c60` `0.4640%` vs `0.4651%`). On RTX 5080 Blackwell, GPU time is within `±1–2%` of `f32` (`c60` `0.879 → 0.869 ms`, `arch64` dyn `2.773 → 2.733 ms`, `show` dyn `2.496 → 2.492 ms`), confirming `evalSumAt` on Blackwell is SFU/ALU-bound (`exp`/`cos`/`sin`) rather than SRAM-bandwidth-bound.
+- **Negative empirical result — WebGPU `subgroups` quad-portal sharing in Support Maps (`wild/support-shaders.js`, tested and reverted):** We tested two subgroup-cooperative primary-ray strategies using `quadBroadcast` in `fsProxy` on RTX 5080 (`1280×800`): (1) parallel 4-lane silhouette diamond (1 parallel `sup()` per lane instead of 3–5 serial Phase-1 reads) and (2) leader-quad flat-face zero-lookup broadcast. Both regressed speed across all four scenes (`car` off `0.174 → 0.188 / 0.222 ms`, `bench` off `0.161 → 0.208 / 0.266 ms`, `torus` `0.090 → 0.102 / 0.139 ms`, `test` `0.053 → 0.059 / 0.080 ms`), and leader-quad broadcast degraded grazing cylinder rim accuracy (`tCyl` `surfRms 0.062% → 7.10%`). Root causes: WGSL subgroup uniformity forbids `quadBroadcast` after per-fragment hidden-depth `discard` (disabling early occlusion culling on `bench`), L1 texture cache already serves coherent 2×2 quad lookups cheaply, and serializing lane 0 doubles warp latency on curved surfaces. Reverted from the production shader.
+
 **Negative empirical result — compact polynomial envelope + minimax `sincos` (`fastKernel` toggle in
 `resonant/engine.html`):** We tested replacing the Gaussian `exp` + `cos`/`sin` in `evalSumAt` with a compact
 cubic polynomial envelope $(1 - r^2)^3$ and degree-3 minimax `sincos` approximation. On RTX 5080 at 1080p, it
@@ -1033,9 +1055,9 @@ compression tables with Node. Each demo exposes its measurement functions on `wi
 3. **Self-measurement.** The same AI system wrote the code, the reference and the comparison. Support-map
    and thread numbers come from side agents and were mostly not re-run.
 4. **Small samples.** The detail-level table rests on 290 to 660 rays a cell.
-5. **Baselines.** We compared against triangles, exact intersection, and an unaccelerated linear-scan analytic SDF
-   sphere-tracing baseline (`wild/sdf-baseline.html`), not against BVH-accelerated SDFs, implicit MLS, surfel
-   splatting, or 3D Gaussian splatting.
+5. **Baselines.** We compared against triangles, exact intersection, and both unaccelerated linear-scan and
+   proxy-bounded + `32×32`-tiled analytic SDF sphere-tracing baselines (`wild/sdf-baseline.html`), not against
+   BVH-accelerated general SDFs, implicit MLS, surfel splatting, or 3D Gaussian splatting.
 6. **Judged by eye.** Materials, mist, see-through, smoke, plasma, bounced light and glow have no reference.
 7. **Models.** Mostly generated or simple shapes plus one imported production demo scene (Hill Valley, 352k
    triangles) and three real external point/splat datasets (`autzen_trim.laz`, `gs_Skull.splat`,

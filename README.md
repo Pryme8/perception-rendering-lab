@@ -26,9 +26,9 @@ to 112× while beating both Morton and 3D Hilbert curves on unordered point clou
 
 | Method | Folder | Branch | Idea |
 |---|---|---|---|
-| Resonant surfaces | `resonant/` | `method/resonant-surfaces` | Wave packets; a surface is where their phases agree. Babylon.js + WebGPU (`index.html`) and a full-parity pure-WebGPU tile-compute + rigid-instancing engine (`engine.html`, 12 MB VRAM, compute GI, full-res glass, mist, `.rsi` codec at `0.58 B/logical pkt` on 64 instanced buildings). |
+| Resonant surfaces | `resonant/` | `method/resonant-surfaces` | Wave packets; a surface is where their phases agree. Babylon.js + WebGPU (`index.html`) and a full-parity pure-WebGPU tile-compute + rigid-instancing engine (`engine.html`, 12 MB VRAM, compute GI, full-res glass, mist, GPU frustum culling + progressive LoD + `shader-f16` 3 KB tile storage, `.rsi` codec at `0.58 B/logical pkt` on 64 instanced buildings). |
 | One thread | `thread/` | `method/one-thread` | One framed curve / lossless compression order; beats Morton and 3D Hilbert on packets, point clouds, and real splats (KD-tree walk); compared with MST and rigid instancing (`relational_compare.mjs`). |
-| Support maps | `wild/` | `method/support-maps` | Convex shapes stored as farthest-point images, drawn directly with tiled two-sided soft shadows (`index.html`), collided and simulated 100% on GPU up to 256 bodies (`collide.html`), loaded from meshes (`scene.html`), and compared against analytic SDF sphere tracing (`sdf-baseline.html`). |
+| Support maps | `wild/` | `method/support-maps` | Convex shapes stored as farthest-point images, drawn directly with tiled two-sided soft shadows (`index.html`), collided and simulated 100% on GPU up to 1,024 bodies with 3D spatial grid broad phase + GPU `32×32` shadow tile binning (`collide.html`, 12.25 ms combined), loaded from meshes (`scene.html`), and compared against both linear and proxy-bounded analytic SDF sphere tracing (`sdf-baseline.html`). |
 
 `main` holds the merged state of every method plus the shared notes. Results, limits and prior work for the
 eventual article are logged in [PAPER_NOTES.md](PAPER_NOTES.md). Rules for anyone (human or AI agent) working
