@@ -62,6 +62,7 @@
 <script type="module">
 import { SHADER_BUILD, SHADER_CULL_INST, SHADER_PROJECT, SHADER_PROJECT_F16, SHADER_SCAN, SHADER_BIN, SHADER_GI_GATHER, SHADER_GI_SPREAD, SHADER_RESOLVE, SHADER_RESOLVE_F16, SHADER_BLIT, SHADER_TRI } from './compute-engine.js';
 import { fastWalkIds } from '../thread/fast_thread.mjs';
+import { encodePacketsCARC, decodePacketsCARC, encodePacketsProgressiveCARC, decodePacketsProgressiveCARC } from '../thread/packet_carc.mjs';
 
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
@@ -254,7 +255,7 @@ function scatterAndProgressive(soup, target, inside = null, seed = 11) {
     col[k*3+2]=soup.col[o+2]*w+soup.col[o+5]*u+soup.col[o+8]*v;
     k++;
   }
-  const rFinal = Math.sqrt(.5 * area / target), taken = new Uint8Array(k), out = new Int32Array(target);
+  const rFinal = Math.sqrt(.5 * area / target), taken = new Uint8Array(k), out = new Int32Array(target), levelEnds = [];
   let nOut = 0;
   for (let lv = 0; lv < 9 && nOut < target; lv++) {
     const rad = rFinal * 2 ** ((8 - lv) / 2), inv = 1 / rad, r2 = rad * rad;
@@ -275,10 +276,11 @@ function scatterAndProgressive(soup, target, inside = null, seed = 11) {
       }
       if (ok) { taken[i] = 1; add(i); out[nOut++] = i; }
     }
+    levelEnds.push(nOut);
   }
   const p = new Float32Array(nOut * 3), n = new Float32Array(nOut * 3), c = new Float32Array(nOut * 3);
   for (let i = 0; i < nOut; i++) { const j = out[i]*3; p.set(pos.subarray(j, j+3), i*3); n.set(nor.subarray(j, j+3), i*3); c.set(col.subarray(j, j+3), i*3); }
-  return { n: nOut, pos: p, nor: n, col: c, area };
+  return { n: nOut, pos: p, nor: n, col: c, area, levelEnds };
 }
 function applyFeatureClips(pts, soup, st, crease) {
   const n = pts.n, clip = new Float32Array(n * 8), ampScale = new Float32Array(n).fill(1), geoClip = new Uint8Array(n);
@@ -349,7 +351,7 @@ const unzz = z => (z & 1) ? -((z + 1) >> 1) : (z >> 1);
 const wrapSub = (v, p, b) => { const m = 1 << b, h = m >> 1; return ((v - p) % m + m + h) % m - h; };
 const wrapAdd = (p, d, b, sig) => { const m = 1 << b, r = ((p + d) % m + m) % m; return sig && r >= (m >> 1) ? r - m : r; };
 
-async function encodeRSI(scene) {
+async function encodeRSI(scene, { progressive = true } = {}) {
   const t0 = performance.now();
   const { def, insts, builtParts } = scene;
   const partBlobs = [];
@@ -361,26 +363,42 @@ async function encodeRSI(scene) {
       if (x<x0)x0=x; if (x>x1)x1=x; if (y<y0)y0=y; if (y>y1)y1=y; if (z<z0)z0=z; if (z>z1)z1=z;
     }
     const span = Math.max(x1-x0, y1-y0, z1-z0, 1e-4);
-    const ord = fastWalkIds(pts.pos, Array.from({ length: n }, (_, i) => i), -1);
-    const bits = [16,16,16,16,16,8,8,8], prev = [0,0,0,0,0,0,0,0];
-    const planes = new Uint8Array(n * 13);
-    const recs = new Int32Array(n * 8);
-    for (let k = 0; k < n; k++) {
-      const i = ord[k], j = i * 3;
+    // Quantize in original progressive order first
+    const progRecs = new Int32Array(n * 8);
+    for (let i = 0; i < n; i++) {
+      const j = i * 3;
       const qx = Math.round((pts.pos[j]-x0)/span*65535), qy = Math.round((pts.pos[j+1]-y0)/span*65535), qz = Math.round((pts.pos[j+2]-z0)/span*65535);
       const nx = pts.nor[j], ny = pts.nor[j+1], nz = pts.nor[j+2], s = Math.abs(nx)+Math.abs(ny)+Math.abs(nz) || 1;
       let u = nx/s, v = ny/s;
       if (nz < 0) { const a = u; u = (1-Math.abs(v))*Math.sign(a||1); v = (1-Math.abs(a))*Math.sign(v||1); }
-      const vals = [qx, qy, qz, Math.round(u*32767), Math.round(v*32767),
-        Math.round(Math.min(1, Math.sqrt(Math.max(0, pts.col[j])))*255),
-        Math.round(Math.min(1, Math.sqrt(Math.max(0, pts.col[j+1])))*255),
-        Math.round(Math.min(1, Math.sqrt(Math.max(0, pts.col[j+2])))*255)];
-      for (let f = 0; f < 8; f++) { recs[k*8+f] = zz(wrapSub(vals[f], prev[f], bits[f])); prev[f] = vals[f]; }
+      progRecs[i*8]=qx; progRecs[i*8+1]=qy; progRecs[i*8+2]=qz;
+      progRecs[i*8+3]=Math.round(u*32767); progRecs[i*8+4]=Math.round(v*32767);
+      progRecs[i*8+5]=Math.round(Math.min(1, Math.sqrt(Math.max(0, pts.col[j])))*255);
+      progRecs[i*8+6]=Math.round(Math.min(1, Math.sqrt(Math.max(0, pts.col[j+1])))*255);
+      progRecs[i*8+7]=Math.round(Math.min(1, Math.sqrt(Math.max(0, pts.col[j+2])))*255);
     }
-    let at = 0;
-    for (let f = 0; f < 8; f++) { const nb = bits[f] >> 3; for (let b = 0; b < nb; b++) for (let k = 0; k < n; k++) planes[at++] = (recs[k*8+f] >> (8*b)) & 255; }
-    const comp = await deflateRaw(planes);
-    // Sparse exact crease clip planes (in thread order k): deflates tightly because planar creases repeat few normals/offsets
+    let comp, codec, ord;
+    if (progressive && !pts.fromRsi) {
+      // Progressive Hierarchical Parent-Subdivision + 360° Parabolic & MLS + CARC (preserves true progressive LoD!)
+      const res = encodePacketsProgressiveCARC(progRecs, pts.pos, n, pts.levelEnds, fastWalkIds);
+      comp = res.bytes; codec = 2; ord = res.outOrder;
+    } else {
+      ord = fastWalkIds(pts.pos, Array.from({ length: n }, (_, i) => i), -1);
+      const bits = [16,16,16,16,16,8,8,8], prev = [0,0,0,0,0,0,0,0];
+      const planes = new Uint8Array(n * 13);
+      const rawRecs = new Int32Array(n * 8), recs = new Int32Array(n * 8);
+      for (let k = 0; k < n; k++) {
+        const io = ord[k] * 8;
+        for (let f = 0; f < 8; f++) { const v = progRecs[io+f]; rawRecs[k*8+f] = v; recs[k*8+f] = zz(wrapSub(v, prev[f], bits[f])); prev[f] = v; }
+      }
+      let at = 0;
+      for (let f = 0; f < 8; f++) { const nb = bits[f] >> 3; for (let b = 0; b < nb; b++) for (let k = 0; k < n; k++) planes[at++] = (recs[k*8+f] >> (8*b)) & 255; }
+      const compDef = await deflateRaw(planes);
+      const compCarc = encodePacketsCARC(rawRecs, n);
+      const useCarc = compCarc.byteLength < compDef.byteLength;
+      comp = useCarc ? compCarc : compDef; codec = useCarc ? 1 : 0;
+    }
+    // Sparse exact crease clip planes (in output order k): deflates tightly because planar creases repeat few normals/offsets
     const clipRecs = [];
     for (let k = 0; k < n; k++) {
       const o = ord[k] * 24;
@@ -400,13 +418,13 @@ async function encodeRSI(scene) {
       });
       clipComp = await deflateRaw(new Uint8Array(cb));
     }
-    partBlobs.push({ n, x0, y0, z0, span, area: pts.area, crease: def.parts[pi].crease, fine: def.parts[pi].fine ? 1 : 0, lambda: def.parts[pi].lambda, comp, clipComp });
+    partBlobs.push({ n, x0, y0, z0, span, area: pts.area, crease: def.parts[pi].crease, fine: def.parts[pi].fine ? 1 : 0, codec, lambda: def.parts[pi].lambda, comp, clipComp });
   }
   const instBytes = insts.length * 40;
   let total = 64 + instBytes;
   for (const pb of partBlobs) total += 40 + pb.comp.byteLength + pb.clipComp.byteLength;
   const buf = new ArrayBuffer(total), dv = new DataView(buf), u8 = new Uint8Array(buf);
-  u8.set([82, 83, 73, 50], 0); // 'RSI2' (with sparse exact crease clips)
+  u8.set([82, 83, 73, 52], 0); // 'RSI4' (progressive hierarchical subdivision codec=2 + whole-file codec=0/1 + sparse exact crease clips)
   dv.setUint16(4, partBlobs.length, true); dv.setUint16(6, insts.length, true);
   dv.setFloat32(8, def.graze, true); dv.setFloat32(12, def.lambda, true);
   for (let m = 0; m < 3; m++) for (let k = 0; k < 3; k++) dv.setFloat32(16 + (m*3+k)*4, def.mats[m][k], true);
@@ -426,7 +444,8 @@ async function encodeRSI(scene) {
   for (const pb of partBlobs) {
     dv.setUint32(off, pb.n, true); dv.setFloat32(off+4, pb.x0, true); dv.setFloat32(off+8, pb.y0, true); dv.setFloat32(off+12, pb.z0, true);
     dv.setFloat32(off+16, pb.span, true); dv.setFloat32(off+20, pb.area, true); dv.setFloat32(off+24, pb.lambda, true);
-    dv.setUint8(off+28, pb.crease); dv.setUint8(off+29, pb.fine); dv.setUint32(off+32, pb.comp.byteLength, true);
+    dv.setUint8(off+28, pb.crease); dv.setUint8(off+29, pb.fine); dv.setUint8(off+30, pb.codec);
+    dv.setUint32(off+32, pb.comp.byteLength, true);
     dv.setUint32(off+36, pb.clipComp.byteLength, true);
     off += 40; u8.set(pb.comp, off); off += pb.comp.byteLength;
     if (pb.clipComp.byteLength) { u8.set(pb.clipComp, off); off += pb.clipComp.byteLength; }
@@ -437,8 +456,8 @@ async function encodeRSI(scene) {
 async function decodeRSI(u8) {
   const t0 = performance.now();
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-  if (u8[0] !== 82 || u8[1] !== 83 || u8[2] !== 73 || (u8[3] !== 49 && u8[3] !== 50)) throw new Error('Not an RSI file');
-  const hasClips = u8[3] === 50;
+  if (u8[0] !== 82 || u8[1] !== 83 || u8[2] !== 73 || u8[3] < 49 || u8[3] > 52) throw new Error('Not an RSI file');
+  const hasClips = u8[3] >= 50, isV3 = u8[3] >= 51;
   const nParts = dv.getUint16(4, true), nInsts = dv.getUint16(6, true);
   const graze = dv.getFloat32(8, true), lambda = dv.getFloat32(12, true);
   const mats = [[0,0,0],[0,0,0],[0,0,0]];
@@ -461,10 +480,10 @@ async function decodeRSI(u8) {
   for (let pi = 0; pi < nParts; pi++) {
     const n = dv.getUint32(off, true), x0 = dv.getFloat32(off+4, true), y0 = dv.getFloat32(off+8, true), z0 = dv.getFloat32(off+12, true);
     const span = dv.getFloat32(off+16, true), area = dv.getFloat32(off+20, true), lam = dv.getFloat32(off+24, true);
-    const crease = dv.getUint8(off+28), fine = dv.getUint8(off+29) > 0, compLen = dv.getUint32(off+32, true);
+    const crease = dv.getUint8(off+28), fine = dv.getUint8(off+29) > 0, codec = isV3 ? dv.getUint8(off+30) : 0, compLen = dv.getUint32(off+32, true);
     const clipLen = hasClips ? dv.getUint32(off+36, true) : 0;
     off += hasClips ? 40 : 36;
-    const planes = await inflateRaw(u8.subarray(off, off + compLen)); off += compLen;
+    const compBytes = u8.subarray(off, off + compLen); off += compLen;
     let clip = null;
     if (clipLen > 0) {
       const rawClip = await inflateRaw(u8.subarray(off, off + clipLen)); off += clipLen;
@@ -478,20 +497,41 @@ async function decodeRSI(u8) {
       }
     }
     const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3);
-    const cur = [0,0,0,0,0,0,0,0], fieldOff = [0, 2*n, 4*n, 6*n, 8*n, 10*n, 11*n, 12*n];
-    for (let k = 0; k < n; k++) {
-      for (let f = 0; f < 8; f++) {
-        const z = bits[f] === 16 ? (planes[fieldOff[f] + k] | (planes[fieldOff[f] + n + k] << 8)) : planes[fieldOff[f] + k];
-        cur[f] = wrapAdd(cur[f], unzz(z), bits[f], sig[f]);
+    let levelEnds = null, isProg = false;
+    if (codec === 1 || codec === 2) {
+      let decRecs;
+      if (codec === 2) {
+        const res = decodePacketsProgressiveCARC(compBytes, n);
+        decRecs = res.recs; levelEnds = res.levelEnds; isProg = true;
+      } else {
+        decRecs = decodePacketsCARC(compBytes, n);
       }
-      pos[k*3] = x0 + cur[0]/65535*span; pos[k*3+1] = y0 + cur[1]/65535*span; pos[k*3+2] = z0 + cur[2]/65535*span;
-      const u = cur[3]/32767, v = cur[4]/32767, nz = 1 - Math.abs(u) - Math.abs(v);
-      let nx = nz < 0 ? (1-Math.abs(v))*Math.sign(u||1) : u, ny = nz < 0 ? (1-Math.abs(u))*Math.sign(v||1) : v;
-      const nl = Math.hypot(nx, ny, nz) || 1;
-      nor[k*3] = nx/nl; nor[k*3+1] = ny/nl; nor[k*3+2] = nz/nl;
-      col[k*3] = (cur[5]/255)**2; col[k*3+1] = (cur[6]/255)**2; col[k*3+2] = (cur[7]/255)**2;
+      for (let k = 0; k < n; k++) {
+        const o = k * 8;
+        pos[k*3] = x0 + decRecs[o]/65535*span; pos[k*3+1] = y0 + decRecs[o+1]/65535*span; pos[k*3+2] = z0 + decRecs[o+2]/65535*span;
+        const u = decRecs[o+3]/32767, v = decRecs[o+4]/32767, nz = 1 - Math.abs(u) - Math.abs(v);
+        let nx = nz < 0 ? (1-Math.abs(v))*Math.sign(u||1) : u, ny = nz < 0 ? (1-Math.abs(u))*Math.sign(v||1) : v;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nor[k*3] = nx/nl; nor[k*3+1] = ny/nl; nor[k*3+2] = nz/nl;
+        col[k*3] = (decRecs[o+5]/255)**2; col[k*3+1] = (decRecs[o+6]/255)**2; col[k*3+2] = (decRecs[o+7]/255)**2;
+      }
+    } else {
+      const planes = await inflateRaw(compBytes);
+      const cur = [0,0,0,0,0,0,0,0], fieldOff = [0, 2*n, 4*n, 6*n, 8*n, 10*n, 11*n, 12*n];
+      for (let k = 0; k < n; k++) {
+        for (let f = 0; f < 8; f++) {
+          const z = bits[f] === 16 ? (planes[fieldOff[f] + k] | (planes[fieldOff[f] + n + k] << 8)) : planes[fieldOff[f] + k];
+          cur[f] = wrapAdd(cur[f], unzz(z), bits[f], sig[f]);
+        }
+        pos[k*3] = x0 + cur[0]/65535*span; pos[k*3+1] = y0 + cur[1]/65535*span; pos[k*3+2] = z0 + cur[2]/65535*span;
+        const u = cur[3]/32767, v = cur[4]/32767, nz = 1 - Math.abs(u) - Math.abs(v);
+        let nx = nz < 0 ? (1-Math.abs(v))*Math.sign(u||1) : u, ny = nz < 0 ? (1-Math.abs(u))*Math.sign(v||1) : v;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nor[k*3] = nx/nl; nor[k*3+1] = ny/nl; nor[k*3+2] = nz/nl;
+        col[k*3] = (cur[5]/255)**2; col[k*3+1] = (cur[6]/255)**2; col[k*3+2] = (cur[7]/255)**2;
+      }
     }
-    parts.push({ pts: { n, pos, nor, col, area, clip, fromRsi: true }, soup: null, crease, fine, lambda: lam });
+    parts.push({ pts: { n, pos, nor, col, area, clip, levelEnds, fromRsi: !isProg }, soup: null, crease, fine, lambda: lam });
   }
   return { def: { parts, instances, graze, lambda, mats, fog, gi, cam: { yaw: -.55, pitch: .5, dist: 4.5 } }, decodeMs: performance.now() - t0 };
 }
@@ -815,7 +855,8 @@ async function start() {
       let progress = false;
       for (let ii = 0; ii < insts.length && at < nk; ii++) {
         if (cursor[ii] >= quotas[ii] || cursor[ii] >= insts[ii].pktCount) continue;
-        const it = insts[ii], bp = builtParts[it.part], k = cursor[ii]++;
+        const it = insts[ii], bp = builtParts[it.part], q = cursor[ii]++;
+        const k = bp.pts.fromRsi ? Math.floor(((q * 0.61803398875) % 1) * it.pktCount) : q;
         const pts = bp.pts, j = k * 3;
         const wp = qRot(it.quat, [pts.pos[j], pts.pos[j+1], pts.pos[j+2]]).map((v, d) => v * it.scale + it.pos[d]);
         const wn = qRot(it.quat, [pts.nor[j], pts.nor[j+1], pts.nor[j+2]]);
