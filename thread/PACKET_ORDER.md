@@ -208,3 +208,49 @@ Takeaways:
 - **Branching MST baseline (Merry et al. 2006):** Across `sphere`/`cube`/`knot`, MST averages **7.54 B/pt** vs **7.58 B/pt** for whole-file `One Thread` (0.5% difference): eliminating dead-end chain jumps trims residuals by 0.14–0.43 B/pt, while storing the tree branching degree costs ~0.26–0.27 B/pt. On disconnected multi-object scenes (`arch`), MST wins by 16% (2.97 vs 3.54 B/pt).
 - **Single global reference, local hub-and-spoke anchors, and anchor PCA + integer Haar lifting:** All lose to `One Thread` on every tested dataset (full-object diameter entropy, $\sqrt{C/\pi}$ cluster-radius penalty, and 9-shear integer lifting rounding noise + chunk resets). Hub-and-spoke buys spatial random access, not compression ratio.
 - **Rigid-transform dictionary:** World-axis KD-tree chunking destroys rotational symmetry (matching only 7/512 chunks on `arch`). When the precursor scan segments natural connected components, rigid instancing (`(anchor_id, R, t)` + exact ±1 LSB quantization residuals) drops `arch` from 3.54 B/pt (`One Thread`) to **0.85 B/pt** (4.16× smaller), but offers no gain on unique non-repeating shapes (`sphere`, `knot`, `gs_Skull`).
+
+## Parabolic osculating-surface geometry, zero-topology causal k-NN MLS, CARC, and Context Octree (`thread/advanced_compress.mjs`, 2026-12-24)
+
+Measured strictly losslessly (`node thread/advanced_compress.mjs`; every codec encodes and decodes the exact quantized integer records and verifies bit-exact multiset recovery; `CARC` = 30-bit Witten–Neal–Cleary adaptive binary range coder with magnitude-class & step-distance `|dp|` variance contexts, zero external dependencies):
+
+| Dataset | Raw B | Hilbert+Def | Thread+Def | Thread+Brotli | Pred+Deflate | Thread+CARC | +Tan+Causal+CARC | +Parabolic+CARC | Octree+Causal | Gain vs Thread+Def |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `sphere` (12k pkts) | 13 | 10.01 | 9.48 | 8.49 | 6.10 | 8.37 | 5.64 | **5.27** | 6.17 | **−44.5%** |
+| `cube` (12k pkts) | 13 | 3.85 | 3.64 | 3.21 | 3.57 | 3.31 | 3.15 | **3.15** | 3.40 | **−13.4%** |
+| `knot` (12k pkts) | 13 | 10.18 | 9.63 | 8.81 | 6.94 | 8.70 | 6.50 | **6.10** | 6.79 | **−36.7%** |
+| `arch` (8 copies, 12k) | 13 | 4.71 | 3.54 | **2.95** | 3.09 | 3.93 | 3.42 | 3.42 | 4.22 | −3.3% (0.53 with `RSI3` instancing) |
+| `gs_Skull.splat` (50k) | 20 | 15.85 | 15.38 | 14.80 | — | 14.83 | 14.79 | 14.79 | **14.69** | −3.8% (`SO(3)` canon: 14.79) |
+| `Halo_Believe.splat` (50k) | 20 | 16.00 | 15.75 | 15.12 | — | 15.13 | 15.06 | 15.06 | **14.98** | −4.4% (`SO(3)` canon: 15.06) |
+| `autzen_trim.laz` (110k pos) | 6 | 3.23 | 2.85 | **2.47** | — | 2.66 | 2.66 | 2.66 | 2.88 | −6.7% (Brotli: −13.3%) |
+
+Position-only geometry coding (bytes/point, 16-bit XYZ, 100% lossless):
+
+| Dataset | Thread+CARC pos | Tangent-Plane+CARC pos | Parabolic Osculating+CARC pos | Context Octree (16-level) pos | Winner |
+|---|---:|---:|---:|---:|---|
+| `sphere` (12k) | 4.12 | 3.45 | **3.07** | 4.08 | **Parabolic+CARC (−24.8% vs Octree)** |
+| `cube` (12k) | 3.04 | **2.94** | **2.94** | 3.22 | **Tangent+CARC (−8.7% vs Octree)** |
+| `knot` (12k) | 4.05 | 3.71 | **3.31** | 4.01 | **Parabolic+CARC (−17.5% vs Octree)** |
+| `arch` (12k) | 3.37 | **2.94** | **2.94** | 3.72 | **Tangent+CARC (−21.0% vs Octree)** |
+| `gs_Skull.splat` (50k) | 3.69 | 3.69 | 3.69 | **3.58** | Context Octree (−3.0%) |
+| `Halo_Believe.splat` (50k) | 3.86 | 3.86 | 3.86 | **3.78** | Context Octree (−2.1%) |
+| `autzen_trim.laz` (110k) | **2.66** | **2.66** | **2.66** | 2.88 | **Thread+CARC (−7.6% vs Octree)** |
+
+Key findings:
+- **2nd-order parabolic osculating-surface geometry prediction (0 overhead bits):** Using the already-decoded previous normal `n_{k-1}` plus a regularized 2D second-fundamental-form fit `[k11, k12, k22]` from causal already-decoded neighbor normals predicts the dominant-axis step $\widehat{\Delta p_a} = \operatorname{round}(\Delta p_{a,\text{tan}} + \text{sagitta}/n_a)$ bit-exactly, dropping `sphere` position from `4.12 → 3.07 B/pt` and `knot` from `4.05 → 3.31 B/pt`, beating a 16-level 6-neighbor Context-Coded Octree by **17.5–24.8%** on smooth oriented surfaces.
+- **Zero-topology causal spatial k-NN linear MLS attribute prediction (0 topology bits):** Once `p_k` is decoded, querying a causal spatial hash of already-decoded points `0..k-1` eliminates dead-end thread jump spikes for normals and colours without storing any tree topology, fitting a local 2D tangent-plane linear gradient to predict normals and RGB (`sphere` total drops `7.70 → 5.64`, and `5.27 B/pt` with parabolic positions; `knot` drops `8.36 → 6.50 → 6.10 B/pt`; encode/decode ~70 ms in pure JS).
+- **Real Gaussian splats (honest negative result on attributes):** Replacing `deflate` with CARC + causal k-NN yields only `3.8–4.4%` (`15.38 → 14.79` on `gs_Skull`, `15.75 → 15.06` on `Halo_Believe`), and $SO(3)$-exact quaternion sign canonicalization (`q ≡ -q`) gives **0.00 B/pt** gain — confirming per-splat scale/color/rotation in real 3DGS files are near-white-noise locally and require lossy quantization/codebooks (SPZ/SOG) rather than lossless prediction. Context Octree edges out positions by `0.08–0.11 B/pt` on volumetric splats.
+- **Live browser integration (`thread/packet_carc.mjs` → `RSI3` / `RSI4` in `resonant/engine.html`):** Non-progressive `RSI3` (per-part optimal `Parabolic+Causal+CARC` vs `deflate` + rigid instancing + sparse exact crease clips) shrinks live `show.rsi` from `213.0 KB` (`5.84 B/pkt`) to `174.3 KB` (`4.78 B/pkt`, `3.35×` vs `.rsp`) and `arch64.rsi` from `52.5 KB` (`0.579`) to `48.1 KB` (`0.529 B/logical pkt`, `30.23×` vs flat `.rsp`).
+
+## Progressive hierarchical parent-subdivision with 360° interpolation (`thread/progressive_compress.mjs`, `RSI4`, 2026-12-24)
+
+In `One Thread + deflate`, splitting packets into progressive levels paid a `+0.93 B/pt` penalty (`8.51` vs `7.58 B/pt`) because walking sparse levels lengthens steps. Anchoring each fine point in level $L$ to its nearest already-decoded coarse parent $c \in (0..L-1)$ (coding per-parent child count $m_c$ with CARC) turns 180° causal extrapolation into **360° coarse-to-fine interpolation** for both the 2nd-order osculating paraboloid and local linear MLS attributes, eliminating the progressive penalty (`node thread/progressive_compress.mjs`, 100% lossless bit-exact verified):
+
+| Dataset | Prog Levels+Walk+Def (old `.rss`) | Whole-File Parabolic+CARC (non-prog) | Prog Walk + 360° MLS + CARC | **Hier Parent-Subdiv + 360° + CARC** | Breakdown (`cnt/pos/nor/col`) | Enc / Dec ms |
+|---|---:|---:|---:|---:|---|---:|
+| `sphere` (12k) | 10.55 | 5.27 | 5.23 | **5.00 (−52.6% vs `.rss`, −0.27 vs whole!)** | `0.24 / 3.11 / 1.06 / 0.59` | 101 / 78 ms |
+| `cube` (12k) | 4.35 | 3.15 | 3.60 | **3.56 (−18.3% vs `.rss`, +0.40 vs whole)** | `0.24 / 2.99 / 0.19 / 0.13` | 90 / 63 ms |
+| `knot` (12k) | 10.64 | 6.10 | 6.51 | **6.23 (−41.5% vs `.rss`, +0.13 vs whole)** | `0.24 / 3.36 / 2.04 / 0.60` | 98 / 76 ms |
+| **Mean (3 shapes)** | **8.51** | **4.84** | **5.11** | **4.93 (−42.1% vs `.rss`, +0.09 vs whole)** | — | — |
+
+- On `sphere`, 360° interpolation cuts normals from `1.61 → 1.06 B/pt` (−34%) so the **progressive** stream (`5.00 B/pt`, streaming `247 pts` in `2.5 KB` → `3,509 pts` in `21.1 KB` → `11,960 pts` in `58.3 KB`) actually **beats non-progressive whole-file coding (`5.27 B/pt`)**.
+- Wired as default `RSI4` (`codec = 2`) in `resonant/engine.html`: preserves true Poisson-disc progressive order on disk so **GPU screen-space progressive prefix LoD (`progLod`) works natively after `.rsi` reload** (verified live on reloaded `arch64.rsi`: `activeBudget` drops `90,823 → 49,462` at `dist = 15`, `tileRefs 433k → 325k`, `0` errors). Live `RSI4` sizes (with sparse exact crease clips): `arch64.rsi` **`52.3 KB` (`0.575 B/logical pkt`, `27.8×` vs `.rsp`)**, `show.rsi` **`189.3 KB` (`5.19 B/pkt`, `3.08×` vs `.rsp`)**, `c60.rsi` `185.5 KB` (`6.56 B/pkt`, only `+0.08` over non-progressive `RSI3`), `figure.rsi` `60.2 KB` (`6.92`), `knot.rsi` `127.3 KB` (`8.22`), `cube.rsi` `28.9 KB` (`5.04`).
