@@ -609,11 +609,19 @@ exact pair/EPA/contact count parity verified against $O(N^2)$ brute-force broad 
 | 512 | **2.759 ms** | 0.033 ms | 0.520 ms | 3.124 ms | 6.356 ms | **9.330 ms** | 6,031 / 3,109 / 4,877 |
 | 1,024 | **2.968 ms** (vs 3.102 brute) | 0.028 ms | 0.672 ms | 4.350 ms | 9.288 ms | **12.250 ms** | 13,861 / 7,215 / 10,182 |
 
-At 256 bodies, GPU-side `32×32` shadow tile binning cuts hard shadows by `2.21×` (`5.406 → 2.441 ms`), soft shadows
-by `1.54×` (`7.539 → 4.906 ms`), and combined simulation + soft-shadow rendering from `10.242` to **`7.443 ms`**
-(`134 FPS`). Scaling to **1,024 morphing rigid bodies** (13,861 pairs, 7,215 EPA jobs, 10,182 contacts) runs
-physics in **`2.968 ms`** and full simulation + soft-shadow rendering in **`12.250 ms`** (`81 FPS`, zero CPU
-readback).
+At 256 bodies, GPU-side `32×32` shadow tile binning cut hard shadows by `2.21×` (`5.406 → 2.441 ms`), soft shadows
+by `1.54×` (`7.539 → 4.906 ms`), and combined simulation + soft-shadow rendering from `10.242` to `7.443 ms`
+(`134 FPS`). Switching `wild/collide.html` to a **2-pass deferred support-map renderer** (Pass 1 writes `rgba32float`
+world position + `pi` and `rgba16float` normal with zero shadows, eliminating 3–6× `@builtin(frag_depth)` overdraw
+on `sunlight()`; Pass 2 runs one fullscreen shadow + lighting pass using 8-iter `portalAhead()`, world-space
+sphere-cone pre-cull, and conservative 16-bit light-depth Z-rejection packed into `64×64` circle-culled GPU shadow
+tiles—verified bit-for-bit identical PNG against untiled brute-force soft shadows on 256 bodies), grouping the 1,024
+bodies into 12 instanced proxy draws, and reading support maps via hardware `textureSampleLevel` + coalesced
+`gridPosR` in GPU physics cuts **1,024 live-morphing bodies** (`13,767` pairs, `7,017` EPA jobs, `9,981` contacts)
+further to **`2.663 ms` physics**, **`0.799 ms` hard shadows**, **`0.942 ms` soft shadows (`8.06×` faster than
+Pass 5's `7.593 ms`)**, and **`3.807 ms` combined (`262 FPS`, `2.86×` faster than `10.878 ms`)** at `1280×800`
+(`256` bodies: `2.146` phys / `0.728` soft / **`3.214 ms` combined**; `512` bodies: `2.320` phys / `0.808` soft /
+**`3.539 ms` combined**; cost: `+24 MB` of G-buffer targets).
 
 ![256 GPU-simulated support-map bodies](figures/sm-collide-gpu256.png)
 
@@ -816,7 +824,8 @@ losslessly against exact 3D Hilbert across all datasets:
   | `autzen_trim.laz` (110k pos) | 6 | 3.23 | 2.85 | **2.47** | 2.83 | 3.05 | 2.66 | 2.88 | −6.7% | +7.5% | −6.1% |
 
   This separates the domains cleanly: on **oriented surfaces** (Resonant packets), exploiting the surface normal with parabolic geometry + causal k-NN MLS + CARC cuts lossless size by **36.7–44.5%** vs Thread+Def, **30.8–38.0%** vs Thread+Brotli, and **39.4–46.6%** vs Google Draco KD-tree (at maximum compression `SetSpeedOptions(0,0)`), beating both Draco KD-tree (`3.07` vs `4.16` on `sphere`, `3.31` vs `4.08` on `knot`) and a 16-level Context Octree on geometry by **8.7–24.8%** (while Draco WASM encodes/decodes ~4–10× faster in C++/WASM: `6–78 ms` / `3–23 ms` vs pure-JS `39–337 ms` / `36–270 ms`); on **volumetric Gaussian splats** without surface normals, Context Octree edges out positions (`3.58`/`3.78` vs `3.69`/`3.86`), Thread+Brotli ties `Pred+CARC`, and $SO(3)$ quaternion sign canonicalization (`q ≡ -q`) gives **0.00 B/pt**, confirming real splat attributes are locally near-white-noise and need lossy codebooks rather than lossless prediction. On multi-copy `arch` and real airborne LiDAR (`autzen_trim.laz`), `Pred+CARC` still beats Draco KD-tree (`−8.0%` / `−6.1%`), while Thread+Brotli (`2.95` / `2.47`) remains smallest due to cross-copy and scanline LZ77 matches.
-- **Progressive hierarchical parent-subdivision (`thread/progressive_compress.mjs`, `RSI4` in `resonant/engine.html`, lossless verified):** In `One Thread + deflate`, progressive levels paid `+0.93 B/pt` (`8.51` vs `7.58 B/pt`). Anchoring each level-$L$ point to its nearest coarse parent in $0..L-1$ (coding per-parent child count $m_c$ with CARC, `0.24 B/pt`) converts 180° causal extrapolation into **360° coarse-to-fine interpolation** for both the osculating paraboloid and MLS attributes. Mean across `sphere`/`cube`/`knot` drops from `8.51 B/pt` (progressive `.rss`) to **`4.93 B/pt` (`−42.1%`)** — within `+0.09 B/pt` of non-progressive whole-file coding (`4.84 B/pt`), and on `sphere` the progressive stream (**`5.00 B/pt`**, normals `1.61 → 1.06 B/pt`) actually **beats** non-progressive whole-file (`5.27 B/pt`) while streaming `247` base packets in `2.5 KB`. Wired into `resonant/engine.html` as `RSI4` (`codec = 2`, backward-compatible with `RSI1`–`RSI3`), reloaded `.rsi` files preserve true Poisson-disc progressive order so GPU screen-space `progLod` runs natively after reload (verified on reloaded `arch64.rsi` at `dist = 15`: `activeBudget 90,823 → 49,462`, `0` errors; `show.rsi` **`189.3 KB` / `5.19 B/pkt`**, `arch64.rsi` **`52.3 KB` / `0.575 B/logical pkt`**, `c60.rsi` `185.5 KB` / `6.56 B/pkt`; non-progressive `RSI3` achieves `174.3 KB` on `show.rsi` and `48.1 KB` / `0.529 B/logical pkt` on `arch64.rsi`).
+- **Progressive hierarchical parent-subdivision (`thread/progressive_compress.mjs`, `RSI4` in `resonant/engine.html`, lossless verified):** In `One Thread + deflate`, progressive levels paid `+0.93 B/pt` (`8.51` vs `7.58 B/pt`). Anchoring each level-$L$ point to its nearest coarse parent in $0..L-1$ (coding per-parent child count $m_c$ with CARC, `0.24 B/pt`) converts 180° causal extrapolation into **360° coarse-to-fine interpolation** for both the osculating paraboloid and MLS attributes. Mean across `sphere`/`cube`/`knot` drops from `8.51 B/pt` (progressive `.rss`) to **`4.93 B/pt` (`−42.1%`)** — within `+0.09 B/pt` of non-progressive whole-file coding (`4.84 B/pt`), and on `sphere` the progressive stream (**`5.00 B/pt`**, normals `1.61 → 1.06 B/pt`) beats non-progressive whole-file (`5.27 B/pt`) while streaming `247` base packets in `2.5 KB`.
+- **Canonical tangent-frame surface subdivision (`thread/subdiv_compress.mjs`, `RSI5` in `resonant/engine.html`, lossless verified):** In `RSI4` (`sphere: 5.00 B/pt`), `3.11 B/pt` (62%) is irreducible lateral Poisson-disc jitter (`db, dc`), even though Resonant Surfaces need only even surface coverage and exact surface positions. `RSI5` (`encodePacketsSubdivCARC`/`decodePacketsSubdivCARC`) places progressive child packets at deterministic alternating-45° quincunx tangent-plane slots snapped along the dominant normal axis onto exact analytic or raw triangle-mesh surfaces, fixing both non-dominant coordinates deterministically (`0` lateral bits), skipping impossible slots (`dNear < 0.65 * minSep`) at `0` occupancy bits, and predicting occupied slots with deferred local Tangent-Frame Cubic Hermite height patches (3-step Newton ray intersection) + Parent-Anchored 11-term 3D-Cubic MLS attributes + level-warm-started 14-bit CARC. Measured on `12k` and `48k` analytic surfaces AND non-analytic triangle meshes (`organic-mesh`: bumpy/ridged sculpted mesh; `arch-tower`: creased multi-part building mesh; 100% bit-exact lossless round-trip verified across all `N × 8` integer fields; compared against both Draco Point Cloud KD-tree and Draco Triangle Mesh Edgebreaker at matched vertex count): **`sphere (12k / 48k)` drops to `0.75 B/pt` (`8.8 KB`, `13.11×` vs Draco KD `9.87`, `5.20×` smaller file than Draco Mesh `45.9 KB`) / `0.63 B/pt` (`29.5 KB`, `14.24×` vs Draco KD, `4.23×` vs Draco Mesh `124.8 KB`)**, **`cube (12k)` to `0.12 B/pt` (`1.4 KB`, `27.75×` vs Draco KD `3.20`, `0.00000%` RMS)**, **`knot (12k / 48k)` to `1.69 B/pt` (`19.8 KB`, `5.98×` vs Draco KD, `3.09×` vs Draco Mesh `61.1 KB`) / `0.89 B/pt` (`41.7 KB`, `10.29×` vs Draco KD, `4.15×` vs Draco Mesh `173.0 KB`)**, **`organic-mesh (12k / 48k)` to `3.45 B/pt` (`40.5 KB`, `2.89×` vs Draco KD, `1.55×` vs Draco Mesh `62.7 KB`) / `2.55 B/pt` (`119.8 KB`, `3.56×` vs Draco KD, `1.56×` vs Draco Mesh `187.1 KB`)**, and **`arch-tower (12k)` to `0.72 B/pt` (`8.4 KB`, `5.28×` vs Draco KD `3.80`)**, all with `< 0.001%` surface RMS. Wired as `RSI5` (`codec = 3`) in `resonant/engine.html` (with a fix for `encodeRSI`'s `qw < 0` quaternion hemisphere sign), all 6 live scenes verify cleanly: `arch64.rsi` `52.3 →` **`23.6 KB` (`0.266 B/logical pkt`, `60.24×` vs `.rsp`)**, `show.rsi` `189.3 →` **`68.0 KB` (`1.909 B/pkt`, `holes 0.000%`, `surfRms 0.0270%`)**, `c60.rsi` `185.5 →` **`92.5 KB` (`2.887 B/pkt`, `surfRms 0.1558%`)**, `figure.rsi` `60.2 →` **`37.5 KB` (`3.620 B/pkt`, `surfRms 0.0802%`)**, `cube.rsi` `28.9 →` **`6.3 KB` (`1.123 B/pkt`, `0.0000%` holes/RMS)**, and `knot.rsi` `127.3 →` **`71.9 KB` (`4.754 B/pkt`, `surfRms 0.0491%`)**. Scope caveat: `RSI5` applies when the encoder generates packets on a surface (mesh/analytic → `.rsi`), not to arbitrary pre-existing LiDAR or external splat scans whose lateral coordinates must be preserved verbatim; low-poly flat boxes (`cube`, `arch-tower`) naturally store fewer bytes as 8–176-vertex meshes than as 12k oriented packets.
 
 ![One thread at 8%, 35% and 100% of its length](figures/fig-thread.png)
 
@@ -950,19 +959,20 @@ deflate canonical packets, 40-byte rigid instance tables, and sparse exact creas
 | `arch8` (8 bldgs + floor, sh + GI) | 5,222 / 14,301 (9) | — | **0.889** / 1.516 ms | 31.3 KB prog (`2.19`) / 27.9 KB (`1.95`) | 0.016 ms |
 | `arch64` (64 bldgs + floor, sh + GI) | **9,112 / 90,823** (65, `10×` less VRAM) | — | **1.403** / **2.775 ms** | **52.3 KB** prog (`0.575`) / **48.1 KB** (`0.529`) | 0.015 ms |
 
-*Notes:* `RSI4` (default) stores progressive hierarchical parent-subdivision parts (`codec = 2`) + rigid instance
-tables + sparse exact crease clips, preserving native GPU `progLod` after reload (`arch64.rsi` `52.3 KB`, `27.8×`
-vs `.rsp`, `66.9 ms` decode; non-progressive `RSI3` achieves `48.1 KB` / `30.2×` on `arch64` and `174.3 KB` / `3.35×`
-on `show`). On 5,000-ray mesh accuracy at
-1280×800, FP32 in-register resolve gives `0.000%` holes / `0.000%` extra / `0.0000%` RMS on `cube`, `0.081%` holes /
-`0.0889%` surfRms on `show`, and `1.20%` holes / `0.049%` surfRms on instanced `arch8`. **Hill Valley with per-pixel
-UV textures (`resonant/engine.html?scene=city`, 167,197 packets, 343,229 triangles, 101 textures in a 512² mipmapped
-`texture_2d_array` atlas, zero Babylon.js)** runs at 1920×1080 in **`2.02 ms` static / `4.13 ms` dynamic** (`1.86 /
-3.90 ms` FastPoly; `2.02 / 3.64 ms` Gaussian with `progLod`; `1.60 / 3.56 ms` without UV lookup) against **`2.60 ms`
-static / `5.63 ms` dynamic** on the Babylon page (`resonant/index.html?scene=city&max=200000`, `168,909` packets, `174 MB`
-vs `12 MB` screen+shadow targets) and **`0.062 ms`** for pure-WebGPU textured source triangles (`0.111 ms` Babylon
-triangles). Workgroup-uniform + per-thread Round-2 early-exit further trims `show` at 1080p to **`1.18 ms` static /
-`2.23 ms` dynamic** (`1.12 / 1.95 ms` FastPoly).
+*Notes:* `RSI5` (`codec = 3`, with automatic `RSI4` `codec = 2` fallback) shrinks `arch64.rsi` to **`23.6 KB`**
+(`0.266 B/logical pkt`, `60.24×` vs `.rsp`) and `show.rsi` to **`68.0 KB`** (`1.909 B/pkt`, `8.38×` vs `.rsp`). Adding
+exact workgroup-atomic `[tileMinT, tileMaxT]` **front-slab tile compaction** after Round 0 (caching slabs with
+`≤ 64` packets directly in workgroup memory so Rounds 1–2 stream zero global VRAM), **adaptive backface cone
+culling** in `csProject` (`0.35` on creased scenes with `gateCos = 0.77`, `0.55` on smooth curved scenes),
+**post-convergence dominant-packet UV lookup with per-triangle UV clamping and alpha-cutout guard** (sampling
+`atlasTex` once per converged pixel instead of inside the packet loop, eliminating Hill Valley's black trim-sheet
+and cutout outlines while cutting UV lookup overhead from `+0.421 ms` to **`+0.010 ms`**), and GPU `csSharp` crease
+clips on Hill Valley cuts 1920×1080 Gaussian frame times further to: **`show` `1.008 ms` static / `1.739 ms` dynamic**
+(`0.951 / 1.686 ms` FastPoly; F32 `1.086 / 1.825 ms`; `holes 0.081%`, `surfRms 0.0889%`), **`arch64` `0.982 / 1.770 ms`**
+(`surfRms 0.0494%`), `c60` `0.823 / 1.626 ms`, `knot` `0.534 / 1.167 ms`, `figure` `0.361 / 1.021 ms`, `cube` `0.259 /
+0.440 ms` (`0.0000%` RMS), and **Hill Valley (`city`, 167,197 pkts, 101 textures at 512²) `1.36–1.40 ms` static /
+`3.17 ms` dynamic** (`1.33 / 3.15 ms` FastPoly; `1.36 / 2.63 ms` with `progLod`; F32 `1.51 / 3.33 ms`; `0.062 ms`
+pure-WebGPU textured triangles = `22×` static; 2k-ray accuracy `holes 2.04%`, `surfRms 0.159%`, zero black outlines).
 
 ![Compute tile engine showcase](figures/res-engine-show.png)
 
