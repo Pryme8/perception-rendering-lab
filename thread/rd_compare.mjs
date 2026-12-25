@@ -45,7 +45,11 @@ function errors(surf, n, P, N, origPos, origNor, cell) {
     let t; if (surf.isMesh) { const j = find(x, y, z); if (j < 0) continue; t = [origNor[j*3], origNor[j*3+1], origNor[j*3+2]]; } else t = surf.normal(x, y, z);
     const d = Math.max(-1, Math.min(1, nx*t[0] + ny*t[1] + nz*t[2])); a2 += Math.acos(d) ** 2; na++;
   }
-  return { surf: Math.sqrt(s2 / n) / FIT * 100, max: worst / FIT * 100, nor: Math.sqrt(a2 / Math.max(1, na)) * deg };
+  let gap = NaN;
+  if (origPos) { const cg = Math.sqrt(surf.area / n) * 2, near = matcher(P, n, cg), M = origPos.length / 3, st = Math.max(1, Math.floor(M / 50000)); let g2 = 0, cnt = 0;
+    for (let i = 0; i < M; i += st) { const j = near(origPos[i*3], origPos[i*3+1], origPos[i*3+2]), d = j < 0 ? cg : Math.hypot(origPos[i*3] - P[j*3], origPos[i*3+1] - P[j*3+1], origPos[i*3+2] - P[j*3+2]); g2 += d * d; cnt++; }
+    gap = Math.sqrt(g2 / cnt) / FIT * 100; }
+  return { gap, surf: Math.sqrt(s2 / n) / FIT * 100, max: worst / FIT * 100, nor: Math.sqrt(a2 / Math.max(1, na)) * deg };
 }
 
 function readAttr(dec, geo, type, n, comps) {
@@ -66,16 +70,27 @@ function dracoKD(pos, nor, col, n, qp, qn) {
   const decMs = performance.now() - td0;
   const r = { bytes: len, n, decMs, P: readAttr(dec, g, D.POSITION, n, 3), N: readAttr(dec, g, D.NORMAL, n, 3) }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
 }
-function dracoMesh(m, qp, qn) {
+function dracoMesh(m, qp, qn, noNor = false) {
   const enc = new E.Encoder(), b = new E.MeshBuilder(), g0 = new E.Mesh(), col = new Uint8Array(m.nV * 3); for (let i = 0; i < m.nV * 3; i++) col[i] = toU8Col(m.col[i]);
-  b.AddFacesToMesh(g0, m.nT, m.tris); b.AddFloatAttribute(g0, E.POSITION, m.nV, 3, Float32Array.from(m.pos)); b.AddFloatAttribute(g0, E.NORMAL, m.nV, 3, Float32Array.from(m.nor)); b.AddUInt8Attribute(g0, E.COLOR, m.nV, 3, col);
-  enc.SetEncodingMethod(E.MESH_EDGEBREAKER_ENCODING); enc.SetSpeedOptions(0, 0); enc.SetAttributeQuantization(E.POSITION, qp); enc.SetAttributeQuantization(E.NORMAL, qn);
+  b.AddFacesToMesh(g0, m.nT, m.tris); b.AddFloatAttribute(g0, E.POSITION, m.nV, 3, Float32Array.from(m.pos)); if (!noNor) b.AddFloatAttribute(g0, E.NORMAL, m.nV, 3, Float32Array.from(m.nor)); b.AddUInt8Attribute(g0, E.COLOR, m.nV, 3, col);
+  enc.SetEncodingMethod(E.MESH_EDGEBREAKER_ENCODING); enc.SetSpeedOptions(0, 0); enc.SetAttributeQuantization(E.POSITION, qp); if (!noNor) enc.SetAttributeQuantization(E.NORMAL, qn);
   const out = new E.DracoInt8Array(), len = enc.EncodeMeshToDracoBuffer(g0, out); E.destroy(g0); E.destroy(b);
   const bytes = finish(enc, len, out), dec = new D.Decoder(), buf = new D.DecoderBuffer(), g = new D.Mesh(); buf.Init(bytes, len);
   const td0 = performance.now();
   if (!dec.DecodeBufferToMesh(buf, g).ok() || g.num_faces() !== m.nT) throw new Error('Draco mesh decode failed');
   const decMs = performance.now() - td0;
-  const n = g.num_points(), r = { bytes: len, n, decMs, P: readAttr(dec, g, D.POSITION, n, 3), N: readAttr(dec, g, D.NORMAL, n, 3) }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
+  const n = g.num_points(), P = readAttr(dec, g, D.POSITION, n, 3); let N;
+  if (!noNor) N = readAttr(dec, g, D.NORMAL, n, 3);
+  else { N = new Float32Array(n * 3); const ia = new D.DracoInt32Array();          // area-weighted vertex normals of the decoded mesh
+    for (let f = 0; f < m.nT; f++) { dec.GetFaceFromMesh(g, f, ia); const a = ia.GetValue(0) * 3, b2 = ia.GetValue(1) * 3, c2 = ia.GetValue(2) * 3;
+      const ux = P[b2] - P[a], uy = P[b2+1] - P[a+1], uz = P[b2+2] - P[a+2], vx = P[c2] - P[a], vy = P[c2+1] - P[a+1], vz = P[c2+2] - P[a+2], nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx;
+      for (const k of [a, b2, c2]) { N[k] += nx; N[k+1] += ny; N[k+2] += nz; } }
+    D.destroy(ia);
+    // winding convention is a property of the input (one bit): flip if the input's triangles face against its normals
+    let sg = 0; for (let f = 0; f < m.nT; f += 7) { const a = m.tris[f*3] * 3, b2 = m.tris[f*3+1] * 3, c2 = m.tris[f*3+2] * 3, ux = m.pos[b2] - m.pos[a], uy = m.pos[b2+1] - m.pos[a+1], uz = m.pos[b2+2] - m.pos[a+2], vx = m.pos[c2] - m.pos[a], vy = m.pos[c2+1] - m.pos[a+1], vz = m.pos[c2+2] - m.pos[a+2];
+      sg += (uy*vz - uz*vy) * m.nor[a] + (uz*vx - ux*vz) * m.nor[a+1] + (ux*vy - uy*vx) * m.nor[a+2]; }
+    if (sg < 0) for (let i = 0; i < N.length; i++) N[i] = -N[i]; }
+  const r = { bytes: len, n, decMs, P, N }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
 }
 
 function rsi5(c, posBits = 16, norBits = 16, fast = false) {
@@ -143,7 +158,7 @@ function wrapMeshSurf(name, m, GG = 24) {
       const nl = Math.hypot(nx, ny, nz) || 1; nx/=nl; ny/=nl; nz/=nl;
       if (nx*parN[0] + ny*parN[1] + nz*parN[2] < 0.30) continue;
       bestD = dist; const p = [0, 0, 0]; p[bAx] = bW; p[cAx] = cW; p[ax] = axW;
-      bestHit = { p, n: [nx, ny, nz], col: [w0*col[a]+u*col[b]+v*col[c], w0*col[a+1]+u*col[b+1]+v*col[c+1], w0*col[a+2]+u*col[b+2]+v*col[c+2]] };
+      bestHit = { p, n: [nx, ny, nz], col: (col[a] === col[b] && col[b] === col[c] && col[a+1] === col[b+1] && col[b+1] === col[c+1] && col[a+2] === col[b+2] && col[b+2] === col[c+2]) ? [col[a], col[a+1], col[a+2]] : [w0*col[a]+u*col[b]+v*col[c], w0*col[a+1]+u*col[b+1]+v*col[c+1], w0*col[a+2]+u*col[b+2]+v*col[c+2]] };
     }
     return bestHit;
   }
@@ -317,7 +332,7 @@ const RSI5_SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], 
 const RSI5_FAST_SETTINGS = [[12, 8], [14, 10], [16, 10]];
 // rows with 10-bit normals (and G-PCC octree rows) also feed a size-against-error curve for the equal-error table
 const curves = new Map();
-const row = (name, r, e) => { console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} |`); const m = name.match(/^\**(.+?), pos \d+ bits, normal 10\**$/) ?? name.match(/^(G-PCC octree, positions only), \d+ bits$/); if (m) (curves.get(m[1]) ?? curves.set(m[1], []).get(m[1])).push([e.surf, r.bytes]); };
+const row = (name, r, e) => { console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} | ${e.gap == null || isNaN(e.gap) ? '' : e.gap.toFixed(3)} |`); const m = name.match(/^\**(.+?), pos \d+ bits, normal 10\**$/) ?? name.match(/^(G-PCC octree, positions only), \d+ bits$/) ?? name.match(/^(Draco mesh, no normals stored), pos \d+ bits$/); if (m) (curves.get(m[1]) ?? curves.set(m[1], []).get(m[1])).push([e.surf, r.bytes]); };
 // file size at a given surface error, by straight-line interpolation in log(size) against log(error); null outside the measured range
 function sizeAt(curve, err) { const c = [...curve].sort((a, b) => a[0] - b[0]); for (let k = 0; k + 1 < c.length; k++) if (err >= c[k][0] && err <= c[k+1][0]) { const t = (Math.log(err) - Math.log(c[k][0])) / (Math.log(c[k+1][0]) - Math.log(c[k][0])); return Math.exp(Math.log(c[k][1]) + t * (Math.log(c[k+1][1]) - Math.log(c[k][1]))); } return null; }
 function equalErrorTable() {
@@ -332,7 +347,7 @@ const scanCases = process.env.RD_SCANS ? loadScans(process.env.RD_SCANS.split(',
 const SCAN_SETTINGS = [[12, 10], [14, 10], [16, 10]];
 for (const c of scanCases ?? [...cases.filter(c => c.target === 12000 && c.meshRef), ...realCases]) {
   const { surf, meshRef: m } = c, cell = Math.sqrt(surf.area / c.target) * 2;
-  console.log(`\n### ${c.label}\n\n| Method | points | file KB | B/pt | surface err RMS % | max % | normal err RMS deg | dec ms |\n|---|---:|---:|---:|---:|---:|---:|---:|`);
+  console.log(`\n### ${c.label}\n\n| Method | points | file KB | B/pt | surface err RMS % | max % | normal err RMS deg | dec ms | gap RMS % |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|`);
   // truth for mesh surfaces: a dense sampling of the mesh with its interpolated normals
   let oP = null, oN = null;
   if (surf.isMesh) { let s = 99; const rnd = () => (s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ s >>> 13) >>> 0) / 2 ** 32); const K = 400000; oP = new Float32Array(K * 3); oN = new Float32Array(K * 3);
@@ -362,7 +377,10 @@ for (const c of scanCases ?? [...cases.filter(c => c.target === 12000 && c.meshR
   const pois = buildPoissonBase(surf, r5Full.n, 11), n = pois.n, pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Uint8Array(n * 3);
   for (let i = 0; i < n; i++) { pos.set(pois.posF.subarray(i*3, i*3+3), i * 3); nor.set(octDecI16(pois.recs[i*8+3], pois.recs[i*8+4]), i * 3); col.set([pois.recs[i*8+5], pois.recs[i*8+6], pois.recs[i*8+7]], i * 3); }
   for (const [qp, qn] of c.scan ? SCAN_SETTINGS : SETTINGS) { const r = dracoKD(pos, nor, col, n, qp, qn); row(`Draco KD, pos ${qp} bits, normal ${qn}`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
-  for (const [qp, qn] of c.scan ? SCAN_SETTINGS : SETTINGS) { const r = dracoMesh(m, qp, qn); row(`Draco mesh, pos ${qp} bits, normal ${qn}`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
+  // a mesh fills the gaps between its vertices, so the gap column is left blank for mesh rows
+  for (const [qp, qn] of c.scan ? SCAN_SETTINGS : SETTINGS) { const r = dracoMesh(m, qp, qn), e = errors(surf, r.n, r.P, r.N, oP, oN, tcell); e.gap = NaN; row(`Draco mesh, pos ${qp} bits, normal ${qn}`, r, e); }
+  // the same without a normal attribute: the decoder recomputes vertex normals from the triangles (free for a mesh codec)
+  for (const qp of [...new Set((c.scan ? SCAN_SETTINGS : SETTINGS).map(x => x[0]))]) { const r = dracoMesh(m, qp, 0, true), e = errors(surf, r.n, r.P, r.N, oP, oN, tcell); e.gap = NaN; row(`Draco mesh, no normals stored, pos ${qp} bits`, r, e); }
   // MPEG G-PCC reference software, geometry only (no normals, no colours), on the same Poisson points as Draco KD
   if (c.scan && fs.existsSync(tmc3Path)) {
     const o = [surf.x0, surf.y0, surf.z0], grow = (name, r) => { const e = errors(surf, r.n, r.P, r.N, oP, oN, tcell); e.nor = NaN; row(name, r, e); };
