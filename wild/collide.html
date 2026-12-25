@@ -339,7 +339,7 @@ function step() {
 
 // ============================================================ drawing (polish-free refine + 42-plane proxy + 2-sided soft shadows)
 const WGSL_COMMON = (useTex, tileShadow = false) => /* wgsl */`
-struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, sun: vec4f${tileShadow ? ', shU: vec4f, shV: vec4f, shInfo: vec4f' : ''} };
+struct U { pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f, view: vec4f, sun: vec4f${tileShadow ? ', shU: vec4f, shV: vec4f, shInfo: vec4f, shZ: vec4f' : ''} };
 // m0..m2: rows of the world-to-local rotation, w = centre. a: bound radius, map A, map B. w: weight A, weight B.
 struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, w: vec4f, col: vec4f };
 struct Hit { t: f32, n: vec3f, ok: bool };
@@ -420,16 +420,34 @@ fn partHit(pi: i32, o: vec3f, d: vec3f) -> Hit {
   h.n = P.m0.xyz * h.n.x + P.m1.xyz * h.n.y + P.m2.xyz * h.n.z; return h;
 }
 fn segDist(a: vec3f, b: vec3f) -> f32 { let ab = b - a; let t = clamp(dot(-a, ab) / max(dot(ab, ab), 1e-12), 0., 1.); let c = a + t * ab; return dot(c, c); }
+fn portalAhead(pi: i32, o: vec3f, d: vec3f, e1: vec3f, e2: vec3f, A0: vec3f, B0: vec3f, C0: vec3f, a0: vec2f, b0: vec2f, c0: vec2f, rb: f32, eps: f32) -> bool {
+  var A = A0; var B = B0; var C = C0; var a = a0; var b = b0; var c = c0;
+  var tl = -1e9; var tp = 1e9; let tol = 2e-4 * rb;
+  for (var it = 0; it < 8; it++) {
+    var m = cross(B - A, C - A); if (dot(m, d) > 0.) { m = -m; }
+    let ml = length(m); if (ml < 1e-14) { break; }
+    m /= ml; let md = min(dot(m, d), -1e-6);
+    tp = dot(m, A - o) / md;
+    if (tp <= eps) { return false; }
+    let X = sup(pi, m); let F = dot(m, X - o) / md;
+    if (F > tl) { tl = F; }
+    if (tl > eps) { return true; }
+    if (dot(X - A, m) < tol) { break; }
+    let x = vec2f(dot(X - o, e1), dot(X - o, e2));
+    if (inTri(x, a, b)) { C = X; c = x; } else if (inTri(x, b, c)) { A = X; a = x; } else { B = X; b = x; }
+  }
+  return tp > eps;
+}
 fn shadowPart(pi: i32, o: vec3f, dw: vec3f, amp: f32) -> f32 {
   let P = parts[pi]; let q = o - vec3f(P.m0.w, P.m1.w, P.m2.w);
-  let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
-  let d = normalize(vec3f(dot(P.m0.xyz, dw), dot(P.m1.xyz, dw), dot(P.m2.xyz, dw)));
-  let rb = P.a.x; let bq = dot(ol, d);
+  let rb = P.a.x; let bq = dot(q, dw);
   if (bq > rb) { return 1.; }
-  let off2 = max(dot(ol, ol) - bq * bq, 0.);
+  let off2 = max(dot(q, q) - bq * bq, 0.);
   let maxT = max(rb - bq, 0.);
   let reach = rb + amp * maxT * 1.05;
   if (off2 > reach * reach) { return 1.; }
+  let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));
+  let d = normalize(vec3f(dot(P.m0.xyz, dw), dot(P.m1.xyz, dw), dot(P.m2.xyz, dw)));
   let penBound = amp * maxT * 1.001 + 1e-5;
   let e1 = normalize(cross(d, select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(d.x) > .7))); let e2 = cross(d, e1);
   var w = vec2f(dot(ol, e1), dot(ol, e2)); if (dot(w, w) < 1e-12) { w = vec2f(1., 0.); }
@@ -464,7 +482,7 @@ fn shadowPart(pi: i32, o: vec3f, dw: vec3f, amp: f32) -> f32 {
   }
   if (hit2d) {
     var ahead = bq < -rb - 2e-3;
-    if (!ahead) { let en = enter(pi, ol, d, false); ahead = en.ok && en.t > 2e-3; }
+    if (!ahead) { ahead = portalAhead(pi, ol, d, e1, e2, A, B, C, a, b, c, rb, 2e-3); }
     if (!ahead) { return 1.; }
     if (amp <= 0.) { return 0.; }
     var poly: array<vec4f, 12>;
@@ -539,18 +557,28 @@ fn sunlight(p: vec3f, l: vec3f, own: i32) -> f32 {
     let tx = i32(floor((dot(p, u.shU.xyz) - u.shU.w) * u.shInfo.x));
     let ty = i32(floor((dot(p, u.shV.xyz) - u.shV.w) * u.shInfo.y));
     if (tx < 0 || ty < 0 || tx >= G || ty >= G) { return 1.; }
+    let useZ = u.shZ.w > .5;
+    var pZq = 0u;
+    if (useZ) {
+      let pZ = dot(p, l);
+      if (pZ > u.shZ.z) { return 1.; }
+      pZq = u32(clamp(floor((pZ - u.shZ.x) * u.shZ.y), 0., 65535.));
+    }
     let tile = shGrid[u32(ty * G + tx)]; let end = tile.x + tile.y;
     if (amp <= 0.) {
       for (var t = tile.x; t < end; t++) {
-        let i = i32(shList[t]); if (i == own) { continue; }
-        let h = partHit(i, p, l);
-        if (h.ok && h.t > 2e-3) { return 0.; }
+        let ent = shList[t];
+        if (useZ && (ent >> 16u) < pZq) { continue; }
+        let i = i32(ent & 0xffffu); if (i == own) { continue; }
+        if (shadowPart(i, p, l, 0.) <= 0.) { return 0.; }
       }
       return 1.;
     }
     var vis = 1.;
     for (var t = tile.x; t < end; t++) {
-      let i = i32(shList[t]); if (i == own) { continue; }
+      let ent = shList[t];
+      if (useZ && (ent >> 16u) < pZq) { continue; }
+      let i = i32(ent & 0xffffu); if (i == own) { continue; }
       vis = min(vis, shadowPart(i, p, l, amp));
       if (vis <= 0.) { return 0.; }
     }
@@ -559,8 +587,7 @@ fn sunlight(p: vec3f, l: vec3f, own: i32) -> f32 {
   if (amp <= 0.) {
     for (var i = 0; i < np; i++) {
       if (i == own) { continue; }
-      let h = partHit(i, p, l);
-      if (h.ok && h.t > 2e-3) { return 0.; }
+      if (shadowPart(i, p, l, 0.) <= 0.) { return 0.; }
     }
     return 1.;
   }
@@ -574,46 +601,68 @@ fn sunlight(p: vec3f, l: vec3f, own: i32) -> f32 {
 }
 `;
 const WGSL = WGSL_COMMON(false, false);
-const PROXY_DRAW = (useTex, allowShadows = true) => WGSL_COMMON(useTex, allowShadows) + /* wgsl */`
-fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(d.y * 1.4 + .15, 0., 1.)); }
+// 2-Pass Deferred Support-Map Renderer:
+//   Pass 1 (GEOM_DRAW): rasterizes 42-plane proxies with exact support-map ray entry into G-buffer (zero shadows on occluded overdraw).
+//   Pass 2 (DEFERRED_LIT): 1 fullscreen lighting + shadow pass (sunlight runs at most once per visible pixel).
+const GEOM_DRAW = (useTex) => WGSL_COMMON(useTex, false) + /* wgsl */`
+@group(0) @binding(4) var<storage, read> instIds: array<u32>;
 fn proj(p: vec3f) -> vec4f {
   let r = p - u.pos.xyz; let z = dot(r, u.fwd.xyz);
   return vec4f(dot(r, u.right.xyz) / u.right.w + u.pos.w * z, dot(r, u.up.xyz) / u.up.w, (z - .1) * 100. / 99.9, z);
 }
 struct V { @builtin(position) clip: vec4f, @location(0) p: vec3f, @location(1) @interpolate(flat) pi: u32 };
 @vertex fn vsProxy(@location(0) local: vec3f, @builtin(instance_index) k: u32) -> V {
-  let P = parts[k];
+  let pi = instIds[k];
+  let P = parts[pi];
   let wp = P.m0.xyz * local.x + P.m1.xyz * local.y + P.m2.xyz * local.z + vec3f(P.m0.w, P.m1.w, P.m2.w);
-  var o: V; o.p = wp; o.clip = proj(wp); o.pi = k; return o;
+  var o: V; o.p = wp; o.clip = proj(wp); o.pi = pi; return o;
 }
-struct Out { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 };
-@fragment fn fsProxy(v: V) -> Out {
-  var o: Out;
+struct GOut { @location(0) posId: vec4f, @location(1) norm: vec4f, @builtin(frag_depth) depth: f32 };
+@fragment fn fsGeom(v: V) -> GOut {
+  var o: GOut;
   let ro = u.pos.xyz; let rd = normalize(v.p - ro); let pi = i32(v.pi);
   let h = partHit(pi, ro, rd);
   if (!h.ok || h.t <= 1e-3) { discard; return o; }
-  let p = ro + h.t * rd; let z = dot(p - ro, u.fwd.xyz); o.depth = (z - .1) * 100. / 99.9 / z;
-  let L = normalize(u.sun.xyz); var sun = max(dot(h.n, L), 0.);
-  ${allowShadows ? 'if (u.view.w > .5 && sun > 0.) { sun *= sunlight(p + h.n * 4e-3, L, pi); }' : ''}
-  let gloss = .35; let spec = pow(max(dot(h.n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
-  let col = parts[pi].col.rgb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * h.n.y) * vec3f(.5, .58, .7)) + sun * spec;
-  let d = fract(52.9829189 * fract(dot(v.clip.xy, vec2f(.06711056, .00583715)))) - .5;
-  o.col = vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)) + d / 255., 1.); return o;
-}
-@vertex fn vsBack(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 1., 1.); }
-@fragment fn fsBack(@builtin(position) frag: vec4f) -> @location(0) vec4f {
-  let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
-  let ro = u.pos.xyz; let rd = normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz);
-  var col = sky(rd);
-  if (rd.y < -1e-5) {
-    let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.);
-    let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
-    var alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch);
-    if (max(abs(p.x), abs(p.z)) > u.sun.w) { alb *= .55; }
-    let L = normalize(u.sun.xyz); var sun = max(dot(n, L), 0.);
-    ${allowShadows ? 'if (u.view.w > .5 && sun > 0.) { sun *= sunlight(p + n * 4e-3, L, -1); }' : ''}
-    let gloss = .05; let spec = pow(max(dot(n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
-    col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
+  let p = ro + h.t * rd; let z = dot(p - ro, u.fwd.xyz);
+  o.depth = (z - .1) * 100. / 99.9 / z;
+  o.posId = vec4f(p, f32(pi));
+  o.norm = vec4f(h.n, 1.);
+  return o;
+}`;
+const DEFERRED_LIT = (useTex, allowShadows = true) => WGSL_COMMON(useTex, allowShadows) + /* wgsl */`
+@group(0) @binding(4) var gbPos: texture_2d<f32>;
+@group(0) @binding(5) var gbNorm: texture_2d<f32>;
+fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(d.y * 1.4 + .15, 0., 1.)); }
+@vertex fn vsFull(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.); }
+@fragment fn fsLit(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let xy = vec2i(frag.xy);
+  let gn = textureLoad(gbNorm, xy, 0);
+  let ro = u.pos.xyz;
+  let L = normalize(u.sun.xyz);
+  var col = vec3f(0.);
+  if (gn.w > .5) {
+    let gp = textureLoad(gbPos, xy, 0);
+    let p = gp.xyz; let pi = i32(gp.w + .5);
+    let n = normalize(gn.xyz);
+    let rd = normalize(p - ro);
+    var sun = max(dot(n, L), 0.);
+    ${allowShadows ? 'if (u.view.w > .5 && sun > 0.) { sun *= sunlight(p + n * 4e-3, L, pi); }' : ''}
+    let gloss = .35; let spec = pow(max(dot(n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
+    col = parts[pi].col.rgb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
+  } else {
+    let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
+    let rd = normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz);
+    col = sky(rd);
+    if (rd.y < -1e-5) {
+      let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.);
+      let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
+      var alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch);
+      if (max(abs(p.x), abs(p.z)) > u.sun.w) { alb *= .55; }
+      var sun = max(dot(n, L), 0.);
+      ${allowShadows ? 'if (u.view.w > .5 && sun > 0.) { sun *= sunlight(p + n * 4e-3, L, -1); }' : ''}
+      let gloss = .05; let spec = pow(max(dot(n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
+      col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
+    }
   }
   let d = fract(52.9829189 * fract(dot(frag.xy, vec2f(.06711056, .00583715)))) - .5;
   return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)) + d / 255., 1.);
@@ -788,48 +837,67 @@ async function start() {
   device = await adapter.requestDevice({ requiredFeatures: [...(stamps ? ['timestamp-query'] : []), ...(filterable ? ['float32-filterable'] : [])] });
   device.addEventListener('uncapturederror', e => console.error(e.error.message));
   const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
-  const mod = device.createShaderModule({ code: PROXY_DRAW(filterable, true) });
-  const modNoSh = device.createShaderModule({ code: PROXY_DRAW(filterable, false) });
+  const geomMod = device.createShaderModule({ code: GEOM_DRAW(filterable) });
+  const litMod = device.createShaderModule({ code: DEFERRED_LIT(filterable, true) });
+  const litNoShMod = device.createShaderModule({ code: DEFERRED_LIT(filterable, false) });
   const baseBglEntries = [
     { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
     { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
     ...(filterable ? [{ binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } }, { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} }]
       : [{ binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }])];
-  const bgl = device.createBindGroupLayout({ entries: [...baseBglEntries,
+  const bglGeom = device.createBindGroupLayout({ entries: [...baseBglEntries,
+    { binding: 4, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }] });
+  const gbEntries = [
+    { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+    { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } }];
+  const bglLit = device.createBindGroupLayout({ entries: [...baseBglEntries, ...gbEntries,
     { binding: 6, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
     { binding: 7, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }] });
-  const bglNoSh = device.createBindGroupLayout({ entries: baseBglEntries });
-  const pl = device.createPipelineLayout({ bindGroupLayouts: [bgl] }), plNoSh = device.createPipelineLayout({ bindGroupLayouts: [bglNoSh] });
+  const bglLitNoSh = device.createBindGroupLayout({ entries: [...baseBglEntries, ...gbEntries] });
+  const plGeom = device.createPipelineLayout({ bindGroupLayouts: [bglGeom] });
+  const plLit = device.createPipelineLayout({ bindGroupLayouts: [bglLit] });
+  const plLitNoSh = device.createPipelineLayout({ bindGroupLayouts: [bglLitNoSh] });
   const depthCfg = (compare, write) => ({ format: 'depth32float', depthCompare: compare, depthWriteEnabled: write });
   const pbuf = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }];
-  const drawOut = await device.createRenderPipelineAsync({ layout: pl, vertex: { module: mod, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: mod, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'back' }, depthStencil: depthCfg('less', true) });
-  const drawIn = await device.createRenderPipelineAsync({ layout: pl, vertex: { module: mod, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: mod, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'front' }, depthStencil: depthCfg('less', true) });
-  const drawBack = await device.createRenderPipelineAsync({ layout: pl, vertex: { module: mod, entryPoint: 'vsBack' }, fragment: { module: mod, entryPoint: 'fsBack', targets: [{ format }] }, primitive: { cullMode: 'none' }, depthStencil: depthCfg('less-equal', false) });
-  const drawOutNoSh = await device.createRenderPipelineAsync({ layout: plNoSh, vertex: { module: modNoSh, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: modNoSh, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'back' }, depthStencil: depthCfg('less', true) });
-  const drawInNoSh = await device.createRenderPipelineAsync({ layout: plNoSh, vertex: { module: modNoSh, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: modNoSh, entryPoint: 'fsProxy', targets: [{ format }] }, primitive: { cullMode: 'front' }, depthStencil: depthCfg('less', true) });
-  const drawBackNoSh = await device.createRenderPipelineAsync({ layout: plNoSh, vertex: { module: modNoSh, entryPoint: 'vsBack' }, fragment: { module: modNoSh, entryPoint: 'fsBack', targets: [{ format }] }, primitive: { cullMode: 'none' }, depthStencil: depthCfg('less-equal', false) });
-  const meas = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: MEASURE }) } });
+  const geomTargets = [{ format: 'rgba32float' }, { format: 'rgba16float' }];
+  const [drawGeomOut, drawGeomIn, drawLit, drawLitNoSh, meas] = await Promise.all([
+    device.createRenderPipelineAsync({ layout: plGeom, vertex: { module: geomMod, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: geomMod, entryPoint: 'fsGeom', targets: geomTargets }, primitive: { cullMode: 'back' }, depthStencil: depthCfg('less', true) }),
+    device.createRenderPipelineAsync({ layout: plGeom, vertex: { module: geomMod, entryPoint: 'vsProxy', buffers: pbuf }, fragment: { module: geomMod, entryPoint: 'fsGeom', targets: geomTargets }, primitive: { cullMode: 'front' }, depthStencil: depthCfg('less', true) }),
+    device.createRenderPipelineAsync({ layout: plLit, vertex: { module: litMod, entryPoint: 'vsFull' }, fragment: { module: litMod, entryPoint: 'fsLit', targets: [{ format }] }, primitive: { cullMode: 'none' } }),
+    device.createRenderPipelineAsync({ layout: plLitNoSh, vertex: { module: litNoShMod, entryPoint: 'vsFull' }, fragment: { module: litNoShMod, entryPoint: 'fsLit', targets: [{ format }] }, primitive: { cullMode: 'none' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: MEASURE }) } }),
+  ]);
   const buf = (size, usage) => device.createBuffer({ size, usage });
   const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
   const SH_G = 64, MAX_BODIES = 1024, MAX_PAIRS = 65536, MAX_CONTACTS = 65536, MAX_SH_REFS = 2097152, GRID_CELLS = 4096;
-  const ubo = buf(144, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), pbo = buf(96 * MAX_BODIES, ST | GPUBufferUsage.COPY_SRC), mbo = buf(maps.byteLength, ST);
+  const ubo = buf(160, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), pbo = buf(96 * MAX_BODIES, ST | GPUBufferUsage.COPY_SRC), mbo = buf(maps.byteLength, ST);
   const shGridBuf = buf(SH_G * SH_G * 8, ST), shListBuf = buf(MAX_SH_REFS * 4, ST);
+  const cpuInstIdsBuf = buf(MAX_BODIES * 4, ST), gpuInstIdsBuf = buf(MAX_BODIES * 4, ST);
+  device.queue.writeBuffer(cpuInstIdsBuf, 0, Uint32Array.from({ length: MAX_BODIES }, (_, i) => i));
+  device.queue.writeBuffer(mbo, 0, maps);
+  let mtex = null, mtexView = null;
+  if (filterable) {
+    mtex = device.createTexture({ size: [S, S, NAMES.length], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: mtex }, maps, { bytesPerRow: S * 16, rowsPerImage: S }, [S, S, NAMES.length]);
+    mtexView = mtex.createView({ dimension: '2d-array' });
+  }
+  const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   // GPU-resident rigid-body physics pipelines & buffers (zero CPU readback per frame)
   const physPrepPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_PREP(S) }), entryPoint: 'csPrep' } });
-  const physBroadPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_BROAD(S) }), entryPoint: 'csBroad' } });
-  const physGridMod = device.createShaderModule({ code: SHADER_PHYS_GRID_BROAD(S) });
+  const physBroadPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_BROAD(S, filterable) }), entryPoint: 'csBroad' } });
+  const physGridMod = device.createShaderModule({ code: SHADER_PHYS_GRID_BROAD(S, filterable) });
   const physGridCountPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridCount' } });
   const physGridScanPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridScan' } });
   const physGridFillPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridFill' } });
   const physGridBroadPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridBroad' } });
   const physIndPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_INDIRECT }), entryPoint: 'csPrepInd' } });
-  const physGjkPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_GJK(S) }), entryPoint: 'csPhysGjk' } });
-  const physEpaPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_EPA(S) }), entryPoint: 'csPhysEpa' } });
+  const physGjkPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_GJK(S, filterable) }), entryPoint: 'csPhysGjk' } });
+  const physEpaPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_EPA(S, filterable) }), entryPoint: 'csPhysEpa' } });
   const physSolveMod = device.createShaderModule({ code: SHADER_PHYS_SOLVE(S) });
   const physSolvePipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csSolveContacts' } });
   const physApplyPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csSolveApply' } });
   const physIntPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csIntegrate' } });
-  // GPU-resident 32x32 light-space shadow tile binner (zero CPU readback)
+  // GPU-resident 64x64 light-space shadow tile binner (zero CPU readback)
   const shBinMod = device.createShaderModule({ code: SHADER_GPU_SHADOW_BIN });
   const shBoundsPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShBounds' } });
   const shCountPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShCount' } });
@@ -847,21 +915,23 @@ async function start() {
   const gridCellsBuf = buf(GRID_CELLS * 8, GPUBufferUsage.STORAGE);
   const gridCursorsBuf = buf(GRID_CELLS * 4, GPUBufferUsage.STORAGE);
   const gridIdxBuf = buf(MAX_BODIES * 4, GPUBufferUsage.STORAGE);
+  const gridPosRBuf = buf(MAX_BODIES * 16, GPUBufferUsage.STORAGE);
   const shBinUbo = buf(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const shTmpBuf = buf(MAX_BODIES * 16, GPUBufferUsage.STORAGE);
   const shMetaBuf = buf(64, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   const shCountsBuf = buf(SH_G * SH_G * 4, GPUBufferUsage.STORAGE);
   const shCursorsBuf = buf(SH_G * SH_G * 4, GPUBufferUsage.STORAGE);
-  const mkBg = (pipe, arr) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: arr.map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
+  const mkBg = (pipe, arr) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: arr.map(([binding, res]) => ({ binding, resource: res instanceof GPUBuffer ? { buffer: res } : res })) });
+  const physMapEntries = smpBind => filterable ? [[2, mtexView], [smpBind, smp]] : [[2, mbo]];
   const bgPhysPrep = [mkBg(physPrepPipe, [[0, physUbo0], [1, physBodies], [2, pbo], [3, physCnts]]), mkBg(physPrepPipe, [[0, physUbo1], [1, physBodies], [2, pbo], [3, physCnts]])];
-  const bgPhysBroad = mkBg(physBroadPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physPairs], [4, physContacts], [5, physCnts]]);
+  const bgPhysBroad = mkBg(physBroadPipe, [[0, physUbo0], [1, pbo], ...physMapEntries(6), [3, physPairs], [4, physContacts], [5, physCnts]]);
   const bgGridCount = mkBg(physGridCountPipe, [[0, physUbo0], [1, pbo], [5, physCnts], [6, gridCountsBuf]]);
   const bgGridScan = mkBg(physGridScanPipe, [[6, gridCountsBuf], [7, gridCellsBuf], [8, gridCursorsBuf]]);
-  const bgGridFill = mkBg(physGridFillPipe, [[0, physUbo0], [1, pbo], [5, physCnts], [8, gridCursorsBuf], [9, gridIdxBuf]]);
-  const bgGridBroad = mkBg(physGridBroadPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physPairs], [4, physContacts], [5, physCnts], [7, gridCellsBuf], [9, gridIdxBuf]]);
+  const bgGridFill = mkBg(physGridFillPipe, [[0, physUbo0], [1, pbo], [5, physCnts], [8, gridCursorsBuf], [9, gridIdxBuf], [11, gridPosRBuf]]);
+  const bgGridBroad = mkBg(physGridBroadPipe, [[0, physUbo0], [1, pbo], ...physMapEntries(10), [3, physPairs], [4, physContacts], [5, physCnts], [7, gridCellsBuf], [9, gridIdxBuf], [11, gridPosRBuf]]);
   const bgPhysInd = mkBg(physIndPipe, [[0, physCnts], [1, physInd]]);
-  const bgPhysGjk = mkBg(physGjkPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physPairs], [4, physJobs], [5, physContacts], [6, physCnts]]);
-  const bgPhysEpa = mkBg(physEpaPipe, [[0, physUbo0], [1, pbo], [2, mbo], [3, physJobs], [4, physContacts], [5, physCnts]]);
+  const bgPhysGjk = mkBg(physGjkPipe, [[0, physUbo0], [1, pbo], ...physMapEntries(7), [3, physPairs], [4, physJobs], [5, physContacts], [6, physCnts]]);
+  const bgPhysEpa = mkBg(physEpaPipe, [[0, physUbo0], [1, pbo], ...physMapEntries(6), [3, physJobs], [4, physContacts], [5, physCnts]]);
   const bgPhysSolve = mkBg(physSolvePipe, [[0, physUbo0], [1, physBodies], [2, physContacts], [3, physCnts], [4, physAcc]]);
   const bgPhysApply = mkBg(physApplyPipe, [[0, physUbo0], [1, physBodies], [4, physAcc]]);
   const bgPhysInt = mkBg(physIntPipe, [[0, physUbo0], [1, physBodies], [5, pbo]]);
@@ -870,7 +940,7 @@ async function start() {
   const bgShScan = mkBg(shScanPipe, [[0, shBinUbo], [3, shMetaBuf], [4, shCountsBuf], [5, shCursorsBuf], [6, shGridBuf]]);
   const bgShFill = mkBg(shFillPipe, [[0, shBinUbo], [2, shTmpBuf], [3, shMetaBuf], [5, shCursorsBuf], [7, shListBuf]]);
   const opts = { shTiles: true, gridBroad: true };
-  function encodeGpuShadowBin(enc, sunDir, amp, nBodies, enabled, stampBoth = false) {
+  function encodeGpuShadowBin(enc, sunDir, amp, nBodies, enabled, stampBoth = false, stampStartOnly = false) {
     const sl = Math.hypot(sunDir[0], sunDir[1], sunDir[2]) || 1;
     const lx = sunDir[0]/sl, ly = sunDir[1]/sl, lz = sunDir[2]/sl;
     const ax = Math.abs(lx) > .7 ? 0 : 1, ay = Math.abs(lx) > .7 ? 1 : 0;
@@ -882,7 +952,9 @@ async function start() {
       lx, ly, lz, amp, ux, uy, uz, nBodies, vx, vy, vz, SH_G, shLim, 1 / Math.max(ly, .05), enabled ? 1 : 0, 0
     ]));
     const wgN = Math.max(1, Math.ceil(nBodies / 64));
-    const cp = enc.beginComputePass(stampBoth ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : {});
+    const tsCfg = stampBoth ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } }
+      : stampStartOnly ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } } : {};
+    const cp = enc.beginComputePass(tsCfg);
     cp.setPipeline(shBoundsPipe); cp.setBindGroup(0, bgShBounds); cp.dispatchWorkgroups(1);
     if (enabled && nBodies > 0) {
       cp.setPipeline(shCountPipe); cp.setBindGroup(0, bgShCount); cp.dispatchWorkgroups(wgN);
@@ -890,9 +962,29 @@ async function start() {
       cp.setPipeline(shFillPipe); cp.setBindGroup(0, bgShFill); cp.dispatchWorkgroups(wgN);
     }
     cp.end();
-    enc.copyBufferToBuffer(shMetaBuf, 0, ubo, 96, 48);
+    enc.copyBufferToBuffer(shMetaBuf, 0, ubo, 96, 64);
   }
-  let gpuSimTime = 0, gpuBodyCount = 0;
+  let gpuSimTime = 0, gpuBodyCount = 0, gpuGroups = [];
+  function rebuildGpuInstGroups() {
+    if (!world || !world.length) { gpuGroups = []; return; }
+    const n = Math.min(world.length, MAX_BODIES);
+    const byKind = new Map();
+    for (let i = 0; i < n; i++) {
+      const k = world[i].kind;
+      let arr = byKind.get(k); if (!arr) { arr = []; byKind.set(k, arr); }
+      arr.push(i);
+    }
+    const ids = new Uint32Array(n);
+    const groups = [];
+    let off = 0;
+    for (const [kind, arr] of byKind) {
+      for (let j = 0; j < arr.length; j++) ids[off + j] = arr[j];
+      groups.push({ kind, proxy: proxyFor(world[arr[0]], arr[0], true), first: off, count: arr.length });
+      off += arr.length;
+    }
+    device.queue.writeBuffer(gpuInstIdsBuf, 0, ids);
+    gpuGroups = groups;
+  }
   function syncBodiesToGpu() {
     if (!world || !world.length) return;
     gpuBodyCount = Math.min(world.length, MAX_BODIES); gpuSimTime = simTime;
@@ -913,6 +1005,7 @@ async function start() {
     device.queue.writeBuffer(physBodies, 0, d);
     device.queue.writeBuffer(pbo, 0, packParts(world.slice(0, gpuBodyCount)));
     device.queue.writeBuffer(physAcc, 0, new Uint32Array(gpuBodyCount * 10));
+    rebuildGpuInstGroups();
   }
   onResetGpu = syncBodiesToGpu;
   function encodeGpuPhysSubsteps(enc, substeps = 2, stampFirst = false, stampLast = false) {
@@ -953,18 +1046,12 @@ async function start() {
       p4.end();
     }
   }
-  let shCache = null, shUniform = [1, 0, 0, 0, 0, 1, 0, 0, 1, 1, SH_G, 0];
-  device.queue.writeBuffer(mbo, 0, maps);
-  let mtex = null;
-  if (filterable) {
-    mtex = device.createTexture({ size: [S, S, NAMES.length], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-    device.queue.writeTexture({ texture: mtex }, maps, { bytesPerRow: S * 16, rowsPerImage: S }, [S, S, NAMES.length]);
-  }
-  const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  let shCache = null, shUniform = [1, 0, 0, 0, 0, 1, 0, 0, 1, 1, SH_G, 0], shZUniform = [0, 0, 1e9, 0], cpuPackedShList = null;
   const baseBindEntries = [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } },
-    ...(filterable ? [{ binding: 2, resource: mtex.createView({ dimension: '2d-array' }) }, { binding: 3, resource: smp }] : [{ binding: 2, resource: { buffer: mbo } }])];
-  const drawBind = device.createBindGroup({ layout: bgl, entries: [...baseBindEntries, { binding: 6, resource: { buffer: shGridBuf } }, { binding: 7, resource: { buffer: shListBuf } }] });
-  const drawBindNoSh = device.createBindGroup({ layout: bglNoSh, entries: baseBindEntries });
+    ...(filterable ? [{ binding: 2, resource: mtexView }, { binding: 3, resource: smp }] : [{ binding: 2, resource: { buffer: mbo } }])];
+  const geomBindCpu = device.createBindGroup({ layout: bglGeom, entries: [...baseBindEntries, { binding: 4, resource: { buffer: cpuInstIdsBuf } }] });
+  const geomBindGpu = device.createBindGroup({ layout: bglGeom, entries: [...baseBindEntries, { binding: 4, resource: { buffer: gpuInstIdsBuf } }] });
+  let litBind = null, litBindNoSh = null;
   // 42-plane proxies: cached per static kind, updated in place for morphing bodies.
   const outer = icosphere(1).V;
   const baseReach = NAMES.map((_, l) => outer.map(n => { const o = [0, 0, 0]; sample(l, n[0], n[1], n[2], 1, o); return dot(o, n); }));
@@ -987,75 +1074,108 @@ async function start() {
     if (!rec || verts.byteLength > rec.cap) { rec?.v.destroy(); const cap = Math.max(verts.byteLength, 256 * 3 * 12); rec = { v: buf(cap, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST), cap, n: 0, hs }; dynProxies.set(bi, rec); }
     device.queue.writeBuffer(rec.v, 0, verts); rec.n = verts.length / 3; rec.hs = hs; return rec;
   }
-  let pdepth = null;
+  let pdepth = null, gbPos = null, gbNorm = null, gbPosView = null, gbNormView = null;
+  function ensureTargets(w, h) {
+    if (pdepth && pdepth.width === w && pdepth.height === h) return;
+    pdepth?.destroy(); gbPos?.destroy(); gbNorm?.destroy();
+    pdepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    gbPos = device.createTexture({ size: [w, h], format: 'rgba32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    gbNorm = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    gbPosView = gbPos.createView(); gbNormView = gbNorm.createView();
+    const gbBind = [{ binding: 4, resource: gbPosView }, { binding: 5, resource: gbNormView }];
+    litBind = device.createBindGroup({ layout: bglLit, entries: [...baseBindEntries, ...gbBind, { binding: 6, resource: { buffer: shGridBuf } }, { binding: 7, resource: { buffer: shListBuf } }] });
+    litBindNoSh = device.createBindGroup({ layout: bglLitNoSh, entries: [...baseBindEntries, ...gbBind] });
+  }
+  function encodeDeferredDraw(enc, view, dview, shOn, gpuOn, pos, dist, proxies, startStamp, endStamp) {
+    const p1 = enc.beginRenderPass({
+      colorAttachments: [
+        { view: gbPosView, clearValue: { r: 0, g: 0, b: 0, a: -1 }, loadOp: 'clear', storeOp: 'store' },
+        { view: gbNormView, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+      ],
+      depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      ...(startStamp ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } } : {}),
+    });
+    if (gpuOn) {
+      if (!gpuGroups.length) rebuildGpuInstGroups();
+      const near = dist < 4.5 * (HALF / 2.6);
+      p1.setPipeline(near ? drawGeomIn : drawGeomOut);
+      p1.setBindGroup(0, geomBindGpu);
+      for (let g = 0; g < gpuGroups.length; g++) {
+        const grp = gpuGroups[g];
+        p1.setVertexBuffer(0, grp.proxy.v);
+        p1.draw(grp.proxy.n, grp.count, 0, grp.first);
+      }
+    } else {
+      p1.setBindGroup(0, geomBindCpu);
+      for (let bi = 0; bi < world.length; bi++) {
+        const b = world[bi], x = proxies[bi];
+        const q = sub(pos, b.pos);
+        const near = len(q) < b.r * 2 + .24 && outer.every((n, k) => { const R = b.R; const lx = R[0]*q[0]+R[3]*q[1]+R[6]*q[2], ly = R[1]*q[0]+R[4]*q[1]+R[7]*q[2], lz = R[2]*q[0]+R[5]*q[1]+R[8]*q[2]; return lx*n[0]+ly*n[1]+lz*n[2] <= x.hs[k] + .24; });
+        p1.setPipeline(near ? drawGeomIn : drawGeomOut); p1.setVertexBuffer(0, x.v); p1.draw(x.n, 1, 0, bi);
+      }
+    }
+    p1.end();
+    const p2 = enc.beginRenderPass({
+      colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
+      ...(endStamp ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: 1 } } : {}),
+    });
+    p2.setPipeline(shOn ? drawLit : drawLitNoSh);
+    p2.setBindGroup(0, shOn ? litBind : litBindNoSh);
+    p2.draw(3);
+    p2.end();
+  }
   const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 2 });
   const qres = buf(16, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC), qread = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
   function frame(timed = false, repeat = 1, gpuSubsteps = 0, fixedSize = null) {
     const w = fixedSize ? fixedSize[0] : Math.max(1, Math.round(innerWidth*Math.min(devicePixelRatio, 1.5)));
     const h = fixedSize ? fixedSize[1] : Math.max(1, Math.round(innerHeight*Math.min(devicePixelRatio, 1.5)));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    if (!pdepth || pdepth.width !== w || pdepth.height !== h) { pdepth?.destroy(); pdepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); }
+    ensureTargets(w, h);
     const aspect = w/h, tan = .36, cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw)*cp, Math.sin(cam.pitch), Math.cos(cam.yaw)*cp];
     const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*(HALF/2.6)*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7*(HALF/2.6), 0], mul(back, dist));
     const shOn = $('shadows').checked, softVal = +$('soft').value, gpuOn = $('gpuPhys').checked;
     const useCpuTiles = !gpuOn && opts.shTiles !== false;
-    const useGpuTiles = gpuOn && shOn;
+    const useGpuTiles = gpuOn && shOn && opts.shTiles !== false;
     let cpuTilesOk = false;
+    shZUniform = [0, 0, 1e9, 0];
     if (shOn && useCpuTiles) {
       shCache = buildShadowTiles(world, [.45, .8, .35], softVal, b => b.pos, b => b.r, () => false, SH_G, shCache);
       shUniform = shCache.uniform;
       if (shCache.total <= MAX_SH_REFS) {
+        const sl = Math.hypot(.45, .8, .35), lx = .45/sl, ly = .8/sl, lz = .35/sl;
+        let zMin = 1e9, zMax = -1e9;
+        const zHi = new Float32Array(world.length);
+        for (let i = 0; i < world.length; i++) {
+          const b = world[i], zh = b.pos[0]*lx + b.pos[1]*ly + b.pos[2]*lz + b.r + 1e-3;
+          zHi[i] = zh; if (zh < zMin) zMin = zh; if (zh > zMax) zMax = zh;
+        }
+        const zScale = 65535 / Math.max(zMax - zMin, 1e-3);
+        const zQ = new Uint32Array(world.length);
+        for (let i = 0; i < world.length; i++) zQ[i] = Math.min(65535, Math.max(0, Math.ceil((zHi[i] - zMin) * zScale))) << 16;
+        if (!cpuPackedShList || cpuPackedShList.length < shCache.total) cpuPackedShList = new Uint32Array(Math.max(shCache.total, 4096));
+        for (let t = 0; t < shCache.total; t++) { const bi = shCache.list[t]; cpuPackedShList[t] = zQ[bi] | (bi & 0xffff); }
         device.queue.writeBuffer(shGridBuf, 0, shCache.grid);
-        if (shCache.total > 0) device.queue.writeBuffer(shListBuf, 0, shCache.list, 0, shCache.total);
+        if (shCache.total > 0) device.queue.writeBuffer(shListBuf, 0, cpuPackedShList, 0, shCache.total);
+        shZUniform = [zMin, zScale, zMax, 1];
         cpuTilesOk = true;
       }
     }
     if (!gpuOn) device.queue.writeBuffer(pbo, 0, packParts(world));
     device.queue.writeBuffer(ubo, 0, new Float32Array([...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), softVal,
-      w, h, world.length, shOn ? 1 : 0, .45, .8, .35, HALF, ...shUniform.slice(0, 11), cpuTilesOk ? shUniform[11] : 0]));
-    const proxies = world.map((b, bi) => proxyFor(b, bi, gpuOn));
+      w, h, world.length, shOn ? 1 : 0, .45, .8, .35, HALF, ...shUniform.slice(0, 11), cpuTilesOk ? shUniform[11] : 0, ...shZUniform]));
+    const proxies = gpuOn ? null : world.map((b, bi) => proxyFor(b, bi, false));
     const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView(), dview = pdepth.createView();
     if (gpuOn && gpuSubsteps > 0) encodeGpuPhysSubsteps(enc, gpuSubsteps, timed && repeat === 0, timed && repeat === 0);
     let binStamped = false;
     if (useGpuTiles) {
       const binStart = timed && gpuSubsteps === 0 && repeat === 1;
-      if (binStart) {
-        const sl = Math.hypot(.45, .8, .35), lx = .45/sl, ly = .8/sl, lz = .35/sl;
-        const ax = Math.abs(lx) > .7 ? 0 : 1, ay = Math.abs(lx) > .7 ? 1 : 0;
-        let ux = -lz*ay, uy = lz*ax, uz = lx*ay - ly*ax; const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
-        const vx = ly*uz - lz*uy, vy = lz*ux - lx*uz, vz = lx*uy - ly*ux;
-        const shLim = Math.min(opts.maxShRefs ?? MAX_SH_REFS, MAX_SH_REFS);
-        device.queue.writeBuffer(shBinUbo, 0, new Float32Array([lx, ly, lz, softVal, ux, uy, uz, gpuBodyCount, vx, vy, vz, SH_G, shLim, 1 / Math.max(ly, .05), 1, 0]));
-        const wgN = Math.max(1, Math.ceil(gpuBodyCount / 64));
-        const cp = enc.beginComputePass({ timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } });
-        cp.setPipeline(shBoundsPipe); cp.setBindGroup(0, bgShBounds); cp.dispatchWorkgroups(1);
-        cp.setPipeline(shCountPipe); cp.setBindGroup(0, bgShCount); cp.dispatchWorkgroups(wgN);
-        cp.setPipeline(shScanPipe); cp.setBindGroup(0, bgShScan); cp.dispatchWorkgroups(1);
-        cp.setPipeline(shFillPipe); cp.setBindGroup(0, bgShFill); cp.dispatchWorkgroups(wgN);
-        cp.end();
-        enc.copyBufferToBuffer(shMetaBuf, 0, ubo, 96, 48);
-        binStamped = true;
-      } else {
-        encodeGpuShadowBin(enc, [.45, .8, .35], softVal, gpuBodyCount, true, false);
-      }
+      encodeGpuShadowBin(enc, [.45, .8, .35], softVal, gpuBodyCount, true, false, binStart);
+      if (binStart) binStamped = true;
     }
-    const pOut = shOn ? drawOut : drawOutNoSh, pIn = shOn ? drawIn : drawInNoSh, pBack = shOn ? drawBack : drawBackNoSh;
     for (let r = 0; r < repeat; r++) {
       const startStamp = timed && r === 0 && gpuSubsteps === 0 && !binStamped;
       const endStamp = timed && r === repeat - 1;
-      const stamp = (startStamp || endStamp) ? { timestampWrites: { querySet: qs, ...(startStamp ? { beginningOfPassWriteIndex: 0 } : {}), ...(endStamp ? { endOfPassWriteIndex: 1 } : {}) } } : {};
-      const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...stamp });
-      p.setBindGroup(0, shOn ? drawBind : drawBindNoSh);
-      for (let bi = 0; bi < world.length; bi++) {
-        const b = world[bi], x = proxies[bi];
-        let near = false;
-        if (!gpuOn) {
-          const q = sub(pos, b.pos);
-          near = len(q) < b.r * 2 + .24 && outer.every((n, k) => { const R = b.R; const lx = R[0]*q[0]+R[3]*q[1]+R[6]*q[2], ly = R[1]*q[0]+R[4]*q[1]+R[7]*q[2], lz = R[2]*q[0]+R[5]*q[1]+R[8]*q[2]; return lx*n[0]+ly*n[1]+lz*n[2] <= x.hs[k] + .24; });
-        } else { near = dist < 4.5 * (HALF / 2.6); }
-        p.setPipeline(near ? pIn : pOut); p.setVertexBuffer(0, x.v); p.draw(x.n, 1, 0, bi);
-      }
-      p.setPipeline(pBack); p.draw(3); p.end();
+      encodeDeferredDraw(enc, view, dview, shOn, gpuOn, pos, dist, proxies, startStamp, endStamp);
     }
     if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
     device.queue.submit([enc.finish()]);
@@ -1112,24 +1232,21 @@ async function start() {
     const renderOffMs = await timeRend(false, 0, 0);
     const renderHardMs = await timeRend(true, 0, 0);
     const renderSoftMs = await timeRend(true, 0.06, 0);
-    // Combined: 2 GPU physics substeps + GPU shadow tile bin + soft render in one encoder (0 CPU readback)
+    // Combined: 2 GPU physics substeps + GPU shadow tile bin + deferred soft render in one encoder (0 CPU readback)
     const combinedSoftMs = await (async () => {
       $('shadows').checked = true; $('soft').value = '0.06';
       const v = [];
       const aspect = w/h, tan = .36, cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw)*cp, Math.sin(cam.pitch), Math.cos(cam.yaw)*cp];
       const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*(HALF/2.6)*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7*(HALF/2.6), 0], mul(back, dist));
       device.queue.writeBuffer(ubo, 0, new Float32Array([...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), 0.06,
-        w, h, world.length, 1, .45, .8, .35, HALF, ...shUniform.slice(0, 11), 0]));
-      const proxies = world.map((b, bi) => proxyFor(b, bi, true));
+        w, h, world.length, 1, .45, .8, .35, HALF, ...shUniform.slice(0, 11), 0, 0, 0, 1e9, 0]));
+      ensureTargets(w, h);
       for (let i = 0; i < nFrames + 3; i++) {
         const enc = device.createCommandEncoder();
         encodeGpuPhysSubsteps(enc, 2, true, false);
         encodeGpuShadowBin(enc, [.45, .8, .35], 0.06, gpuBodyCount, true, false);
         const view = ctx.getCurrentTexture().createView(), dview = pdepth.createView();
-        const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, timestampWrites: { querySet: qs, endOfPassWriteIndex: 1 } });
-        p.setBindGroup(0, drawBind);
-        for (let bi = 0; bi < world.length; bi++) { p.setPipeline(drawOut); p.setVertexBuffer(0, proxies[bi].v); p.draw(proxies[bi].n, 1, 0, bi); }
-        p.setPipeline(drawBack); p.draw(3); p.end();
+        encodeDeferredDraw(enc, view, dview, true, true, pos, dist, null, false, true);
         enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16);
         device.queue.submit([enc.finish()]);
         await qread.mapAsync(GPUMapMode.READ); const q = new BigUint64Array(qread.getMappedRange().slice(0)); qread.unmap();
@@ -1384,7 +1501,7 @@ async function start() {
     }
     frame(false, 1, gpuSteps);
     if (ms > statAt) { statAt = ms+500; $('stats').textContent = gpuOn
-      ? `${Math.round(1000/avg)} frames per second\n${world.length} bodies (100% GPU physics, 0 readback)\nOrange bodies morph live on GPU.`
+      ? `${Math.round(1000/avg)} frames per second\n${world.length} bodies (GPU-resident physics, 0 readback)\nOrange bodies morph live on GPU.`
       : `${Math.round(1000/avg)} frames per second\n${world.length} bodies, ${nc} contacts\ncollision and response ${physMs.toFixed(1)} ms a frame (runs on the CPU)\nOrange bodies change shape while they move.`; }
   }
   const quiet = f => async (...a) => { busy = true; try { return await f(...a); } finally { busy = false; } };
