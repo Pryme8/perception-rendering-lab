@@ -38,6 +38,7 @@
   <label class="check"><input type="checkbox" id="emitOn" checked>Glowing bodies + neighbour shadows</label>
   <label class="check"><input type="checkbox" id="bounceOn" checked>Bounced colour bleed (16³ grid)</label>
   <label class="check"><input type="checkbox" id="reflOn" checked>Mirror reflections (1–2 bounces)</label>
+  <label class="check"><input type="checkbox" id="morphOn" checked>Morphing shapes (about 1 in 7)</label>
   <button id="drop">Drop again</button>
   <div id="stats">Booting…</div>
 </div>
@@ -309,6 +310,15 @@ async function start() {
     device.queue.writeBuffer(v, 0, verts);
     return { v, n: verts.length / 3 };
   });
+  // Morphing bodies blend two support maps, S = (1 - t) S_A + t S_B. Along any direction the blend reaches no further than the larger of
+  // the two, so one proxy that bounds every shape bounds every blend. It is drawn for all morphing bodies.
+  {
+    const hs = outer.map(n => Math.max(...SHAPE_NAMES.map((_, l) => { const p = sampleMap(l, n[0], n[1], n[2]); return dot(p, n); })) + 3e-3);
+    const verts = polytope(outer, hs, Math.max(...bounds) * 2);
+    const v = buf(verts.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
+    device.queue.writeBuffer(v, 0, verts);
+    shapeProxies.push({ v, n: verts.length / 3 });
+  }
 
   // ---- Plain-lit 162-vert triangle scale reference meshes ----
   const ico = icosphere(2);
@@ -409,7 +419,7 @@ async function start() {
   }
 
   // ---- Scene state & reset ----
-  let nBodies = 1024, nEmit = 48, HALF = 8.2, simTime = 0, shapeGroups = [];
+  let nBodies = 1024, nEmit = 48, HALF = 8.2, simTime = 0, shapeGroups = [], nMorph = 0;
   const SUN_DIR = norm([0.48, 0.82, 0.34]);
   const SOFT_AMP = 0.055;
   const EMIT_SCALE = 1.65, BOUNCE_SCALE = 1.35;
@@ -426,7 +436,7 @@ async function start() {
     const partsData = new Float32Array(nBodies * 24);
     const matsData = new Float32Array(nBodies * 8);
     const emitIds = new Uint32Array(MAX_EMITS);
-    const byShape = SHAPE_NAMES.map(() => []);
+    const byShape = [...SHAPE_NAMES.map(() => []), []], morphOn = $('morphOn').checked; nMorph = 0;
 
     // Spread glowing bodies evenly through the initial spawn layers so they mix into the whole pile
     const emitStep = Math.max(1, Math.floor(nBodies / nEmit));
@@ -439,8 +449,12 @@ async function start() {
       const isMirror = !isEmitter && (rnd() < 0.16);
       // ~78% balls, ~22% mixed convex shapes; emitters are always balls for clean spherical area light
       const layer = isEmitter ? 0 : (rnd() < 0.78 ? 0 : 1 + Math.floor(rnd() * (SHAPE_NAMES.length - 1)));
-      byShape[layer].push(i);
-      const r = bounds[layer];
+      // About one body in seven changes shape continuously (never a glowing one). Chosen by a hash of the index, not by rnd(), so the
+      // rest of the scene is the same with morphing on or off.
+      const isMorph = morphOn && !isEmitter && ((Math.imul(i, 2654435761) >>> 8) % 100) < 15;
+      const layerB = isMorph ? (layer + 1 + (i % (SHAPE_NAMES.length - 1))) % SHAPE_NAMES.length : 0;
+      byShape[isMorph ? SHAPE_NAMES.length : layer].push(i); if (isMorph) nMorph++;
+      const r = isMorph ? Math.max(bounds[layer], bounds[layerB]) : bounds[layer];
       const mass = Math.max(0.4, (4/3) * Math.PI * r * r * r);
       const im = 1 / mass, iI = 1 / (0.4 * mass * r * r);
 
@@ -470,10 +484,10 @@ async function start() {
 
       bodiesData.set([
         px, py, pz, r, q[0], q[1], q[2], q[3], vx, vy, vz, im, 0, 0, 0, iI,
-        layer, 0, 0, 0, 1, 0, r, 0, alb[0], alb[1], alb[2], 0,
+        layer, layerB, isMorph ? 4 : 0, isMorph ? (i * .37) % 6.283 : 0, 1, 0, isMorph ? bounds[layer] : r, isMorph ? bounds[layerB] : 0, alb[0], alb[1], alb[2], 0,
       ], i * 28);
       for (let row = 0; row < 3; row++) partsData.set([R[row], R[3+row], R[6+row], [px, py, pz][row]], i*24 + row*4);
-      partsData.set([r, layer, 0, 0, 1, 0, 0, 0, alb[0], alb[1], alb[2], 0], i*24 + 12);
+      partsData.set([isMorph ? bounds[layer] : r, layer, layerB, 0, 1, 0, 0, 0, alb[0], alb[1], alb[2], 0], i*24 + 12);
       matsData.set([emitCol[0], emitCol[1], emitCol[2], mirFlag, alb[0], alb[1], alb[2], r], i * 8);
     }
     nEmit = eCursor;
@@ -481,7 +495,7 @@ async function start() {
     const ids = new Uint32Array(nBodies);
     shapeGroups = [];
     let off = 0;
-    for (let l = 0; l < SHAPE_NAMES.length; l++) {
+    for (let l = 0; l < byShape.length; l++) {
       const arr = byShape[l];
       if (!arr.length) continue;
       for (let j = 0; j < arr.length; j++) ids[off + j] = arr[j];
@@ -1070,6 +1084,7 @@ async function start() {
 
   // ---- Controls & URL params ----
   $('bodyCount').addEventListener('change', () => resetScene());
+  $('morphOn').addEventListener('change', () => resetScene());
   $('drop').addEventListener('click', () => resetScene());
   let drag = null;
   canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; });
@@ -1086,6 +1101,7 @@ async function start() {
   if (q.has('emit')) $('emitOn').checked = q.get('emit') !== '0';
   if (q.has('bounce')) $('bounceOn').checked = q.get('bounce') !== '0';
   if (q.has('refl')) $('reflOn').checked = q.get('refl') !== '0';
+  if (q.has('morph')) $('morphOn').checked = q.get('morph') !== '0';
   if (q.has('yaw')) cam.yaw = +q.get('yaw');
   if (q.has('pitch')) cam.pitch = +q.get('pitch');
   if (q.has('zoom')) cam.zoom = +q.get('zoom');

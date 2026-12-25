@@ -781,3 +781,18 @@ Stability, 1,024 bodies, 600 frames: no NaN, none out of bounds, pile stays acti
 Approximate or faked: bounce uses sphere form factors (bounding spheres for the non-ball shapes) and one colour per body; emitted light has a distance cut-off and a reduced neighbour search that can miss an occluder; reflections stop at two bounces; the stirring is a synthetic force. Not checked: accuracy and stability at 4,096, the fallback without filterable float textures.
 
 Also merged, parked and unmeasured: morphing support maps (`wild/collide.html`, `wild/gpu-physics.js`, switches off by default; `col.morphBench` and three other hooks exist). The orchestrator did not run them or re-check `col.gpuWorldBench` after this change.
+
+### 2026-12-25, morphing bodies in the ball scene (orchestrator; `wild/balls.html`, checkbox "Morphing shapes", `?morph=0` turns it off; `balls.bench()`, `balls.accuracy()`, `balls.stability()`, one run)
+
+About 15% of the non-glowing bodies (chosen by a hash of the index, so the rest of the scene is unchanged) blend two of the six support maps with a sine in time, S = (1 - t) S_A + t S_B. The physics already supported this (mode 4 in `csPrep`); the scene needed only the body fields and one extra bounding proxy for drawing, which bounds every shape and therefore every blend. Drawing, collision, shadows, bounce and reflections all read the blended map; no mesh is rebuilt. The identity is textbook (support function of a Minkowski combination).
+
+GPU ms, medians of 40 frames, morphing on (off, from the previous entry, in brackets):
+
+| Bodies | Size | Physics | Glowing bodies | Reflections | Total |
+|---|---|---|---|---|---|
+| 256 | 1280 by 800 | 1.05 (1.05) | 2.36 (1.57) | 0.79 (0.59) | 4.8 (3.9) |
+| 1,024 | 1280 by 800 | 1.05 (1.05) | 2.69 (1.70) | 1.11 (0.92) | 5.5 (4.5) |
+| 1,024 | 1920 by 1080 | 1.05 (1.05) | 4.13 (2.75) | 1.77 (1.51) | 8.0 (7.1) |
+| 4,096 | 1920 by 1080 | 1.38 (1.38) | 4.46 (3.08) | 3.21 (3.15) | 11.2 (11.7) |
+
+Physics cost does not change. Light from the glowing bodies costs about half as much again, because a morphing body is never on the exact-sphere path when it blocks light. The 4,096 total is within run-to-run noise of the unmorphed one. Accuracy against the slow reference, 1,024 bodies: RGB RMS 0.051 overall, 0.139 on mirrors, 0.056 matte (0.052, 0.146, 0.054 without morphing). 600 frames: no NaN, none out of bounds, about 5,300 contacts, still frame repeats exactly. Looked at live: in-between shapes (rounded boxes, pill-cylinders) collide and are lit; no artefacts seen in two screenshots. Not checked: the plain-triangle view with morphing bodies (it draws fixed meshes), agreement of drawn shape and collider on morphing bodies, the parked `col.morphBench` comparison against re-meshed triangles.
