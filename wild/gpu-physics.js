@@ -658,13 +658,19 @@ fn csShCount(@builtin(global_invocation_id) id: vec3u) {
   let t = shTmp[i];
   let m0 = shMeta[0]; let m1 = shMeta[1]; let m2 = shMeta[2];
   let G = i32(m2.z);
+  let cellU = 1. / m2.x; let cellV = 1. / m2.y; let r2 = t.z * t.z;
   let x0 = clamp(i32(floor((t.x - t.z - m0.w) * m2.x)), 0, G - 1);
   let x1 = clamp(i32(floor((t.x + t.z - m0.w) * m2.x)), 0, G - 1);
   let y0 = clamp(i32(floor((t.y - t.z - m1.w) * m2.y)), 0, G - 1);
   let y1 = clamp(i32(floor((t.y + t.z - m1.w) * m2.y)), 0, G - 1);
   for (var y = y0; y <= y1; y++) {
+    let by0 = m1.w + f32(y) * cellV; let dy = t.y - clamp(t.y, by0, by0 + cellV);
+    let dy2 = dy * dy; if (dy2 > r2) { continue; }
     let row = y * G;
-    for (var x = x0; x <= x1; x++) { atomicAdd(&shCounts[u32(row + x)], 1u); }
+    for (var x = x0; x <= x1; x++) {
+      let bx0 = m0.w + f32(x) * cellU; let dx = t.x - clamp(t.x, bx0, bx0 + cellU);
+      if (dx * dx + dy2 <= r2) { atomicAdd(&shCounts[u32(row + x)], 1u); }
+    }
   }
 }
 
@@ -705,15 +711,21 @@ fn csShFill(@builtin(global_invocation_id) id: vec3u) {
   if (m2.w < .5) { return; }
   let t = shTmp[i];
   let G = i32(m2.z); let maxRefs = u32(sb.opt.x);
+  let cellU = 1. / m2.x; let cellV = 1. / m2.y; let r2 = t.z * t.z;
   let x0 = clamp(i32(floor((t.x - t.z - m0.w) * m2.x)), 0, G - 1);
   let x1 = clamp(i32(floor((t.x + t.z - m0.w) * m2.x)), 0, G - 1);
   let y0 = clamp(i32(floor((t.y - t.z - m1.w) * m2.y)), 0, G - 1);
   let y1 = clamp(i32(floor((t.y + t.z - m1.w) * m2.y)), 0, G - 1);
   for (var y = y0; y <= y1; y++) {
+    let by0 = m1.w + f32(y) * cellV; let dy = t.y - clamp(t.y, by0, by0 + cellV);
+    let dy2 = dy * dy; if (dy2 > r2) { continue; }
     let row = y * G;
     for (var x = x0; x <= x1; x++) {
-      let slot = atomicAdd(&shCursors[u32(row + x)], 1u);
-      if (slot < maxRefs) { shList[slot] = i; }
+      let bx0 = m0.w + f32(x) * cellU; let dx = t.x - clamp(t.x, bx0, bx0 + cellU);
+      if (dx * dx + dy2 <= r2) {
+        let slot = atomicAdd(&shCursors[u32(row + x)], 1u);
+        if (slot < maxRefs) { shList[slot] = i; }
+      }
     }
   }
 }
