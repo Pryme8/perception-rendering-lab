@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import { createLazPerf } from 'laz-perf';
 import { encodeIco, encodeGrid, decode as decodeBaseline } from './resample_baseline.mjs';
+import { loadScans, gpcc, tmc3Path } from './scan_cases.mjs';
 process.env.RSI5_NO_RUN = '1';
 const S = await import('./subdiv_compress.mjs');
 const { cases, buildPoissonBase, octEncI16, octDecI16, toU8Col, dracoEncMod: E, dracoDecMod: D, FIT } = S;
@@ -101,9 +102,9 @@ function rsi5(c, posBits = 16, norBits = 16, fast = false) {
 }
 
 // Wrap a triangle mesh into a snapping surface with point-to-mesh error evaluation
-function wrapMeshSurf(name, m) {
+function wrapMeshSurf(name, m, GG = 24) {
   const { pos, nor, col, tris, nT } = m;
-  const HALF = 1.5, x0 = -HALF, y0 = -HALF, z0 = -HALF, span = 2 * HALF, GG = 24, inv = GG / span;
+  const HALF = 1.5, x0 = -HALF, y0 = -HALF, z0 = -HALF, span = 2 * HALF, inv = GG / span;
   const grids = [Array.from({ length: GG * GG }, () => []), Array.from({ length: GG * GG }, () => []), Array.from({ length: GG * GG }, () => [])];
   const cdf = new Float64Array(nT), fNor = new Float64Array(nT * 3);
   let totalArea = 0;
@@ -316,7 +317,10 @@ const RSI5_SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], 
 const RSI5_FAST_SETTINGS = [[12, 8], [14, 10], [16, 10]];
 const row = (name, r, e) => console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} |`);
 
-for (const c of [...cases.filter(c => c.target === 12000 && c.meshRef), ...realCases]) {
+// RD_SCANS=bunny,armadillo runs the standard scanned meshes instead (see scan_cases.mjs), at three settings, with G-PCC rows.
+const scanCases = process.env.RD_SCANS ? loadScans(process.env.RD_SCANS.split(','), FIT).map(s => ({ label: s.label, surf: wrapMeshSurf(s.label, s.mesh, s.grid), meshRef: s.mesh, target: s.mesh.nV, lv0: 600, scan: true })) : null;
+const SCAN_SETTINGS = [[12, 10], [14, 10], [16, 10]];
+for (const c of scanCases ?? [...cases.filter(c => c.target === 12000 && c.meshRef), ...realCases]) {
   const { surf, meshRef: m } = c, cell = Math.sqrt(surf.area / c.target) * 2;
   console.log(`\n### ${c.label}\n\n| Method | points | file KB | B/pt | surface err RMS % | max % | normal err RMS deg | dec ms |\n|---|---:|---:|---:|---:|---:|---:|---:|`);
   // truth for mesh surfaces: a dense sampling of the mesh with its interpolated normals
@@ -325,12 +329,12 @@ for (const c of [...cases.filter(c => c.target === 12000 && c.meshRef), ...realC
     for (let i = 0; i < K; i++) { const q = surf.sampleWithAttrs(rnd); oP.set(q.p, i * 3); oN.set(q.n, i * 3); } }
   const tcell = surf.isMesh ? Math.sqrt(surf.area / 400000) * 3 : cell;
   let r5Full = null;
-  for (const [qp, qn] of RSI5_SETTINGS) {
+  for (const [qp, qn] of c.scan ? SCAN_SETTINGS : RSI5_SETTINGS) {
     const r5 = rsi5(c, qp, qn, false);
-    if (qp === 16 && qn === 16) r5Full = r5;
+    if (qp === 16 && (qn === 16 || c.scan)) r5Full = r5;
     row(`**RSI5, pos ${qp} bits, normal ${qn}**`, r5, errors(surf, r5.n, r5.P, r5.N, oP, oN, tcell));
   }
-  for (const [qp, qn] of RSI5_FAST_SETTINGS) {
+  for (const [qp, qn] of c.scan ? [[14, 10]] : RSI5_FAST_SETTINGS) {
     const r5f = rsi5(c, qp, qn, true);
     row(`**RSI5-Fast, pos ${qp} bits, normal ${qn}**`, r5f, errors(surf, r5f.n, r5f.P, r5f.N, oP, oN, tcell));
   }
@@ -347,6 +351,13 @@ for (const c of [...cases.filter(c => c.target === 12000 && c.meshRef), ...realC
   }
   const pois = buildPoissonBase(surf, r5Full.n, 11), n = pois.n, pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Uint8Array(n * 3);
   for (let i = 0; i < n; i++) { pos.set(pois.posF.subarray(i*3, i*3+3), i * 3); nor.set(octDecI16(pois.recs[i*8+3], pois.recs[i*8+4]), i * 3); col.set([pois.recs[i*8+5], pois.recs[i*8+6], pois.recs[i*8+7]], i * 3); }
-  for (const [qp, qn] of SETTINGS) { const r = dracoKD(pos, nor, col, n, qp, qn); row(`Draco KD, pos ${qp} bits, normal ${qn}`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
-  for (const [qp, qn] of SETTINGS) { const r = dracoMesh(m, qp, qn); row(`Draco mesh, pos ${qp} bits, normal ${qn}`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
+  for (const [qp, qn] of c.scan ? SCAN_SETTINGS : SETTINGS) { const r = dracoKD(pos, nor, col, n, qp, qn); row(`Draco KD, pos ${qp} bits, normal ${qn}`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
+  for (const [qp, qn] of c.scan ? SCAN_SETTINGS : SETTINGS) { const r = dracoMesh(m, qp, qn); row(`Draco mesh, pos ${qp} bits, normal ${qn}`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
+  // MPEG G-PCC reference software, geometry only (no normals, no colours), on the same Poisson points as Draco KD
+  if (c.scan && fs.existsSync(tmc3Path)) {
+    const o = [surf.x0, surf.y0, surf.z0], grow = (name, r) => { const e = errors(surf, r.n, r.P, r.N, oP, oN, tcell); e.nor = NaN; row(name, r, e); };
+    for (const b of [10, 11, 12, 14]) grow(`G-PCC octree, positions only, ${b} bits`, gpcc(pos, n, b, o, surf.span));
+    // trisoup (G-PCC's surface mode) needs a dense voxelisation, so it is fed the 400,000 surface samples, not the Poisson points
+    for (const [b, t] of [[9, 2], [9, 3], [10, 3]]) grow(`G-PCC trisoup, node ${2 ** t}, ${b}-bit grid, dense input, positions only`, gpcc(oP, 400000, b, o, surf.span, [`--trisoupNodeSizeLog2=${t}`]));
+  }
 }
