@@ -1963,6 +1963,41 @@ async function start() {
     return out;
   }
 
+  // Flicker that is the periphery's own, not the scene's. Under a slow orbit each mode's picture minus the full-detail picture of the same
+  // frame is an error image; it is averaged over blocks about the size of the smallest detail the assumed viewer resolves there (4, 8, 16
+  // pixels at 2 to 5, 5 to 10 and over 10 degrees) and the mean absolute change of that block error from one frame to the next is
+  // reported, with the mean absolute block error itself. Scene motion cancels; error that is fine-grained inside a block averages out;
+  // error that jumps a whole block at a time stays. Luminance 0 to 1, times 1000. A model, no viewers.
+  async function flickerPooled(w = 1920, h = 1080, gaze = [.5, .5], stepDeg = .2, frames = 30) {
+    const keepW = canvas.width, keepH = canvas.height, keepAnim = $('anim').checked, keepFov = { ...opts.fov }, keepYaw = cam.yaw;
+    $('anim').checked = false; canvas.width = w; canvas.height = h; ensureScreen(w, h);
+    const c2 = new OffscreenCanvas(w, h), g2 = c2.getContext('2d', { willReadFrequently: true });
+    const ppd = opts.fov.ppd, gx = gaze[0] * w, gy = gaze[1] * h, B = [4, 8, 16], lo = [2, 5, 10], hi = [5, 10, 1e9];
+    const reduce = L => B.map(b => { const bw = Math.ceil(w / b), bh = Math.ceil(h / b), o = new Float32Array(bw * bh);
+      for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) { let sm = 0, c = 0;
+        for (let y = by * b; y < Math.min(h, by * b + b); y++) for (let x = bx * b; x < Math.min(w, bx * b + b); x++) { sm += L[y*w+x]; c++; }
+        o[by*bw+bx] = sm / c; } return o; });
+    const inBand = B.map((b, k) => { const bw = Math.ceil(w / b), bh = Math.ceil(h / b), m = new Uint8Array(bw * bh);
+      for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) { const e = Math.hypot(bx * b + b / 2 - gx, by * b + b / 2 - gy) / ppd; m[by*bw+bx] = e >= lo[k] && e < hi[k] ? 1 : 0; } return m; });
+    const run = async cfg => { Object.assign(opts.fov, { on: false, vrs: 0, fill: 0, skipR2Ecc: 0, cap: 1.8 }, cfg, { x: gaze[0], y: gaze[1] });
+      cam.yaw = keepYaw; shadowDirty = true; giFrames = $('gi').checked ? 10 : 0; giReset = true;
+      for (let i = 0; i < 14; i++) render(false, false, w, h);
+      await device.queue.onSubmittedWorkDone(); const out = [];
+      for (let f = 0; f < frames; f++) { cam.yaw = keepYaw + f * stepDeg * Math.PI / 180; render(false, false, w, h); g2.drawImage(canvas, 0, 0); await device.queue.onSubmittedWorkDone();
+        const d = g2.getImageData(0, 0, w, h).data, L = new Float32Array(w * h);
+        for (let i = 0; i < w * h; i++) L[i] = (.2126 * d[i*4] + .7152 * d[i*4+1] + .0722 * d[i*4+2]) / 255; out.push(reduce(L)); }
+      return out; };
+    const ref = await run({});
+    const score = V => B.map((b, k) => { let chg = 0, err = 0, n = 0; const m = inBand[k];
+      for (let i = 0; i < m.length; i++) { if (!m[i]) continue; n++; let pe = 0;
+        for (let f = 0; f < frames; f++) { const e = V[f][k][i] - ref[f][k][i]; err += Math.abs(e); if (f) chg += Math.abs(e - pe); pe = e; } }
+      return { change: +(1000 * chg / (n * (frames - 1))).toFixed(3), error: +(1000 * err / (n * frames)).toFixed(3) }; });
+    const cfgs = { repeat: {}, copy: { vrs: 1, fill: 0 }, filter: { vrs: 1, fill: 1 }, noise: { vrs: 1, fill: 2 }, thin18: { on: true, cap: 1.8 }, thin18noise: { on: true, cap: 1.8, vrs: 1, fill: 2 } }, rows = {};
+    for (const [k, c] of Object.entries(cfgs)) rows[k] = score(await run(c));
+    Object.assign(opts.fov, keepFov); cam.yaw = keepYaw; $('anim').checked = keepAnim; canvas.width = keepW; canvas.height = keepH; ensureScreen(keepW, keepH); shadowDirty = true;
+    return { scene: curName, w, h, stepDeg, frames, bands: ['2 to 5 deg, 4 px', '5 to 10 deg, 8 px', 'over 10 deg, 16 px'], rows };
+  }
+
   function buildCurrentTriWorldPos(sc) {
     const soups = sc.refSoups;
     if (!soups || !soups.some(Boolean)) return sc.triWorldPos;
@@ -2139,7 +2174,7 @@ async function start() {
         `Screen+Sh VRAM: ${((canvas.width*canvas.height*4 + SH_RES*SH_RES*4)/1048576).toFixed(1)} MB (zero MRT stack)`;
     }
   }
-  window.eng = { loadScene, bench, fovCompare, statCompare, vrsCompare, flickerCompare, runVrsSuite, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
+  window.eng = { loadScene, bench, fovCompare, flickerPooled, statCompare, vrsCompare, flickerCompare, runVrsSuite, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
   requestAnimationFrame(loop);
 }
 start().catch(e => { console.error(e); fail(e.message); });

@@ -743,3 +743,17 @@ Orchestrator's run (GPU ms, still scene total, resolve in brackets; everything r
 Pooled statistics on the town (contrast, 4 px, 12 px, % difference): filter 4.9, 32.2, 17.5; noise 3.2, 21.0, 11.8; thinning 1.8 + noise 3.2, 19.5, 11.6 (mean luminance off by 0.002); thinning 3 + noise 5.7, 21.8, 16.9. On `show`: noise 1.6, 29.7, 12.1 against filter 1.8, 31.9, 13.3. Frame-to-frame change over the periphery: town full 0.00484, filter 0.00402, noise 0.00656, thinning + noise 0.00651 (2 to 5 deg 0.0216 to 0.0235 against 0.0269 for full; 5 to 10 deg 0.0187 against 0.0115); `show` full 0.00075, noise 0.00154. The second agent's figures agree with these within 0.1 ms and to the digit on statistics and flicker. Off-state rows unchanged from the two previous commits.
 
 Reading. The combination gives 1.7 times on `show` and 2.25 times on the town for a still scene (2.6 with the second round skipped, 3.1 at ratio 3), where either part alone gave 1.2 to 1.5. Against the previous entry the noise is steadier (town 1.35 times full instead of 2.0) and recovers less (3.2 / 21 / 11.8 instead of 2.2 / 17.2 / 9.5): a trade, not a free gain. The fewer-pixels modes alone are slower than in the previous entry (town copy 1.15 against 1.05 ms, `show` 0.83 against 0.74); not explained. Thinning alone keeps the town's statistics better (2.4 / 9.6 / 7.8) than thinning plus the periphery does. Still about 7 to 9 times the town's textured triangles (0.066 ms). Not checked: f32 path, `measureAccuracy`, a moving gaze, byte identity of the off state.
+
+### 2026-12-25, a flicker measure that can rank the periphery fills (orchestrator; `eng.flickerPooled()`, 1080p, gaze centre, orbit 0.2 deg a frame, 30 frames, base pose, one run)
+
+Each mode's picture minus the full-detail picture of the same frame is averaged over blocks of 4, 8 and 16 pixels (2 to 5, 5 to 10, over 10 degrees); the number is the mean absolute change of that block error between consecutive frames, times 1000 (luminance 0 to 1). Scene motion cancels. A repeat of full detail gives 0.
+
+| Mode | show: 2 to 5, 5 to 10, over 10 deg | town: 2 to 5, 5 to 10, over 10 deg |
+|---|---|---|
+| copy | 0.93, 1.16, 0.64 | 17.2, 7.9, 1.38 |
+| filter | 0.83, 1.00, 0.55 | 14.5, 6.5, 1.14 |
+| filter + packet noise | 0.84, 1.07, 0.60 | 14.6, 6.9, 1.19 |
+| thinning 1.8 alone | 0.58, 0.35, 0.06 | 14.0, 2.7, 0.26 |
+| thinning 1.8 + noise | 1.01, 1.20, 0.61 | 18.5, 7.3, 1.21 |
+
+Reading. Copy flickers 12% to 21% more than filter in every band; the packet noise adds 0% to 7% to filter. Taken with the pooled statistics (noise keeps more contrast and edge energy than filter), filter plus noise is the better fill on both models, and copy's good static score is paid for in flicker; the margins are small. Thinning alone is the steadiest beyond 5 degrees but carries the largest standing error at 2 to 5 degrees on the town (44 against 14 to 20). Prior-art search (1 more, snippets): foveated splat papers found (RTGS / MetaSapiens, VR-Splatting https://arxiv.org/pdf/2410.17932, a 2026 hybrid path tracing paper https://arxiv.org/pdf/2601.22026) do not describe noise strength stored per splat or variable-rate shading of splats; "not found" in four searches is not "does not exist".
