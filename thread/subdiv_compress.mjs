@@ -581,7 +581,8 @@ console.log(`=== RSI5+ TANGENT-FRAME CUBIC HERMITE SUBDIVISION CODEC BENCHMARK (
 console.log('| Dataset | Draco KD (B/pt, dec ms) | Draco Mesh EB (B/v, KB, dec ms) | Thread+Brotli | **RSI5 Subdiv (B/pt, KB)** | vs Draco KD | vs Draco Mesh | Surf RMS% | RSI5 WASM Enc/Dec (JS Dec) |');
 console.log('|---|---:|---:|---:|---:|---:|---:|---:|---:|');
 
-for (const c of cases) {
+// rd_compare.mjs imports the surfaces and helpers below without running this table (RSI5_NO_RUN=1).
+for (const c of (process.env.RSI5_NO_RUN ? [] : cases)) {
   const { surf, target, lv0, meshRef } = c;
   // Poisson baseline (skip slow RSI4/Brotli on 48k? No, measure Draco KD on 48k & RSI4/Brotli on 12k!)
   const pois = buildPoissonBase(surf, target, 11);
@@ -651,3 +652,5 @@ for (const c of cases) {
 
   console.log(`| ${c.label} (${r5.n}) | ${dKd.bpp.toFixed(2)} (${dKd.decMs.toFixed(1)}ms; on RSI5: ${dKdOnRsi5.bpp.toFixed(2)}) | ${dMeshStr} | ${bBro.toFixed(2)} | **${bRsi5.toFixed(2)}** (${kbRsi5} KB) | **${(dKd.bpp / bRsi5).toFixed(2)}×** | ${vsMeshStr} | ${geom5.rmsPct}% | **${encMs.toFixed(1)} / ${decMs.toFixed(1)} ms** (JS: ${Math.round(jsDecMs)}ms) |`);
 }
+
+export { cases, buildPoissonBase, octEncI16, octDecI16, toU8Col, dracoEncMod, dracoDecMod, FIT, HALF };
