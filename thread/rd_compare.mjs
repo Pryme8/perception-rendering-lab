@@ -403,7 +403,7 @@ const RSI5_FAST_SETTINGS = [[12, 8], [14, 10], [16, 10]];
 // rows with 10-bit normals (and G-PCC octree rows) also feed a size-against-error curve for the equal-error table
 const curves = new Map();
 const curves2 = new Map(); let cur = null;   // cur = { surf, oP, oN } of the case being printed
-const CURVE_KEYS = [/^\**(.+?), pos \d+ bits, normal 10\**$/, /^(G-PCC octree, positions only), \d+ bits$/, /^(Draco mesh, no normals stored), pos \d+ bits$/, /^\**(RSI5-V2(?:-Fast)?, no normals stored), pos \d+ bits\**$/];
+const CURVE_KEYS = [/^\**(.+?), pos \d+ bits, normal 10\**$/, /^(G-PCC octree, positions only), \d+ bits$/, /^(Draco mesh, no normals stored), pos \d+ bits$/, /^\**(RSI5-V2[^,]*, no normals stored), pos \d+ bits\**$/];
 const row = (name, r, e) => {
   let m = null; for (const re of CURVE_KEYS) if ((m = name.match(re))) break;
   let ts = null; if (m && cur && cur.surf.isMesh && cur.surf.bboxDiag && r.P && process.env.RD_L2 !== '0') ts = twoSided(cur.surf, r, cur.oP, cur.oN, e.surf / 100 * FIT);
@@ -436,6 +436,13 @@ for (const c of scanCases ?? [...cases.filter(c => c.target === 12000 && c.meshR
     for (let i = 0; i < K; i++) { const q = surf.sampleWithAttrs(rnd); oP.set(q.p, i * 3); oN.set(q.n, i * 3); } }
   const tcell = surf.isMesh ? Math.sqrt(surf.area / 400000) * 3 : cell;
   cur = { surf, oP, oN };
+  // RD_DENSITY=1: only the density experiment. Does the two-sided floor of a point file fall when it carries more points than the input has vertices?
+  if (process.env.RD_DENSITY) {
+    for (const mul of (process.env.RD_DENSITY_MULS || '1,2,4').split(',').map(Number)) for (const qp of [10, 12, 14]) {
+      const r = rsi5({ ...c, target: Math.round(c.target * mul) }, qp, 0, false, true); row(`**RSI5-V2 x${mul} points, no normals stored, pos ${qp} bits**`, r, errors(surf, r.n, r.P, r.N, oP, oN, tcell)); }
+    for (const qp of [9, 10, 11, 12, 14]) { const r = dracoMesh(m, qp, 0, true), e = errors(surf, r.n, r.P, r.N, oP, oN, tcell); e.gap = NaN; row(`Draco mesh, no normals stored, pos ${qp} bits`, r, e); }
+    equalErrorTable(); continue;
+  }
   let r5Full = null;
   for (const [qp, qn] of c.scan ? SCAN_SETTINGS : RSI5_SETTINGS) {
     const r5 = rsi5(c, qp, qn, false);
@@ -467,7 +474,7 @@ for (const c of scanCases ?? [...cases.filter(c => c.target === 12000 && c.meshR
   // a mesh fills the gaps between its vertices, so the gap column is left blank for mesh rows
   for (const [qp, qn] of c.scan ? SCAN_SETTINGS : SETTINGS) { const r = dracoMesh(m, qp, qn), e = errors(surf, r.n, r.P, r.N, oP, oN, tcell); e.gap = NaN; row(`Draco mesh, pos ${qp} bits, normal ${qn}`, r, e); }
   // the same without a normal attribute: the decoder recomputes vertex normals from the triangles (free for a mesh codec)
-  for (const qp of [...new Set((c.scan ? SCAN_SETTINGS : SETTINGS).map(x => x[0]))]) { const r = dracoMesh(m, qp, 0, true), e = errors(surf, r.n, r.P, r.N, oP, oN, tcell); e.gap = NaN; row(`Draco mesh, no normals stored, pos ${qp} bits`, r, e); }
+  for (const qp of [...new Set([...(c.scan ? [9, 10, 11] : []), ...(c.scan ? SCAN_SETTINGS : SETTINGS).map(x => x[0])])]) { const r = dracoMesh(m, qp, 0, true), e = errors(surf, r.n, r.P, r.N, oP, oN, tcell); e.gap = NaN; row(`Draco mesh, no normals stored, pos ${qp} bits`, r, e); }
   // MPEG G-PCC reference software, geometry only (no normals, no colours), on the same Poisson points as Draco KD
   if (c.scan && fs.existsSync(tmc3Path)) {
     const o = [surf.x0, surf.y0, surf.z0], grow = (name, r) => { const e = errors(surf, r.n, r.P, r.N, oP, oN, tcell); e.nor = NaN; row(name, r, e); };

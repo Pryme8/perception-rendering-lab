@@ -592,3 +592,22 @@ RSI5 now quantises over the model's bounding cube (bunny 1.7123, Armadillo 1.875
 Size divided by RSI5's at equal surface error (0.008%, 0.004%, 0.002%, 0.0012%): bunny, Draco with normals 1.26, 1.28, 1.32, 1.39; Draco without 0.87, 0.98, 1.09, 1.17; G-PCC octree 1.35, 1.45 (first two). Armadillo, Draco with normals 1.47, 1.42, 1.40, 1.40; Draco without 0.92, 1.01, 1.09, 1.13; G-PCC octree 1.12, 1.26. RSI5 normal error 1.32 to 1.34 deg (bunny) and 3.21 deg (Armadillo), at or near the reference floor. Decode times not quoted: other runs shared the machine.
 
 Reading: against Draco rebuilding its normals, RSI5 is level on both scans (smaller only at fine precision, by 9% to 17%). A two-sided error (surface between the stored points) is being added; first runs put every point output on a floor that bits do not lower, so these one-sided ratios describe the stored points only.
+
+### 2026-12-25, two-sided error and point density on the bunny (orchestrator; `RD_DENSITY=1 RD_SCANS=bunny node --max-old-space-size=8192 thread/rd_compare.mjs`, one run)
+
+Two-sided error (`twoSided` in `rd_compare.mjs`, after `thread/METRO_MEASURE.md`): the larger of (reconstruction to original mesh) and (original mesh to reconstruction), RMS, in 1e-4 of the bounding-box diagonal (2.7465). A decoded mesh is its own reconstruction, sampled on its faces. A decoded point set is reconstructed by a weighted quadric through the 16 nearest decoded positions over their PCA plane (no normals used; holes charged); its forward term is still stored points to mesh, which is slightly kind to points. Search misses are counted (none reported). The reference is the flat-faceted input mesh, which no smooth reconstruction of other sample positions can match exactly: that is the floor.
+
+RSI5 here is the second agent's version in progress with no normals stored ("V2"; WebAssembly round trip only, no JS decoder, no hand-off, uncommitted codec files), asked for 1, 2 and 4 times as many points as the bunny has vertices.
+
+| File | points | KB | two-sided error | normal error deg |
+|---|---:|---:|---:|---:|
+| V2 x1, 10 / 12 / 14 bits | 35,947 | 12.2 / 19.0 / 27.9 | 1.56 / 1.34 / 1.32 | 3.0 / 2.5 / 2.4 |
+| V2 x2, 10 / 12 / 14 bits | 71,894 | 17.7 / 28.6 / 45.3 | 1.51 / 0.89 / 0.86 | 3.3 / 3.6 / 3.6 |
+| V2 x4, 10 / 12 / 14 bits | 143,788 | 27.3 / 43.8 / 73.8 | 1.51 / 0.61 / 0.57 | 3.9 / 3.6 / 3.4 |
+| Draco mesh, no normals stored, 9 / 10 / 11 / 12 / 14 bits | 34,834 | 29.0 / 34.6 / 42.0 / 51.6 / 74.2 | 2.54 / 1.24 / 0.62 / 0.31 / 0.08 | 3.8 / 2.3 / 1.8 / 1.6 / 1.6 |
+
+Size at equal two-sided error (interpolated): at 1.4, V2 x1 16.7 KB against Draco 33.6 KB (Draco 2.0 times larger); at 0.95, V2 x2 27.0 against 37.3 (1.38 times); at 0.6, V2 x4 49.1 against 42.4 (Draco smaller, 0.86); below about 0.57 only Draco reaches. So the floor of a point file falls with density (1.32, 0.86, 0.57 for 1, 2, 4 times the points, about 0.65 per doubling), bits beyond 12 buy nothing for points, and the curves cross near 0.7: the point file is smaller for coarse two-sided error, the mesh for fine.
+
+Beside the 2000 paper (Khodakovsky et al., Table 2, their bunny of 34,835 vertices, Metro): 1.40 at 4 bits per vertex (17.4 KB) and 0.95 at 8 (34.8 KB). V2: 1.4 at 16.7 KB, 0.95 at 27.0 KB. Not like for like: a different bunny file, their measure is Metro on a subdivision surface, ours is the reconstruction described above. Read as "in the same range", no more.
+
+Costs not in the size: normals from geometry get worse with density at these bit depths (2.5 deg at x1 to 3.6 at x2, against Draco's 1.6), and decode time grows with the point count.
