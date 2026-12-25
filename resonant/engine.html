@@ -64,7 +64,7 @@
 <script type="module">
 import { SHADER_BUILD, SHADER_CULL_INST, SHADER_PROJECT, SHADER_PROJECT_F16, SHADER_SCAN, SHADER_BIN, SHADER_GI_GATHER, SHADER_GI_SPREAD, SHADER_RESOLVE, SHADER_RESOLVE_F16, SHADER_BLIT, SHADER_TRI } from './compute-engine.js';
 import { fastWalkIds } from '../thread/fast_thread.mjs';
-import { encodePacketsCARC, decodePacketsCARC, encodePacketsProgressiveCARC, decodePacketsProgressiveCARC, encodePacketsSubdivCARC, decodePacketsSubdivCARC } from '../thread/packet_carc.mjs';
+import { encodePacketsCARC, decodePacketsCARC, encodePacketsProgressiveCARC, decodePacketsProgressiveCARC, initSubdivWasm, encodePacketsSubdivWasm, decodePacketsSubdivWasm } from '../thread/packet_carc.mjs';
 
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
@@ -542,7 +542,8 @@ async function encodeRSI(scene, { progressive = true, subdiv = true } = {}) {
       const lv0Recs = new Int32Array(lv0Len * 8);
       for (let k = 0; k < lv0Len; k++) lv0Recs.set(progRecs.subarray(lv0Ord[k]*8, lv0Ord[k]*8 + 8), k * 8);
       const snapFn = makeSoupSnapper(bp.soup, x0, y0, z0, span, def.parts[pi].inside);
-      const res5 = encodePacketsSubdivCARC(lv0Recs, lv0Len, n, snapFn, { nLevels: 11, minSepMul: 0.72 });
+      await initSubdivWasm();
+      const res5 = encodePacketsSubdivWasm(lv0Recs, lv0Len, n, snapFn, { nLevels: 11, minSepMul: 0.72 });
       if (res5.n >= Math.floor(n * 0.85)) {
         comp = res5.bytes; codec = 3; n = res5.n;
         // Recompute exact crease clip planes for the canonical subdivided packet positions
@@ -688,7 +689,8 @@ async function decodeRSI(u8) {
     if (codec === 1 || codec === 2 || codec === 3) {
       let decRecs;
       if (codec === 3) {
-        const res = decodePacketsSubdivCARC(compBytes);
+        await initSubdivWasm();
+        const res = decodePacketsSubdivWasm(compBytes);
         decRecs = res.recs; levelEnds = res.levelEnds; isProg = true;
       } else if (codec === 2) {
         const res = decodePacketsProgressiveCARC(compBytes, n);
