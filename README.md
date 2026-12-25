@@ -41,6 +41,14 @@ to 112× while beating both Morton and 3D Hilbert curves on unordered point clou
 > `(x, y)` LiDAR heightfield grid Draco's parallelogram predictor catches up at 14–16 bits (`40.2 vs 42.5 KB`, 5% smaller than
 > `RSI5`), while `RSI5` still wins at 10–12 bits (`29.7–31.7 vs 33.5–34.1 KB`). At `12/8–10` (`0.015%` error), `RSI5` is
 > `2.3–2.5×` smaller on sphere/knot and `1.46–1.82×` on sculpted meshes.
+>
+> **Do not read this as "better than Draco".** Draco keeps the vertices and connectivity it is given; `RSI5` chooses its own
+> points, which is a known idea (normal meshes, 2000; progressive point set surfaces, 2003). Against our own minimal coders that
+> also send one number per point (`thread/resample_baseline.mjs`: radius over a subdivided icosahedron, height over a grid),
+> `RSI5` is larger at fine precision: `23.3 vs 13.7 KB` on the sculpted mesh, `31.2 vs 26.9 KB` with real colours and
+> `42.5 vs 25.6 KB` on the LiDAR grid (16-bit positions, 10-bit normals); it is level or smaller at 10 to 12 bits with real
+> colours (`22.5 vs 23.9 KB`). Those baselines only work when the surface is already laid out on their grid, which the test
+> shapes are; `RSI5` needs no such layout. All figures are for shapes of about 12,000 points that we generated ourselves.
 
 `main` holds the merged state of every method plus the shared notes. Results, limits and prior work for the
 eventual article are logged in [PAPER_NOTES.md](PAPER_NOTES.md). Rules for anyone (human or AI agent) working

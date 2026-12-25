@@ -472,3 +472,32 @@ Consequences for the article:
 - Draco is the wrong main opponent: it preserves the given vertices and connectivity. The fair opponents re-sample too: normal-mesh compression, progressive geometry compression, progressive point set surfaces, DuoDecim, Ochotta and Saupe, and the V-DMC and G-PCC test models. None of these has been run on our data.
 - Their reported rates (about 3 bits a point for positions in 2004 to 2005) are in the same range as RSI5's (0.7 to 3.7 bytes a point including normals and colour), so a win is not assured.
 - Not searched: patents beyond those that surfaced (normal meshes US7129947, progressive geometry US6995761, micro-mesh compression), the cubic Hermite predictor by itself, learned point cloud codecs.
+
+### 2026-12-25, RSI5 against coders that also re-sample (orchestrator, `thread/resample_baseline.mjs`, run inside `node thread/rd_compare.mjs`)
+
+Why: Draco keeps the given vertices and connectivity, RSI5 does not, so the Draco ratios are not like for like. No published re-sampling codec is installed, so these are our own minimal coders in that style (about 200 lines, one adaptive binary range coder), not the published ones:
+- **icosahedron radius**: one radius per vertex of a five-times subdivided icosahedron (10,242 vertices), predicted level by level with the butterfly stencil; colours predicted the same way; normals predicted from the decoded geometry or from decoded neighbours, whichever is smaller. Progressive. Style of normal meshes.
+- **grid height**: one height per cell of the 156 by 76 lidar grid, median-edge predictor in raster order; green coded first and its residual added to the red and blue predictions. Not progressive. Style of height-field coders.
+Both send no lateral coordinates and no connectivity. Decoder verified against the encoder on every row (positions, normals, colours identical). Same error measure as the other rows.
+
+File size in KB (surface error RMS % of radius in brackets), position bits / normal bits:
+
+| Case | Setting | RSI5 | Re-sampling baseline | Draco mesh |
+|---|---|---:|---:|---:|
+| sphere | 16/10 | 9.2 (0.0010), 12,000 pts | 4.6 (0.0005), 10,242 pts | 35.2 (0.0009) |
+| sculpted mesh, smooth colours | 10/8 | 12.9 (0.062), 12,000 pts | 12.5 (0.067), 10,242 pts | 20.1 (0.050) |
+| sculpted mesh, smooth colours | 12/8 | 13.9 (0.016) | 10.7 (0.017) | 25.3 (0.013) |
+| sculpted mesh, smooth colours | 16/10 | 23.3 (0.0010) | 13.7 (0.0010) | 40.7 (0.0008) |
+| sculpted mesh, real colours | 10/8 | 21.2 (0.062), 10,242 pts | 25.7 (0.066), 10,242 pts | 30.0 (0.050) |
+| sculpted mesh, real colours | 12/8 | 22.5 (0.016) | 23.9 (0.017) | 35.1 (0.013) |
+| sculpted mesh, real colours | 16/10 | 31.2 (0.0010) | 26.9 (0.0010) | 50.6 (0.0008) |
+| lidar regular grid, real colours | 10/8 | 29.7 (0.074), 11,856 pts | 25.4 (0.072), 11,856 pts | 34.1 (0.049) |
+| lidar regular grid, real colours | 12/8 | 31.7 (0.019) | 25.0 (0.020) | 33.5 (0.015) |
+| lidar regular grid, real colours | 16/10 | 42.5 (0.0011) | 25.6 (0.0011) | 40.2 (0.0009) |
+
+Reading:
+- At fine precision the baselines are 1.2 to 1.7 times smaller than RSI5 at the same error; with real colours at 10 to 12 bits RSI5 is 6% to 18% smaller on the sculpted mesh. Per point on the smooth-colour sculpted mesh at 10/8 RSI5 is lower (1.10 against 1.25 bytes).
+- So RSI5's margin over Draco is mostly what any coder gains by not sending lateral coordinates and connectivity. It is not evidence that RSI5's predictor is better than the existing family.
+- The baselines are favoured: the sphere and sculpted mesh were generated on a subdivided icosahedron and the lidar mesh on a grid, so the baseline re-samples with no error and knows the layout. A real normal-mesh pipeline must first re-mesh an arbitrary surface. The baselines cannot code the knot or the irregular lidar mesh at all; RSI5 can. RSI5's distinguishing property is that it needs no parameterisation, not its rate.
+- Baseline size is not monotonic in position bits (coarse positions make geometry-predicted normals noisy). Decode 10 to 29 ms in plain JS against about 50 ms for RSI5 in WASM.
+- Still owed: a published codec (G-PCC or V-DMC test model, or a normal-mesh implementation) and a standard scanned mesh at realistic size. Both need downloads.
