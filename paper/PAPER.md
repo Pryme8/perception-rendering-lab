@@ -802,6 +802,21 @@ losslessly against exact 3D Hilbert across all datasets:
     instead matches `7/8` rotated copies on `arch` and compresses losslessly to **0.85 B/pt** (`4.16×` smaller than
     `One Thread`, `5.5×` smaller than 3D Hilbert), while giving no gain on non-repeating organic shapes (`sphere`,
     `knot`, `gs_Skull`).
+- **2nd-order parabolic osculating-surface prediction, zero-topology causal spatial k-NN MLS, CARC, and Context Octree (`thread/advanced_compress.mjs`, `thread/packet_carc.mjs`, all lossless bit-exact verified):**
+  Because each oriented packet already carries its surface normal, three zero-topology-overhead levers compound cleanly on top of `One Thread`: (1) **exact integer 2nd-order parabolic osculating-surface geometry prediction** (predicting the dominant-axis step $\widehat{\Delta p_a}$ from the previous normal plus a 2D second-fundamental-form curvature fit over already-decoded causal neighbors); (2) **zero-topology causal spatial k-NN linear MLS attribute prediction** (once $p_k$ is decoded, querying a causal hash of decoded points $0..k-1$ to predict normals and RGB via local 2D tangent gradients, removing dead-end jump spikes with 0 topology bits); and (3) a **step-distance-conditioned 30-bit adaptive binary range coder (`CARC`)** replacing byte-split `deflate`. Measured losslessly against 3D Hilbert, `One Thread` + `deflate`/`Brotli-11`, and a 16-level 6-neighbor **Context-Coded Octree** (G-PCC / Peng–Kuo style):
+
+  | Dataset | Raw B | Hilbert+Def | Thread+Def | Thread+Brotli | Pred+Deflate | **Parabolic+Causal+CARC** | Octree+Causal | Pos: Parabolic+CARC vs Octree |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | `sphere` (12k pkts) | 13 | 10.01 | 9.48 | 8.49 | 6.10 | **5.27 (−44.5%)** | 6.17 | **3.07** vs 4.08 (**−24.8%**) |
+  | `cube` (12k pkts) | 13 | 3.85 | 3.64 | 3.21 | 3.57 | **3.15 (−13.4%)** | 3.40 | **2.94** vs 3.22 (**−8.7%**) |
+  | `knot` (12k pkts) | 13 | 10.18 | 9.63 | 8.81 | 6.94 | **6.10 (−36.7%)** | 6.79 | **3.31** vs 4.01 (**−17.5%**) |
+  | `arch` (8 copies, 12k) | 13 | 4.71 | 3.54 | **2.95** | 3.09 | 3.42 (0.53 w/ `RSI3` inst) | 4.22 | **2.94** vs 3.72 (**−21.0%**) |
+  | `gs_Skull.splat` (50k) | 20 | 15.85 | 15.38 | 14.80 | — | 14.79 (`SO(3)`: 14.79) | **14.69** | 3.69 vs **3.58** (+3.1%) |
+  | `Halo_Believe.splat` (50k) | 20 | 16.00 | 15.75 | 15.12 | — | 15.06 (`SO(3)`: 15.06) | **14.98** | 3.86 vs **3.78** (+2.1%) |
+  | `autzen_trim.laz` (110k pos) | 6 | 3.23 | 2.85 | **2.47** | — | 2.66 (−6.7%) | 2.88 | **2.66** vs 2.88 (**−7.6%**) |
+
+  This separates the domains cleanly: on **oriented surfaces** (Resonant packets), exploiting the surface normal with parabolic geometry + causal k-NN MLS + CARC cuts lossless size by **36.7–44.5%** on curved shapes and beats a context-coded Octree on geometry by **8.7–24.8%** (`~70 ms` pure-JS decode for 12k packets); on **volumetric Gaussian splats** without surface normals, Context Octree edges out positions by `0.08–0.11 B/pt` and $SO(3)$ quaternion sign canonicalization (`q ≡ -q`) gives **0.00 B/pt**, confirming real splat attributes are locally near-white-noise and need lossy codebooks rather than lossless prediction.
+- **Progressive hierarchical parent-subdivision (`thread/progressive_compress.mjs`, `RSI4` in `resonant/engine.html`, lossless verified):** In `One Thread + deflate`, progressive levels paid `+0.93 B/pt` (`8.51` vs `7.58 B/pt`). Anchoring each level-$L$ point to its nearest coarse parent in $0..L-1$ (coding per-parent child count $m_c$ with CARC, `0.24 B/pt`) converts 180° causal extrapolation into **360° coarse-to-fine interpolation** for both the osculating paraboloid and MLS attributes. Mean across `sphere`/`cube`/`knot` drops from `8.51 B/pt` (progressive `.rss`) to **`4.93 B/pt` (`−42.1%`)** — within `+0.09 B/pt` of non-progressive whole-file coding (`4.84 B/pt`), and on `sphere` the progressive stream (**`5.00 B/pt`**, normals `1.61 → 1.06 B/pt`) actually **beats** non-progressive whole-file (`5.27 B/pt`) while streaming `247` base packets in `2.5 KB`. Wired into `resonant/engine.html` as `RSI4` (`codec = 2`, backward-compatible with `RSI1`–`RSI3`), reloaded `.rsi` files preserve true Poisson-disc progressive order so GPU screen-space `progLod` runs natively after reload (verified on reloaded `arch64.rsi` at `dist = 15`: `activeBudget 90,823 → 49,462`, `0` errors; `show.rsi` **`189.3 KB` / `5.19 B/pkt`**, `arch64.rsi` **`52.3 KB` / `0.575 B/logical pkt`**, `c60.rsi` `185.5 KB` / `6.56 B/pkt`; non-progressive `RSI3` achieves `174.3 KB` on `show.rsi` and `48.1 KB` / `0.529 B/logical pkt` on `arch64.rsi`).
 
 ![One thread at 8%, 35% and 100% of its length](figures/fig-thread.png)
 
@@ -931,12 +946,14 @@ deflate canonical packets, 40-byte rigid instance tables, and sparse exact creas
 | `figure` (sh + GI) | 8,708 / 8,708 (1) | 0.586 / 1.250 ms | **0.359** (`1.63×`) / **1.026 ms** (`1.22×`) | — | 0.006 ms |
 | `knot` (sh + GI) | 15,488 / 15,488 (1) | 1.096 / 2.111 ms | **0.689** (`1.59×`) / **1.507 ms** (`1.40×`) | — | 0.008 ms |
 | `c60` (sh + GI) | 28,301 / 28,301 (1) | 2.193 / 3.593 ms (35.7k) | **0.889** (`2.47×`) / **1.780 ms** (`2.02×`) | — | 0.010 ms |
-| `show` (5 inst, sh + GI + full-res glass + mist) | 36,452 / 36,452 (5) | moving: 3.485 ms | **1.279** / **2.516 ms** (`1.39×`) | 207 KB (`5.69`, `2.81×` vs `.rsp`) | 0.010 ms |
-| `arch8` (8 bldgs + floor, sh + GI) | 5,222 / 14,301 (9) | — | **0.889** / 1.516 ms | 25.7 KB (`1.79`, `8.92×` vs `.rsp`) | 0.016 ms |
-| `arch64` (64 bldgs + floor, sh + GI) | **9,112 / 90,823** (65, `10×` less VRAM) | — | **1.403** / **2.775 ms** | **52.5 KB (`0.579`, `27.7×` vs `.rsp`)** | 0.015 ms |
+| `show` (5 inst, sh + GI + full-res glass + mist) | 36,452 / 36,452 (5) | moving: 3.485 ms | **1.279** / **2.516 ms** (`1.39×`) | **189.3 KB** prog (`5.19`) / **174.3 KB** (`4.78`) | 0.010 ms |
+| `arch8` (8 bldgs + floor, sh + GI) | 5,222 / 14,301 (9) | — | **0.889** / 1.516 ms | 31.3 KB prog (`2.19`) / 27.9 KB (`1.95`) | 0.016 ms |
+| `arch64` (64 bldgs + floor, sh + GI) | **9,112 / 90,823** (65, `10×` less VRAM) | — | **1.403** / **2.775 ms** | **52.3 KB** prog (`0.575`) / **48.1 KB** (`0.529`) | 0.015 ms |
 
-*Notes:* `arch64.rsi` (`RSI2`, including sparse exact crease clip planes so reloaded building silhouettes stay
-sharp) encodes in 30.7 ms, decodes in 4.9 ms, and rebuilds phases on GPU in 22.8 ms. On 5,000-ray mesh accuracy at
+*Notes:* `RSI4` (default) stores progressive hierarchical parent-subdivision parts (`codec = 2`) + rigid instance
+tables + sparse exact crease clips, preserving native GPU `progLod` after reload (`arch64.rsi` `52.3 KB`, `27.8×`
+vs `.rsp`, `66.9 ms` decode; non-progressive `RSI3` achieves `48.1 KB` / `30.2×` on `arch64` and `174.3 KB` / `3.35×`
+on `show`). On 5,000-ray mesh accuracy at
 1280×800, FP32 in-register resolve gives `0.000%` holes / `0.000%` extra / `0.0000%` RMS on `cube`, `1.07%` holes /
 `0.081%` surfRms on `figure`, and `1.20%` holes / `0.049%` surfRms on instanced `arch8`. Per-packet UV texture
 atlases (`resonant/index.html`) are not yet ported to `engine.html`.
