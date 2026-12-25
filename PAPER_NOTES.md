@@ -555,3 +555,23 @@ Size of the other codec divided by size of RSI5 (above 1 means RSI5 is smaller):
 | lidar mesh, regular grid | 0.0012% to 0.008% | 0.93 to 0.95 | | 0.61 to 0.79 |
 
 The figure to quote for scans is therefore 1.2 to 1.4 times smaller than Draco mesh at equal surface error (was "1.25 to 1.5 at the same bit setting"). The fast mode costs 0% to 11% more bytes at equal error. Interpolation between three points is coarse; more settings per curve are owed.
+
+### 2026-12-25, Draco without stored normals (orchestrator; rows "Draco mesh, no normals stored" in `thread/rd_compare.mjs`)
+
+A mesh codec can rebuild vertex normals from its decoded triangles, and on our test meshes the input normals are exactly those. Draco encoded without a normal attribute, normals recomputed as area-weighted vertex normals after decoding. One run each.
+
+Stanford bunny (KB, surface error %, normal error deg): 12 bits 51.6, 0.0105, 1.61; 14 bits 74.2, 0.0026, 1.56; 16 bits 100.6, 0.0007, 1.55. RSI5 (10-bit normals, after the constant-colour fix): size at equal error 60.2 / 63.8 / 68.1 / 72.2 / 75.4 KB at 0.015 / 0.008 / 0.004 / 0.002 / 0.0012%.
+
+Size of Draco divided by size of RSI5 at equal surface error:
+
+| Case | Draco, normals stored | Draco, no normals stored |
+|---|---|---|
+| Stanford bunny (0.0012% to 0.008%) | 1.25 to 1.39 | 0.87 to 1.17 |
+| sphere | 2.76 to 3.61 | 1.84 to 3.08 |
+| knot | 2.46 to 2.90 | 1.63 to 2.47 |
+| sculpted mesh | 1.48 to 1.67 | 1.09 to 1.46 |
+| sculpted mesh, real colours | 1.39 to 1.56 | 1.12 to 1.40 |
+| lidar, irregular | 1.36 to 1.46 | 1.05 to 1.32 |
+| lidar, regular grid | 0.93 to 0.95 | 0.70 to 0.79 |
+
+Reading: on the bunny RSI5 is level with Draco once Draco is not charged for normals; the earlier "1.2 to 1.4 times" holds only against stored normals. Armadillo not yet run with this row. RSI5 still quantises over a 3-unit box where Draco uses the model's bounds (a handicap to RSI5, fix pending), and RSI5's geometry-only normals (second agent, in progress) are not yet measured.
