@@ -34,8 +34,9 @@ to 112× while beating both Morton and 3D Hilbert curves on unordered point clou
 > lattice it defines over the source surface, so positions cost almost nothing, and "lossless" means its own packets decode
 > exactly; against the source surface it is a re-sampling with the surface error quoted. Draco in the same table is storing
 > arbitrary given points or vertices exactly, so the ratios are not like for like. The test colours are a smooth function of
-> position. A fair comparison (rate against surface error, against Draco with quantisation or a subdivision-based mesh codec)
-> has not been done.
+> position. A rate-against-error comparison (`thread/rd_compare.mjs`) gives, at equal surface error
+> against Draco's mesh mode run with its normal settings: about 4 times smaller on a sphere, 2.1 to 2.5 times on a knot, and
+> level on a sculpted mesh.
 
 `main` holds the merged state of every method plus the shared notes. Results, limits and prior work for the
 eventual article are logged in [PAPER_NOTES.md](PAPER_NOTES.md). Rules for anyone (human or AI agent) working
