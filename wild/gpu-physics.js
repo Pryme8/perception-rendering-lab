@@ -89,6 +89,9 @@ fn csPrep(@builtin(global_invocation_id) id: vec3u) {
   } else if (mm == 3) {
     let phase = fract((u.time * .3 + b.shape.w) * .5) * 2.;
     wa = 1.; wb = .03 + .24 * ease(abs(phase - 1.));
+  } else if (mm == 4) {
+    let s = .5 + .5 * sin(u.time * 1.4 + b.shape.w);
+    wa = 1. - s; wb = s;
   }
   b.pos_r.w = wa * b.w_bnd.z + wb * b.w_bnd.w;
   atomicMax(&cnts[3], bitcast<u32>(max(b.pos_r.w, 0.)));
@@ -778,5 +781,465 @@ fn csShFill(@builtin(global_invocation_id) id: vec3u) {
       }
     }
   }
+}
+`;
+
+
+// ============================================================================
+// Morphing triangle opponents (GPU re-mesh + GPU hull GJK/EPA + vertex-blended)
+// ============================================================================
+export const SHADER_TRI_REMESH = (S, useTex = false) => GPU_PHYS_WGSL(S) + /* wgsl */`
+@group(0) @binding(0) var<uniform> ru: vec4u; // x: nBodies, y: V, z: pad, w: pad
+@group(0) @binding(1) var<storage, read> parts: array<Part>;
+${useTex ? '@group(0) @binding(2) var maps: texture_2d_array<f32>;\n@group(0) @binding(3) var smp: sampler;' : '@group(0) @binding(2) var<storage, read> maps: array<vec4f>;'}
+@group(0) @binding(4) var<storage, read> icoDirs: array<vec4f>;
+@group(0) @binding(5) var<storage, read> vAdj: array<u32>;
+@group(0) @binding(6) var<storage, read_write> meshPos: array<vec4f>;
+@group(0) @binding(7) var<storage, read_write> meshNor: array<vec4f>;
+` + GPU_PHYS_MAPS_WGSL(useTex) + /* wgsl */`
+
+@compute @workgroup_size(64)
+fn csTriPos(@builtin(global_invocation_id) id: vec3u) {
+  let idx = id.x;
+  let V = ru.y;
+  if (idx >= ru.x * V) { return; }
+  let bi = idx / V;
+  let vi = idx - bi * V;
+  let P = parts[bi];
+  let d = icoDirs[vi].xyz;
+  meshPos[idx] = vec4f(supPart(P, d), 0.);
+}
+
+@compute @workgroup_size(64)
+fn csTriNor(@builtin(global_invocation_id) id: vec3u) {
+  let idx = id.x;
+  let V = ru.y;
+  if (idx >= ru.x * V) { return; }
+  let bi = idx / V;
+  let vi = idx - bi * V;
+  let base = bi * V;
+  let p0 = meshPos[idx].xyz;
+  var nSum = vec3f(0.);
+  let adjOff = vi * 12u;
+  for (var k = 0u; k < 6u; k++) {
+    let a = vAdj[adjOff + k * 2u];
+    if (a == 0xffffffffu) { break; }
+    let b = vAdj[adjOff + k * 2u + 1u];
+    nSum += cross(meshPos[base + a].xyz - p0, meshPos[base + b].xyz - p0);
+  }
+  let nl = length(nSum);
+  meshNor[idx] = vec4f(select(icoDirs[vi].xyz, nSum / nl, nl > 1e-10), 0.);
+}
+`;
+
+const GPU_PHYS_HULL_SUP_WGSL = (isVblend) => isVblend ? /* wgsl */`
+fn supPartHull(pi: u32, P: Part, n: vec3f) -> vec3f {
+  let V = hullV.x;
+  let baseA = u32(P.a.y) * V;
+  var bestDA = -1e30; var bestPA = vec3f(0.);
+  for (var k = 0u; k < V; k++) {
+    let p = hullPos[baseA + k].xyz;
+    let d = dot(p, n);
+    if (d > bestDA) { bestDA = d; bestPA = p; }
+  }
+  var x = bestPA * P.w.x;
+  if (P.w.y > 0.) {
+    let baseB = u32(P.a.z) * V;
+    var bestDB = -1e30; var bestPB = vec3f(0.);
+    for (var k = 0u; k < V; k++) {
+      let p = hullPos[baseB + k].xyz;
+      let d = dot(p, n);
+      if (d > bestDB) { bestDB = d; bestPB = p; }
+    }
+    x += bestPB * P.w.y;
+  }
+  return x;
+}
+fn wsupPartHull(pi: u32, P: Part, origin: vec3f, d: vec3f) -> vec3f {
+  let x = supPartHull(pi, P, normalize(vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d))));
+  return P.m0.xyz * x.x + P.m1.xyz * x.y + P.m2.xyz * x.z + (vec3f(P.m0.w, P.m1.w, P.m2.w) - origin);
+}
+` : /* wgsl */`
+fn supPartHull(pi: u32, P: Part, n: vec3f) -> vec3f {
+  let V = hullV.x;
+  let base = pi * V;
+  var bestD = -1e30; var bestP = vec3f(0.);
+  for (var k = 0u; k < V; k++) {
+    let p = hullPos[base + k].xyz;
+    let d = dot(p, n);
+    if (d > bestD) { bestD = d; bestP = p; }
+  }
+  return bestP;
+}
+fn wsupPartHull(pi: u32, P: Part, origin: vec3f, d: vec3f) -> vec3f {
+  let x = supPartHull(pi, P, normalize(vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d))));
+  return P.m0.xyz * x.x + P.m1.xyz * x.y + P.m2.xyz * x.z + (vec3f(P.m0.w, P.m1.w, P.m2.w) - origin);
+}
+`;
+
+export const SHADER_PHYS_HULL_GRID_BROAD = (S, isVblend = false) => GPU_PHYS_WGSL(S) + /* wgsl */`
+const GRID_G = 16i;
+@group(0) @binding(0) var<uniform> u: PhysU;
+@group(0) @binding(1) var<storage, read> parts: array<Part>;
+@group(0) @binding(2) var<storage, read> hullPos: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> pairs: array<vec2u>;
+@group(0) @binding(4) var<storage, read_write> contacts: array<Contact>;
+@group(0) @binding(5) var<storage, read_write> cnts: array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read> gridCells: array<vec2u>;
+@group(0) @binding(9) var<storage, read> gridIdx: array<u32>;
+@group(0) @binding(10) var<uniform> hullV: vec4u;
+@group(0) @binding(11) var<storage, read> gridPosR: array<vec4f>;
+` + GPU_PHYS_HULL_SUP_WGSL(isVblend) + /* wgsl */`
+
+fn gridCellSize() -> f32 {
+  let maxR = bitcast<f32>(atomicLoad(&cnts[3]));
+  return max(max(2. * maxR + MARGIN + 1e-3, (2. * u.half) / f32(GRID_G)), 0.5);
+}
+fn bodyCell(p: vec3f, cs: f32) -> vec3i {
+  let o = vec3f(-u.half, 0., -u.half);
+  return clamp(vec3i(floor((p - o) / cs)), vec3i(0), vec3i(GRID_G - 1));
+}
+
+@compute @workgroup_size(64)
+fn csGridBroad(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; let n = u32(u.nBodies);
+  if (i >= n) { return; }
+  let P = parts[i];
+  let pi = vec3f(P.m0.w, P.m1.w, P.m2.w);
+  let ri = P.a.x;
+  let asleepI = P.col.w > .5;
+  let H = u.half;
+  if (!asleepI) {
+    var wN = array<vec3f, 5>(vec3f(0.,1.,0.), vec3f(1.,0.,0.), vec3f(-1.,0.,0.), vec3f(0.,0.,1.), vec3f(0.,0.,-1.));
+    var wD = array<f32, 5>(0., -H, -H, -H, -H);
+    var tilts = array<vec2f, 4>(vec2f(.04, 0.), vec2f(-.04, 0.), vec2f(0., .04), vec2f(0., -.04));
+    let maxC = u32(u.maxContacts);
+    for (var wi = 0; wi < 5; wi++) {
+      let wn = wN[wi]; let wd = wD[wi];
+      if (dot(pi, wn) - ri > wd + MARGIN) { continue; }
+      let down = -wn;
+      let pt0 = wsupPartHull(i, P, vec3f(0.), down);
+      if (wd - dot(pt0, wn) <= -MARGIN - .04) { continue; }
+      let e1 = normalize(cross(down, select(vec3f(1.,0.,0.), vec3f(0.,1.,0.), abs(down.x) > .7)));
+      let e2 = cross(down, e1);
+      for (var ti = 0; ti < 4; ti++) {
+        let dir = normalize(down + e1 * tilts[ti].x + e2 * tilts[ti].y);
+        let pt = wsupPartHull(i, P, vec3f(0.), dir);
+        let depth = wd - dot(pt, wn);
+        if (depth > -MARGIN) {
+          let slot = atomicAdd(&cnts[2], 1u);
+          if (slot < maxC) { contacts[slot] = Contact(-1, i32(i), depth, 0., vec4f(wn, 0.), vec4f(pt, 0.)); }
+        }
+      }
+    }
+  }
+  let cs = gridCellSize();
+  let c0 = bodyCell(pi, cs);
+  let lo = max(c0 - vec3i(1), vec3i(0));
+  let hi = min(c0 + vec3i(1), vec3i(GRID_G - 1));
+  let maxP = u32(u.maxPairs);
+  for (var cz = lo.z; cz <= hi.z; cz++) {
+    for (var cy = lo.y; cy <= hi.y; cy++) {
+      let row = (cz * GRID_G + cy) * GRID_G;
+      for (var cx = lo.x; cx <= hi.x; cx++) {
+        let cell = gridCells[u32(row + cx)];
+        let end = cell.x + cell.y;
+        for (var t = cell.x; t < end; t++) {
+          let j = gridIdx[t];
+          if (j <= i) { continue; }
+          let pr = gridPosR[t];
+          if (asleepI && pr.w < 0.) { continue; }
+          let d = pi - pr.xyz;
+          let r = ri + abs(pr.w) + MARGIN;
+          if (dot(d, d) <= r * r) {
+            let slot = atomicAdd(&cnts[0], 1u);
+            if (slot < maxP) { pairs[slot] = vec2u(i, j); }
+          }
+        }
+      }
+    }
+  }
+}
+`;
+
+export const SHADER_PHYS_HULL_GJK = (S, isVblend = false) => GPU_PHYS_WGSL(S) + /* wgsl */`
+@group(0) @binding(0) var<uniform> u: PhysU;
+@group(0) @binding(1) var<storage, read> parts: array<Part>;
+@group(0) @binding(2) var<storage, read> hullPos: array<vec4f>;
+@group(0) @binding(3) var<storage, read> pairs: array<vec2u>;
+@group(0) @binding(4) var<storage, read_write> jobs: array<EpaJob>;
+@group(0) @binding(5) var<storage, read_write> contacts: array<Contact>;
+@group(0) @binding(6) var<storage, read_write> cnts: array<atomic<u32>>;
+@group(0) @binding(7) var<uniform> hullV: vec4u;
+` + GPU_PHYS_HULL_SUP_WGSL(isVblend) + /* wgsl */`
+
+var<private> gs: array<V, 4>; var<private> gl: vec4f; var<private> gn: i32;
+fn mkPair(ia: u32, PA: Part, ib: u32, PB: Part, origin: vec3f, d: vec3f) -> V {
+  let a = wsupPartHull(ia, PA, origin, d);
+  return V(a - wsupPartHull(ib, PB, origin, -d), a);
+}
+fn reduceS() -> bool {
+  var l = vec4f(1., 0., 0., 0.);
+  if (gn == 2) { let ab = gs[1].p - gs[0].p; let t = clamp(-dot(gs[0].p, ab) / max(dot(ab, ab), 1e-20), 0., 1.); l = vec4f(1. - t, t, 0., 0.); }
+  if (gn == 3) { l = vec4f(closestTri(gs[0].p, gs[1].p, gs[2].p), 0.); }
+  if (gn == 4) {
+    var idx = array<vec4i, 4>(vec4i(0,1,2,3), vec4i(0,3,1,2), vec4i(0,2,3,1), vec4i(1,3,2,0));
+    var best = 1e30; var bf = vec3i(0); var bl = vec3f(0.); var any = false;
+    for (var f = 0; f < 4; f++) {
+      let q = idx[f]; let a = gs[q.x].p; let n = cross(gs[q.y].p - a, gs[q.z].p - a); let side = dot(n, gs[q.w].p - a); let o = -dot(n, a);
+      if (side * o > 0. && abs(side) > 1e-10) { continue; }
+      let lf = closestTri(a, gs[q.y].p, gs[q.z].p); let v = a * lf.x + gs[q.y].p * lf.y + gs[q.z].p * lf.z; let d = dot(v, v);
+      if (d < best) { best = d; bf = q.xyz; bl = lf; any = true; }
+    }
+    if (!any) { return false; }
+    let t = array<V, 3>(gs[bf.x], gs[bf.y], gs[bf.z]); gs[0] = t[0]; gs[1] = t[1]; gs[2] = t[2]; gn = 3; l = vec4f(bl, 0.);
+  }
+  var k = 0; var kl = vec4f(0.);
+  for (var i = 0; i < gn; i++) { if (l[i] > 1e-7) { gs[k] = gs[i]; kl[k] = l[i]; k++; } }
+  gn = k; gl = kl; return true;
+}
+fn combP() -> vec3f { var o = vec3f(0.); for (var i = 0; i < gn; i++) { o += gl[i] * gs[i].p; } return o; }
+fn combA() -> vec3f { var o = vec3f(0.); for (var i = 0; i < gn; i++) { o += gl[i] * gs[i].a; } return o; }
+fn enqueueEpa(ia: u32, ib: u32) {
+  let slot = atomicAdd(&cnts[1], 1u);
+  if (slot < u32(u.maxPairs)) {
+    jobs[slot] = EpaJob(ia, ib, u32(gn), 0u, vec4f(gs[0].p,0.), vec4f(gs[0].a,0.), vec4f(gs[1].p,0.), vec4f(gs[1].a,0.), vec4f(gs[2].p,0.), vec4f(gs[2].a,0.), vec4f(gs[3].p,0.), vec4f(gs[3].a,0.));
+  }
+}
+
+@compute @workgroup_size(64)
+fn csPhysGjk(@builtin(global_invocation_id) id: vec3u) {
+  let pid = id.x;
+  if (pid >= atomicLoad(&cnts[0]) || pid >= u32(u.maxPairs)) { return; }
+  let pr = pairs[pid]; let ia = pr.x; let ib = pr.y;
+  let PA = parts[ia]; let PB = parts[ib];
+  let origin = vec3f(PA.m0.w, PA.m1.w, PA.m2.w);
+  var v = origin - vec3f(PB.m0.w, PB.m1.w, PB.m2.w); if (dot(v, v) < 1e-12) { v = vec3f(1., 0., 0.); }
+  let dir0 = normalize(v);
+  gs[0] = mkPair(ia, PA, ib, PB, origin, -dir0);
+  if (dot(gs[0].p, dir0) >= MARGIN) { return; }
+  gn = 1; gl = vec4f(1., 0., 0., 0.); v = gs[0].p;
+  for (var it = 0; it < 20; it++) {
+    let d2 = dot(v, v); if (d2 < 1e-10) { break; }
+    let w = mkPair(ia, PA, ib, PB, origin, -v / sqrt(d2));
+    var done = d2 - dot(v, w.p) <= max(1e-6 * d2, 1e-10);
+    for (var i = 0; i < gn; i++) { if (distance(gs[i].p, w.p) < 1e-6) { done = true; } }
+    if (!done) {
+      let keepS = gs; let keepN = gn; let keepL = gl;
+      gs[gn] = w; gn++;
+      if (!reduceS()) { enqueueEpa(ia, ib); return; }
+      let r = combP(); if (dot(r, r) < d2 * (1. - 1e-6)) { v = r; continue; }
+      gs = keepS; gn = keepN; gl = keepL;
+    }
+    if (dot(v, w.p) <= 0.) { break; }
+    let sep = sqrt(d2);
+    if (sep < MARGIN) {
+      let pa = combA() + origin; let pb = pa - v;
+      let slot = atomicAdd(&cnts[2], 1u);
+      if (slot < u32(u.maxContacts)) {
+        contacts[slot] = Contact(i32(ia), i32(ib), -sep, 0., vec4f(-v / sep, 0.), vec4f(.5 * (pa + pb), 0.));
+      }
+    }
+    return;
+  }
+  enqueueEpa(ia, ib);
+}
+`;
+
+export const SHADER_PHYS_HULL_EPA = (S, isVblend = false) => GPU_PHYS_WGSL(S) + /* wgsl */`
+@group(0) @binding(0) var<uniform> u: PhysU;
+@group(0) @binding(1) var<storage, read> parts: array<Part>;
+@group(0) @binding(2) var<storage, read> hullPos: array<vec4f>;
+@group(0) @binding(3) var<storage, read> jobs: array<EpaJob>;
+@group(0) @binding(4) var<storage, read_write> contacts: array<Contact>;
+@group(0) @binding(5) var<storage, read_write> cnts: array<atomic<u32>>;
+@group(0) @binding(6) var<uniform> hullV: vec4u;
+` + GPU_PHYS_HULL_SUP_WGSL(isVblend) + /* wgsl */`
+
+struct Face { ijk: u32, d: f32, n: vec3f };
+var<private> ev: array<V, 24>; var<private> ef: array<Face, 44>; var<private> ee: array<u32, 36>;
+fn mkPair(ia: u32, PA: Part, ib: u32, PB: Part, origin: vec3f, d: vec3f) -> V {
+  let a = wsupPartHull(ia, PA, origin, d);
+  return V(a - wsupPartHull(ib, PB, origin, -d), a);
+}
+fn span(gn: i32) -> f32 {
+  if (gn == 2) { return length(ev[1].p - ev[0].p); }
+  if (gn == 3) { return length(cross(ev[1].p - ev[0].p, ev[2].p - ev[0].p)); }
+  if (gn == 4) { return abs(dot(cross(ev[1].p - ev[0].p, ev[2].p - ev[0].p), ev[3].p - ev[0].p)); }
+  return 1.;
+}
+fn addFace(nf: ptr<function, u32>, i: u32, j0: u32, k0: u32, inside: vec3f) {
+  var j = j0; var k = k0; var n = cross(ev[j].p - ev[i].p, ev[k].p - ev[i].p); let l = length(n); if (l < 1e-9 || *nf >= 44u) { return; }
+  n /= l; if (dot(n, ev[i].p - inside) < 0.) { n = -n; j = k0; k = j0; }
+  ef[*nf] = Face(i | (j << 8u) | (k << 16u), dot(n, ev[i].p), n); *nf += 1u;
+}
+
+@compute @workgroup_size(64)
+fn csPhysEpa(@builtin(global_invocation_id) id: vec3u) {
+  let epaN = atomicLoad(&cnts[1]);
+  if (id.x >= epaN || id.x >= u32(u.maxPairs)) { return; }
+  let job = jobs[id.x]; let PA = parts[job.ia]; let PB = parts[job.ib];
+  let origin = vec3f(PA.m0.w, PA.m1.w, PA.m2.w);
+  ev[0] = V(job.p0.xyz, job.a0.xyz); ev[1] = V(job.p1.xyz, job.a1.xyz); ev[2] = V(job.p2.xyz, job.a2.xyz); ev[3] = V(job.p3.xyz, job.a3.xyz);
+  var gn = i32(job.gn);
+  var dirs = array<vec3f, 8>(vec3f(1.,0.,0.), vec3f(-1.,0.,0.), vec3f(0.,1.,0.), vec3f(0.,-1.,0.), vec3f(0.,0.,1.), vec3f(0.,0.,-1.), vec3f(.577), vec3f(-.577));
+  loop { if (gn <= 1 || span(gn) >= 1e-7) { break; } gn--; }
+  for (var k = 0; k < 24 && gn < 4; k++) {
+    var d = dirs[k % 8];
+    if (gn == 3) { d = normalize(cross(ev[1].p - ev[0].p, ev[2].p - ev[0].p)); if ((k & 1) == 1) { d = -d; } }
+    ev[gn] = mkPair(job.ia, PA, job.ib, PB, origin, d); gn++; if (span(gn) < 1e-7) { gn--; }
+  }
+  if (gn < 4) { return; }
+  let inside = (ev[0].p + ev[1].p + ev[2].p + ev[3].p) * .25;
+  var nv = 4u; var nf = 0u; addFace(&nf, 0u, 1u, 2u, inside); addFace(&nf, 0u, 3u, 1u, inside); addFace(&nf, 0u, 2u, 3u, inside); addFace(&nf, 1u, 3u, 2u, inside);
+  var best: Face;
+  for (var steps = 0; steps < 20 && nv < 23u; steps++) {
+    best = ef[0]; for (var f = 1u; f < nf; f++) { if (ef[f].d < best.d) { best = ef[f]; } }
+    let w = mkPair(job.ia, PA, job.ib, PB, origin, best.n); if (dot(w.p, best.n) - best.d < 5e-4) { break; }
+    ev[nv] = w; var ne = 0u; var keep = 0u;
+    for (var f = 0u; f < nf; f++) {
+      let F = ef[f]; let fi = F.ijk & 255u; let fj = (F.ijk >> 8u) & 255u; let fk = (F.ijk >> 16u) & 255u;
+      if (dot(F.n, w.p - ev[fi].p) > 1e-7) {
+        var ed = array<vec2u, 3>(vec2u(fi, fj), vec2u(fj, fk), vec2u(fk, fi));
+        for (var e = 0; e < 3; e++) {
+          let rev = ed[e].y | (ed[e].x << 8u); let fwd = ed[e].x | (ed[e].y << 8u);
+          var found = false;
+          for (var g = 0u; g < ne; g++) { if (ee[g] == rev) { ee[g] = ee[ne - 1u]; ne--; found = true; break; } }
+          if (!found && ne < 36u) { ee[ne] = fwd; ne++; }
+        }
+      } else { ef[keep] = F; keep++; }
+    }
+    nf = keep; for (var g = 0u; g < ne; g++) { addFace(&nf, ee[g] & 255u, (ee[g] >> 8u) & 255u, nv, inside); }
+    nv++; if (nf == 0u) { break; }
+  }
+  let bi = best.ijk & 255u; let bj = (best.ijk >> 8u) & 255u; let bk = (best.ijk >> 16u) & 255u;
+  let a = ev[bi]; let b = ev[bj]; let c = ev[bk]; let l = closestTri(a.p, b.p, c.p);
+  let pa = a.a * l.x + b.a * l.y + c.a * l.z + origin;
+  let p = a.p * l.x + b.p * l.y + c.p * l.z;
+  let pb = pa - p;
+  let slot = atomicAdd(&cnts[2], 1u);
+  if (slot < u32(u.maxContacts)) {
+    contacts[slot] = Contact(i32(job.ia), i32(job.ib), max(best.d, 0.), 0., vec4f(best.n, 0.), vec4f(.5 * (pa + pb), 0.));
+  }
+}
+`;
+
+// Direct forward triangle renderer + orthographic 1024^2 shadow map for fair triangle opponent timing (both remesh and vblend).
+export const SHADER_TRI_RENDER = (isVblend = false) => /* wgsl */`
+struct TriU {
+  pos: vec4f, right: vec4f, up: vec4f, fwd: vec4f,
+  view: vec4f,   // w, h, nBodies, shadowOn
+  sun: vec4f,    // sunX, sunY, sunZ, HALF
+  shU: vec4f,    // lightRight.xyz, invHalf
+  shV: vec4f,    // lightUp.xyz, invHalf
+  shL: vec4f,    // lightDir.xyz, invDepthSpan
+  shOpt: vec4f,  // softAmp, V, centerY, shRes
+};
+struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, w: vec4f, col: vec4f };
+
+@group(0) @binding(0) var<uniform> u: TriU;
+@group(0) @binding(1) var<storage, read> parts: array<Part>;
+@group(0) @binding(2) var<storage, read> posBuf: array<vec4f>;
+@group(0) @binding(3) var<storage, read> norBuf: array<vec4f>;
+@group(0) @binding(4) var shTex: texture_depth_2d;
+
+fn proj(p: vec3f) -> vec4f {
+  let r = p - u.pos.xyz; let z = dot(r, u.fwd.xyz);
+  return vec4f(dot(r, u.right.xyz) / u.right.w + u.pos.w * z, dot(r, u.up.xyz) / u.up.w, (z - .1) * 100. / 99.9, z);
+}
+fn worldPosNor(bi: u32, vi: u32) -> array<vec3f, 2> {
+  let P = parts[bi];
+  let V = u32(u.shOpt.y);
+  ${isVblend ? `let iA = u32(P.a.y) * V + vi;
+  var lp = posBuf[iA].xyz * P.w.x;
+  var ln = norBuf[iA].xyz * P.w.x;
+  if (P.w.y > 0.) {
+    let iB = u32(P.a.z) * V + vi;
+    lp += posBuf[iB].xyz * P.w.y;
+    ln += norBuf[iB].xyz * P.w.y;
+  }
+  ln = normalize(ln + vec3f(1e-9));` : `let idx = bi * V + vi;
+  let lp = posBuf[idx].xyz;
+  let ln = norBuf[idx].xyz;`}
+  let wp = P.m0.xyz * lp.x + P.m1.xyz * lp.y + P.m2.xyz * lp.z + vec3f(P.m0.w, P.m1.w, P.m2.w);
+  let wn = normalize(P.m0.xyz * ln.x + P.m1.xyz * ln.y + P.m2.xyz * ln.z);
+  return array<vec3f, 2>(wp, wn);
+}
+
+@vertex fn vsShadow(@builtin(vertex_index) vi: u32, @builtin(instance_index) bi: u32) -> @builtin(position) vec4f {
+  let pn = worldPosNor(bi, vi);
+  let rel = pn[0] - vec3f(0., u.shOpt.z, 0.);
+  let lx = dot(rel, u.shU.xyz) * u.shU.w;
+  let ly = dot(rel, u.shV.xyz) * u.shV.w;
+  let lz = clamp(.5 - dot(rel, u.shL.xyz) * u.shL.w, 0., 1.);
+  return vec4f(lx, ly, lz, 1.);
+}
+
+fn sampleSh(p: vec3f, n: vec3f) -> f32 {
+  if (u.view.w < .5) { return 1.; }
+  let rel = (p + n * .018) - vec3f(0., u.shOpt.z, 0.);
+  let lx = dot(rel, u.shU.xyz) * u.shU.w;
+  let ly = dot(rel, u.shV.xyz) * u.shV.w;
+  let lz = .5 - dot(rel, u.shL.xyz) * u.shL.w;
+  if (abs(lx) >= .99 || abs(ly) >= .99 || lz <= 0. || lz >= 1.) { return 1.; }
+  let res = i32(u.shOpt.w);
+  let uv = vec2f(lx * .5 + .5, .5 - ly * .5) * f32(res);
+  let amp = u.shOpt.x;
+  if (amp <= 0.) {
+    let tc = clamp(vec2i(floor(uv)), vec2i(0), vec2i(res - 1));
+    return select(0., 1., lz <= textureLoad(shTex, tc, 0) + 2e-3);
+  }
+  let rad = clamp(amp * 36., 1., 6.);
+  var vis = 0.;
+  for (var i = 0; i < 9; i++) {
+    let a = f32(i) * 2.39996;
+    let r = sqrt((f32(i) + .5) / 9.) * rad;
+    let tc = clamp(vec2i(floor(uv + vec2f(cos(a), sin(a)) * r)), vec2i(0), vec2i(res - 1));
+    vis += select(0., 1., lz <= textureLoad(shTex, tc, 0) + 2.5e-3);
+  }
+  return vis / 9.;
+}
+
+struct VOut { @builtin(position) clip: vec4f, @location(0) wp: vec3f, @location(1) wn: vec3f, @location(2) @interpolate(flat) col: vec3f };
+@vertex fn vsMain(@builtin(vertex_index) vi: u32, @builtin(instance_index) bi: u32) -> VOut {
+  let pn = worldPosNor(bi, vi);
+  var o: VOut; o.clip = proj(pn[0]); o.wp = pn[0]; o.wn = pn[1]; o.col = parts[bi].col.rgb; return o;
+}
+@fragment fn fsMain(v: VOut) -> @location(0) vec4f {
+  let n = normalize(v.wn);
+  let L = normalize(u.sun.xyz);
+  let rd = normalize(v.wp - u.pos.xyz);
+  var sun = max(dot(n, L), 0.);
+  if (sun > 0.) { sun *= sampleSh(v.wp, n); }
+  let gloss = .35;
+  let spec = pow(max(dot(n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
+  let col = v.col * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
+  let d = fract(52.9829189 * fract(dot(v.clip.xy, vec2f(.06711056, .00583715)))) - .5;
+  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)) + d / 255., 1.);
+}
+
+fn sky(d: vec3f) -> vec3f { return mix(vec3f(.62, .66, .7), vec3f(.2, .33, .55), clamp(d.y * 1.4 + .15, 0., 1.)); }
+@vertex fn vsFloor(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., .999999, 1.);
+}
+@fragment fn fsFloor(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let uv = (frag.xy / u.view.xy * 2. - 1.) * vec2f(1., -1.) - vec2f(u.pos.w, 0.);
+  let ro = u.pos.xyz;
+  let rd = normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz);
+  var col = sky(rd);
+  if (rd.y < -1e-5) {
+    let p = ro - ro.y / rd.y * rd; let n = vec3f(0., 1., 0.);
+    let L = normalize(u.sun.xyz);
+    let ch = (floor(p.x) + floor(p.z)) - 2. * floor((floor(p.x) + floor(p.z)) * .5);
+    var alb = mix(vec3f(.36, .37, .38), vec3f(.44, .45, .46), ch);
+    if (max(abs(p.x), abs(p.z)) > u.sun.w) { alb *= .55; }
+    var sun = max(dot(n, L), 0.);
+    if (sun > 0.) { sun *= sampleSh(p, n); }
+    let gloss = .05;
+    let spec = pow(max(dot(n, normalize(L - rd)), 0.), 20. + 180. * gloss) * gloss * 1.6;
+    col = alb * (sun * vec3f(1.25, 1.18, 1.05) + (.3 + .25 * n.y) * vec3f(.5, .58, .7)) + sun * spec;
+  }
+  let d = fract(52.9829189 * fract(dot(frag.xy, vec2f(.06711056, .00583715)))) - .5;
+  return vec4f(pow(col / (1. + .25 * col), vec3f(1. / 2.2)) + d / 255., 1.);
 }
 `;

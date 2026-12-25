@@ -757,3 +757,27 @@ Each mode's picture minus the full-detail picture of the same frame is averaged 
 | thinning 1.8 + noise | 1.01, 1.20, 0.61 | 18.5, 7.3, 1.21 |
 
 Reading. Copy flickers 12% to 21% more than filter in every band; the packet noise adds 0% to 7% to filter. Taken with the pooled statistics (noise keeps more contrast and edge energy than filter), filter plus noise is the better fill on both models, and copy's good static score is paid for in flicker; the margins are small. Thinning alone is the steadiest beyond 5 degrees but carries the largest standing error at 2 to 5 degrees on the town (44 against 14 to 20). Prior-art search (1 more, snippets): foveated splat papers found (RTGS / MetaSapiens, VR-Splatting https://arxiv.org/pdf/2410.17932, a 2026 hybrid path tracing paper https://arxiv.org/pdf/2601.22026) do not describe noise strength stored per splat or variable-rate shading of splats; "not found" in four searches is not "does not exist".
+
+### 2026-12-25, a thousand lit, colliding bodies (second agent, brief `wild/BALLS_BRIEF.md`; re-run by the orchestrator; `wild/balls.html`, `balls.bench()`, `balls.accuracy()`, `balls.stability()`)
+
+A showcase, not a novelty claim: every lighting technique in it is published. 256 to 4,096 rigid bodies (about 78% balls, the rest boxes, pills, cylinders, gems and cones; 32 to 64 glowing, about 16% mirror-like) are stirred continuously in the GPU physics world. Each frame, with nothing baked: collisions, soft lamp shadows, light from the glowing bodies with neighbours blocking it, one bounce of colour between neighbours, and one to two bounce mirror reflections. All of the lighting reads the 16 by 16 by 16 grid the physics broad phase already builds.
+
+Orchestrator's run, GPU ms, median of 40 frames (means are 5% to 20% higher on this run; the second agent's means are 15% to 20% lower than these, so read to about 1 ms):
+
+| Bodies (glowing) | Size | Physics | Lamp + soft shadows | Glowing bodies | Bounce | Reflections | Total | Plain triangles with a shadow map |
+|---|---|---|---|---|---|---|---|---|
+| 256 (32) | 1280 by 800 | 1.05 | 0.20 | 1.57 | 0.13 | 0.59 | 3.9 | 0.07 |
+| 1,024 (48) | 1280 by 800 | 1.05 | 0.26 | 1.70 | 0.20 | 0.92 | 4.5 | 0.07 |
+| 1,024 (48) | 1920 by 1080 | 1.05 | 0.39 | 2.75 | 0.26 | 1.51 | 7.1 | 0.13 |
+| 4,096 (64) | 1280 by 800 | 1.38 | 0.46 | 2.10 | 0.46 | 1.70 | 7.1 | 0.20 |
+| 4,096 (64) | 1920 by 1080 | 1.38 | 0.72 | 3.08 | 0.66 | 3.15 | 11.7 | 0.20 |
+
+The triangle column is for scale only: the same bodies as instanced meshes with one shadow map and none of the other lighting. To match the rest for moving bodies a triangle renderer would need its own per-frame acceleration structure and ray or probe passes; that was not built, so no speed comparison is made.
+
+Accuracy on a frozen frame of 1,024 bodies at 1280 by 800 against the second agent's own slow reference (64 hemisphere rays over all bodies for emitted and bounced light, exact ray casting for reflections); the orchestrator's run gives the same figures: RGB RMS 0.052 overall (13 of 255); matte 0.054, mirrors 0.146, floor 0.018, glowing bodies 0.002; 95th percentile 0.095, largest 0.68. Mirrors are worst because reflected surfaces are lit with a per-body average and no shadowing; crevices between matte bodies use a packing heuristic in place of occlusion rays. The reference's own noise was not measured, so part of the matte figure may be the reference.
+
+Stability, 1,024 bodies, 600 frames: no NaN, none out of bounds, pile stays active (about 5,000 contacts), a still frame repeats exactly, frame-to-frame luminance change under stirring steady at 0.038.
+
+Approximate or faked: bounce uses sphere form factors (bounding spheres for the non-ball shapes) and one colour per body; emitted light has a distance cut-off and a reduced neighbour search that can miss an occluder; reflections stop at two bounces; the stirring is a synthetic force. Not checked: accuracy and stability at 4,096, the fallback without filterable float textures.
+
+Also merged, parked and unmeasured: morphing support maps (`wild/collide.html`, `wild/gpu-physics.js`, switches off by default; `col.morphBench` and three other hooks exist). The orchestrator did not run them or re-check `col.gpuWorldBench` after this change.

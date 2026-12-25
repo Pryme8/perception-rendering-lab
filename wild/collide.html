@@ -29,6 +29,13 @@
     <option value="h1">Mesh hull, 42 vertices</option>
     <option value="h2">Mesh hull, 162 vertices</option></select></label>
   <label class="check"><input type="checkbox" id="gpuPhys">Physics on GPU (zero readback)</label>
+  <label class="check"><input type="checkbox" id="morphAll">All morph (sine Minkowski blend)</label>
+  <label>Route<select id="route">
+    <option value="map" selected>Support maps (deferred)</option>
+    <option value="remesh162">GPU re-mesh 162 dirs</option>
+    <option value="remesh642">GPU re-mesh 642 dirs</option>
+    <option value="vblend162">Vertex-blend 162 dirs</option>
+    <option value="vblend642">Vertex-blend 642 dirs</option></select></label>
   <label>Bodies<select id="bodyCount">
     <option value="36" selected>36</option>
     <option value="128">128</option>
@@ -45,7 +52,7 @@
 <script type="module">
 import { icosphere, polytope } from './mesh.js';
 import { buildShadowTiles } from './support-shaders.js';
-import { SHADER_PHYS_PREP, SHADER_PHYS_BROAD, SHADER_PHYS_GRID_BROAD, SHADER_PHYS_INDIRECT, SHADER_PHYS_GJK, SHADER_PHYS_EPA, SHADER_PHYS_SOLVE, SHADER_GPU_SHADOW_BIN } from './gpu-physics.js';
+import { SHADER_PHYS_PREP, SHADER_PHYS_BROAD, SHADER_PHYS_GRID_BROAD, SHADER_PHYS_INDIRECT, SHADER_PHYS_GJK, SHADER_PHYS_EPA, SHADER_PHYS_SOLVE, SHADER_GPU_SHADOW_BIN, SHADER_TRI_REMESH, SHADER_PHYS_HULL_GRID_BROAD, SHADER_PHYS_HULL_GJK, SHADER_PHYS_HULL_EPA, SHADER_TRI_RENDER } from './gpu-physics.js';
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; };
 
@@ -94,19 +101,26 @@ const KINDS = {
   box: ['box'], ell: ['ell'], can: ['can'], cone: ['cone'], tetra: ['tetra'], octa: ['octa'],
   roundBox: ['core', 'ball', 1, .15], roundTetra: ['tetra', 'ball', .8, .12], coin: ['disc', 'ball', 1, .08],
   morph: ['cube', 'ball'], morph2: ['cone', 'can'], breathe: ['core', 'ball'],
+  m0: ['cube', 'ell'], m1: ['box', 'octa'], m2: ['cone', 'can'], m3: ['tetra', 'box'], m4: ['disc', 'octa'], m5: ['ell', 'cone'],
 };
-const CLASS = k => k.startsWith('morph') || k === 'breathe' ? 'morphing' : ['roundBox', 'roundTetra', 'coin'].includes(k) ? 'summed' : 'plain';
+const MORPH_KINDS = ['m0', 'm1', 'm2', 'm3', 'm4', 'm5'];
+const CLASS = k => k.startsWith('morph') || k === 'breathe' || MORPH_KINDS.includes(k) ? 'morphing' : ['roundBox', 'roundTetra', 'coin'].includes(k) ? 'summed' : 'plain';
 function shapeAt(b, t) {
   const k = KINDS[b.kind], ease = x => x*x*(3-2*x);
   if (b.kind === 'morph' || b.kind === 'morph2') { const s = ease(Math.abs((t*.25 + b.phase) % 2 - 1)); b.wa = 1 - s; b.wb = s*(b.kind === 'morph' ? .47 : 1); }
   else if (b.kind === 'breathe') { b.wa = 1; b.wb = .03 + .24*ease(Math.abs((t*.3 + b.phase) % 2 - 1)); }
+  else if (MORPH_KINDS.includes(b.kind)) { const s = .5 + .5*Math.sin(t*1.4 + b.phase); b.wa = 1 - s; b.wb = s; }
   else { b.wa = k[2] ?? 1; b.wb = k[3] ?? 0; }
   b.r = b.wa*bound[b.a] + b.wb*bound[b.b];
 }
-function makeBody(kind, pos, quat, t = 0) {
-  const k = KINDS[kind], b = { kind, a: L[k[0]], b: L[k[1] ?? k[0]], phase: rnd()*2, pos, q: quat, R: new Array(9), v: [0,0,0], w: [0,0,0], col: [0,0,0] };
+function makeBody(kind, pos, quat, t = 0, phaseOverride = null) {
+  const k = KINDS[kind], isSine = MORPH_KINDS.includes(kind);
+  const phase = phaseOverride !== null ? phaseOverride : (isSine ? rnd()*Math.PI*2 : rnd()*2);
+  const b = { kind, a: L[k[0]], b: L[k[1] ?? k[0]], phase, pos, q: quat, R: new Array(9), v: [0,0,0], w: [0,0,0], col: [0,0,0] };
   setR(b); shapeAt(b, t); const m = (b.r*.8) ** 3 * 8; b.im = 1/m; b.iI = 1/(.4*m*(b.r*.75)**2);
-  const h = Object.keys(KINDS).indexOf(kind)*.53; b.col = CLASS(kind) === 'morphing' ? [.75, .28 + .1*Math.sin(h), .08] : [0,1,2].map(c => .14 + .46*(.5 + .5*Math.cos(h*2.2 + c*2.1)));
+  const h = Object.keys(KINDS).indexOf(kind)*.53;
+  b.col = isSine ? [0,1,2].map(c => .18 + .52*(.5 + .5*Math.cos(MORPH_KINDS.indexOf(kind)*1.05 + c*2.1)))
+    : CLASS(kind) === 'morphing' ? [.75, .28 + .1*Math.sin(h), .08] : [0,1,2].map(c => .14 + .46*(.5 + .5*Math.cos(h*2.2 + c*2.1)));
   return b;
 }
 function setR(b) { const [x,y,z,w] = b.q; b.R = [1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w), 2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w), 2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]; }
@@ -232,16 +246,18 @@ const makeWalls = h => [{ n: [0,1,0], d: 0 }, { n: [1,0,0], d: -h }, { n: [-1,0,
 let WALLS = makeWalls(HALF);
 const ORDER = ['box','morph','roundBox','ell','can','breathe','tetra','cone','morph2','octa','coin','roundTetra'];
 let world, simTime = 0, onResetGpu = null;
-function reset(n = +($('bodyCount')?.value || 36), sd = 7) {
+function reset(n = +($('bodyCount')?.value || 36), sd = 7, allMorph = !!$('morphAll')?.checked) {
   seed = sd; simTime = 0; world = []; cache = new Map();
   HALF = arenaHalf(n); WALLS = makeWalls(HALF);
+  const kindOf = i => allMorph ? MORPH_KINDS[i % MORPH_KINDS.length] : ORDER[i % 12];
+  const phaseOf = i => allMorph ? ((i / Math.max(n, 1)) * Math.PI * 2 + rnd() * .4) : null;
   if (n <= 36) {
-    for (let i = 0; i < n; i++) world.push(makeBody(ORDER[i % 12], [(i % 3 - 1)*1.35 + (rnd()-.5)*.3, .9 + Math.floor(i/9)*1.05 + rnd()*.2, (Math.floor(i/3) % 3 - 1)*1.35 + (rnd()-.5)*.3], rndQuat()));
+    for (let i = 0; i < n; i++) world.push(makeBody(kindOf(i), [(i % 3 - 1)*1.35 + (rnd()-.5)*.3, .9 + Math.floor(i/9)*1.05 + rnd()*.2, (Math.floor(i/3) % 3 - 1)*1.35 + (rnd()-.5)*.3], rndQuat(), 0, phaseOf(i)));
   } else if (n <= 256) {
-    for (let i = 0; i < n; i++) world.push(makeBody(ORDER[i % 12], [(i % 5 - 2)*.92 + (rnd()-.5)*.14, .75 + Math.floor(i/25)*.95 + rnd()*.12, (Math.floor(i/5) % 5 - 2)*.92 + (rnd()-.5)*.14], rndQuat()));
+    for (let i = 0; i < n; i++) world.push(makeBody(kindOf(i), [(i % 5 - 2)*.92 + (rnd()-.5)*.14, .75 + Math.floor(i/25)*.95 + rnd()*.12, (Math.floor(i/5) % 5 - 2)*.92 + (rnd()-.5)*.14], rndQuat(), 0, phaseOf(i)));
   } else {
     const side = n > 512 ? 9 : 7, layer = side * side, sp = (HALF * 1.72) / (side - 1), mid = (side - 1) * .5;
-    for (let i = 0; i < n; i++) world.push(makeBody(ORDER[i % 12], [((i % side) - mid)*sp + (rnd()-.5)*.12, .75 + Math.floor(i/layer)*.96 + rnd()*.12, ((Math.floor(i/side) % side) - mid)*sp + (rnd()-.5)*.12], rndQuat()));
+    for (let i = 0; i < n; i++) world.push(makeBody(kindOf(i), [((i % side) - mid)*sp + (rnd()-.5)*.12, .75 + Math.floor(i/layer)*.96 + rnd()*.12, ((Math.floor(i/side) % side) - mid)*sp + (rnd()-.5)*.12], rndQuat(), 0, phaseOf(i)));
   }
   onResetGpu?.();
 }
@@ -830,12 +846,16 @@ const canvas = $('c'), cam = { yaw: .6, pitch: .5, zoom: 1 };
 let device;
 
 async function start() {
+  $('stats').textContent = 'Requesting WebGPU adapter…';
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) return fail('This demo needs WebGPU. Open it from http://localhost:8123/wild/collide.html in a current Chrome or Edge.');
   const stamps = adapter.features.has('timestamp-query');
   const filterable = adapter.features.has('float32-filterable');
+  $('stats').textContent = 'Creating WebGPU device…';
   device = await adapter.requestDevice({ requiredFeatures: [...(stamps ? ['timestamp-query'] : []), ...(filterable ? ['float32-filterable'] : [])] });
-  device.addEventListener('uncapturederror', e => console.error(e.error.message));
+  device.addEventListener('uncapturederror', e => { console.error(e.error.message); $('stats').textContent = 'WebGPU error: ' + e.error.message; });
+  device.lost.then(info => { console.error('WebGPU device lost:', info); $('stats').textContent = 'WebGPU device lost: ' + info.message; });
+  $('stats').textContent = 'Compiling pipelines…';
   const ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format, alphaMode: 'opaque' });
   const geomMod = device.createShaderModule({ code: GEOM_DRAW(filterable) });
   const litMod = device.createShaderModule({ code: DEFERRED_LIT(filterable, true) });
@@ -882,27 +902,114 @@ async function start() {
     mtexView = mtex.createView({ dimension: '2d-array' });
   }
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  // GPU-resident rigid-body physics pipelines & buffers (zero CPU readback per frame)
-  const physPrepPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_PREP(S) }), entryPoint: 'csPrep' } });
-  const physBroadPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_BROAD(S, filterable) }), entryPoint: 'csBroad' } });
+  // GPU-resident rigid-body physics, shadow binner & triangle-opponent pipelines (compiled in parallel)
   const physGridMod = device.createShaderModule({ code: SHADER_PHYS_GRID_BROAD(S, filterable) });
-  const physGridCountPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridCount' } });
-  const physGridScanPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridScan' } });
-  const physGridFillPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridFill' } });
-  const physGridBroadPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridBroad' } });
-  const physIndPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_INDIRECT }), entryPoint: 'csPrepInd' } });
-  const physGjkPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_GJK(S, filterable) }), entryPoint: 'csPhysGjk' } });
-  const physEpaPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_EPA(S, filterable) }), entryPoint: 'csPhysEpa' } });
   const physSolveMod = device.createShaderModule({ code: SHADER_PHYS_SOLVE(S) });
-  const physSolvePipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csSolveContacts' } });
-  const physApplyPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csSolveApply' } });
-  const physIntPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csIntegrate' } });
-  // GPU-resident 64x64 light-space shadow tile binner (zero CPU readback)
   const shBinMod = device.createShaderModule({ code: SHADER_GPU_SHADOW_BIN });
-  const shBoundsPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShBounds' } });
-  const shCountPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShCount' } });
-  const shScanPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShScan' } });
-  const shFillPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShFill' } });
+  const remeshMod = device.createShaderModule({ code: SHADER_TRI_REMESH(S, filterable) });
+  const bglTriSh = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: {} },
+    { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }] });
+  const bglTriDraw = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
+    { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } }] });
+  const plTriSh = device.createPipelineLayout({ bindGroupLayouts: [bglTriSh] });
+  const plTriDraw = device.createPipelineLayout({ bindGroupLayouts: [bglTriDraw] });
+  const triMods = [device.createShaderModule({ code: SHADER_TRI_RENDER(false) }), device.createShaderModule({ code: SHADER_TRI_RENDER(true) })];
+  const [
+    physPrepPipe, physBroadPipe, physGridCountPipe, physGridScanPipe, physGridFillPipe, physGridBroadPipe,
+    physIndPipe, physGjkPipe, physEpaPipe, physSolvePipe, physApplyPipe, physIntPipe,
+    shBoundsPipe, shCountPipe, shScanPipe, shFillPipe,
+    remeshPosPipe, remeshNorPipe,
+    hullBroad0, hullBroad1, hullGjk0, hullGjk1, hullEpa0, hullEpa1,
+    triSh0, triSh1, triDraw0, triDraw1, triFloorPipe,
+  ] = await Promise.all([
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_PREP(S) }), entryPoint: 'csPrep' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_BROAD(S, filterable) }), entryPoint: 'csBroad' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridCount' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridScan' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridFill' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: physGridMod, entryPoint: 'csGridBroad' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_INDIRECT }), entryPoint: 'csPrepInd' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_GJK(S, filterable) }), entryPoint: 'csPhysGjk' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_EPA(S, filterable) }), entryPoint: 'csPhysEpa' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csSolveContacts' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csSolveApply' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: physSolveMod, entryPoint: 'csIntegrate' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShBounds' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShCount' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShScan' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: shBinMod, entryPoint: 'csShFill' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: remeshMod, entryPoint: 'csTriPos' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: remeshMod, entryPoint: 'csTriNor' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_HULL_GRID_BROAD(S, false) }), entryPoint: 'csGridBroad' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_HULL_GRID_BROAD(S, true) }), entryPoint: 'csGridBroad' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_HULL_GJK(S, false) }), entryPoint: 'csPhysGjk' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_HULL_GJK(S, true) }), entryPoint: 'csPhysGjk' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_HULL_EPA(S, false) }), entryPoint: 'csPhysEpa' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_HULL_EPA(S, true) }), entryPoint: 'csPhysEpa' } }),
+    ...triMods.map(m => device.createRenderPipelineAsync({
+      layout: plTriSh, vertex: { module: m, entryPoint: 'vsShadow' }, primitive: { cullMode: 'back' },
+      depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true } })),
+    ...triMods.map(m => device.createRenderPipelineAsync({
+      layout: plTriDraw, vertex: { module: m, entryPoint: 'vsMain' }, fragment: { module: m, entryPoint: 'fsMain', targets: [{ format }] },
+      primitive: { cullMode: 'back' }, depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true } })),
+    device.createRenderPipelineAsync({
+      layout: plTriDraw, vertex: { module: triMods[0], entryPoint: 'vsFloor' }, fragment: { module: triMods[0], entryPoint: 'fsFloor', targets: [{ format }] },
+      primitive: { cullMode: 'none' }, depthStencil: { format: 'depth32float', depthCompare: 'always', depthWriteEnabled: false } }),
+  ]);
+  const hullBroadPipes = [hullBroad0, hullBroad1], hullGjkPipes = [hullGjk0, hullGjk1], hullEpaPipes = [hullEpa0, hullEpa1];
+  const triShPipes = [triSh0, triSh1], triDrawPipes = [triDraw0, triDraw1];
+  // GPU triangle opponents (re-meshed & vertex-blended hulls)
+  function buildIcoGpu(level) {
+    const sph = icos(level), V = sph.V.length, F = sph.F.length;
+    const dirs = new Float32Array(V * 4), indices = new Uint32Array(F * 3), vAdj = new Uint32Array(V * 12).fill(0xffffffff), vCnt = new Uint8Array(V);
+    for (let i = 0; i < V; i++) dirs.set([...sph.V[i], 0], i * 4);
+    for (let fi = 0; fi < F; fi++) {
+      let [a, b, c] = sph.F[fi];
+      const va = sph.V[a], vb = sph.V[b], vc = sph.V[c];
+      if (dot(cross(sub(vb, va), sub(vc, va)), va) < 0) [b, c] = [c, b];
+      indices[fi*3] = a; indices[fi*3+1] = b; indices[fi*3+2] = c;
+      for (const [v0, v1, v2] of [[a, b, c], [b, c, a], [c, a, b]]) {
+        const k = vCnt[v0]; if (k < 6) { vAdj[v0*12 + k*2] = v1; vAdj[v0*12 + k*2 + 1] = v2; vCnt[v0] = k + 1; }
+      }
+    }
+    const basePos = new Float32Array(NAMES.length * V * 4), baseNor = new Float32Array(NAMES.length * V * 4);
+    for (let l = 0; l < NAMES.length; l++) {
+      const off = l * V;
+      for (let vi = 0; vi < V; vi++) { const o = [0,0,0]; sample(l, dirs[vi*4], dirs[vi*4+1], dirs[vi*4+2], 1, o); basePos.set([...o, 0], (off + vi)*4); }
+      for (let vi = 0; vi < V; vi++) {
+        const p0 = [basePos[(off+vi)*4], basePos[(off+vi)*4+1], basePos[(off+vi)*4+2]];
+        let nx = 0, ny = 0, nz = 0;
+        for (let k = 0; k < 6; k++) {
+          const a = vAdj[vi*12 + k*2]; if (a === 0xffffffff) break;
+          const b = vAdj[vi*12 + k*2 + 1];
+          const ax = basePos[(off+a)*4]-p0[0], ay = basePos[(off+a)*4+1]-p0[1], az = basePos[(off+a)*4+2]-p0[2];
+          const bx = basePos[(off+b)*4]-p0[0], by = basePos[(off+b)*4+1]-p0[1], bz = basePos[(off+b)*4+2]-p0[2];
+          nx += ay*bz - az*by; ny += az*bx - ax*bz; nz += ax*by - ay*bx;
+        }
+        const nl = Math.hypot(nx, ny, nz);
+        baseNor.set(nl > 1e-10 ? [nx/nl, ny/nl, nz/nl, 0] : [dirs[vi*4], dirs[vi*4+1], dirs[vi*4+2], 0], (off + vi)*4);
+      }
+    }
+    const mkS = arr => { const b = buf(arr.byteLength, ST); device.queue.writeBuffer(b, 0, arr); return b; };
+    const idxBuf = buf(indices.byteLength, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST); device.queue.writeBuffer(idxBuf, 0, indices);
+    const hullVBuf = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST); device.queue.writeBuffer(hullVBuf, 0, new Uint32Array([V, F, 0, 0]));
+    return { V, F, dirs, indices, vAdj, dirsBuf: mkS(dirs), vAdjBuf: mkS(vAdj), idxBuf, basePosBuf: mkS(basePos), baseNorBuf: mkS(baseNor), hullVBuf };
+  }
+  const ico162 = buildIcoGpu(2), ico642 = buildIcoGpu(3);
+  const TRI_SH_RES = 1024;
+  const triShTex = device.createTexture({ size: [TRI_SH_RES, TRI_SH_RES], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const triShView = triShTex.createView();
+  const triUbo = buf(160, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const remeshUbo = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const triMeshPosBuf = buf(MAX_BODIES * 642 * 16, GPUBufferUsage.STORAGE);
+  const triMeshNorBuf = buf(MAX_BODIES * 642 * 16, GPUBufferUsage.STORAGE);
   const physUbo0 = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), physUbo1 = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const physBodies = buf(MAX_BODIES * 112, ST | GPUBufferUsage.COPY_SRC);
   const physPairs = buf(MAX_PAIRS * 8, GPUBufferUsage.STORAGE);
@@ -939,6 +1046,125 @@ async function start() {
   const bgShCount = mkBg(shCountPipe, [[0, shBinUbo], [2, shTmpBuf], [3, shMetaBuf], [4, shCountsBuf]]);
   const bgShScan = mkBg(shScanPipe, [[0, shBinUbo], [3, shMetaBuf], [4, shCountsBuf], [5, shCursorsBuf], [6, shGridBuf]]);
   const bgShFill = mkBg(shFillPipe, [[0, shBinUbo], [2, shTmpBuf], [3, shMetaBuf], [5, shCursorsBuf], [7, shListBuf]]);
+  const remeshMapEntries = filterable ? [[2, mtexView], [3, smp]] : [[2, mbo]];
+  const mkRouteBinds = (ico, isVblend) => {
+    const vb = isVblend ? 1 : 0, posB = isVblend ? ico.basePosBuf : triMeshPosBuf, norB = isVblend ? ico.baseNorBuf : triMeshNorBuf;
+    return {
+      ico, isVblend, vb,
+      bgRemeshPos: !isVblend ? mkBg(remeshPosPipe, [[0, remeshUbo], [1, pbo], ...remeshMapEntries, [4, ico.dirsBuf], [6, triMeshPosBuf]]) : null,
+      bgRemeshNor: !isVblend ? mkBg(remeshNorPipe, [[0, remeshUbo], [4, ico.dirsBuf], [5, ico.vAdjBuf], [6, triMeshPosBuf], [7, triMeshNorBuf]]) : null,
+      bgBroad: mkBg(hullBroadPipes[vb], [[0, physUbo0], [1, pbo], [2, posB], [3, physPairs], [4, physContacts], [5, physCnts], [7, gridCellsBuf], [9, gridIdxBuf], [10, ico.hullVBuf], [11, gridPosRBuf]]),
+      bgGjk: mkBg(hullGjkPipes[vb], [[0, physUbo0], [1, pbo], [2, posB], [3, physPairs], [4, physJobs], [5, physContacts], [6, physCnts], [7, ico.hullVBuf]]),
+      bgEpa: mkBg(hullEpaPipes[vb], [[0, physUbo0], [1, pbo], [2, posB], [3, physJobs], [4, physContacts], [5, physCnts], [6, ico.hullVBuf]]),
+      bgTriSh: device.createBindGroup({ layout: bglTriSh, entries: [[0, triUbo], [1, pbo], [2, posB], [3, norB]].map(([b, r]) => ({ binding: b, resource: { buffer: r } })) }),
+      bgTriDraw: device.createBindGroup({ layout: bglTriDraw, entries: [
+        { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: { buffer: pbo } },
+        { binding: 2, resource: { buffer: posB } }, { binding: 3, resource: { buffer: norB } }, { binding: 4, resource: triShView }] }),
+    };
+  };
+  const ROUTES = {
+    remesh162: mkRouteBinds(ico162, false),
+    remesh642: mkRouteBinds(ico642, false),
+    vblend162: mkRouteBinds(ico162, true),
+    vblend642: mkRouteBinds(ico642, true),
+  };
+  function encodeRemesh(enc, rb, nBodies, doNor = true, stampStart = false, stampEnd = false) {
+    device.queue.writeBuffer(remeshUbo, 0, new Uint32Array([nBodies, rb.ico.V, 0, 0]));
+    const wg = Math.ceil((nBodies * rb.ico.V) / 64);
+    const ts = stampStart && stampEnd ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0, endOfPassWriteIndex: qI1 } }
+      : stampStart ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0 } }
+      : stampEnd ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: qI1 } } : {};
+    const cp = enc.beginComputePass(ts);
+    cp.setPipeline(remeshPosPipe); cp.setBindGroup(0, rb.bgRemeshPos); cp.dispatchWorkgroups(wg);
+    if (doNor) { cp.setPipeline(remeshNorPipe); cp.setBindGroup(0, rb.bgRemeshNor); cp.dispatchWorkgroups(wg); }
+    cp.end();
+  }
+  function encodeHullPhysSubsteps(enc, rb, substeps = 2, stampFirst = false, stampLast = false) {
+    const n = gpuBodyCount, wgN = Math.ceil(n / 64);
+    if (!rb.isVblend) device.queue.writeBuffer(remeshUbo, 0, new Uint32Array([n, rb.ico.V, 0, 0]));
+    const wgR = Math.ceil((n * rb.ico.V) / 64);
+    for (let s = 0; s < substeps; s++) {
+      gpuSimTime += DT;
+      const uBuf = s === 0 ? physUbo0 : physUbo1;
+      device.queue.writeBuffer(uBuf, 0, new Float32Array([DT, gpuSimTime, HALF, n, MAX_PAIRS, MAX_CONTACTS, G, MU]));
+      enc.clearBuffer(physCnts, 0, 16);
+      enc.clearBuffer(gridCountsBuf, 0, GRID_CELLS * 4);
+      const p1 = enc.beginComputePass(stampFirst && s === 0 ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0 } } : {});
+      p1.setPipeline(physPrepPipe); p1.setBindGroup(0, bgPhysPrep[s === 0 ? 0 : 1]); p1.dispatchWorkgroups(wgN);
+      if (!rb.isVblend) { p1.setPipeline(remeshPosPipe); p1.setBindGroup(0, rb.bgRemeshPos); p1.dispatchWorkgroups(wgR); }
+      p1.setPipeline(physGridCountPipe); p1.setBindGroup(0, bgGridCount); p1.dispatchWorkgroups(wgN);
+      p1.setPipeline(physGridScanPipe); p1.setBindGroup(0, bgGridScan); p1.dispatchWorkgroups(1);
+      p1.setPipeline(physGridFillPipe); p1.setBindGroup(0, bgGridFill); p1.dispatchWorkgroups(wgN);
+      p1.setPipeline(hullBroadPipes[rb.vb]); p1.setBindGroup(0, rb.bgBroad); p1.dispatchWorkgroups(wgN);
+      p1.setPipeline(physIndPipe); p1.setBindGroup(0, bgPhysInd); p1.dispatchWorkgroups(1);
+      p1.end();
+      const p2 = enc.beginComputePass();
+      p2.setPipeline(hullGjkPipes[rb.vb]); p2.setBindGroup(0, rb.bgGjk); p2.dispatchWorkgroupsIndirect(physInd, 0);
+      p2.setPipeline(physIndPipe); p2.setBindGroup(0, bgPhysInd); p2.dispatchWorkgroups(1);
+      p2.end();
+      const p3 = enc.beginComputePass();
+      p3.setPipeline(hullEpaPipes[rb.vb]); p3.setBindGroup(0, rb.bgEpa); p3.dispatchWorkgroupsIndirect(physInd, 12);
+      p3.setPipeline(physIndPipe); p3.setBindGroup(0, bgPhysInd); p3.dispatchWorkgroups(1);
+      p3.end();
+      const p4 = enc.beginComputePass(stampLast && s === substeps - 1 ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: qI1 } } : {});
+      for (let it = 0; it < 6; it++) {
+        p4.setPipeline(physSolvePipe); p4.setBindGroup(0, bgPhysSolve); p4.dispatchWorkgroupsIndirect(physInd, 24);
+        p4.setPipeline(physApplyPipe); p4.setBindGroup(0, bgPhysApply); p4.dispatchWorkgroups(wgN);
+      }
+      p4.setPipeline(physIntPipe); p4.setBindGroup(0, bgPhysInt); p4.dispatchWorkgroups(wgN);
+      p4.end();
+    }
+  }
+  function writeTriUniforms(pos, right, up, back, w, h, nBodies, shOn, softVal, V) {
+    const aspect = w/h, tan = .36;
+    const sl = Math.hypot(.45, .8, .35), lx = .45/sl, ly = .8/sl, lz = .35/sl;
+    const ax = Math.abs(lx) > .7 ? 0 : 1, ay = Math.abs(lx) > .7 ? 1 : 0;
+    let ux = -lz*ay, uy = lz*ax, uz = lx*ay - ly*ax; const ul = Math.hypot(ux, uy, uz) || 1; ux/=ul; uy/=ul; uz/=ul;
+    const vx = ly*uz - lz*uy, vy = lz*ux - lx*uz, vz = lx*uy - ly*ux;
+    const shHalf = HALF * 1.65 + 1.5, shDepthSpan = shHalf * 3.2, centerY = HALF * .55;
+    device.queue.writeBuffer(triUbo, 0, new Float32Array([
+      ...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), softVal,
+      w, h, nBodies, shOn ? 1 : 0, .45, .8, .35, HALF,
+      ux, uy, uz, 1 / shHalf, vx, vy, vz, 1 / shHalf, lx, ly, lz, 1 / shDepthSpan,
+      softVal, V, centerY, TRI_SH_RES,
+    ]));
+  }
+  function encodeTriDraw(enc, view, dview, rb, nBodies, shOn, doRemeshPos, stampStart, stampEnd) {
+    let started = false;
+    if (!rb.isVblend) {
+      device.queue.writeBuffer(remeshUbo, 0, new Uint32Array([nBodies, rb.ico.V, 0, 0]));
+      const wg = Math.ceil((nBodies * rb.ico.V) / 64);
+      const cp = enc.beginComputePass(stampStart ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0 } } : {});
+      if (doRemeshPos) { cp.setPipeline(remeshPosPipe); cp.setBindGroup(0, rb.bgRemeshPos); cp.dispatchWorkgroups(wg); }
+      cp.setPipeline(remeshNorPipe); cp.setBindGroup(0, rb.bgRemeshNor); cp.dispatchWorkgroups(wg);
+      cp.end();
+      if (stampStart) started = true;
+    }
+    if (shOn) {
+      const sp = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: triShView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        ...(stampStart && !started ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0 } } : {}),
+      });
+      sp.setPipeline(triShPipes[rb.vb]); sp.setBindGroup(0, rb.bgTriSh);
+      sp.setIndexBuffer(rb.ico.idxBuf, 'uint32');
+      sp.drawIndexed(rb.ico.F * 3, nBodies);
+      sp.end();
+      if (stampStart) started = true;
+    }
+    const rp = enc.beginRenderPass({
+      colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+      depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      ...(stampStart && !started && stampEnd ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0, endOfPassWriteIndex: qI1 } }
+        : stampStart && !started ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0 } }
+        : stampEnd ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: qI1 } } : {}),
+    });
+    rp.setPipeline(triFloorPipe); rp.setBindGroup(0, rb.bgTriDraw); rp.draw(3);
+    rp.setPipeline(triDrawPipes[rb.vb]); rp.setBindGroup(0, rb.bgTriDraw);
+    rp.setIndexBuffer(rb.ico.idxBuf, 'uint32');
+    rp.drawIndexed(rb.ico.F * 3, nBodies);
+    rp.end();
+  }
   const opts = { shTiles: true, gridBroad: true };
   function encodeGpuShadowBin(enc, sunDir, amp, nBodies, enabled, stampBoth = false, stampStartOnly = false) {
     const sl = Math.hypot(sunDir[0], sunDir[1], sunDir[2]) || 1;
@@ -952,8 +1178,8 @@ async function start() {
       lx, ly, lz, amp, ux, uy, uz, nBodies, vx, vy, vz, SH_G, shLim, 1 / Math.max(ly, .05), enabled ? 1 : 0, 0
     ]));
     const wgN = Math.max(1, Math.ceil(nBodies / 64));
-    const tsCfg = stampBoth ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } }
-      : stampStartOnly ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } } : {};
+    const tsCfg = stampBoth ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0, endOfPassWriteIndex: qI1 } }
+      : stampStartOnly ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0 } } : {};
     const cp = enc.beginComputePass(tsCfg);
     cp.setPipeline(shBoundsPipe); cp.setBindGroup(0, bgShBounds); cp.dispatchWorkgroups(1);
     if (enabled && nBodies > 0) {
@@ -990,7 +1216,7 @@ async function start() {
     gpuBodyCount = Math.min(world.length, MAX_BODIES); gpuSimTime = simTime;
     const d = new Float32Array(gpuBodyCount * 28);
     world.slice(0, gpuBodyCount).forEach((b, i) => {
-      const mm = b.kind === 'morph' ? 1 : b.kind === 'morph2' ? 2 : b.kind === 'breathe' ? 3 : 0;
+      const mm = MORPH_KINDS.includes(b.kind) ? 4 : b.kind === 'morph' ? 1 : b.kind === 'morph2' ? 2 : b.kind === 'breathe' ? 3 : 0;
       const k = KINDS[b.kind], wa0 = k[2] ?? 1, wb0 = k[3] ?? 0;
       d.set([
         b.pos[0], b.pos[1], b.pos[2], b.r,
@@ -1017,7 +1243,7 @@ async function start() {
       device.queue.writeBuffer(uBuf, 0, new Float32Array([DT, gpuSimTime, HALF, n, MAX_PAIRS, MAX_CONTACTS, G, MU]));
       enc.clearBuffer(physCnts, 0, 16);
       if (useGrid) enc.clearBuffer(gridCountsBuf, 0, GRID_CELLS * 4);
-      const p1 = enc.beginComputePass(stampFirst && s === 0 ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } } : {});
+      const p1 = enc.beginComputePass(stampFirst && s === 0 ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0 } } : {});
       p1.setPipeline(physPrepPipe); p1.setBindGroup(0, bgPhysPrep[s === 0 ? 0 : 1]); p1.dispatchWorkgroups(wgN);
       if (useGrid) {
         p1.setPipeline(physGridCountPipe); p1.setBindGroup(0, bgGridCount); p1.dispatchWorkgroups(wgN);
@@ -1037,7 +1263,7 @@ async function start() {
       p3.setPipeline(physEpaPipe); p3.setBindGroup(0, bgPhysEpa); p3.dispatchWorkgroupsIndirect(physInd, 12);
       p3.setPipeline(physIndPipe); p3.setBindGroup(0, bgPhysInd); p3.dispatchWorkgroups(1);
       p3.end();
-      const p4 = enc.beginComputePass(stampLast && s === substeps - 1 ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: 1 } } : {});
+      const p4 = enc.beginComputePass(stampLast && s === substeps - 1 ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: qI1 } } : {});
       for (let it = 0; it < 6; it++) {
         p4.setPipeline(physSolvePipe); p4.setBindGroup(0, bgPhysSolve); p4.dispatchWorkgroupsIndirect(physInd, 24);
         p4.setPipeline(physApplyPipe); p4.setBindGroup(0, bgPhysApply); p4.dispatchWorkgroups(wgN);
@@ -1060,7 +1286,7 @@ async function start() {
     if (!changing(b) && staticProxies.has(b.kind)) return staticProxies.get(b.kind);
     if (gpuOwned && changing(b)) {
       if (gpuMaxProxies.has(b.kind)) return gpuMaxProxies.get(b.kind);
-      const maxWb = b.kind === 'morph' ? .47 : b.kind === 'morph2' ? 1 : .27;
+      const maxWb = b.kind === 'morph' ? .47 : b.kind === 'breathe' ? .27 : 1;
       const hs = outer.map((_, k) => b.kind === 'breathe' ? baseReach[b.a][k] + maxWb * baseReach[b.b][k] + 2e-3 : Math.max(baseReach[b.a][k], maxWb * baseReach[b.b][k]) + 2e-3);
       const maxR = b.kind === 'breathe' ? bound[b.a] + maxWb * bound[b.b] : Math.max(bound[b.a], maxWb * bound[b.b]);
       const verts = polytope(outer, hs, maxR * 2);
@@ -1093,7 +1319,7 @@ async function start() {
         { view: gbNormView, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
       ],
       depthStencilAttachment: { view: dview, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
-      ...(startStamp ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0 } } : {}),
+      ...(startStamp ? { timestampWrites: { querySet: qs, beginningOfPassWriteIndex: qI0 } } : {}),
     });
     if (gpuOn) {
       if (!gpuGroups.length) rebuildGpuInstGroups();
@@ -1117,15 +1343,17 @@ async function start() {
     p1.end();
     const p2 = enc.beginRenderPass({
       colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }],
-      ...(endStamp ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: 1 } } : {}),
+      ...(endStamp ? { timestampWrites: { querySet: qs, endOfPassWriteIndex: qI1 } } : {}),
     });
     p2.setPipeline(shOn ? drawLit : drawLitNoSh);
     p2.setBindGroup(0, shOn ? litBind : litBindNoSh);
     p2.draw(3);
     p2.end();
   }
-  const qs = stamps && device.createQuerySet({ type: 'timestamp', count: 2 });
-  const qres = buf(16, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC), qread = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+  const QS_CAP = 96;
+  const qs = stamps && device.createQuerySet({ type: 'timestamp', count: QS_CAP });
+  const qres = buf(QS_CAP * 8, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC), qread = buf(QS_CAP * 8, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+  let qI0 = 0, qI1 = 1;
   function frame(timed = false, repeat = 1, gpuSubsteps = 0, fixedSize = null) {
     const w = fixedSize ? fixedSize[0] : Math.max(1, Math.round(innerWidth*Math.min(devicePixelRatio, 1.5)));
     const h = fixedSize ? fixedSize[1] : Math.max(1, Math.round(innerHeight*Math.min(devicePixelRatio, 1.5)));
@@ -1134,6 +1362,17 @@ async function start() {
     const aspect = w/h, tan = .36, cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw)*cp, Math.sin(cam.pitch), Math.cos(cam.yaw)*cp];
     const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*(HALF/2.6)*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7*(HALF/2.6), 0], mul(back, dist));
     const shOn = $('shadows').checked, softVal = +$('soft').value, gpuOn = $('gpuPhys').checked;
+    const routeName = $('route')?.value || 'map';
+    const triRoute = routeName !== 'map' ? ROUTES[routeName] : null;
+    if (triRoute && gpuOn) {
+      writeTriUniforms(pos, right, up, back, w, h, gpuBodyCount, shOn, softVal, triRoute.ico.V);
+      const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView(), dview = pdepth.createView();
+      if (gpuSubsteps > 0) encodeHullPhysSubsteps(enc, triRoute, gpuSubsteps, timed && repeat === 0, timed && repeat === 0);
+      for (let r = 0; r < repeat; r++) encodeTriDraw(enc, view, dview, triRoute, gpuBodyCount, shOn, gpuSubsteps === 0, timed && r === 0 && gpuSubsteps === 0, timed && r === repeat - 1);
+      if (timed) { enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); }
+      device.queue.submit([enc.finish()]);
+      return;
+    }
     const useCpuTiles = !gpuOn && opts.shTiles !== false;
     const useGpuTiles = gpuOn && shOn && opts.shTiles !== false;
     let cpuTilesOk = false;
@@ -1281,6 +1520,361 @@ async function start() {
     return { bodies: nBodies, w, h, gridBroad: opts.gridBroad !== false, shGrid: SH_G, shTilesActive: shMArr[11] > 0.5,
       phys2SubMs, shBinMs, renderOffMs, renderHardMs, renderSoftMs, combinedSoftMs,
       pairs: cntArr[0], epaJobs: cntArr[1], contacts: cntArr[2], minY: +minY.toFixed(3), maxY: +maxY.toFixed(3), nanCnt, oobCnt };
+  }
+  // ========================================================== Morphing benchmark suite (wild/MORPH_BRIEF.md)
+  async function morphBench(counts = [256, 1024], nFrames = 40, w = 1280, h = 800, onProgress = null) {
+    if (!stamps) return null;
+    const prevGpu = $('gpuPhys').checked, prevRun = $('run').checked, prevCnt = $('bodyCount').value;
+    const prevSh = $('shadows').checked, prevSoft = $('soft').value, prevMorph = $('morphAll').checked, prevRoute = $('route').value;
+    $('run').checked = false; $('gpuPhys').checked = true; $('morphAll').checked = true;
+    const sumStat = v => { const s = v.slice().sort((a, b) => a - b); return { mean: +(v.reduce((a, b) => a + b, 0) / v.length).toFixed(3), med: +s[s.length >> 1].toFixed(3), n: v.length }; };
+    const timeLoop = async fn => {
+      // Warm up 2 frames + 1 probe frame to size the batch without per-frame mapAsync stalls in occluded tabs.
+      qI0 = 0; qI1 = 1;
+      for (let i = 0; i < 3; i++) fn();
+      { const enc = device.createCommandEncoder(); enc.resolveQuerySet(qs, 0, 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, 16); device.queue.submit([enc.finish()]); }
+      await qread.mapAsync(GPUMapMode.READ, 0, 16);
+      const qp = new BigUint64Array(qread.getMappedRange(0, 16).slice(0)); qread.unmap();
+      const probeMs = Number(qp[1] - qp[0]) / 1e6;
+      const target = Math.min(QS_CAP >> 1, probeMs > 40 ? Math.min(nFrames, 8) : probeMs > 15 ? Math.min(nFrames, 16) : nFrames);
+      for (let i = 0; i < target; i++) { qI0 = i * 2; qI1 = i * 2 + 1; fn(); }
+      qI0 = 0; qI1 = 1;
+      const bytes = target * 16;
+      { const enc = device.createCommandEncoder(); enc.resolveQuerySet(qs, 0, target * 2, qres, 0); enc.copyBufferToBuffer(qres, 0, qread, 0, bytes); device.queue.submit([enc.finish()]); }
+      await qread.mapAsync(GPUMapMode.READ, 0, bytes);
+      const q = new BigUint64Array(qread.getMappedRange(0, bytes).slice(0)); qread.unmap();
+      const v = [];
+      for (let i = 0; i < target; i++) v.push(Number(q[i * 2 + 1] - q[i * 2]) / 1e6);
+      return sumStat(v);
+    };
+    const out = { w, h, nFrames, filterable, results: {} };
+    // Render into an offscreen color target of identical format/size during timing so background-tab swapchain throttling never stalls getCurrentTexture().
+    const benchColTex = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const benchColView = benchColTex.createView();
+    for (const nBodies of counts) {
+      reset(nBodies, 7, true);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      ensureTargets(w, h);
+      const aspect = w/h, tan = .36, cp = Math.cos(cam.pitch), back = [Math.sin(cam.yaw)*cp, Math.sin(cam.pitch), Math.cos(cam.yaw)*cp];
+      const right = [Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)], up = cross(back, right), dist = 12.5*(HALF/2.6)*cam.zoom*Math.max(1, 1.1/aspect), pos = add([0, .7*(HALF/2.6), 0], mul(back, dist));
+      // Warm up 80 frames (160 substeps) into an active colliding morphing pile
+      for (let s = 0; s < 80; s++) { const enc = device.createCommandEncoder(); encodeGpuPhysSubsteps(enc, 2, false, false); device.queue.submit([enc.finish()]); }
+      await device.queue.onSubmittedWorkDone();
+      // Snapshot warmed state so every route starts from the exact same pile
+      const snapBod = buf(nBodies * 112, GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
+      const snapPrt = buf(nBodies * 96, GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
+      { const enc = device.createCommandEncoder(); enc.copyBufferToBuffer(physBodies, 0, snapBod, 0, nBodies * 112); enc.copyBufferToBuffer(pbo, 0, snapPrt, 0, nBodies * 96); device.queue.submit([enc.finish()]); await device.queue.onSubmittedWorkDone(); }
+      const snapTime = gpuSimTime;
+      const restoreSnap = async () => {
+        gpuSimTime = snapTime;
+        const enc = device.createCommandEncoder(); enc.copyBufferToBuffer(snapBod, 0, physBodies, 0, nBodies * 112); enc.copyBufferToBuffer(snapPrt, 0, pbo, 0, nBodies * 96);
+        device.queue.submit([enc.finish()]); await device.queue.onSubmittedWorkDone();
+      };
+      const rec = {};
+      // 1. Support maps
+      await restoreSnap();
+      const mapPhys = await timeLoop(() => {
+        const enc = device.createCommandEncoder(); encodeGpuPhysSubsteps(enc, 2, true, true);
+        device.queue.submit([enc.finish()]);
+      });
+      const writeMapUbo = (shOn, softVal) => device.queue.writeBuffer(ubo, 0, new Float32Array([
+        ...pos, innerWidth >= 700 ? 286/innerWidth : 0, ...right, tan*aspect, ...up, tan, ...mul(back, -1), softVal,
+        w, h, nBodies, shOn ? 1 : 0, .45, .8, .35, HALF, ...shUniform.slice(0, 11), 0, 0, 0, 1e9, 0]));
+      writeMapUbo(false, 0);
+      const mapDrawNoSh = await timeLoop(() => {
+        const enc = device.createCommandEncoder();
+        encodeDeferredDraw(enc, benchColView, pdepth.createView(), false, true, pos, dist, null, true, true);
+        device.queue.submit([enc.finish()]);
+      });
+      writeMapUbo(true, 0);
+      const mapDrawHard = await timeLoop(() => {
+        const enc = device.createCommandEncoder();
+        encodeGpuShadowBin(enc, [.45, .8, .35], 0, nBodies, true, false, true);
+        encodeDeferredDraw(enc, benchColView, pdepth.createView(), true, true, pos, dist, null, false, true);
+        device.queue.submit([enc.finish()]);
+      });
+      writeMapUbo(true, 0.06);
+      const mapDrawSoft = await timeLoop(() => {
+        const enc = device.createCommandEncoder();
+        encodeGpuShadowBin(enc, [.45, .8, .35], 0.06, nBodies, true, false, true);
+        encodeDeferredDraw(enc, benchColView, pdepth.createView(), true, true, pos, dist, null, false, true);
+        device.queue.submit([enc.finish()]);
+      });
+      await restoreSnap();
+      writeMapUbo(false, 0);
+      const mapTotNoSh = await timeLoop(() => {
+        const enc = device.createCommandEncoder();
+        encodeGpuPhysSubsteps(enc, 2, true, false);
+        encodeDeferredDraw(enc, benchColView, pdepth.createView(), false, true, pos, dist, null, false, true);
+        device.queue.submit([enc.finish()]);
+      });
+      await restoreSnap();
+      writeMapUbo(true, 0.06);
+      const mapTotSoft = await timeLoop(() => {
+        const enc = device.createCommandEncoder();
+        encodeGpuPhysSubsteps(enc, 2, true, false);
+        encodeGpuShadowBin(enc, [.45, .8, .35], 0.06, nBodies, true, false, false);
+        encodeDeferredDraw(enc, benchColView, pdepth.createView(), true, true, pos, dist, null, false, true);
+        device.queue.submit([enc.finish()]);
+      });
+      rec.supportMap = { phys: mapPhys, drawNoSh: mapDrawNoSh, drawHard: mapDrawHard, drawSoft: mapDrawSoft, totalNoSh: mapTotNoSh, totalSoft: mapTotSoft };
+      if (onProgress) onProgress(`morphBench ${nBodies}: supportMap done (${mapPhys.mean} ms phys, ${mapTotSoft.mean} ms totSoft)`);
+
+      // 2 & 3. GPU re-meshed & vertex-blended triangle routes (162 and 642 dirs)
+      for (const rName of ['remesh162', 'remesh642', 'vblend162', 'vblend642']) {
+        if (onProgress) onProgress(`morphBench ${nBodies}: running ${rName}…`);
+        const rb = ROUTES[rName];
+        await restoreSnap();
+        let remeshMs = null;
+        if (!rb.isVblend) {
+          remeshMs = await timeLoop(() => {
+            const enc = device.createCommandEncoder(); encodeRemesh(enc, rb, nBodies, true, true, true);
+            device.queue.submit([enc.finish()]);
+          });
+        }
+        await restoreSnap();
+        const physMs = await timeLoop(() => {
+          const enc = device.createCommandEncoder(); encodeHullPhysSubsteps(enc, rb, 2, true, true);
+          device.queue.submit([enc.finish()]);
+        });
+        writeTriUniforms(pos, right, up, back, w, h, nBodies, false, 0, rb.ico.V);
+        const drawNoSh = await timeLoop(() => {
+          const enc = device.createCommandEncoder(); encodeTriDraw(enc, benchColView, pdepth.createView(), rb, nBodies, false, true, true, true);
+          device.queue.submit([enc.finish()]);
+        });
+        writeTriUniforms(pos, right, up, back, w, h, nBodies, true, 0, rb.ico.V);
+        const drawHard = await timeLoop(() => {
+          const enc = device.createCommandEncoder(); encodeTriDraw(enc, benchColView, pdepth.createView(), rb, nBodies, true, true, true, true);
+          device.queue.submit([enc.finish()]);
+        });
+        writeTriUniforms(pos, right, up, back, w, h, nBodies, true, 0.06, rb.ico.V);
+        const drawSoft = await timeLoop(() => {
+          const enc = device.createCommandEncoder(); encodeTriDraw(enc, benchColView, pdepth.createView(), rb, nBodies, true, true, true, true);
+          device.queue.submit([enc.finish()]);
+        });
+        await restoreSnap();
+        writeTriUniforms(pos, right, up, back, w, h, nBodies, false, 0, rb.ico.V);
+        const totNoSh = await timeLoop(() => {
+          const enc = device.createCommandEncoder();
+          encodeHullPhysSubsteps(enc, rb, 2, true, false);
+          encodeTriDraw(enc, benchColView, pdepth.createView(), rb, nBodies, false, false, false, true);
+          device.queue.submit([enc.finish()]);
+        });
+        await restoreSnap();
+        writeTriUniforms(pos, right, up, back, w, h, nBodies, true, 0.06, rb.ico.V);
+        const totSoft = await timeLoop(() => {
+          const enc = device.createCommandEncoder();
+          encodeHullPhysSubsteps(enc, rb, 2, true, false);
+          encodeTriDraw(enc, benchColView, pdepth.createView(), rb, nBodies, true, false, false, true);
+          device.queue.submit([enc.finish()]);
+        });
+        rec[rName] = { V: rb.ico.V, ...(remeshMs ? { remeshGpu: remeshMs } : {}), phys: physMs, drawNoSh, drawHard, drawSoft, totalNoSh: totNoSh, totalSoft: totSoft };
+        if (onProgress) onProgress(`morphBench ${nBodies}: ${rName} done (${physMs.mean} ms phys, ${totSoft.mean} ms totSoft)`);
+      }
+
+      // 4. CPU re-mesh reference timing (sampling + area-weighted normals in JS for nBodies)
+      const cpuRemesh = {};
+      for (const [label, ico] of [['d162', ico162], ['d642', ico642]]) {
+        const V = ico.V, dirs = ico.dirs, adj = ico.vAdj, pArr = new Float32Array(V * 3), nArr = new Float32Array(V * 3);
+        const one = b => {
+          const out = [0,0,0];
+          for (let vi = 0; vi < V; vi++) {
+            out[0] = out[1] = out[2] = 0;
+            sample(b.a, dirs[vi*4], dirs[vi*4+1], dirs[vi*4+2], b.wa, out);
+            if (b.wb > 0) sample(b.b, dirs[vi*4], dirs[vi*4+1], dirs[vi*4+2], b.wb, out);
+            pArr[vi*3] = out[0]; pArr[vi*3+1] = out[1]; pArr[vi*3+2] = out[2];
+          }
+          for (let vi = 0; vi < V; vi++) {
+            const p0x = pArr[vi*3], p0y = pArr[vi*3+1], p0z = pArr[vi*3+2];
+            let nx = 0, ny = 0, nz = 0;
+            for (let k = 0; k < 6; k++) {
+              const a = adj[vi*12 + k*2]; if (a === 0xffffffff) break;
+              const c = adj[vi*12 + k*2 + 1];
+              const ax = pArr[a*3]-p0x, ay = pArr[a*3+1]-p0y, az = pArr[a*3+2]-p0z;
+              const bx = pArr[c*3]-p0x, by = pArr[c*3+1]-p0y, bz = pArr[c*3+2]-p0z;
+              nx += ay*bz - az*by; ny += az*bx - ax*bz; nz += ax*by - ay*bx;
+            }
+            const nl = Math.hypot(nx, ny, nz) || 1;
+            nArr[vi*3] = nx/nl; nArr[vi*3+1] = ny/nl; nArr[vi*3+2] = nz/nl;
+          }
+        };
+        const sampleN = Math.min(nBodies, 64);
+        for (let i = 0; i < 4; i++) one(world[i]);
+        const t0 = performance.now();
+        for (let i = 0; i < sampleN; i++) one(world[i]);
+        const dt = (performance.now() - t0) * (nBodies / sampleN);
+        cpuRemesh[label] = +dt.toFixed(2);
+      }
+      rec.cpuRemeshMs = cpuRemesh;
+      snapBod.destroy(); snapPrt.destroy();
+      out.results[nBodies] = rec;
+    }
+    benchColTex.destroy();
+    $('shadows').checked = prevSh; $('soft').value = prevSoft; $('gpuPhys').checked = prevGpu;
+    $('run').checked = prevRun; $('bodyCount').value = prevCnt; $('morphAll').checked = prevMorph; $('route').value = prevRoute;
+    reset(+prevCnt, 7, prevMorph);
+    return out;
+  }
+
+  // Pairwise agreement: blended support map vs 642-direction (and 162-direction) re-meshed convex hulls at random t in [0,1].
+  function morphAgreement(n = 3000, sd = 77) {
+    const keep = mode; seed = sd;
+    const pairs = []; let sumDiam = 0;
+    for (let i = 0; i < n; i++) {
+      const ka = MORPH_KINDS[Math.floor(rnd() * MORPH_KINDS.length)], kb = MORPH_KINDS[Math.floor(rnd() * MORPH_KINDS.length)];
+      const A = makeBody(ka, [0,0,0], rndQuat(), 0, rnd() * Math.PI * 2);
+      const B = makeBody(kb, [0,0,0], rndQuat(), 0, rnd() * Math.PI * 2);
+      const tA = rnd(), tB = rnd(); A.wa = 1 - tA; A.wb = tA; A.r = A.wa * bound[A.a] + A.wb * bound[A.b];
+      B.wa = 1 - tB; B.wb = tB; B.r = B.wa * bound[B.a] + B.wb * bound[B.b];
+      sumDiam += A.r + B.r; // mean radius * 2
+      const p = place({ A, B, u: norm([rnd()-.5, rnd()-.5, rnd()-.5]) }, -.15 + rnd() * .25, 'map');
+      pairs.push(p);
+    }
+    const meanDiam = sumDiam / n;
+    const evalHull = (hk, dirs) => {
+      // Exact re-meshed hull support: max_k dot((1-t) S_A(d_k) + t S_B(d_k), n)
+      let disagree = 0, overlapCount = 0;
+      const dAll = [], dOverlap = [];
+      const hSup = (body, d) => {
+        const R = body.R, nx = R[0]*d[0] + R[3]*d[1] + R[6]*d[2], ny = R[1]*d[0] + R[4]*d[1] + R[7]*d[2], nz = R[2]*d[0] + R[5]*d[1] + R[8]*d[2];
+        const l = Math.hypot(nx, ny, nz) || 1, lx = nx/l, ly = ny/l, lz = nz/l;
+        const pA = hullVerts[hk][body.a], pB = hullVerts[hk][body.b], wa = body.wa, wb = body.wb;
+        let best = -1e30, bx = 0, by = 0, bz = 0;
+        for (let k = 0; k < pA.length; k++) {
+          const x = wa*pA[k][0] + wb*pB[k][0], y = wa*pA[k][1] + wb*pB[k][1], z = wa*pA[k][2] + wb*pB[k][2];
+          const v = x*lx + y*ly + z*lz; if (v > best) { best = v; bx = x; by = y; bz = z; }
+        }
+        return [R[0]*bx + R[1]*by + R[2]*bz + body.pos[0], R[3]*bx + R[4]*by + R[5]*bz + body.pos[1], R[6]*bx + R[7]*by + R[8]*bz + body.pos[2]];
+      };
+      // Temporarily evaluate hull GJK/EPA using exact re-meshed vertex sets
+      const hullCollide = (A, B) => {
+        const mkH = d => { const a = hSup(A, d), b = hSup(B, mul(d, -1)); return { a, b, p: sub(a, b) }; };
+        let v = sub(A.pos, B.pos); if (dot(v, v) < 1e-12) v = [1,0,0];
+        let s = [mkH(mul(norm(v), -1))], l = [1]; v = s[0].p;
+        for (let it = 0; it < 48; it++) {
+          const d2 = dot(v, v); if (d2 < 1e-12) break;
+          const w = mkH(mul(v, -1/Math.sqrt(d2)));
+          const done = d2 - dot(v, w.p) <= Math.max(1e-7*d2, 1e-10) || s.some(q => len(sub(q.p, w.p)) < 1e-9);
+          if (!done) { const r = reduce([...s, w]); if (!r) { s = [...s, w]; return hullEpa(mkH, A, B, s); }
+            if (dot(r.v, r.v) < d2*(1 - 1e-12)) { s = r.s; l = r.l; v = r.v; continue; } }
+          if (dot(v, w.p) <= 0) return hullEpa(mkH, A, B, s);
+          return Math.sqrt(d2);
+        }
+        const d = len(v); if (d > 1e-5 && dot(v, mkH(mul(v, -1/d)).p) > 0) return d;
+        return hullEpa(mkH, A, B, s);
+      };
+      const hullEpa = (mkH, A, B, s0) => {
+        const d8 = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[.577,.577,.577],[-.577,-.577,-.577]];
+        const s = s0.slice();
+        const sp = () => s.length < 2 ? 1 : s.length === 2 ? len(sub(s[1].p, s[0].p)) : s.length === 3 ? len(cross(sub(s[1].p, s[0].p), sub(s[2].p, s[0].p))) : Math.abs(dot(cross(sub(s[1].p, s[0].p), sub(s[2].p, s[0].p)), sub(s[3].p, s[0].p)));
+        while (s.length > 1 && sp() < 1e-9) s.pop();
+        for (let k = 0; s.length < 4 && k < 30; k++) {
+          let d = d8[k % 8]; if (s.length === 3) d = mul(norm(cross(sub(s[1].p, s[0].p), sub(s[2].p, s[0].p))), k & 1 ? -1 : 1);
+          s.push(mkH(d)); if (sp() < 1e-9) s.pop();
+        }
+        if (s.length < 4) return 0;
+        const inside = mul(add(add(s[0].p, s[1].p), add(s[2].p, s[3].p)), .25);
+        const face = (i, j, k) => { let n = cross(sub(s[j].p, s[i].p), sub(s[k].p, s[i].p)); const ll = len(n); if (ll < 1e-14) return null; n = mul(n, 1/ll);
+          if (dot(n, sub(s[i].p, inside)) < 0) { n = mul(n, -1); [j, k] = [k, j]; } return { i, j, k, n, d: dot(n, s[i].p) }; };
+        let faces = [face(0,1,2), face(0,3,1), face(0,2,3), face(1,3,2)].filter(Boolean), best;
+        for (let it = 0; it < 64; it++) {
+          best = faces[0]; for (const f of faces) if (f.d < best.d) best = f;
+          const w = mkH(best.n); if (dot(w.p, best.n) - best.d < 2e-5) break;
+          const id = s.push(w) - 1, edges = new Map(), keep = [];
+          for (const f of faces) {
+            if (dot(f.n, sub(w.p, s[f.i].p)) > 1e-10) for (const [a, b] of [[f.i,f.j],[f.j,f.k],[f.k,f.i]]) { if (edges.has(b*4096+a)) edges.delete(b*4096+a); else edges.set(a*4096+b, [a,b]); }
+            else keep.push(f);
+          }
+          for (const [a, b] of edges.values()) { const f = face(a, b, id); if (f) keep.push(f); }
+          if (!keep.length) break; faces = keep;
+        }
+        return -Math.max(best.d, 0);
+      };
+      for (const p of pairs) {
+        const hs = hullCollide(p.A, p.B), ms = p.c.sep, e = hs - ms;
+        if ((hs < 0) !== (ms < 0)) disagree++;
+        dAll.push(e);
+        if (ms < 0) { overlapCount++; dOverlap.push(e); }
+      }
+      const normBody = s => s ? { n: s.n, median: +(s.median / meanDiam).toFixed(5), p95: +(s.p95 / meanDiam).toFixed(5), p99: +(s.p99 / meanDiam).toFixed(5), max: +(s.max / meanDiam).toFixed(5) } : null;
+      return { dirs, contactDisagreements: disagree, contactDisagreePct: +(disagree / n * 100).toFixed(2), overlapPairs: overlapCount,
+        sepDiffRaw: stats(dAll), sepDiffBodyDiam: normBody(stats(dAll)), depthDiffOverlapBodyDiam: normBody(stats(dOverlap)) };
+    };
+    const out = { pairs: n, meanBodyDiam: +meanDiam.toFixed(4), hull642: evalHull('h3', 642), hull162: evalHull('h2', 162) };
+    mode = keep; return out;
+  }
+
+  // Drawn shape vs collider depth agreement specifically on all-morphing bodies at random t in [0, 1].
+  async function morphDrawnCheck(n = 3000, sd = 79) {
+    seed = sd; const f0 = counters.failed, pairs = [];
+    for (let i = 0; i < n; i++) {
+      const ka = MORPH_KINDS[Math.floor(rnd() * MORPH_KINDS.length)], kb = MORPH_KINDS[Math.floor(rnd() * MORPH_KINDS.length)];
+      const A = makeBody(ka, [0,0,0], rndQuat(), 0, rnd() * Math.PI * 2);
+      const B = makeBody(kb, [0,0,0], rndQuat(), 0, rnd() * Math.PI * 2);
+      const tA = rnd(), tB = rnd(); A.wa = 1 - tA; A.wb = tA; A.r = A.wa * bound[A.a] + A.wb * bound[A.b];
+      B.wa = 1 - tB; B.wb = tB; B.r = B.wa * bound[B.a] + B.wb * bound[B.b];
+      pairs.push(place({ A, B, u: norm([rnd()-.5, rnd()-.5, rnd()-.5]) }, -.06 + rnd() * .08, 'map'));
+    }
+    const { res, nudged, moved } = await renderedSep(pairs);
+    const all = [], clean = []; let missed = 0;
+    pairs.forEach((p, i) => { if (res[i] === null) { missed++; return; } const e = res[i] - p.c.sep; all.push(e); if (!moved[i]) clean.push(e); });
+    return { pairs: n, errorAll: stats(all), errorUnmoved: stats(clean), over01: all.filter(e => Math.abs(e) > .01).length, rayMissedPairs: missed, nudgedRays: nudged, epaFailed: counters.failed - f0 };
+  }
+
+  // 600-frame stability test for all-morphing bodies (2 substeps/frame = 1200 substeps).
+  async function morphStability(counts = [256, 1024], frames = 600) {
+    const prevGpu = $('gpuPhys').checked, prevRun = $('run').checked, prevCnt = $('bodyCount').value, prevMorph = $('morphAll').checked;
+    $('run').checked = false; $('gpuPhys').checked = true; $('morphAll').checked = true;
+    const checkpoints = [100, 200, 400, frames];
+    const runOne = async (nBodies, routeName) => {
+      reset(nBodies, 7, true);
+      const rb = routeName === 'map' ? null : ROUTES[routeName];
+      const diagCnt = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+      const diagBod = buf(nBodies * 112, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+      const snaps = {};
+      let totNan = 0, totOob = 0;
+      for (let f = 1; f <= frames; f++) {
+        const enc = device.createCommandEncoder();
+        if (rb) encodeHullPhysSubsteps(enc, rb, 2, false, false);
+        else encodeGpuPhysSubsteps(enc, 2, false, false);
+        device.queue.submit([enc.finish()]);
+        if (checkpoints.includes(f)) {
+          const dEnc = device.createCommandEncoder();
+          dEnc.copyBufferToBuffer(physCnts, 0, diagCnt, 0, 16);
+          dEnc.copyBufferToBuffer(physBodies, 0, diagBod, 0, nBodies * 112);
+          device.queue.submit([dEnc.finish()]);
+          await diagCnt.mapAsync(GPUMapMode.READ); const cntArr = new Uint32Array(diagCnt.getMappedRange().slice(0)); diagCnt.unmap();
+          await diagBod.mapAsync(GPUMapMode.READ); const bodArr = new Float32Array(diagBod.getMappedRange().slice(0)); diagBod.unmap();
+          let minY = 1e9, maxY = -1e9, nanCnt = 0, oobCnt = 0, vSum = 0;
+          const vels = [];
+          for (let i = 0; i < nBodies; i++) {
+            const o = i * 28, x = bodArr[o], y = bodArr[o+1], z = bodArr[o+2];
+            const vx = bodArr[o+8], vy = bodArr[o+9], vz = bodArr[o+10];
+            if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(vx)) { nanCnt++; continue; }
+            if (y < minY) minY = y; if (y > maxY) maxY = y;
+            if (Math.abs(x) > HALF + .1 || Math.abs(z) > HALF + .1 || y < -.05) oobCnt++;
+            const sp = Math.hypot(vx, vy, vz); vSum += sp; vels.push(sp);
+          }
+          vels.sort((a, b) => a - b);
+          totNan += nanCnt; totOob += oobCnt;
+          snaps['f' + f] = {
+            nanCnt, oobCnt, minY: +minY.toFixed(3), maxY: +maxY.toFixed(3),
+            meanV: +(vSum / Math.max(vels.length, 1)).toFixed(3),
+            p95V: +(vels[Math.floor(vels.length * .95)] ?? 0).toFixed(3),
+            maxV: +(vels[vels.length - 1] ?? 0).toFixed(3),
+            pairs: cntArr[0], epa: cntArr[1], contacts: cntArr[2],
+          };
+        }
+      }
+      diagCnt.destroy(); diagBod.destroy();
+      return { bodies: nBodies, route: routeName, frames, totalNan: totNan, totalOob: totOob, snaps };
+    };
+    const out = {};
+    for (const n of counts) out['map_' + n] = await runOne(n, 'map');
+    out.remesh162_256 = await runOne(256, 'remesh162');
+    $('gpuPhys').checked = prevGpu; $('run').checked = prevRun; $('bodyCount').value = prevCnt; $('morphAll').checked = prevMorph;
+    reset(+prevCnt, 7, prevMorph);
+    return out;
   }
   async function gpuTime(n = 25, repeat = 10) {
     if (!stamps) return null; const v = [];
@@ -1482,6 +2076,7 @@ async function start() {
   // ========================================================== app
   $('proxy').addEventListener('change', e => { mode = e.target.value; reset(); });
   $('bodyCount').addEventListener('change', () => reset());
+  $('morphAll').addEventListener('change', () => reset());
   $('gpuPhys').addEventListener('change', () => { if ($('gpuPhys').checked) syncBodiesToGpu(); });
   $('drop').addEventListener('click', () => reset());
   let drag;
@@ -1490,7 +2085,25 @@ async function start() {
   for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => drag = null);
   canvas.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(.35, Math.min(2.2, cam.zoom*Math.exp(e.deltaY*.001))); }, { passive: false });
 
-  reset(); let last = performance.now(), acc = 0, avg = 16, statAt = 0, physMs = 0, nc = 0, busy = false;
+  const q = new URLSearchParams(location.search);
+  if (q.get('hideui') === '1') $('panel').style.display = 'none';
+  if (q.has('gpu')) $('gpuPhys').checked = q.get('gpu') !== '0';
+  if (q.has('morph')) $('morphAll').checked = q.get('morph') !== '0';
+  if (q.has('route')) $('route').value = q.get('route');
+  if (q.has('n')) $('bodyCount').value = q.get('n');
+  if (q.has('run')) $('run').checked = q.get('run') !== '0';
+  reset(+(q.get('n') || $('bodyCount').value), 7, $('morphAll').checked);
+  if (q.has('warm') && $('gpuPhys').checked) {
+    const wSteps = +q.get('warm') || 80;
+    const rName = $('route').value, rb = rName !== 'map' ? ROUTES[rName] : null;
+    for (let s = 0; s < wSteps; s++) {
+      const enc = device.createCommandEncoder();
+      if (rb) encodeHullPhysSubsteps(enc, rb, 2, false, false);
+      else encodeGpuPhysSubsteps(enc, 2, false, false);
+      device.queue.submit([enc.finish()]);
+    }
+  }
+  let last = performance.now(), acc = 0, avg = 16, statAt = 0, physMs = 0, nc = 0, busy = false;
   function loop(ms) {
     requestAnimationFrame(loop); const dt = Math.min(ms-last, 50); last = ms; avg += (dt-avg)*.05; if (busy) return;
     const gpuOn = $('gpuPhys').checked;
@@ -1505,11 +2118,35 @@ async function start() {
       : `${Math.round(1000/avg)} frames per second\n${world.length} bodies, ${nc} contacts\ncollision and response ${physMs.toFixed(1)} ms a frame (runs on the CPU)\nOrange bodies change shape while they move.`; }
   }
   const quiet = f => async (...a) => { busy = true; try { return await f(...a); } finally { busy = false; } };
-  window.col = { gpuNarrow: quiet(gpuNarrow), gpuWorldBench: quiet(gpuWorldBench), diagnose: quiet(diagnose), agreement: quiet(agreement), proxies: quiet(async (...a) => proxies(...a)), scene: quiet(scene), pairCost: quiet(async (...a) => pairCost(...a)),
+  window.col = { gpuNarrow: quiet(gpuNarrow), gpuWorldBench: quiet(gpuWorldBench), morphBench: quiet(morphBench), morphAgreement: quiet(async (...a) => morphAgreement(...a)), morphDrawnCheck: quiet(morphDrawnCheck), morphStability: quiet(morphStability), diagnose: quiet(diagnose), agreement: quiet(agreement), proxies: quiet(async (...a) => proxies(...a)), scene: quiet(scene), pairCost: quiet(async (...a) => pairCost(...a)),
     frameCost: quiet(async (...a) => frameCost(...a)), rebuildCost: quiet(async () => rebuildCost()), gpuTime: quiet(gpuTime), reset, step, counters, stamps, opts,
     run: n => { for (let i = 0; i < n; i++) step(); }, get world() { return world; }, adapter };
   requestAnimationFrame(loop);
-  if (new URLSearchParams(location.search).get('bench') === '1') {
+  if (q.get('morphbench') === '1') {
+    const pre = document.createElement('pre'); pre.id = 'morphOut';
+    pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:56vw;max-height:90vh;overflow:auto;background:#111e;color:#9f9;padding:10px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
+    pre.textContent = 'Running ?morphbench=1…'; document.body.appendChild(pre);
+    setTimeout(async () => {
+      try {
+        $('run').checked = false;
+        const out = {};
+        pre.textContent = '1/4 morphBench (256 & 1024, 40 frames)…';
+        out.bench = await window.col.morphBench([256, 1024], 40, 1280, 800, msg => { pre.textContent = '1/4 ' + msg; });
+        pre.textContent = '2/4 morphAgreement (3000 pairs vs 642 & 162 hull)…';
+        out.agreement = await window.col.morphAgreement(3000, 77);
+        pre.textContent = '3/4 morphDrawnCheck (3000 morphing pairs)…';
+        out.drawnCheck = await window.col.morphDrawnCheck(3000, 79);
+        pre.textContent = '4/4 morphStability (600 frames)…';
+        out.stability = await window.col.morphStability([256, 1024], 600);
+        pre.textContent = JSON.stringify(out, null, 2);
+        pre.dataset.done = '1';
+      } catch (err) {
+        pre.textContent = 'ERROR: ' + (err?.stack || err);
+        console.error(err);
+      }
+    }, 250);
+  }
+  if (q.get('bench') === '1') {
     const pre = document.createElement('pre'); pre.id = 'benchOut';
     pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:540px;max-height:85vh;overflow:auto;background:#111e;color:#9f9;padding:8px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
     pre.textContent = 'Running ?bench=1…'; document.body.appendChild(pre);
@@ -1527,7 +2164,9 @@ async function start() {
     }, 300);
   }
 }
-start().catch(e => { console.error(e); fail('The demo could not start: ' + e.message); });
+window.addEventListener('error', e => fail('JS error: ' + (e.message || e)));
+window.addEventListener('unhandledrejection', e => fail('Rejection: ' + (e.reason?.stack || e.reason || e)));
+start().catch(e => { console.error(e); fail('The demo could not start: ' + (e?.stack || e.message)); });
 </script>
 </body>
 </html>
