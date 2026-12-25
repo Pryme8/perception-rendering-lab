@@ -76,7 +76,7 @@ function dracoMesh(m, qp, qn) {
   const n = g.num_points(), r = { bytes: len, n, decMs, P: readAttr(dec, g, D.POSITION, n, 3), N: readAttr(dec, g, D.NORMAL, n, 3) }; D.destroy(g); D.destroy(buf); D.destroy(dec); return r;
 }
 
-function rsi5(c, posBits = 16, norBits = 16) {
+function rsi5(c, posBits = 16, norBits = 16, fast = false) {
   const { surf, target, lv0 } = c, base0 = buildPoissonBase(surf, lv0, 11), ord = fastWalkIds(base0.posF, Array.from({ length: base0.n }, (_, i) => i), -1);
   const lv0Recs = new Int32Array(base0.n * 8); for (let k = 0; k < base0.n; k++) lv0Recs.set(base0.recs.subarray(ord[k]*8, ord[k]*8 + 8), k * 8);
   const origin = [surf.x0, surf.y0, surf.z0];
@@ -87,13 +87,13 @@ function rsi5(c, posBits = 16, norBits = 16) {
     if (surf.isMesh) { nE = hit.n; cE = hit.col; } else { const q = [0, 0, 0]; q[bAx] = bW; q[cAx] = cW; q[ax] = origin[ax] + axQ / 65535 * surf.span; nE = surf.normal(q[0], q[1], q[2]); cE = surf.color(q[0], q[1], q[2], nE); }
     const [u, v] = octEncI16(nE[0], nE[1], nE[2]); return { axQ, qnu: u, qnv: v, cr: toU8Col(cE[0]), cg: toU8Col(cE[1]), cb: toU8Col(cE[2]) };
   };
-  const r = encodePacketsSubdivWasm(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72, posBits, norBits });
+  const r = encodePacketsSubdivWasm(lv0Recs, base0.n, target, snapFn, { nLevels: 12, minSepMul: 0.72, posBits, norBits, fast });
   const td0 = performance.now();
   const d = decodePacketsSubdivWasm(r.bytes), n = d.n;
   const decMs = performance.now() - td0;
-  // Verify 100% bit-exact JS/WASM cross-decode on every (posBits, norBits) setting!
+  // Verify 100% bit-exact JS/WASM cross-decode on every (posBits, norBits, fast) setting!
   const dJs = decodePacketsSubdivCARC(r.bytes);
-  for (let i = 0; i < n * 8; i++) if (d.recs[i] !== r.recs[i] || dJs.recs[i] !== r.recs[i]) throw new Error(`RSI5(${posBits},${norBits}) mismatch at ${i>>3}:${i&7}`);
+  for (let i = 0; i < n * 8; i++) if (d.recs[i] !== r.recs[i] || dJs.recs[i] !== r.recs[i]) throw new Error(`RSI5(${posBits},${norBits},${fast ? 'fast' : 'full'}) mismatch at ${i>>3}:${i&7}`);
   const P = new Float32Array(n * 3), N = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const o = i * 8; for (let k = 0; k < 3; k++) P[i*3+k] = origin[k] + d.recs[o+k] / 65535 * surf.span; N.set(octDecI16(d.recs[o+3], d.recs[o+4]), i * 3); }
   return { bytes: r.bytes.byteLength, n, decMs, P, N };
@@ -312,6 +312,7 @@ if (fs.existsSync(lazUrl)) {
 
 const SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], [16, 10], [16, 14]];   // [position bits, normal bits]
 const RSI5_SETTINGS = [[10, 8], [11, 8], [12, 8], [12, 10], [13, 10], [14, 10], [16, 10], [16, 14], [16, 16]];
+const RSI5_FAST_SETTINGS = [[12, 8], [14, 10], [16, 10]];
 const row = (name, r, e) => console.log(`| ${name} | ${r.n} | ${(r.bytes / 1024).toFixed(1)} | ${(r.bytes / r.n).toFixed(2)} | ${e.surf.toFixed(4)} | ${e.max.toFixed(3)} | ${e.nor.toFixed(3)} | ${r.decMs.toFixed(1)} |`);
 
 for (const c of [...cases.filter(c => c.target === 12000 && c.meshRef), ...realCases]) {
@@ -324,9 +325,13 @@ for (const c of [...cases.filter(c => c.target === 12000 && c.meshRef), ...realC
   const tcell = surf.isMesh ? Math.sqrt(surf.area / 400000) * 3 : cell;
   let r5Full = null;
   for (const [qp, qn] of RSI5_SETTINGS) {
-    const r5 = rsi5(c, qp, qn);
+    const r5 = rsi5(c, qp, qn, false);
     if (qp === 16 && qn === 16) r5Full = r5;
     row(`**RSI5, pos ${qp} bits, normal ${qn}**`, r5, errors(surf, r5.n, r5.P, r5.N, oP, oN, tcell));
+  }
+  for (const [qp, qn] of RSI5_FAST_SETTINGS) {
+    const r5f = rsi5(c, qp, qn, true);
+    row(`**RSI5-Fast, pos ${qp} bits, normal ${qn}**`, r5f, errors(surf, r5f.n, r5f.P, r5f.N, oP, oN, tcell));
   }
   const pois = buildPoissonBase(surf, r5Full.n, 11), n = pois.n, pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Uint8Array(n * 3);
   for (let i = 0; i < n; i++) { pos.set(pois.posF.subarray(i*3, i*3+3), i * 3); nor.set(octDecI16(pois.recs[i*8+3], pois.recs[i*8+4]), i * 3); col.set([pois.recs[i*8+5], pois.recs[i*8+6], pois.recs[i*8+7]], i * 3); }

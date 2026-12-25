@@ -722,6 +722,7 @@ fn predict_height_tangent_hermite(
     b_val: i32, c_val: i32, pred_ax0: i32,
     par_nu: i32, par_nv: i32, par_n: [f64; 3],
     len: usize, bi: &[usize; 20], bd: &[f64; 20], out: &[i32], nor_c: &[f64], step: f64,
+    fast_mode: bool,
 ) -> i32 {
     if len < 5 { return pred_ax0; }
     let mut any_curved = false;
@@ -750,6 +751,76 @@ fn predict_height_tangent_hermite(
     if rl == 0.0 { rl = 1.0; }
     rx /= rl; ry /= rl; rz /= rl;
     let (t1x, t1y, t1z, t2x, t2y, t2z) = tangent_frame(rx, ry, rz);
+
+    if fast_mode {
+        // 6-term Quadratic Hermite height patch (4.6x fewer Cholesky FLOPs, 3x fewer outer-product FLOPs)
+        let mut m6 = [0.0f64; 36];
+        let mut b6 = [0.0f64; 6];
+        let mut cnt = 0usize;
+        for m in 0..len {
+            let j = bi[m]; let o = j * 8; let no = j * 3;
+            let (njx, njy, njz) = (nor_c[no], nor_c[no + 1], nor_c[no + 2]);
+            let nw = njx * rx + njy * ry + njz * rz;
+            if nw < 0.35 { continue; }
+            let dx = (out[o] as f64 - p0x) / scale;
+            let dy = (out[o + 1] as f64 - p0y) / scale;
+            let dz = (out[o + 2] as f64 - p0z) / scale;
+            let u = dx * t1x + dy * t1y + dz * t1z;
+            let v = dx * t2x + dy * t2y + dz * t2z;
+            let h = dx * rx + dy * ry + dz * rz;
+            let r2 = u * u + v * v + h * h;
+            if r2 > 9.0 { continue; }
+            let w = 1.0 / (r2 * r2 + 0.03);
+            let phi = [1.0, u, v, u * u, u * v, v * v];
+            for r in 0..6 {
+                let wr = w * phi[r]; let r6 = r * 6;
+                for c in r..6 { m6[r6 + c] += wr * phi[c]; }
+                b6[r] += wr * h;
+            }
+            let gu = -(njx * t1x + njy * t1y + njz * t1z) / nw;
+            let gv = -(njx * t2x + njy * t2y + njz * t2z) / nw;
+            let ws = w * 0.55;
+            const UI: [usize; 3] = [1, 3, 4];
+            const VI: [usize; 3] = [2, 4, 5];
+            let uv_v = [1.0, 2.0 * u, v];
+            let vv_v = [1.0, u, 2.0 * v];
+            for i in 0..3 {
+                let r = UI[i]; let wru = ws * uv_v[i]; let r6 = r * 6;
+                for j in i..3 { m6[r6 + UI[j]] += wru * uv_v[j]; }
+                b6[r] += wru * gu;
+            }
+            for i in 0..3 {
+                let r = VI[i]; let wrv = ws * vv_v[i]; let r6 = r * 6;
+                for j in i..3 { m6[r6 + VI[j]] += wrv * vv_v[j]; }
+                b6[r] += wrv * gv;
+            }
+            cnt += 1;
+        }
+        if cnt < 4 { return pred_ax0; }
+        let tr = m6[0] + 1.0;
+        for d in 1..6 { m6[d * 6 + d] += (if d < 3 { 1e-6 } else { 1e-5 }) * tr; }
+        let mut c = [0.0f64; 6];
+        if !solve_spd::<6, 1>(&mut m6, &mut b6, &mut c) { return pred_ax0; }
+        let e_u = if ax == 0 { t1x } else if ax == 1 { t1y } else { t1z };
+        let e_v = if ax == 0 { t2x } else if ax == 1 { t2y } else { t2z };
+        let e_h = if ax == 0 { rx } else if ax == 1 { ry } else { rz };
+        if e_h.abs() < 0.25 { return pred_ax0; }
+        let mut s = c[0] / e_h;
+        for _ in 0..3 {
+            let u = s * e_u; let v = s * e_v;
+            let val = c[0] + c[1] * u + c[2] * v + c[3] * u * u + c[4] * u * v + c[5] * v * v;
+            let du = c[1] + 2.0 * c[3] * u + c[4] * v;
+            let dv = c[2] + c[4] * u + 2.0 * c[5] * v;
+            let f = s * e_h - val;
+            let df = e_h - du * e_u - dv * e_v;
+            if df.abs() < 0.15 { break; }
+            s -= f / df;
+        }
+        let delta = s * scale;
+        if !delta.is_finite() || delta.abs() > step * 1.5 { return pred_ax0; }
+        let v = js_round(pred_ax0 as f64 + delta);
+        return if v < 0 { 0 } else if v > 65535 { 65535 } else { v };
+    }
 
     let mut m_mat = [0.0f64; 100];
     let mut b_vec = [0.0f64; 10];
@@ -839,6 +910,7 @@ fn predict_attrs_subdiv(
     x: i32, y: i32, z: i32,
     len: usize, bi: &[usize; 20], bd: &[f64; 20],
     out: &[i32], nor_c: &[f64], fallback_idx: usize, anchor_parent: bool,
+    fast_mode: bool,
 ) -> [i32; 5] {
     if len == 0 {
         let o = fallback_idx * 8;
@@ -913,7 +985,7 @@ fn predict_attrs_subdiv(
     let (mut pnx, mut pny, mut pnz) = (rx, ry, rz);
     let (mut pr, mut pg, mut pb) = (base_r, base_g, base_b);
     let brf = base_r as f64; let bgf = base_g as f64; let bbf = base_b as f64;
-    let dim = if cnt >= 14 { 11 } else if cnt >= 12 { 10 } else if cnt >= 7 { 6 } else { 0 };
+    let dim = if fast_mode { if cnt >= 7 { 6 } else { 0 } } else if cnt >= 14 { 11 } else if cnt >= 12 { 10 } else if cnt >= 7 { 6 } else { 0 };
     if dim > 0 {
         let mut m_mat = [0.0f64; 121];
         let mut phi = [0.0f64; 11];
@@ -1095,6 +1167,7 @@ pub unsafe extern "C" fn decode_rsi5(
     let pos_shift = ((hdr0 >> 5) & 15) as u32;
     let nor_shift = ((hdr0 >> 9) & 15) as u32;
     let chroma_adapt = (hdr0 & 0x2000) != 0;
+    let fast_mode = (hdr0 & 0x4000) != 0;
     let eff_pos_bits = 16 - pos_shift;
     let eff_nor_bits = 16 - nor_shift;
     let p_max = (65535u32 >> pos_shift) as i32;
@@ -1140,7 +1213,7 @@ pub unsafe extern "C" fn decode_rsi5(
         out[o] = x; out[o + 1] = y; out[o + 2] = z;
         let pred = if prev_idx >= 0 {
             let klen = h.knn(x, y, z, 12, 2, &mut bi, &mut bd);
-            predict_attrs_subdiv(x, y, z, klen, &bi, &bd, out, nor_c, prev_idx as usize, false)
+            predict_attrs_subdiv(x, y, z, klen, &bi, &bd, out, nor_c, prev_idx as usize, false, false)
         } else { [0; 5] };
         let qnu = dq_nor(wrap_add(q_nor(pred[0], nor_shift, n_half, n_max), dec.signed(3 * S_CTX), eff_nor_bits, true), nor_shift);
         let qnv = dq_nor(wrap_add(q_nor(pred[1], nor_shift, n_half, n_max), dec.signed(4 * S_CTX), eff_nor_bits, true), nor_shift);
@@ -1162,7 +1235,7 @@ pub unsafe extern "C" fn decode_rsi5(
         let step = lv_steps[li] as f64;
         let dead_sep = step * eff_min_sep_mul * 0.65;
         let dead_sep2 = dead_sep * dead_sep;
-        let cell = (js_round(step * 2.1) as f64).max(24.0);
+        let cell = (js_round(step * if fast_mode { 1.55 } else { 2.1 }) as f64).max(24.0);
         h.rebuild(out, parent_count, cell);
         let dirs = if (li & 1) != 0 { &DIRS_45 } else { &DIRS_0 };
         let ctx_lv = (li - 1).min(N_LV_CTX - 1);
@@ -1184,8 +1257,12 @@ pub unsafe extern "C" fn decode_rsi5(
             let b_ax = (ax + 1) % 3; let c_ax = (ax + 2) % 3;
             let n_arr = [nx, ny, nz];
             let par_p = [cx, cy, cz];
-            let klen_c = h.knn(cx, cy, cz, 8, 1, &mut bi, &mut bd);
-            let curv = fit_curvature(c, klen_c, &bi, out, nor_c);
+            let curv = if fast_mode && li >= 3 {
+                None
+            } else {
+                let klen_c = h.knn(cx, cy, cz, 8, 1, &mut bi, &mut bd);
+                fit_curvature(c, klen_c, &bi, out, nor_c)
+            };
 
             for s in 0..4 {
                 if written >= n_total { break; }
@@ -1215,15 +1292,15 @@ pub unsafe extern "C" fn decode_rsi5(
                 let occ_ctx = occ_lv_off + dist_bkt * 4 + s;
                 if dec.bit(occ_ctx) == 0 { continue; }
 
-                let klen_h = h.knn(cand[0], cand[1], cand[2], 18, 1, &mut bi, &mut bd);
-                let pred_ax = predict_height_tangent_hermite(ax, b_ax, b_val, c_val, pred_ax0, par_nu, par_nv, n_arr, klen_h.min(14), &bi, &bd, out, nor_c, step);
+                let klen_h = h.knn(cand[0], cand[1], cand[2], if fast_mode { 10 } else { 18 }, 1, &mut bi, &mut bd);
+                let pred_ax = predict_height_tangent_hermite(ax, b_ax, b_val, c_val, pred_ax0, par_nu, par_nv, n_arr, klen_h.min(if fast_mode { 9 } else { 14 }), &bi, &bd, out, nor_c, step, fast_mode);
                 let ax_q = dq_pos(wrap_add(q_pos(pred_ax, pos_shift, p_half, p_max), dec.signed(lv_base), eff_pos_bits, false), pos_shift);
                 let mut cur_p = [0i32; 3];
                 cur_p[b_ax] = b_val; cur_p[c_ax] = c_val; cur_p[ax] = ax_q;
                 let idx = written; let o = idx * 8; let no = idx * 3;
                 out[o] = cur_p[0]; out[o + 1] = cur_p[1]; out[o + 2] = cur_p[2];
 
-                let pred = predict_attrs_subdiv(cur_p[0], cur_p[1], cur_p[2], klen_h, &bi, &bd, out, nor_c, c, true);
+                let pred = predict_attrs_subdiv(cur_p[0], cur_p[1], cur_p[2], klen_h, &bi, &bd, out, nor_c, c, true, fast_mode);
                 let qnu = dq_nor(wrap_add(q_nor(pred[0], nor_shift, n_half, n_max), dec.signed(lv_base + 1 * S_CTX), eff_nor_bits, true), nor_shift);
                 let qnv = dq_nor(wrap_add(q_nor(pred[1], nor_shift, n_half, n_max), dec.signed(lv_base + 2 * S_CTX), eff_nor_bits, true), nor_shift);
                 out[o + 3] = qnu; out[o + 4] = qnv;
@@ -1279,6 +1356,7 @@ pub unsafe extern "C" fn encode_rsi5(
     let n_levels = n_levels_packed & 31;
     let pos_shift = ((n_levels_packed >> 5) & 15) as u32;
     let nor_shift = ((n_levels_packed >> 9) & 15) as u32;
+    let fast_mode = (n_levels_packed & 0x4000) != 0;
     let eff_pos_bits = 16 - pos_shift;
     let eff_nor_bits = 16 - nor_shift;
     let p_max = (65535u32 >> pos_shift) as i32;
@@ -1336,7 +1414,7 @@ pub unsafe extern "C" fn encode_rsi5(
         out[o] = x; out[o + 1] = y; out[o + 2] = z;
         let pred = if prev_idx >= 0 {
             let klen = h.knn(x, y, z, 12, 2, &mut bi, &mut bd);
-            predict_attrs_subdiv(x, y, z, klen, &bi, &bd, out, nor_c, prev_idx as usize, false)
+            predict_attrs_subdiv(x, y, z, klen, &bi, &bd, out, nor_c, prev_idx as usize, false, false)
         } else { [0; 5] };
         let qnu_q = q_nor(lv0_recs[src_o + 3], nor_shift, n_half, n_max);
         let qnv_q = q_nor(lv0_recs[src_o + 4], nor_shift, n_half, n_max);
@@ -1366,7 +1444,7 @@ pub unsafe extern "C" fn encode_rsi5(
         let min_sep2 = min_sep * min_sep;
         let dead_sep = min_sep * 0.65;
         let dead_sep2 = dead_sep * dead_sep;
-        let cell = (js_round(step * 2.1) as f64).max(24.0);
+        let cell = (js_round(step * if fast_mode { 1.55 } else { 2.1 }) as f64).max(24.0);
         h.rebuild(out, parent_count, cell);
         let dirs = if (li & 1) != 0 { &DIRS_45 } else { &DIRS_0 };
         let ctx_lv = (li - 1).min(N_LV_CTX - 1);
@@ -1388,8 +1466,12 @@ pub unsafe extern "C" fn encode_rsi5(
             let b_ax = (ax + 1) % 3; let c_ax = (ax + 2) % 3;
             let n_arr = [nx, ny, nz];
             let par_p = [cx, cy, cz];
-            let klen_c = h.knn(cx, cy, cz, 8, 1, &mut bi, &mut bd);
-            let curv = fit_curvature(c, klen_c, &bi, out, nor_c);
+            let curv = if fast_mode && li >= 3 {
+                None
+            } else {
+                let klen_c = h.knn(cx, cy, cz, 8, 1, &mut bi, &mut bd);
+                fit_curvature(c, klen_c, &bi, out, nor_c)
+            };
 
             for s in 0..4 {
                 if written >= target { break; }
@@ -1433,8 +1515,8 @@ pub unsafe extern "C" fn encode_rsi5(
                 enc.bit(occ_ctx, 1);
                 b_occ += enc.cur_bits() - t_occ;
 
-                let klen_h = h.knn(cand[0], cand[1], cand[2], 18, 1, &mut bi, &mut bd);
-                let pred_ax = predict_height_tangent_hermite(ax, b_ax, b_val, c_val, pred_ax0, par_nu, par_nv, n_arr, klen_h.min(14), &bi, &bd, out, nor_c, step);
+                let klen_h = h.knn(cand[0], cand[1], cand[2], if fast_mode { 10 } else { 18 }, 1, &mut bi, &mut bd);
+                let pred_ax = predict_height_tangent_hermite(ax, b_ax, b_val, c_val, pred_ax0, par_nu, par_nv, n_arr, klen_h.min(if fast_mode { 9 } else { 14 }), &bi, &bd, out, nor_c, step, fast_mode);
 
                 let t_sag = enc.cur_bits();
                 let ax_qq = q_pos(snap6[0], pos_shift, p_half, p_max);
@@ -1447,7 +1529,7 @@ pub unsafe extern "C" fn encode_rsi5(
                 let idx = written; let o = idx * 8; let no = idx * 3;
                 out[o] = cur_p[0]; out[o + 1] = cur_p[1]; out[o + 2] = cur_p[2];
 
-                let pred = predict_attrs_subdiv(cur_p[0], cur_p[1], cur_p[2], klen_h, &bi, &bd, out, nor_c, c, true);
+                let pred = predict_attrs_subdiv(cur_p[0], cur_p[1], cur_p[2], klen_h, &bi, &bd, out, nor_c, c, true, fast_mode);
                 let qnu_q = q_nor(snap6[1], nor_shift, n_half, n_max);
                 let qnv_q = q_nor(snap6[2], nor_shift, n_half, n_max);
                 let t_nor = enc.cur_bits();
@@ -1487,7 +1569,7 @@ pub unsafe extern "C" fn encode_rsi5(
     let body_len = enc.finish();
     let hdr_len = 10 + used_levels * 2;
     let out_bytes = slice::from_raw_parts_mut(out_bytes_ptr, hdr_len + body_len);
-    write_u16_le(out_bytes, 0, ((used_levels & 31) | (((pos_shift as usize) & 15) << 5) | (((nor_shift as usize) & 15) << 9) | 0x2000) as u16);
+    write_u16_le(out_bytes, 0, ((used_levels & 31) | (((pos_shift as usize) & 15) << 5) | (((nor_shift as usize) & 15) << 9) | 0x2000 | if fast_mode { 0x4000 } else { 0 }) as u16);
     write_u16_le(out_bytes, 2, lv0_len.min(written) as u16);
     write_u32_le(out_bytes, 4, written as u32);
     write_u16_le(out_bytes, 8, min_sep_q);

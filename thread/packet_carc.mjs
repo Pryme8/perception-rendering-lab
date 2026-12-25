@@ -958,8 +958,8 @@ function fitCurvatureFast(j0, knn, outRecs) {
 
 // Local Tangent-Frame Cubic Hermite Surface + 3-step exact ray-intersection along cardinal axis `ax`!
 // Runs ONLY on occupied slots (zero cost on empty slots!) and fast-paths planar patches in O(1).
-function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, parN, knn, outRecs, step) {
-  const len = Math.min(knn.len, 14);
+function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, parN, knn, outRecs, step, fastMode = false) {
+  const len = Math.min(knn.len, fastMode ? 9 : 14);
   if (len < 5) return predAx0;
   // Planar patch fast-path: if all coherent neighbors share parent's exact normal, tangent plane is exact!
   let anyCurved = false;
@@ -983,6 +983,56 @@ function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, p
   }
   const rl = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1; rx /= rl; ry /= rl; rz /= rl;
   const [t1x, t1y, t1z, t2x, t2y, t2z] = tangentFrame(rx, ry, rz);
+
+  if (fastMode) {
+    const M = _M12, B = _B12, phi = _phi12;
+    M.fill(0, 0, 36); B.fill(0, 0, 6);
+    let cnt = 0;
+    const UI = [1, 3, 4], VI = [2, 4, 5];
+    for (let m = 0; m < len; m++) {
+      const o = knn.idx[m] * 8, [njx, njy, njz] = octDecI16(outRecs[o + 3], outRecs[o + 4]);
+      const nw = njx * rx + njy * ry + njz * rz;
+      if (nw < 0.35) continue;
+      const dx = (outRecs[o] - p0x) / scale, dy = (outRecs[o + 1] - p0y) / scale, dz = (outRecs[o + 2] - p0z) / scale;
+      const u = dx * t1x + dy * t1y + dz * t1z, v = dx * t2x + dy * t2y + dz * t2z, h = dx * rx + dy * ry + dz * rz;
+      const r2 = u * u + v * v + h * h;
+      if (r2 > 9) continue;
+      const w = 1 / (r2 * r2 + 0.03);
+      phi[0] = 1; phi[1] = u; phi[2] = v; phi[3] = u * u; phi[4] = u * v; phi[5] = v * v;
+      for (let r = 0; r < 6; r++) {
+        const wr = w * phi[r], r6 = r * 6;
+        for (let c = r; c < 6; c++) M[r6 + c] += wr * phi[c];
+        B[r] += wr * h;
+      }
+      const gu = -(njx * t1x + njy * t1y + njz * t1z) / nw;
+      const gv = -(njx * t2x + njy * t2y + njz * t2z) / nw;
+      const ws = w * 0.55, uvV = [1, 2 * u, v], vvV = [1, u, 2 * v];
+      for (let i = 0; i < 3; i++) { const r = UI[i], wru = ws * uvV[i], r6 = r * 6; for (let j = i; j < 3; j++) M[r6 + UI[j]] += wru * uvV[j]; B[r] += wru * gu; }
+      for (let i = 0; i < 3; i++) { const r = VI[i], wrv = ws * vvV[i], r6 = r * 6; for (let j = i; j < 3; j++) M[r6 + VI[j]] += wrv * vvV[j]; B[r] += wrv * gv; }
+      cnt++;
+    }
+    if (cnt < 4) return predAx0;
+    const tr = M[0] + 1;
+    for (let d = 1; d < 6; d++) M[d * 6 + d] += (d < 3 ? 1e-6 : 1e-5) * tr;
+    if (!solveSpdInPlace(M, B, _sol12, 6, 1)) return predAx0;
+    const c = _sol12;
+    const eU = ax === 0 ? t1x : (ax === 1 ? t1y : t1z);
+    const eV = ax === 0 ? t2x : (ax === 1 ? t2y : t2z);
+    const eH = ax === 0 ? rx : (ax === 1 ? ry : rz);
+    if (Math.abs(eH) < 0.25) return predAx0;
+    let s = c[0] / eH;
+    for (let it = 0; it < 3; it++) {
+      const u = s * eU, v = s * eV;
+      const val = c[0] + c[1] * u + c[2] * v + c[3] * u * u + c[4] * u * v + c[5] * v * v;
+      const du = c[1] + 2 * c[3] * u + c[4] * v, dv = c[2] + c[4] * u + 2 * c[5] * v;
+      const f = s * eH - val, df = eH - du * eU - dv * eV;
+      if (Math.abs(df) < 0.15) break;
+      s -= f / df;
+    }
+    const delta = s * scale;
+    if (!Number.isFinite(delta) || Math.abs(delta) > step * 1.5) return predAx0;
+    return Math.max(0, Math.min(65535, Math.round(predAx0 + delta)));
+  }
 
   const M = _M12, B = _B12, phi = _phi12, dpu = _dpu10, dpv = _dpv10;
   M.fill(0, 0, 100); B.fill(0, 0, 10);
@@ -1043,7 +1093,7 @@ function predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, p
 }
 
 // Parent-Anchored 3D-Cubic MLS for Normal & Color (exact O(1) fast-path on planar/constant patches!)
-function predictAttrsSubdiv(x, y, z, knn, outRecs, fallbackIdx, anchorParent = true) {
+function predictAttrsSubdiv(x, y, z, knn, outRecs, fallbackIdx, anchorParent = true, fastMode = false) {
   const len = knn.len;
   if (len === 0) {
     const o = fallbackIdx * 8;
@@ -1096,7 +1146,7 @@ function predictAttrsSubdiv(x, y, z, knn, outRecs, fallbackIdx, anchorParent = t
 
   let pnx = rx, pny = ry, pnz = rz, pr = baseR, pg = baseG, pb = baseB;
   const clamp = (v, lim) => v < -lim ? -lim : (v > lim ? lim : v);
-  const dim = cnt >= 14 ? 11 : (cnt >= 12 ? 10 : (cnt >= 7 ? 6 : 0));
+  const dim = fastMode ? (cnt >= 7 ? 6 : 0) : (cnt >= 14 ? 11 : (cnt >= 12 ? 10 : (cnt >= 7 ? 6 : 0)));
   if (dim > 0) {
     const M = _M12, B = _B12, phi = _phi12;
     M.fill(0, 0, dim * dim); B.fill(0, 0, dim * 6);
@@ -1160,7 +1210,7 @@ function predictAttrsSubdiv(x, y, z, knn, outRecs, fallbackIdx, anchorParent = t
 // `snapFn(ax, bAx, cAx, bValQ, cValQ, predAxQ, maxDeltaQ, parNormal)`:
 //   returns `{ axQ, qnu, qnv, cr, cg, cb }` snapped to the exact surface along axis `ax` near `predAxQ`, or `null` if no hit.
 // `target`: desired total packet count (stops cleanly once written === target).
-export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16 } = {}) {
+export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false } = {}) {
   const posShift = Math.max(0, Math.min(6, 16 - (posBits | 0)));
   const norShift = Math.max(0, Math.min(8, 16 - (norBits | 0)));
   const effPosBits = 16 - posShift, effNorBits = 16 - norShift;
@@ -1234,7 +1284,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
   for (let li = 1; li < nLevels && written < target; li++) {
     const parentCount = written, step = lvSteps[li];
     const minSep = step * effMinSepMul, minSep2 = minSep * minSep, deadSep2 = (minSep * 0.65) ** 2;
-    h.rebuild(out, parentCount, Math.max(24, Math.round(step * 2.1)));
+    h.rebuild(out, parentCount, Math.max(24, Math.round(step * (fast ? 1.55 : 2.1))));
     const dirs = (li & 1) ? _DIRS_45 : _DIRS_0;
     const ctxLv = Math.min(li - 1, N_LV_CTX - 1);
     const lvBase = (8 + ctxLv * 6) * S;
@@ -1252,7 +1302,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
       const ax = (Math.abs(nx) >= Math.abs(ny) && Math.abs(nx) >= Math.abs(nz)) ? 0 : (Math.abs(ny) >= Math.abs(nz) ? 1 : 2);
       const bAx = (ax + 1) % 3, cAx = (ax + 2) % 3;
       const nArr = [nx, ny, nz], parP = [cx, cy, cz];
-      const curv = fitCurvatureFast(c, h.knn(cx, cy, cz, out, 8, 1), out);
+      const curv = (fast && li >= 3) ? null : fitCurvatureFast(c, h.knn(cx, cy, cz, out, 8, 1), out);
 
       const calcPredDa = (dbVal, dcVal) => {
         const daTan = -(nArr[bAx] * dbVal + nArr[cAx] * dcVal) / nArr[ax];
@@ -1301,8 +1351,8 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
         bitCounts.occ += curBits() - bOcc;
 
         // Deferred Tangent-Frame Cubic Hermite + Parent-Anchored 3D-Cubic MLS sharing ONE kNN query!
-        const nearK = h.knn(cand[0], cand[1], cand[2], out, 18, 1);
-        const predAx = predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK, out, step);
+        const nearK = h.knn(cand[0], cand[1], cand[2], out, fast ? 10 : 18, 1);
+        const predAx = predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK, out, step, fast);
 
         const bSag = curBits();
         const axQQ = qPos(snapped.axQ), predAxQ = qPos(predAx);
@@ -1313,7 +1363,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
         const idx = written, o = idx * 8;
         out[o] = curP[0]; out[o + 1] = curP[1]; out[o + 2] = curP[2];
 
-        const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], nearK, out, c, true);
+        const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], nearK, out, c, true, fast);
         const qnuQ = qNor(snapped.qnu), qnvQ = qNor(snapped.qnv);
         const bNor = curBits();
         enc.signed(lvBase + 1 * S, wrapSub(qnuQ, qNor(pred[0]), effNorBits));
@@ -1350,7 +1400,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
   const hdrLen = 10 + usedLevels * 2;
   const bytes = new Uint8Array(hdrLen + body.length);
   const dv = new DataView(bytes.buffer);
-  dv.setUint16(0, (usedLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9) | 0x2000, true); dv.setUint16(2, Math.min(lv0Len, written), true);
+  dv.setUint16(0, (usedLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9) | 0x2000 | (fast ? 0x4000 : 0), true); dv.setUint16(2, Math.min(lv0Len, written), true);
   dv.setUint32(4, written, true); dv.setUint16(8, minSepQ, true);
   for (let li = 0; li < usedLevels; li++) dv.setUint16(10 + li * 2, lvSteps[li], true);
   bytes.set(body, hdrLen);
@@ -1370,7 +1420,7 @@ export function encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLeve
 export function decodePacketsSubdivCARC(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const hdr0 = dv.getUint16(0, true);
-  const nLv = hdr0 & 31, posShift = (hdr0 >>> 5) & 15, norShift = (hdr0 >>> 9) & 15, chromaAdapt = (hdr0 & 0x2000) !== 0;
+  const nLv = hdr0 & 31, posShift = (hdr0 >>> 5) & 15, norShift = (hdr0 >>> 9) & 15, chromaAdapt = (hdr0 & 0x2000) !== 0, fastMode = (hdr0 & 0x4000) !== 0;
   const effPosBits = 16 - posShift, effNorBits = 16 - norShift;
   const pMax = 65535 >>> posShift, pHalf = posShift > 0 ? (1 << (posShift - 1)) : 0;
   const nMax = (1 << (effNorBits - 1)) - 1, nHalf = norShift > 0 ? (1 << (norShift - 1)) : 0;
@@ -1415,7 +1465,7 @@ export function decodePacketsSubdivCARC(bytes) {
   for (let li = 1; li < nLv && written < nTotal; li++) {
     const parentCount = written, step = lvSteps[li];
     const deadSep2 = (step * effMinSepMul * 0.65) ** 2;
-    h.rebuild(out, parentCount, Math.max(24, Math.round(step * 2.1)));
+    h.rebuild(out, parentCount, Math.max(24, Math.round(step * (fastMode ? 1.55 : 2.1))));
     const dirs = (li & 1) ? _DIRS_45 : _DIRS_0;
     const ctxLv = Math.min(li - 1, N_LV_CTX - 1);
     const lvBase = (8 + ctxLv * 6) * S;
@@ -1433,7 +1483,7 @@ export function decodePacketsSubdivCARC(bytes) {
       const ax = (Math.abs(nx) >= Math.abs(ny) && Math.abs(nx) >= Math.abs(nz)) ? 0 : (Math.abs(ny) >= Math.abs(nz) ? 1 : 2);
       const bAx = (ax + 1) % 3, cAx = (ax + 2) % 3;
       const nArr = [nx, ny, nz], parP = [cx, cy, cz];
-      const curv = fitCurvatureFast(c, h.knn(cx, cy, cz, out, 8, 1), out);
+      const curv = (fastMode && li >= 3) ? null : fitCurvatureFast(c, h.knn(cx, cy, cz, out, 8, 1), out);
 
       const calcPredDa = (dbVal, dcVal) => {
         const daTan = -(nArr[bAx] * dbVal + nArr[cAx] * dcVal) / nArr[ax];
@@ -1467,14 +1517,14 @@ export function decodePacketsSubdivCARC(bytes) {
         const occCtx = occLvOff + distBkt * 4 + s;
         if (dec.bit(occCtx) === 0) continue;
 
-        const nearK = h.knn(cand[0], cand[1], cand[2], out, 18, 1);
-        const predAx = predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK, out, step);
+        const nearK = h.knn(cand[0], cand[1], cand[2], out, fastMode ? 10 : 18, 1);
+        const predAx = predictHeightTangentHermite(ax, bAx, cAx, bVal, cVal, predAx0, parNu, parNv, nArr, nearK, out, step, fastMode);
         const axQ = dqPos(wrapAdd(qPos(predAx), dec.signed(lvBase), effPosBits, false));
         const curP = [0, 0, 0]; curP[bAx] = bVal; curP[cAx] = cVal; curP[ax] = axQ;
         const idx = written, o = idx * 8;
         out[o] = curP[0]; out[o + 1] = curP[1]; out[o + 2] = curP[2];
 
-        const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], nearK, out, c, true);
+        const pred = predictAttrsSubdiv(curP[0], curP[1], curP[2], nearK, out, c, true, fastMode);
         out[o + 3] = dqNor(wrapAdd(qNor(pred[0]), dec.signed(lvBase + 1 * S), effNorBits, true));
         out[o + 4] = dqNor(wrapAdd(qNor(pred[1]), dec.signed(lvBase + 2 * S), effNorBits, true));
         if (chromaAdapt) {
@@ -1574,13 +1624,13 @@ export function decodePacketsSubdivWasm(bytes) {
   }
 }
 
-export function encodePacketsSubdivWasm(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16 } = {}) {
-  if (!_wasmInst) return encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul, posBits, norBits });
+export function encodePacketsSubdivWasm(lv0Recs, lv0Len, target, snapFn, { nLevels = 12, minSepMul = 0.72, posBits = 16, norBits = 16, fast = false } = {}) {
+  if (!_wasmInst) return encodePacketsSubdivCARC(lv0Recs, lv0Len, target, snapFn, { nLevels, minSepMul, posBits, norBits, fast });
   const ex = _wasmInst.exports;
   const minSepQ = Math.max(100, Math.min(2000, Math.round(minSepMul * 1000)));
   const posShift = Math.max(0, Math.min(6, 16 - (posBits | 0)));
   const norShift = Math.max(0, Math.min(8, 16 - (norBits | 0)));
-  const nLvPacked = (nLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9);
+  const nLvPacked = (nLevels & 31) | ((posShift & 15) << 5) | ((norShift & 15) << 9) | (fast ? 0x4000 : 0);
   const d0 = [];
   for (let k = 1; k < lv0Len; k++) {
     const i0 = (k - 1) * 8, i1 = k * 8;
