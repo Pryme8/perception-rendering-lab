@@ -1176,3 +1176,164 @@ fn aces(c: vec3f) -> vec3f {
   return vec4f(aces(c) + d / 255., 1.);
 }
 `;
+
+
+// ============================================================ REAL-BUFFER DEBUG VIEWS FOR FILM (Zero cost on default path!)
+// Modes (passed in uDbg.mode): 1=depth (real gbPos + analytic floor), 2=normals (real gbNorm),
+//                              3=ids (real gbPos.w), 4=shadowtiles (real 128² shGrid), 5=grid (real 32³ gridCells)
+export const SHADER_ATRIUM_DEBUG = (S) => ATRIUM_COMMON(S) + /* wgsl */`
+struct DbgU { mode: f32, pad0: f32, pad1: f32, pad2: f32 };
+@group(0) @binding(4) var gbPos: texture_2d<f32>;
+@group(0) @binding(5) var gbNorm: texture_2d<f32>;
+@group(0) @binding(6) var<storage, read> shGrid: array<vec2u>;
+@group(0) @binding(7) var<storage, read> gridCells: array<vec2u>;
+@group(0) @binding(8) var<uniform> dbg: DbgU;
+
+fn heatCol(tIn: f32) -> vec3f {
+  let t = clamp(tIn, 0., 1.);
+  let c0 = vec3f(0.05, 0.08, 0.22);
+  let c1 = vec3f(0.06, 0.58, 0.76);
+  let c2 = vec3f(0.95, 0.84, 0.16);
+  let c3 = vec3f(0.96, 0.18, 0.10);
+  if (t < 0.33) { return mix(c0, c1, t * 3.0); }
+  if (t < 0.67) { return mix(c1, c2, (t - 0.33) * 3.0); }
+  return mix(c2, c3, (t - 0.67) * 3.0);
+}
+fn hashIdCol(id: u32) -> vec3f {
+  let h = fract(f32(id) * 0.61803398875 + 0.17);
+  let s = 0.72 + 0.22 * fract(f32(id) * 0.381966);
+  let v = 0.78 + 0.20 * fract(f32(id) * 0.276393);
+  let k = vec3f(1., 2./3., 1./3.);
+  let p = abs(fract(vec3f(h) + k) * 6. - 3.);
+  return v * mix(vec3f(1.), clamp(p - 1., vec3f(0.), vec3f(1.)), s);
+}
+
+@vertex fn vsFull(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.);
+}
+
+@fragment fn fsDebug(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let xy = vec2i(frag.xy);
+  let mode = i32(dbg.mode + 0.5);
+  let W = u.view.x; let H = u.view.y;
+  let ro = u.pos.xyz;
+  let gn = textureLoad(gbNorm, xy, 0);
+
+  // 1: Linear depth (real gbPos + analytic floor plane)
+  if (mode == 1) {
+    var z = 1e9;
+    if (gn.w > 0.5) {
+      let p = textureLoad(gbPos, xy, 0).xyz;
+      z = dot(p - ro, u.fwd.xyz);
+    } else {
+      let rd = camRay(frag.xy);
+      if (rd.y < -1e-5) {
+        let p = ro - ro.y / rd.y * rd;
+        z = dot(p - ro, u.fwd.xyz);
+      }
+    }
+    if (z > 1e8) { return vec4f(0.02, 0.025, 0.04, 1.); }
+    let lin = clamp(1.0 - (z - 1.5) / 28.0, 0., 1.);
+    return vec4f(vec3f(pow(lin, 1.3)), 1.);
+  }
+
+  // 2: World normals (real gbNorm + analytic floor normal)
+  if (mode == 2) {
+    if (gn.w > 0.5) { return vec4f(normalize(gn.xyz) * 0.5 + 0.5, 1.); }
+    let rd = camRay(frag.xy);
+    if (rd.y < -1e-5) { return vec4f(0.5, 1.0, 0.5, 1.); }
+    return vec4f(0.02, 0.025, 0.04, 1.);
+  }
+
+  // 3: Body ID buffer (real gbPos.w hashed per solid!)
+  if (mode == 3) {
+    if (gn.w > 0.5) {
+      let gp = textureLoad(gbPos, xy, 0);
+      let id = u32(max(gp.w, 0.) + 0.5);
+      let n = normalize(gn.xyz);
+      let ndl = 0.55 + 0.45 * max(dot(n, normalize(u.sun.xyz)), 0.);
+      return vec4f(hashIdCol(id) * ndl, 1.);
+    }
+    let rd = camRay(frag.xy);
+    if (rd.y < -1e-5) { return vec4f(0.09, 0.10, 0.13, 1.); }
+    return vec4f(0.02, 0.025, 0.04, 1.);
+  }
+
+  // 4: 128² Shadow Tile Counts (real shGrid!)
+  if (mode == 4) {
+    let side = min(W, H) * 0.94;
+    let ox = (W - side) * 0.5; let oy = (H - side) * 0.5;
+    let uv = (frag.xy - vec2f(ox, oy)) / side;
+    if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) { return vec4f(0.04, 0.05, 0.07, 1.); }
+    let G = max(i32(u.shInfo.z + 0.5), 1);
+    let tx = clamp(i32(floor(uv.x * f32(G))), 0, G - 1);
+    let ty = clamp(i32(floor(uv.y * f32(G))), 0, G - 1);
+    let cnt = f32(shGrid[u32(ty * G + tx)].y);
+    let fuv = fract(uv * f32(G));
+    let line = min(fuv.x, fuv.y) < 0.06;
+    var c = select(heatCol(log2(cnt + 1.0) / 5.0), vec3f(0.03, 0.04, 0.08), cnt < 0.5);
+    if (line) { c *= 0.72; }
+    return vec4f(c, 1.);
+  }
+
+  // 5: 32³ Neighbour Grid Occupancy (real gridCells in 3D camera DDA!)
+  let rd = camRay(frag.xy);
+  var bg = vec3f(0.02, 0.025, 0.04);
+  var tMax = 45.0;
+  if (gn.w > 0.5) {
+    let gp = textureLoad(gbPos, xy, 0);
+    let n = normalize(gn.xyz);
+    bg = vec3f(0.08, 0.095, 0.12) * (0.45 + 0.55 * max(dot(n, normalize(u.sun.xyz)), 0.));
+    tMax = length(gp.xyz - ro) + 0.35;
+  } else if (rd.y < -1e-5) {
+    let tFl = -ro.y / rd.y;
+    tMax = min(tMax, tFl + 0.25);
+    bg = vec3f(0.06, 0.07, 0.09);
+  }
+  let G = gridG();
+  let cs = u.grid.w;
+  let gMin = u.grid.xyz;
+  let gMax = gMin + vec3f(f32(G) * cs);
+  let invD = vec3f(
+    select(1. / rd.x, 1e9, abs(rd.x) < 1e-6),
+    select(1. / rd.y, 1e9, abs(rd.y) < 1e-6),
+    select(1. / rd.z, 1e9, abs(rd.z) < 1e-6)
+  );
+  let t0v = (gMin - ro) * invD; let t1v = (gMax - ro) * invD;
+  let tlo = min(t0v, t1v); let thi = max(t0v, t1v);
+  let tEnter = max(max(tlo.x, tlo.y), max(tlo.z, 0.));
+  let tExit = min(min(thi.x, thi.y), min(thi.z, tMax));
+  var accCol = vec3f(0.); var alpha = 0.0;
+  if (tEnter < tExit) {
+    let pS = ro + rd * (tEnter + 1e-4);
+    var cell = clamp(vec3i(floor((pS - gMin) / cs)), vec3i(0), vec3i(G - 1));
+    let gStep = vec3i(select(-1, 1, rd.x >= 0.), select(-1, 1, rd.y >= 0.), select(-1, 1, rd.z >= 0.));
+    let nextB = gMin + (vec3f(cell) + vec3f(select(0., 1., rd.x >= 0.), select(0., 1., rd.y >= 0.), select(0., 1., rd.z >= 0.))) * cs;
+    var tNext = (nextB - ro) * invD;
+    let tDelta = abs(vec3f(cs) * invD);
+    var tCur = tEnter;
+    for (var s = 0; s < 52; s++) {
+      let cnt = f32(gridCells[gridFlat(cell)].y);
+      let tStep = min(min(tNext.x, min(tNext.y, tNext.z)), tExit);
+      if (cnt > 0.5) {
+        let midP = ro + rd * (0.5 * (tCur + tStep));
+        let loc = fract((midP - gMin) / cs);
+        let edge = min(min(min(loc.x, 1.-loc.x), min(loc.y, 1.-loc.y)), min(loc.z, 1.-loc.z)) < 0.06;
+        let hc = heatCol(log2(cnt + 1.0) / 3.5);
+        let cCol = select(hc, hc * 1.35 + vec3f(0.15), edge);
+        let a = select(0.32, 0.65, edge);
+        accCol += (1.0 - alpha) * a * cCol;
+        alpha += (1.0 - alpha) * a;
+        if (alpha > 0.94) { break; }
+      }
+      tCur = tStep;
+      if (tStep >= tExit) { break; }
+      if (tNext.x <= tNext.y && tNext.x <= tNext.z) { cell.x += gStep.x; tNext.x += tDelta.x; }
+      else if (tNext.y <= tNext.z) { cell.y += gStep.y; tNext.y += tDelta.y; }
+      else { cell.z += gStep.z; tNext.z += tDelta.z; }
+      if (cell.x < 0 || cell.y < 0 || cell.z < 0 || cell.x >= G || cell.y >= G || cell.z >= G) { break; }
+    }
+  }
+  return vec4f(accCol + (1.0 - alpha) * bg, 1.);
+}
+`;

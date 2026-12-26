@@ -30,6 +30,14 @@
 <div id="panel">
   <strong>Reflective Atrium · Hall of Mirrors</strong>
   <div style="color:var(--dim);font-size:11px">100% Exact Support-Map Solids · Zero Triangles · Zero BVH · GPU GJK/EPA Physics · 3-Bounce Live Mirrors</div>
+  <label>View<select id="viewMode">
+    <option value="0" selected>Full Reflective Atrium (Main)</option>
+    <option value="1">Buffer · Linear Depth (gbPos + floor)</option>
+    <option value="2">Buffer · World Normals (real gbNorm)</option>
+    <option value="3">Buffer · Body IDs (real gbPos.w)</option>
+    <option value="4">Buffer · Shadow Tiles (real 128² shGrid)</option>
+    <option value="5">Buffer · Neighbour Grid (real 32³ gridCells)</option>
+  </select></label>
   <label>Bodies<select id="nDyn">
     <option value="512">512 dynamic + 60 arch solids</option>
     <option value="1024" selected>1,024 dynamic + 60 arch solids</option>
@@ -80,12 +88,15 @@ import {
   SHADER_ATRIUM_PREP, SHADER_ATRIUM_INTEGRATE, SHADER_ATRIUM_GRID,
   SHADER_ATRIUM_EMIT_GRID, SHADER_ATRIUM_GEOM, SHADER_ATRIUM_DIRECT,
   SHADER_ATRIUM_EMIT_GI, SHADER_ATRIUM_REFLECT, SHADER_ATRIUM_COMPOSITE,
+  SHADER_ATRIUM_DEBUG,
 } from './atrium-shaders.js';
 
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; console.error(m); };
 const qs = new URLSearchParams(location.search);
 if (qs.get('hideui') === '1') document.body.classList.add('hideui');
+const ATR_VIEWS = { main: '0', depth: '1', normals: '2', ids: '3', shadowtiles: '4', grid: '5' };
+if (qs.get('view') !== null) { const r = qs.get('view').toLowerCase(); $('viewMode').value = ATR_VIEWS[r] ?? r; }
 if (qs.get('n')) $('nDyn').value = qs.get('n');
 if (qs.get('bounces')) $('bounces').value = qs.get('bounces');
 
@@ -432,13 +443,14 @@ async function start() {
   const modEmGi = device.createShaderModule({ code: SHADER_ATRIUM_EMIT_GI(S) });
   const modRefl = device.createShaderModule({ code: SHADER_ATRIUM_REFLECT(S) });
   const modComp = device.createShaderModule({ code: SHADER_ATRIUM_COMPOSITE });
+  const modDbg  = device.createShaderModule({ code: SHADER_ATRIUM_DEBUG(S) });
 
   const [
     pPrep, pInt, pGCount, pGScanB, pGScanT, pGScanA, pGFill, pGBroad,
     pInd, pGjk, pEpa, pSlvC, pSlvA,
     pShBnd, pShCnt, pShScn, pShFil,
     pEmCnt, pEmScn, pEmFil, pEmCrs,
-    pGeom, pDir, pEmGi, pRefl, pComp,
+    pGeom, pDir, pEmGi, pRefl, pComp, pDbg,
   ] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: modPrep, entryPoint: 'csAtriumPrep' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: modInt,  entryPoint: 'csAtriumIntegrate' } }),
@@ -487,6 +499,11 @@ async function start() {
       layout: 'auto',
       vertex: { module: modComp, entryPoint: 'vsFull' },
       fragment: { module: modComp, entryPoint: 'fsComposite', targets: [{ format: fmt }] },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modDbg, entryPoint: 'vsFull' },
+      fragment: { module: modDbg, entryPoint: 'fsDebug', targets: [{ format: fmt }] },
     }),
   ]);
 
@@ -576,6 +593,7 @@ async function start() {
     const uShB  = mkBuf(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const uRen  = mkBuf(208, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const uComp = mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const uDbg  = mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     device.queue.writeBuffer(uGcfg, 0, new Uint32Array([GRID_G, N_CELLS, NUM_BLOCKS, 0]));
     device.queue.writeBuffer(uInd, 0, new Uint32Array([maxPairs, maxContacts, 0, 0]));
 
@@ -611,9 +629,9 @@ async function start() {
 
     SState = {
       N, nStatic, nDyn, maxPairs, maxContacts, maxShRefs,
-      bufs: [bBodies,bParts,bMats,bInst,bPairs,bJobs,bCont,bAcc,bCnts,bInd,bGCounts,bGCells,bGCurs,bGIdx,bGPosR,bBlkSum,bShTmp,bShMeta,bShCnt,bShGrid,bShCurs,bShList,bShDiag,bEmCnt,bEmCells,bEmCurs,bEmGrid,bCrsAcc,bCrsOut,uPhys,uPhysBase,uGcfg,uInd,uShB,uRen,uComp],
+      bufs: [bBodies,bParts,bMats,bInst,bPairs,bJobs,bCont,bAcc,bCnts,bInd,bGCounts,bGCells,bGCurs,bGIdx,bGPosR,bBlkSum,bShTmp,bShMeta,bShCnt,bShGrid,bShCurs,bShList,bShDiag,bEmCnt,bEmCells,bEmCurs,bEmGrid,bCrsAcc,bCrsOut,uPhys,uPhysBase,uGcfg,uInd,uShB,uRen,uComp,uDbg],
       bBodies,bParts,bMats,bCnts,bInd,bGCounts,bGCells,bGIdx,bGPosR,bShMeta,bShCnt,bShGrid,bShList,bEmCnt,bEmCells,bEmGrid,bCrsAcc,bCrsOut,
-      uPhys,uPhysBase,uShB,uRen,uComp,
+      uPhys,uPhysBase,uShB,uRen,uComp,uDbg,
       bgPrep,bgInt,bgGCnt,bgGScB,bgGScT,bgGScA,bgGFil,bgGBrd,bgInd,bgGjk,bgEpa,bgSlvC,bgSlvA,
       bgShBnd,bgShCnt,bgShScn,bgShFil,bgEmCnt,bgEmScn,bgEmFil,bgEmCrs,bgGeom,
     };
@@ -621,7 +639,7 @@ async function start() {
   }
 
   let curW = 0, curH = 0, gbPos = null, gbNorm = null, gbDepth = null, tDirect = null, tEmitGi = null, tRefl = null;
-  let bgDir = null, bgEmGi = null, bgRefl = null, bgComp = null;
+  let bgDir = null, bgEmGi = null, bgRefl = null, bgComp = null, bgDbg = null;
   function rebuildScreenBinds() {
     if (!SState || !gbPos) return;
     const S0 = SState;
@@ -648,6 +666,9 @@ async function start() {
     bgComp = mkBg(pComp, [
       { binding:0, resource:tDirect.createView() }, { binding:1, resource:tEmitGi.createView() },
       { binding:2, resource:tRefl.createView() }, { binding:3, resource:{buffer:S0.uComp} }]);
+    bgDbg = mkBg(pDbg, [
+      { binding:0, resource:{buffer:S0.uRen} }, { binding:4, resource:gbPos.createView() }, { binding:5, resource:gbNorm.createView() },
+      { binding:6, resource:{buffer:S0.bShGrid} }, { binding:7, resource:{buffer:S0.bGCells} }, { binding:8, resource:{buffer:S0.uDbg} }]);
   }
   function ensureScreen(w, h) {
     if (w === curW && h === curH && gbPos) return;
@@ -781,41 +802,51 @@ async function start() {
       rp.end();
     }
 
-    // Pass 3: Direct Sun + Exact Soft Area Shadows
-    {
-      const rp = enc.beginRenderPass({
-        colorAttachments: [{ view: tDirect.createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
-        timestampWrites: ts(3),
-      });
-      rp.setPipeline(pDir); rp.setBindGroup(0, bgDir); rp.draw(3);
-      rp.end();
-    }
-
-    // Pass 4: Two-Tier Glowing Lanterns + Dynamic 1-Bounce GI Bleed
-    {
-      const rp = enc.beginRenderPass({
-        colorAttachments: [{ view: tEmitGi.createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
-        timestampWrites: ts(4),
-      });
-      rp.setPipeline(pEmGi); rp.setBindGroup(0, bgEmGi); rp.draw(3);
-      rp.end();
-    }
-
-    // Pass 5: Live 1..3-Bounce Recursive Mirror Reflections + Marble Floor Reflections + Composite
-    {
-      const rp = enc.beginRenderPass({
-        colorAttachments: [{ view: tRefl.createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
-        timestampWrites: ts(5),
-      });
-      rp.setPipeline(pRefl); rp.setBindGroup(0, bgRefl); rp.draw(3);
-      rp.end();
-    }
-    {
+    const dbgMode = +$('viewMode').value;
+    if (dbgMode > 0) {
+      device.queue.writeBuffer(S0.uDbg, 0, new Float32Array([dbgMode, 0, 0, 0]));
       const rp = enc.beginRenderPass({
         colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
       });
-      rp.setPipeline(pComp); rp.setBindGroup(0, bgComp); rp.draw(3);
+      rp.setPipeline(pDbg); rp.setBindGroup(0, bgDbg); rp.draw(3);
       rp.end();
+    } else {
+      // Pass 3: Direct Sun + Exact Soft Area Shadows
+      {
+        const rp = enc.beginRenderPass({
+          colorAttachments: [{ view: tDirect.createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
+          timestampWrites: ts(3),
+        });
+        rp.setPipeline(pDir); rp.setBindGroup(0, bgDir); rp.draw(3);
+        rp.end();
+      }
+
+      // Pass 4: Two-Tier Glowing Lanterns + Dynamic 1-Bounce GI Bleed
+      {
+        const rp = enc.beginRenderPass({
+          colorAttachments: [{ view: tEmitGi.createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
+          timestampWrites: ts(4),
+        });
+        rp.setPipeline(pEmGi); rp.setBindGroup(0, bgEmGi); rp.draw(3);
+        rp.end();
+      }
+
+      // Pass 5: Live 1..3-Bounce Recursive Mirror Reflections + Marble Floor Reflections + Composite
+      {
+        const rp = enc.beginRenderPass({
+          colorAttachments: [{ view: tRefl.createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
+          timestampWrites: ts(5),
+        });
+        rp.setPipeline(pRefl); rp.setBindGroup(0, bgRefl); rp.draw(3);
+        rp.end();
+      }
+      {
+        const rp = enc.beginRenderPass({
+          colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
+        });
+        rp.setPipeline(pComp); rp.setBindGroup(0, bgComp); rp.draw(3);
+        rp.end();
+      }
     }
 
     if (timed && hasTs) {

@@ -1278,3 +1278,328 @@ fn aces(c: vec3f) -> vec3f {
   return vec4f(aces(c) + d / 255., 1.);
 }
 `;
+
+
+// ============================================================ 10. REAL-BUFFER DEBUG VIEWS (Zero cost on default path!)
+// Modes: 5=depth (real gbDepth), 6=shadowmap (real 2048² shadowTex), 7=normals (real gbNorm),
+//        8=ids (real gbPos.w), 9=shadowtiles (real 128² shGrid), 10=grid (real 32³ gridCells), 11=surfels bg (32x16x24 grid edges)
+export const SHADER_HYB_DEBUG = (S) => HYB_COMMON(S) + /* wgsl */`
+@group(0) @binding(0) var<uniform> u: HybU;
+@group(0) @binding(1) var gbPos: texture_2d<f32>;
+@group(0) @binding(2) var gbNorm: texture_2d<f32>;
+@group(0) @binding(3) var gbDepth: texture_depth_2d;
+@group(0) @binding(4) var shadowTex: texture_depth_2d;
+@group(0) @binding(5) var<storage, read> shGrid: array<vec2u>;
+@group(0) @binding(6) var<storage, read> gridCells: array<vec2u>;
+
+fn heatCol(tIn: f32) -> vec3f {
+  let t = clamp(tIn, 0., 1.);
+  let c0 = vec3f(0.05, 0.08, 0.22);
+  let c1 = vec3f(0.06, 0.58, 0.76);
+  let c2 = vec3f(0.95, 0.84, 0.16);
+  let c3 = vec3f(0.96, 0.18, 0.10);
+  if (t < 0.33) { return mix(c0, c1, t * 3.0); }
+  if (t < 0.67) { return mix(c1, c2, (t - 0.33) * 3.0); }
+  return mix(c2, c3, (t - 0.67) * 3.0);
+}
+fn hashIdCol(id: u32) -> vec3f {
+  let h = fract(f32(id) * 0.61803398875 + 0.13);
+  let s = 0.72 + 0.22 * fract(f32(id) * 0.381966);
+  let v = 0.78 + 0.20 * fract(f32(id) * 0.276393);
+  let k = vec3f(1., 2./3., 1./3.);
+  let p = abs(fract(vec3f(h) + k) * 6. - 3.);
+  return v * mix(vec3f(1.), clamp(p - 1., vec3f(0.), vec3f(1.)), s);
+}
+
+@vertex fn vsFull(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.);
+}
+
+@fragment fn fsDebug(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let xy = vec2i(frag.xy);
+  let mode = i32(u.giDim.w + 0.5);
+  let W = u.view_n.x; let H = u.view_n.y;
+
+  // 5: Linear Depth (reads real hardware gbDepth!)
+  if (mode == 5) {
+    let d = textureLoad(gbDepth, xy, 0);
+    if (d >= 0.99999) { return vec4f(0.02, 0.025, 0.04, 1.); }
+    let z = -u.misc.w / max(u.misc.z - d, 1e-6);
+    let lin = clamp(1.0 - (z - 0.25) / 22.0, 0., 1.);
+    let g = pow(lin, 1.35);
+    return vec4f(vec3f(g), 1.);
+  }
+
+  // 6: Sun Shadow Map (reads real 2048² shadowTex!)
+  if (mode == 6) {
+    let side = min(W, H) * 0.94;
+    let ox = (W - side) * 0.5; let oy = (H - side) * 0.5;
+    let uv = (frag.xy - vec2f(ox, oy)) / side;
+    if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) { return vec4f(0.04, 0.05, 0.07, 1.); }
+    let dims = vec2f(textureDimensions(shadowTex));
+    let tc = clamp(vec2i(floor(uv * dims)), vec2i(0), vec2i(dims) - vec2i(1));
+    let d = textureLoad(shadowTex, tc, 0);
+    if (d >= 0.9999) { return vec4f(0.05, 0.07, 0.11, 1.); }
+    let v = clamp(1.0 - (d - 0.18) / 0.62, 0., 1.);
+    let border = min(min(uv.x, 1. - uv.x), min(uv.y, 1. - uv.y)) < 0.002;
+    return vec4f(select(vec3f(v * 0.96, v * 0.92, v * 0.82), vec3f(0.55, 0.72, 0.85), border), 1.);
+  }
+
+  // 7: World Normals (reads real gbNorm!)
+  if (mode == 7) {
+    let gp = textureLoad(gbPos, xy, 0);
+    if (gp.w < -0.5 && gp.w > -1.5) { return vec4f(0.02, 0.025, 0.04, 1.); }
+    let n = normalize(textureLoad(gbNorm, xy, 0).xyz);
+    return vec4f(n * 0.5 + 0.5, 1.);
+  }
+
+  // 8: Body ID buffer (reads real gbPos.w!)
+  if (mode == 8) {
+    let gp = textureLoad(gbPos, xy, 0);
+    if (gp.w < -0.5 && gp.w > -1.5) { return vec4f(0.02, 0.025, 0.04, 1.); }
+    if (gp.w < -1.5) {
+      let n = normalize(textureLoad(gbNorm, xy, 0).xyz);
+      let shade = 0.08 + 0.10 * max(dot(n, u.sunDir_int.xyz), 0.);
+      return vec4f(vec3f(shade * 0.85, shade * 0.95, shade * 1.15), 1.);
+    }
+    let id = u32(gp.w + 0.5);
+    let n = normalize(textureLoad(gbNorm, xy, 0).xyz);
+    let ndl = 0.55 + 0.45 * max(dot(n, u.sunDir_int.xyz), 0.);
+    return vec4f(hashIdCol(id) * ndl, 1.);
+  }
+
+  // 9: 128² Shadow Tile Counts (reads real shGrid!)
+  if (mode == 9) {
+    let side = min(W, H) * 0.94;
+    let ox = (W - side) * 0.5; let oy = (H - side) * 0.5;
+    let uv = (frag.xy - vec2f(ox, oy)) / side;
+    if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) { return vec4f(0.04, 0.05, 0.07, 1.); }
+    let G = max(i32(u.supShInfo.z + 0.5), 1);
+    let tx = clamp(i32(floor(uv.x * f32(G))), 0, G - 1);
+    let ty = clamp(i32(floor(uv.y * f32(G))), 0, G - 1);
+    let cnt = f32(shGrid[u32(ty * G + tx)].y);
+    let fuv = fract(uv * f32(G));
+    let line = min(fuv.x, fuv.y) < 0.06;
+    var c = select(heatCol(log2(cnt + 1.0) / 4.5), vec3f(0.03, 0.04, 0.08), cnt < 0.5);
+    if (line) { c *= 0.72; }
+    return vec4f(c, 1.);
+  }
+
+  // 10: 32³ Neighbour Grid Occupancy (reads real gridCells in 3D camera DDA!)
+  if (mode == 10) {
+    let gp = textureLoad(gbPos, xy, 0);
+    let dBuf = textureLoad(gbDepth, xy, 0);
+    let ro = u.camPos_expo.xyz;
+    let rd = camRay(frag.xy, u);
+    var bg = vec3f(0.02, 0.025, 0.04);
+    var tMax = 40.0;
+    if (dBuf < 0.99999) {
+      let n = normalize(textureLoad(gbNorm, xy, 0).xyz);
+      bg = vec3f(0.07, 0.085, 0.11) * (0.45 + 0.55 * max(dot(n, u.sunDir_int.xyz), 0.));
+      tMax = length(gp.xyz - ro) + 0.35;
+    }
+    let G = i32(u.misc.x);
+    let cs = u.dynGrid.w;
+    let gMin = u.dynGrid.xyz;
+    let gMax = gMin + vec3f(f32(G) * cs);
+    let invD = vec3f(
+      select(1. / rd.x, 1e9, abs(rd.x) < 1e-6),
+      select(1. / rd.y, 1e9, abs(rd.y) < 1e-6),
+      select(1. / rd.z, 1e9, abs(rd.z) < 1e-6)
+    );
+    let t0v = (gMin - ro) * invD; let t1v = (gMax - ro) * invD;
+    let tlo = min(t0v, t1v); let thi = max(t0v, t1v);
+    let tEnter = max(max(tlo.x, tlo.y), max(tlo.z, 0.));
+    let tExit = min(min(thi.x, thi.y), min(thi.z, tMax));
+    var accCol = vec3f(0.); var alpha = 0.0;
+    if (tEnter < tExit) {
+      let pS = ro + rd * (tEnter + 1e-4);
+      var cell = clamp(vec3i(floor((pS - gMin) / cs)), vec3i(0), vec3i(G - 1));
+      let gStep = vec3i(select(-1, 1, rd.x >= 0.), select(-1, 1, rd.y >= 0.), select(-1, 1, rd.z >= 0.));
+      let nextB = gMin + (vec3f(cell) + vec3f(select(0., 1., rd.x >= 0.), select(0., 1., rd.y >= 0.), select(0., 1., rd.z >= 0.))) * cs;
+      var tNext = (nextB - ro) * invD;
+      let tDelta = abs(vec3f(cs) * invD);
+      var tCur = tEnter;
+      for (var s = 0; s < 48; s++) {
+        let cnt = f32(gridCells[u32((cell.z * G + cell.y) * G + cell.x)].y);
+        let tStep = min(min(tNext.x, min(tNext.y, tNext.z)), tExit);
+        if (cnt > 0.5) {
+          let midP = ro + rd * (0.5 * (tCur + tStep));
+          let loc = fract((midP - gMin) / cs);
+          let edge = min(min(min(loc.x, 1.-loc.x), min(loc.y, 1.-loc.y)), min(loc.z, 1.-loc.z)) < 0.06;
+          let hc = heatCol(log2(cnt + 1.0) / 3.5);
+          let cCol = select(hc, hc * 1.35 + vec3f(0.15), edge);
+          let a = select(0.32, 0.65, edge);
+          accCol += (1.0 - alpha) * a * cCol;
+          alpha += (1.0 - alpha) * a;
+          if (alpha > 0.94) { break; }
+        }
+        tCur = tStep;
+        if (tStep >= tExit) { break; }
+        if (tNext.x <= tNext.y && tNext.x <= tNext.z) { cell.x += gStep.x; tNext.x += tDelta.x; }
+        else if (tNext.y <= tNext.z) { cell.y += gStep.y; tNext.y += tDelta.y; }
+        else { cell.z += gStep.z; tNext.z += tDelta.z; }
+        if (cell.x < 0 || cell.y < 0 || cell.z < 0 || cell.x >= G || cell.y >= G || cell.z >= G) { break; }
+      }
+    }
+    return vec4f(accCol + (1.0 - alpha) * bg, 1.);
+  }
+
+  // 11: Surfels background — faint 32x16x24 GI grid cell edges projected onto Sponza geometry!
+  let gp = textureLoad(gbPos, xy, 0);
+  if (gp.w < -0.5 && gp.w > -1.5) { return vec4f(0.02, 0.03, 0.05, 1.); }
+  let n = normalize(textureLoad(gbNorm, xy, 0).xyz);
+  let base = vec3f(0.055, 0.062, 0.075) * (0.4 + 0.6 * max(dot(n, u.sunDir_int.xyz), 0.));
+  let gc = fract((gp.xyz - u.giMin.xyz) * u.giInv.xyz);
+  let dEdge = min(min(min(gc.x, 1.-gc.x), min(gc.y, 1.-gc.y)), min(gc.z, 1.-gc.z));
+  let line = 1.0 - smoothstep(0.0, 0.028, dEdge);
+  return vec4f(mix(base, vec3f(0.22, 0.34, 0.44), line * 0.65), 1.);
+}
+`;
+
+// 11b: Hardware-rasterized 6,533 GI surfels as dots coloured by their REAL live held radiance (giRadA)!
+export const SHADER_HYB_SURFEL_DOTS = (S) => HYB_COMMON(S) + /* wgsl */`
+@group(0) @binding(0) var<uniform> u: HybU;
+@group(0) @binding(1) var<storage, read> surfels: array<GiSurfel>;
+@group(0) @binding(2) var<storage, read> giRad: array<vec4f>;
+
+struct SOut {
+  @builtin(position) pos: vec4f,
+  @location(0) local: vec2f,
+  @location(1) col: vec3f,
+};
+
+@vertex fn vsSurfel(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> SOut {
+  var o: SOut;
+  let s = surfels[iid];
+  let rad = giRad[iid].rgb;
+  let corners = array<vec2f, 6>(vec2f(-1.,-1.), vec2f(1.,-1.), vec2f(1.,1.), vec2f(-1.,-1.), vec2f(1.,1.), vec2f(-1.,1.));
+  let c = corners[vid];
+  let r = 0.068; // Crisp visible dot radius in world meters
+  // Lift 3cm along normal toward viewer so dots sit cleanly in front of triangle walls in depth32float
+  let wp = s.p_r.xyz + s.n_ds.xyz * 0.035 + (u.camRight_tx.xyz * c.x + u.camUp_ty.xyz * c.y) * r;
+  o.pos = u.vp * vec4f(wp, 1.);
+  o.local = c;
+  o.col = rad;
+  return o;
+}
+
+@fragment fn fsSurfel(in: SOut) -> @location(0) vec4f {
+  let d2 = dot(in.local, in.local);
+  if (d2 > 1.0) { discard; }
+  let rim = smoothstep(0.68, 0.95, d2);
+  let mapped = aces(max(in.col, vec3f(0.01)) * 1.45);
+  return vec4f(mix(mapped, vec3f(0.06, 0.08, 0.11), rim * 0.7), 1.);
+}
+`;
+
+// 12: Split composite — Left half = Triangles Direct Only, Right half = Main Mode, crisp 2px white divider
+export const SHADER_HYB_SPLIT = (S) => HYB_COMMON(S) + /* wgsl */`
+@group(0) @binding(0) var<uniform> u: HybU;
+@group(0) @binding(1) var tDirGi: texture_2d<f32>;
+@group(0) @binding(2) var tEmRef: texture_2d<f32>;
+@group(0) @binding(3) var gbPos: texture_2d<f32>;
+@group(0) @binding(4) var gbNorm: texture_2d<f32>;
+@group(0) @binding(5) var gbAlb: texture_2d<f32>;
+@group(0) @binding(6) var shadowTex: texture_depth_2d;
+@group(0) @binding(7) var shadowSmp: sampler_comparison;
+
+@vertex fn vsFull(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.);
+}
+
+fn triShSplit(p: vec3f, n: vec3f) -> f32 {
+  let rel = (p + n * 0.04) - u.shOrigin.xyz;
+  let halfE = u.shOrigin.w;
+  let sx = dot(rel, u.shRight.xyz) / halfE;
+  let sy = dot(rel, u.shUp.xyz) / halfE;
+  let sz = (dot(rel, u.shFwd.xyz) / u.shRight.w) * 0.5 + 0.5;
+  if (abs(sx) > 0.99 || abs(sy) > 0.99 || sz <= 0.0 || sz >= 1.0) { return 1.0; }
+  return textureSampleCompareLevel(shadowTex, shadowSmp, vec2f(sx * 0.5 + 0.5, 0.5 - sy * 0.5), clamp(sz - u.sunCol_bias.w, 0.0, 1.0));
+}
+
+@fragment fn fsSplit(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let xy = vec2i(frag.xy);
+  let mid = u.view_n.x * 0.5;
+  if (abs(frag.x - mid) <= 1.0) { return vec4f(0.95, 0.96, 0.98, 1.); }
+  if (frag.x < mid) {
+    let gp = textureLoad(gbPos, xy, 0);
+    if (gp.w < -0.5 && gp.w > -1.5) {
+      return vec4f(aces(skyCol(camRay(frag.xy, u)) * 1.15 * 1.08), 1.);
+    }
+    let p = gp.xyz; let n = normalize(textureLoad(gbNorm, xy, 0).xyz);
+    let alb = textureLoad(gbAlb, xy, 0).rgb;
+    let ndl = max(dot(n, u.sunDir_int.xyz), 0.0);
+    let vis = select(0.0, triShSplit(p, n), ndl > 0.0);
+    let lit = alb * (u.sunCol_bias.rgb * (u.sunDir_int.w * ndl * vis) + vec3f(0.025, 0.028, 0.035));
+    return vec4f(aces(lit * 1.08), 1.);
+  }
+  let c = (textureLoad(tDirGi, xy, 0).rgb + textureLoad(tEmRef, xy, 0).rgb) * 1.08;
+  return vec4f(aces(c), 1.);
+}
+`;
+
+// ============================================================ 11. SLOW 512-RAY GI ACCURACY REFERENCE (256 sampled surfels, 256/256 half-split noise floor!)
+export const SHADER_HYB_GI_REF = (S) => HYB_COMMON(S) + /* wgsl */`
+struct RefU {
+  info: vec4f,     // x: NK, y: nSamples (256), z: discR2, w: skyBright
+  gridMin: vec4f,
+  gridInv: vec4f,
+  gridDim: vec4f,
+};
+@group(0) @binding(0) var<uniform> ru: RefU;
+@group(0) @binding(1) var<storage, read> surfels: array<GiSurfel>;
+@group(0) @binding(2) var<storage, read> giCells: array<vec2u>;
+@group(0) @binding(3) var<storage, read> giCellIdx: array<u32>;
+@group(0) @binding(4) var<storage, read> giRadIn: array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> refOut: array<vec4f>; // [2*s] = 512-ray full, [2*s+1] = 256-ray halfA
+` + HYB_WAVE_DDA + /* wgsl */`
+
+var<workgroup> shA: array<vec3f, 64>;
+var<workgroup> shB: array<vec3f, 64>;
+fn refHash(n: u32) -> f32 {
+  var x = n * 747796405u + 2891336453u;
+  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+  x = (x >> 22u) ^ x;
+  return f32(x) * (1.0 / 4294967296.0);
+}
+
+@compute @workgroup_size(64)
+fn csGiRef(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+  let si = wid.x;
+  let nS = u32(ru.info.y);
+  if (si >= nS) { return; }
+  let NK = u32(ru.info.x);
+  let i = (si * NK) / nS;
+  let s = surfels[i];
+  let kp = s.p_r.xyz; let kn = s.n_ds.xyz;
+  let upRef = select(vec3f(1., 0., 0.), vec3f(0., 1., 0.), abs(kn.x) > 0.9);
+  let ex = normalize(cross(kn, upRef)); let ey = cross(kn, ex);
+  let gMin = ru.gridMin.xyz; let gInv = ru.gridInv.xyz; let gDim = vec3i(ru.gridDim.xyz);
+
+  var accA = vec3f(0.); var accB = vec3f(0.);
+  for (var k = 0u; k < 8u; k++) {
+    let r = lid.x * 8u + k;
+    let h0 = refHash(i * 1973u + r * 26699u + 17u);
+    let h1 = refHash(i * 7919u + r * 104729u + 31u);
+    let u1 = clamp((f32(r) + h0) / 512.0, 0.0005, 0.9995);
+    let phi = 6.2831853 * fract(f32(r) * 0.61803399 + h1);
+    let dir = normalize((ex * cos(phi) + ey * sin(phi)) * sqrt(u1) + kn * sqrt(max(1.0 - u1, 0.0)));
+    let wh = traceWaveGrid(kp + kn * 0.22, dir, 22.0, i32(i), gMin, gInv, gDim, ru.info.z);
+    var contrib = vec3f(0.);
+    if (wh.id == -1i) { contrib = skyCol(dir) * ru.info.w; }
+    else if (!wh.back) { contrib = giRadIn[u32(wh.id)].rgb; }
+    if ((r & 1u) == 0u) { accA += contrib; } else { accB += contrib; }
+  }
+  shA[lid.x] = accA; shB[lid.x] = accB;
+  workgroupBarrier();
+  for (var st = 32u; st > 0u; st >>= 1u) {
+    if (lid.x < st) { shA[lid.x] += shA[lid.x + st]; shB[lid.x] += shB[lid.x + st]; }
+    workgroupBarrier();
+  }
+  if (lid.x == 0u) {
+    refOut[si * 2u + 0u] = vec4f((shA[0] + shB[0]) * (1.0 / 512.0), f32(i));
+    refOut[si * 2u + 1u] = vec4f(shA[0] * (1.0 / 256.0), 0.0);
+  }
+}
+`;

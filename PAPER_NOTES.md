@@ -936,3 +936,69 @@ Reading:
 Not done: the engine itself (16-bit floats, clips, the curved seed disc for grazing rays), creased or scanned
 models, a GPU time figure, fitted curvature from mesh normals, prior-art check (differential points 2001 and
 algebraic point set surfaces 2007 are cited from memory).
+
+## Audit of the second agent's hand-offs 29, 30 and 32, 2026-12-26 (orchestrator; 1280 by 800 unless said; one run each except the default-path timing, two alternating runs)
+
+Method: each harness re-run in the app's browser pane; default paths timed against the committed version of the same
+page loaded side by side (a temporary copy from `git show HEAD:`). The timer steps by about 0.066 ms.
+
+Disc faults on `resonant/sponza.html` (score = per-pixel comparison of the packet view with the triangle view; overhang =
+packet where triangles show something nearer or nothing, hole = packet missing; four camera presets):
+
+| Setting | Packets | Overhang % of frame | Holes % | Match % | Depth RMS | Resolve ms |
+|---|---|---|---|---|---|---|
+| Committed default | 210,000 | 25.1 to 41.5 | 3.8 to 6.3 | 52.6 to 70.1 | 1.4 to 2.2 cm | 0.98 to 1.11 |
+| Clips only (step 3) | 210,000 | 9.1 to 19.1 | 6.7 to 12.8 | 72.2 to 81.1 | 1.2 to 1.7 cm | 1.18 to 1.51 |
+| Size and density only (step 2) | 347,305 | 15.2 to 23.6 | 0.3 to 3.1 | 75.0 to 81.7 | 1.2 to 1.6 cm | 0.92 to 1.25 |
+| Both, seed disc 1.24 | 347,305 | 4.0 to 7.1 | 1.4 to 4.6 | 88.4 to 94.6 | 1.0 to 1.1 cm | 1.05 to 1.44 |
+| Both, seed disc 1.05 | 347,305 | 2.7 to 4.8 | 2.4 to 5.8 | 89.4 to 94.6 | 1.0 to 1.1 cm | 1.11 to 1.51 |
+| + cut-out distance cap (5a) | 406,484 | 3.0 to 6.2 | 1.8 to 4.6 | 89.2 to 94.7 | | 1.31 to 1.77 |
+| + three-layer fall-through (5b) | 406,484 | 2.5 to 6.1 | 1.8 to 4.6 | 89.3 to 94.9 | | 1.77 to 2.88 |
+
+All rows equal the second agent's tables (the packet count for steps 2 and 3 is 347,305; the hand-off says 339,475).
+The picture agrees: the committed default is covered in overhanging blobs, the fixed one shows the building.
+Cut-out materials only (courtyard / banners, % of frame): overhang 1.03 / 1.78 with steps 2 to 4, 0.38 / 0.70 with 5a,
+0.09 / 0.16 with 5b; holes in those materials rise 0.13 / 0.19 to 0.43 / 0.91. So 5b trades overhang for holes and
+doubles the resolve time; 5a gets about two thirds of the gain for about 0.3 ms.
+
+Not as reported:
+- Default path of `sponza.html` is slower than the committed version: resolve 0.918 to 1.114 ms at 1280 by 800 and
+  1.573 to 1.835 ms at 1080p; frame 1.70 to 1.84 ms and 2.43-2.62 to 2.69-2.88 ms. Same on both alternating runs.
+  The hand-offs say default timings are unchanged. `sponza-hybrid.html`, `atrium.html` and `balls.html` are unchanged
+  (3.47 / 5.24-5.31, 5.05-5.11 / 7.27, 13.70 ms and accuracy 0.0234).
+- Double-sided flag (step 4): no measurable effect. Back view of the banners: overhang 15.17% without, 15.16% with.
+  That view stays at 13% to 15% overhang with every fix on; not explained.
+- The fixes are switches (`?adaptive=1&clips=1&discMul=1.24&ds=1&alphaCap=1&fallthrough=1`); the page still opens
+  with the faulty picture.
+
+Transparency (step 6; four flat glass panes, 1,710 packets; RMSE over glass pixels against back-to-front sorted triangles):
+
+| Glass set, view | Weighted blended (McGuire and Bavoil 2013) | Packet layers, glass over the triangle picture | Packet layers, whole scene as packets |
+|---|---|---|---|
+| Sheer, 1.3 m apart, forward | 0.0062 | 0.0031 | 0.0264 |
+| Sheer, reversed | 0.0061 | 0.0011 | 0.0214 |
+| Dense, 0.45 m apart, forward | 0.0648 | 0.0053 | 0.0171 |
+| Dense, reversed | 0.0497 | 0.0022 | 0.0101 |
+
+Reproduced. Reading: the "12 to 22 times more accurate" in the hand-off is the middle column on the dense set, which
+was chosen to stress weighted blending (its known weak case), with flat panes and a triangle background. On the sheer
+set the gain is 2 to 5.5 times. With the whole scene drawn as packets the glass region is worse than weighted
+blending on the sheer set and 4 to 5 times better on the dense set; that column mixes in the opaque packets' own
+error. Largest single-pixel error 0.50 to 0.88, at pane edges. Cost 0.59 to 1.11 ms for the glass alone and 1.44 to
+2.82 ms for the whole frame, against about 0.02 ms for either triangle glass pass. Say "peeled layers keep order
+where weighted blending cannot, at 30 to 50 times the cost", not a multiple of accuracy without the conditions.
+
+Work counters (step 1b): per pixel 189 to 259 packets tested, 11.4 to 18.1 contributing more than 1%; 69% to 80% of
+binned references lie behind the tile's nearest surface. Ball scene, per ray: sun shadow 1.65 bodies tested at
+16,384 bodies and 7.19 at 262,144; reflections 58.8 and 1,121.5. Equal to the hand-off.
+
+Bounced light: `sponza-hybrid` 0.0922 ms a frame over 32 repeats; 512-ray reference on 256 surfels: luma correlation
+0.9951, luma RMSE 0.0097 against a noise floor of 0.0079 (equal to the hand-off; same surfels, so this is solver
+convergence, not error against a path tracer). `sponza.html`: 0.358 ms one bounce, 0.436 ms two (hand-off 0.328 / 0.391).
+
+Buffer views (`?view=depth|shadowmap|normals|ids|shadowtiles|grid|surfels|split|discs`): all draw, no console errors.
+The surfel view is very dark at 1280 by 800.
+
+Left out of the commit: `wild/balls.html` and `wild/balls-shaders.js`, where the ray counters share the files with the
+parked gaze switches (which add a visible control group). Not re-run: gaze modes, the `step3Only` hole doubling
+cause, long-run stability, 1080p for the disc score, other camera views.

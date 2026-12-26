@@ -37,6 +37,8 @@
     <option value="3">Wave Packets · GI Bleed Only</option>
     <option value="4">Wave Packets · Tile Heatmap</option>
     <option value="5">Plain Triangles · Direct Only (Ref)</option>
+    <option value="6">Buffer · Outlined Packet Discs (stored st)</option>
+    <option value="7">Split · Triangles Direct | Wave Packets GI</option>
   </select></label>
   <label>Camera<select id="preset">
     <option value="courtyard" selected>Courtyard Nave (Classic)</option>
@@ -68,7 +70,9 @@ import {
   SHADER_SPONZA_BUILD, SHADER_SPONZA_PKT_SHADOW,
   SHADER_SPONZA_PROJECT, SHADER_SPONZA_SCAN, SHADER_SPONZA_BIN,
   SHADER_SPONZA_GI_DIRECT, SHADER_SPONZA_GI_BOUNCE, SHADER_SPONZA_GI_SPREAD,
-  SHADER_SPONZA_RESOLVE, SHADER_SPONZA_BLIT, SHADER_SPONZA_TRI
+  SHADER_SPONZA_RESOLVE, SHADER_SPONZA_BLIT, SHADER_SPONZA_TRI,
+  SHADER_SPONZA_DISCS, SHADER_SPONZA_SPLIT_BLIT, SHADER_SPONZA_RESOLVE_CMP,
+  SHADER_SPONZA_OIT_TRI, SHADER_SPONZA_OIT_COMP, SHADER_SPONZA_OIT_PKT,
 } from './sponza-shaders.js';
 
 const $ = id => document.getElementById(id);
@@ -80,10 +84,12 @@ const seeded = s => () => (s = Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x9e3779b
 
 // ============================================================ Camera presets (verified Sponza interior meters)
 const PRESETS = {
-  courtyard: { pos: [-7.8, 1.85, -0.25], yaw: 0.00, pitch: 0.10 },
-  colonnade: { pos: [-8.2, 1.85,  3.25], yaw: -0.04, pitch: 0.04 },
-  banners:   { pos: [-3.2, 2.10, -1.25], yaw: 0.55, pitch: 0.14 },
-  gallery:   { pos: [-7.2, 5.45, -3.45], yaw: 0.38, pitch: -0.18 },
+  courtyard:  { pos: [-7.8, 1.85, -0.25], yaw:  0.00, pitch:  0.10 },
+  colonnade:  { pos: [-8.2, 1.85,  3.25], yaw: -0.04, pitch:  0.04 },
+  banners:    { pos: [-3.2, 2.10, -1.25], yaw:  0.55, pitch:  0.14 },
+  gallery:    { pos: [-7.2, 5.45, -3.45], yaw:  0.38, pitch: -0.18 },
+  bannerBack: { pos: [ 3.2, 2.10,  2.60], yaw: -2.45, pitch:  0.12 },
+  glassRev:   { pos: [ 2.4, 1.85, -0.25], yaw: Math.PI, pitch: 0.08 },
 };
 const cam = { pos: [...PRESETS.courtyard.pos], yaw: PRESETS.courtyard.yaw, pitch: PRESETS.courtyard.pitch };
 function applyPreset(name) {
@@ -91,8 +97,9 @@ function applyPreset(name) {
   cam.pos = [...p.pos]; cam.yaw = p.yaw; cam.pitch = p.pitch;
   $('preset').value = name;
 }
+const SPONZA_VIEWS = { main: '0', multi: '0', onebounce: '1', direct: '2', gi: '3', heatmap: '4', tri: '5', discs: '6', split: '7' };
 if (qs.get('preset')) applyPreset(qs.get('preset'));
-if (qs.get('view') !== null) $('viewMode').value = qs.get('view');
+if (qs.get('view') !== null) { const r = qs.get('view').toLowerCase(); $('viewMode').value = SPONZA_VIEWS[r] ?? r; }
 if (qs.get('lanterns') === '0') $('lanterns').checked = false;
 if (qs.get('animLan') === '0') $('animLan').checked = false;
 if (qs.get('sunElev')) { $('sunElev').value = qs.get('sunElev'); $('sunElevV').textContent = qs.get('sunElev') + '°'; }
@@ -195,10 +202,13 @@ async function loadSponzaGltf(onStatus) {
   const tintOf = new Float32Array(totalTris * 3);
   const cdf = new Float32Array(totalTris);
 
-  // Also pack compact vertex buffer for triangle direct-only reference: (px,py,pz, nx,ny,nz, u,v,layer) = 9 floats/vert
-  const triVboData = new Float32Array(totalTris * 3 * 9);
+  // Also pack compact vertex buffer for triangle direct-only reference: (px,py,pz, nx,ny,nz, u,v,layer,fl) = 10 floats/vert
+  const triVboData = new Float32Array(totalTris * 3 * 10);
 
-  let triAt = 0, area = 0;
+  const triAlt = new Float32Array(totalTris);
+  const triAreaArr = new Float32Array(totalTris);
+  const triInt = new Uint8Array(totalTris);
+  let triAt = 0, area = 0, rawArea = 0;
   const bMin = [1e9, 1e9, 1e9], bMax = [-1e9, -1e9, -1e9];
 
   const readAcc = accIdx => {
@@ -229,7 +239,7 @@ async function loadSponzaGltf(onStatus) {
     for (let t = 0; t < nLocalTris; t++) {
       const i0 = getIdx(t * 3), i1 = getIdx(t * 3 + 1), i2 = getIdx(t * 3 + 2);
       const idxs = [i0, i1, i2];
-      const po = triAt * 9, uo = triAt * 6, vo = triAt * 27;
+      const po = triAt * 9, uo = triAt * 6, vo = triAt * 30;
       for (let k = 0; k < 3; k++) {
         const vi = idxs[k];
         const bp = pA.off + vi * pA.stride;
@@ -250,20 +260,27 @@ async function loadSponzaGltf(onStatus) {
         const tu = dv.getFloat32(bu, true), tv = dv.getFloat32(bu + 4, true);
         uv[uo + k*2] = tu; uv[uo + k*2 + 1] = tv;
 
-        const vBase = vo + k * 9;
+        const vBase = vo + k * 10;
         triVboData[vBase] = x; triVboData[vBase + 1] = y; triVboData[vBase + 2] = z;
         triVboData[vBase + 3] = nx; triVboData[vBase + 4] = ny; triVboData[vBase + 5] = nz;
         triVboData[vBase + 6] = tu; triVboData[vBase + 7] = tv; triVboData[vBase + 8] = layer;
+        triVboData[vBase + 9] = fl;
       }
       const e1x = pos[po+3] - pos[po], e1y = pos[po+4] - pos[po+1], e1z = pos[po+5] - pos[po+2];
       const e2x = pos[po+6] - pos[po], e2y = pos[po+7] - pos[po+1], e2z = pos[po+8] - pos[po+2];
+      const e3x = pos[po+6] - pos[po+3], e3y = pos[po+7] - pos[po+4], e3z = pos[po+8] - pos[po+5];
       const cx = e1y*e2z - e1z*e2y, cy = e1z*e2x - e1x*e2z, cz = e1x*e2y - e1y*e2x;
       const triA = Math.hypot(cx, cy, cz) * 0.5;
+      const maxL = Math.max(Math.hypot(e1x, e1y, e1z), Math.hypot(e2x, e2y, e2z), Math.hypot(e3x, e3y, e3z), 1e-6);
+      triAreaArr[triAt] = triA;
+      triAlt[triAt] = (2 * triA) / maxL;
+      rawArea += triA;
       // Weight interior courtyard/colonnade triangles 3.5x vs unseen exterior shell so interior arches & details get dense packets
       const mx = (pos[po] + pos[po+3] + pos[po+6]) / 3;
       const my = (pos[po+1] + pos[po+4] + pos[po+7]) / 3;
       const mz = (pos[po+2] + pos[po+5] + pos[po+8]) / 3;
       const interior = Math.abs(mx) < 11.8 && Math.abs(mz) < 5.5 && my < 10.1;
+      triInt[triAt] = interior ? 1 : 0;
       area += triA * (interior ? 3.5 : 0.7);
       cdf[triAt] = area;
       texOf[triAt] = layer;
@@ -272,7 +289,320 @@ async function loadSponzaGltf(onStatus) {
       triAt++;
     }
   }
-  return { nT: triAt, pos, nor, uv, texOf, flagsOf, tintOf, cdf, area, texs, bMin, bMax, triVboData };
+  return { nT: triAt, pos, nor, uv, texOf, flagsOf, tintOf, cdf, area, rawArea, triAlt, triArea: triAreaArr, triInt, texs, bMin, bMax, triVboData };
+}
+
+function erfApprox(x) {
+  const s = x < 0 ? -1 : 1, ax = Math.abs(x), t = 1 / (1 + 0.3275911 * ax);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+  return s * y;
+}
+
+// Step 3: Extract welded boundary and convex-crease edges (adapted from resonant/engine.html)
+function extractFeatureEdges(soup) {
+  const { pos, nT } = soup, vmap = new Map(), verts = [], emap = new Map();
+  const vid = (x, y, z) => {
+    const k = `${Math.round(x * 2e3)},${Math.round(y * 2e3)},${Math.round(z * 2e3)}`;
+    let id = vmap.get(k);
+    if (id === undefined) { id = verts.length; vmap.set(k, id); verts.push([x, y, z, id]); }
+    return verts[id];
+  };
+  for (let t = 0; t < nT; t++) {
+    const o = t * 9, v = [vid(pos[o], pos[o+1], pos[o+2]), vid(pos[o+3], pos[o+4], pos[o+5]), vid(pos[o+6], pos[o+7], pos[o+8])];
+    const e1 = [v[1][0]-v[0][0], v[1][1]-v[0][1], v[1][2]-v[0][2]], e2 = [v[2][0]-v[0][0], v[2][1]-v[0][1], v[2][2]-v[0][2]];
+    let fnx = e1[1]*e2[2]-e1[2]*e2[1], fny = e1[2]*e2[0]-e1[0]*e2[2], fnz = e1[0]*e2[1]-e1[1]*e2[0];
+    const fl = Math.hypot(fnx, fny, fnz); if (fl < 1e-12) continue; fnx /= fl; fny /= fl; fnz /= fl;
+    for (let e = 0; e < 3; e++) {
+      const A = v[e], B = v[(e+1)%3], C = v[(e+2)%3];
+      const ex = B[0]-A[0], ey = B[1]-A[1], ez = B[2]-A[2];
+      let ox = ey*fnz - ez*fny, oy = ez*fnx - ex*fnz, oz = ex*fny - ey*fnx;
+      const ol = Math.hypot(ox, oy, oz); if (ol < 1e-12) continue; ox /= ol; oy /= ol; oz /= ol;
+      if ((C[0]-A[0])*ox + (C[1]-A[1])*oy + (C[2]-A[2])*oz > 0) { ox = -ox; oy = -oy; oz = -oz; }
+      const lo = A[3] < B[3] ? A[3] : B[3], hi = A[3] < B[3] ? B[3] : A[3], key = lo * 2097152 + hi;
+      const he = { ax: A[0], ay: A[1], az: A[2], bx: B[0], by: B[1], bz: B[2], fnx, fny, fnz, ox, oy, oz };
+      const list = emap.get(key); list ? list.push(he) : emap.set(key, [he]);
+    }
+  }
+  const edges = [];
+  const push = (h, px, py, pz, boundary) => edges.push({
+    ax: h.ax, ay: h.ay, az: h.az, bx: h.bx, by: h.by, bz: h.bz,
+    fnx: h.fnx, fny: h.fny, fnz: h.fnz, ox: h.ox, oy: h.oy, oz: h.oz,
+    px, py, pz, pd: px*h.ax + py*h.ay + pz*h.az, boundary,
+  });
+  for (const list of emap.values()) {
+    if (list.length === 1) { const h = list[0]; push(h, h.ox, h.oy, h.oz, true); }
+    else for (let a = 0; a < list.length; a++) {
+      const ha = list[a];
+      for (let b = 0; b < list.length; b++) {
+        if (a === b) continue; const hb = list[b], dotN = ha.fnx*hb.fnx + ha.fny*hb.fny + ha.fnz*hb.fnz;
+        if (dotN >= 0.77) continue;
+        if (dotN < -0.95) { push(ha, ha.ox, ha.oy, ha.oz, true); break; }
+        if (ha.ox*hb.fnx + ha.oy*hb.fny + ha.oz*hb.fnz > 0.05 && hb.ox*ha.fnx + hb.oy*ha.fny + hb.oz*ha.fnz > 0.05)
+          push(ha, hb.fnx, hb.fny, hb.fnz, false);
+      }
+    }
+  }
+  return edges;
+}
+
+// Step 3: Per-packet adaptive applyFeatureClips (reuses engine.html clip plane logic with variable stArr[i])
+function applyFeatureClipsAdaptive(pts, edges, stArr) {
+  const n = pts.n, clip = new Float32Array(n * 8), ampScale = new Float32Array(n).fill(1);
+  if (!edges || !edges.length) return { clip, ampScale, nClip1: 0, nClip2: 0 };
+  let stMax = 0.05;
+  for (let i = 0; i < n; i++) if (stArr[i] > stMax) stMax = stArr[i];
+  const cell = Math.max(0.18, 1.9 * stMax), inv = 1 / cell;
+  const map = new Map(), key = (x, y, z) => (x + 512) + 1024 * ((y + 512) + 1024 * (z + 512));
+  for (let ei = 0; ei < edges.length; ei++) {
+    const e = edges[ei], len = Math.hypot(e.bx-e.ax, e.by-e.ay, e.bz-e.az), steps = Math.max(1, Math.ceil(len / (0.5 * cell)));
+    let prev = -1;
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps, x = e.ax+(e.bx-e.ax)*t, y = e.ay+(e.by-e.ay)*t, z = e.az+(e.bz-e.az)*t;
+      const k = key(Math.floor(x*inv), Math.floor(y*inv), Math.floor(z*inv));
+      if (k === prev) continue; prev = k;
+      const a = map.get(k); a ? a.push(ei) : map.set(k, [ei]);
+    }
+  }
+  const seen = new Int32Array(edges.length).fill(-1), cands = [];
+  let nClip1 = 0, nClip2 = 0;
+  for (let i = 0; i < n; i++) {
+    const j = i * 3, px = pts.pos[j], py = pts.pos[j+1], pz = pts.pos[j+2];
+    const nx = pts.nor[j], ny = pts.nor[j+1], nz = pts.nor[j+2];
+    const st = stArr[i], reach2 = (1.8 * st) ** 2, planeLim = 0.6 * st;
+    const cx0 = Math.floor(px*inv), cy0 = Math.floor(py*inv), cz0 = Math.floor(pz*inv);
+    cands.length = 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const a = map.get(key(cx0+dx, cy0+dy, cz0+dz)); if (!a) continue;
+      for (let q = 0; q < a.length; q++) {
+        const ei = a[q]; if (seen[ei] === i) continue; seen[ei] = i;
+        const e = edges[ei];
+        if (nx*e.fnx + ny*e.fny + nz*e.fnz < 0.77) continue;
+        if (Math.abs((px-e.ax)*e.fnx + (py-e.ay)*e.fny + (pz-e.az)*e.fnz) > planeLim) continue;
+        const ex = e.bx-e.ax, ey = e.by-e.ay, ez = e.bz-e.az, el2 = ex*ex+ey*ey+ez*ez;
+        const t = el2 > 1e-18 ? Math.max(0, Math.min(1, ((px-e.ax)*ex+(py-e.ay)*ey+(pz-e.az)*ez)/el2)) : 0;
+        const qx = e.ax+t*ex, qy = e.ay+t*ey, qz = e.az+t*ez;
+        const d2 = (px-qx)**2 + (py-qy)**2 + (pz-qz)**2; if (d2 > reach2) continue;
+        const sd = px*e.px + py*e.py + pz*e.pz - e.pd; if (sd > 1e-4) continue;
+        if ((px-qx)*e.ox + (py-qy)*e.oy + (pz-qz)*e.oz > 1e-4) continue;
+        cands.push([d2, sd, e]);
+      }
+    }
+    if (!cands.length) continue;
+    cands.sort((a, b) => a[0] - b[0]);
+    let used = 0, firstE = null, bndFrac = 1;
+    for (const [, sd, e] of cands) {
+      if (firstE && firstE.px*e.px + firstE.py*e.py + firstE.pz*e.pz > 0.95 && Math.abs(firstE.pd - e.pd) < 0.05 * st) continue;
+      const sc = e.boundary ? 2 : 1;
+      clip.set([sc*e.px, sc*e.py, sc*e.pz, sc*e.pd], i*8 + used*4);
+      if (e.boundary) bndFrac *= 0.5 * (1 + erfApprox(Math.max(0, -sd) / (Math.SQRT2 * st)));
+      firstE = e; if (++used === 2) break;
+    }
+    if (used === 1) nClip1++; else if (used === 2) nClip2++;
+    if (bndFrac < 1) ampScale[i] = 1 / Math.max(bndFrac, 0.25);
+  }
+  return { clip, ampScale, nClip1, nClip2 };
+}
+
+// Step 5a: 2D wrap-aware Chamfer distance transform (in texels) to nearest alpha < 0.42 texel
+function getAlphaDistMap(tex) {
+  if (tex.alphaDist) return tex.alphaDist;
+  const W = tex.w, H = tex.h, px = tex.px;
+  const d = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) d[i] = px[i * 4 + 3] < 107 ? 0 : 1e5; // 107/255 ≈ 0.42
+  const SQ2 = 1.41421356;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < H; y++) {
+      const ym = ((y - 1 + H) % H) * W, y0 = y * W;
+      for (let x = 0; x < W; x++) {
+        const xm = (x - 1 + W) % W, xp = (x + 1) % W;
+        let v = d[y0 + x];
+        if (v === 0) continue;
+        const a = d[y0 + xm] + 1, b = d[ym + x] + 1, c = d[ym + xm] + SQ2, e = d[ym + xp] + SQ2;
+        if (a < v) v = a; if (b < v) v = b; if (c < v) v = c; if (e < v) v = e;
+        d[y0 + x] = v;
+      }
+    }
+    for (let y = H - 1; y >= 0; y--) {
+      const yp = ((y + 1) % H) * W, y0 = y * W;
+      for (let x = W - 1; x >= 0; x--) {
+        const xm = (x - 1 + W) % W, xp = (x + 1) % W;
+        let v = d[y0 + x];
+        if (v === 0) continue;
+        const a = d[y0 + xp] + 1, b = d[yp + x] + 1, c = d[yp + xp] + SQ2, e = d[yp + xm] + SQ2;
+        if (a < v) v = a; if (b < v) v = b; if (c < v) v = c; if (e < v) v = e;
+        d[y0 + x] = v;
+      }
+    }
+  }
+  tex.alphaDist = d;
+  return d;
+}
+
+// Step 2 (+ Step 5a optional alpha-distance cap): Feature-sized shortest-altitude st + variable-radius normal-aware Poisson thinning
+function scatterSponzaAdaptive(soup, opts = {}) {
+  const target = opts.target ?? 450000;
+  const stFloorInt = opts.stFloorInt ?? 0.028;
+  const stCeilInt = opts.stCeilInt ?? 0.22;
+  const stFloorExt = opts.stFloorExt ?? 0.18;
+  const stCeilExt = opts.stCeilExt ?? 0.44;
+  const rRatio = opts.rRatio ?? 0.74;
+  const alphaDistCap = !!opts.alphaDistCap;
+  const rnd = seeded(1337);
+  const { nT, texs, triAlt, triArea, triInt } = soup;
+
+  if (alphaDistCap) {
+    for (let t = 0; t < nT; t++) {
+      if ((soup.flagsOf[t] & 2) && soup.texOf[t] >= 0) getAlphaDistMap(texs[soup.texOf[t]]);
+    }
+  }
+
+  const cdf = new Float64Array(nT);
+  const triSt = new Float32Array(nT);
+  let totW = 0;
+  for (let t = 0; t < nT; t++) {
+    const st = triInt[t]
+      ? Math.max(stFloorInt, Math.min(stCeilInt, 0.90 * triAlt[t]))
+      : Math.max(stFloorExt, Math.min(stCeilExt, triAlt[t]));
+    triSt[t] = st;
+    const r = rRatio * st;
+    const maskBoost = (alphaDistCap && (soup.flagsOf[t] & 2)) ? 4.5 : 1.0;
+    totW += (triArea[t] / (r * r)) * maskBoost;
+    cdf[t] = totW;
+  }
+
+  const M = Math.floor(target * 2.5);
+  const pos = new Float32Array(M * 3), nor = new Float32Array(M * 3), col = new Float32Array(M * 3);
+  const stCand = new Float32Array(M);
+  const uvf = new Float32Array(M * 8), uvLim = new Float32Array(M * 4);
+  const tex = new Int16Array(M).fill(-1), tint = new Float32Array(M * 3), ds = new Uint8Array(M), flArr = new Uint8Array(M);
+  let k = 0;
+
+  for (let i = 0; i < M; i++) {
+    const r = rnd() * totW;
+    let lo = 0, hi = nT - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cdf[mid] < r) lo = mid + 1; else hi = mid; }
+    let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w = 1 - u - v;
+    const o = lo * 9, uo = lo * 6;
+    const tx = soup.texOf[lo], fl = soup.flagsOf[lo];
+    const pr = soup.tintOf[lo*3], pg = soup.tintOf[lo*3+1], pb = soup.tintOf[lo*3+2];
+    let cr = pr, cg = pg, cb = pb;
+
+    const tu = soup.uv[uo]*w + soup.uv[uo+2]*u + soup.uv[uo+4]*v;
+    const tv = soup.uv[uo+1]*w + soup.uv[uo+3]*u + soup.uv[uo+5]*v;
+    if (tx >= 0) {
+      const tc = sampleTexel(texs[tx], tu, tv);
+      if ((fl & 2) && tc[3] < 0.42) continue;
+      cr = pr * tc[0]; cg = pg * tc[1]; cb = pb * tc[2];
+    }
+
+    const x = soup.pos[o]*w + soup.pos[o+3]*u + soup.pos[o+6]*v;
+    const y = soup.pos[o+1]*w + soup.pos[o+4]*u + soup.pos[o+7]*v;
+    const z = soup.pos[o+2]*w + soup.pos[o+5]*u + soup.pos[o+8]*v;
+    let nx = soup.nor[o]*w + soup.nor[o+3]*u + soup.nor[o+6]*v;
+    let ny = soup.nor[o+1]*w + soup.nor[o+4]*u + soup.nor[o+7]*v;
+    let nz = soup.nor[o+2]*w + soup.nor[o+5]*u + soup.nor[o+8]*v;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    pos[k*3] = x; pos[k*3+1] = y; pos[k*3+2] = z;
+    nor[k*3] = nx/nl; nor[k*3+1] = ny/nl; nor[k*3+2] = nz/nl;
+    col[k*3] = cr; col[k*3+1] = cg; col[k*3+2] = cb;
+    ds[k] = fl & 1; flArr[k] = fl;
+    stCand[k] = triSt[lo];
+
+    const e1x = soup.pos[o+3]-soup.pos[o], e1y = soup.pos[o+4]-soup.pos[o+1], e1z = soup.pos[o+5]-soup.pos[o+2];
+    const e2x = soup.pos[o+6]-soup.pos[o], e2y = soup.pos[o+7]-soup.pos[o+1], e2z = soup.pos[o+8]-soup.pos[o+2];
+    const nnx = e1y*e2z - e1z*e2y, nny = e1z*e2x - e1x*e2z, nnz = e1x*e2y - e1y*e2x;
+    const n2 = nnx*nnx + nny*nny + nnz*nnz;
+    if (tx >= 0 && n2 > 1e-18) {
+      const Ax = e2y*nnz - e2z*nny, Ay = e2z*nnx - e2x*nnz, Az = e2x*nny - e2y*nnx;
+      const Bx = nny*e1z - nnz*e1y, By = nnz*e1x - nnx*e1z, Bz = nnx*e1y - nny*e1x;
+      const du1 = soup.uv[uo+2] - soup.uv[uo], du2 = soup.uv[uo+4] - soup.uv[uo];
+      const dv1 = soup.uv[uo+3] - soup.uv[uo+1], dv2 = soup.uv[uo+5] - soup.uv[uo+1];
+      const u8 = k * 8;
+      const dux = (du1*Ax + du2*Bx) / n2, duy = (du1*Ay + du2*By) / n2, duz = (du1*Az + du2*Bz) / n2;
+      const dvx = (dv1*Ax + dv2*Bx) / n2, dvy = (dv1*Ay + dv2*By) / n2, dvz = (dv1*Az + dv2*Bz) / n2;
+      uvf[u8]   = dux; uvf[u8+1] = duy; uvf[u8+2] = duz; uvf[u8+3] = tu;
+      uvf[u8+4] = dvx; uvf[u8+5] = dvy; uvf[u8+6] = dvz; uvf[u8+7] = tv;
+      const uA = soup.uv[uo], uB = soup.uv[uo+2], uC = soup.uv[uo+4];
+      const vA = soup.uv[uo+1], vB = soup.uv[uo+3], vC = soup.uv[uo+5];
+      uvLim[k*4] = Math.min(uA, uB, uC); uvLim[k*4+1] = Math.min(vA, vB, vC);
+      uvLim[k*4+2] = Math.max(uA, uB, uC); uvLim[k*4+3] = Math.max(vA, vB, vC);
+      tex[k] = tx; tint[k*3] = pr; tint[k*3+1] = pg; tint[k*3+2] = pb;
+      if (alphaDistCap && (fl & 2) && texs[tx].alphaDist) {
+        const T = texs[tx];
+        const uu = tu - Math.floor(tu), vv = tv - Math.floor(tv);
+        const ix = Math.min(T.w - 1, Math.floor(uu * T.w)), iy = Math.min(T.h - 1, Math.floor(vv * T.h));
+        const dTex = T.alphaDist[iy * T.w + ix];
+        const texPerM = Math.max(Math.hypot(dux, duy, duz) * T.w, Math.hypot(dvx, dvy, dvz) * T.h, 1e-4);
+        const dWorld = dTex / texPerM;
+        stCand[k] = Math.max(0.008, Math.min(stCand[k], Math.max(0.008, dWorld * 0.88)));
+      }
+    }
+    k++;
+  }
+
+  // 3-octave variable-radius normal-aware Poisson thinning (dot(n_i, n_j) > 0.5)
+  const taken = new Uint8Array(k), out = new Int32Array(target);
+  const outPos = new Float32Array(target * 3), outNor = new Float32Array(target * 3), outR = new Float32Array(target);
+  const next = new Int32Array(target + 1);
+  const SLOT = 262144, mask = SLOT - 1;
+  const heads = [new Int32Array(SLOT), new Int32Array(SLOT), new Int32Array(SLOT)];
+  const bCells = [0.045, 0.115, 0.360];
+  const bOf = r => r <= 0.045 ? 0 : r <= 0.115 ? 1 : 2;
+  const slotOf = (a, b, c) => ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) >>> 0) & mask;
+  let nOut = 0;
+
+  const scales = [3.2, 1.8, 1.0];
+  for (let lv = 0; lv < scales.length && nOut < target; lv++) {
+    const sc = scales[lv];
+    const invs = bCells.map(c => 1 / (c * sc));
+    for (let b = 0; b < 3; b++) heads[b].fill(-1);
+    const put = idx => {
+      const b = bOf(outR[idx]), inv = invs[b];
+      const s = slotOf(Math.floor(outPos[idx*3]*inv), Math.floor(outPos[idx*3+1]*inv), Math.floor(outPos[idx*3+2]*inv));
+      next[idx] = heads[b][s]; heads[b][s] = idx;
+    };
+    for (let i = 0; i < nOut; i++) put(i);
+    for (let i = 0; i < k && nOut < target; i++) {
+      if (taken[i]) continue;
+      const x = pos[i*3], y = pos[i*3+1], z = pos[i*3+2];
+      const nx = nor[i*3], ny = nor[i*3+1], nz = nor[i*3+2];
+      const ri = rRatio * stCand[i] * sc;
+      let ok = true;
+      for (let b = 0; b < 3 && ok; b++) {
+        const inv = invs[b], hd = heads[b];
+        const cx = Math.floor(x*inv), cy = Math.floor(y*inv), cz = Math.floor(z*inv);
+        for (let dz = -1; dz <= 1 && ok; dz++) for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1 && ok; dx++) {
+          for (let j = hd[slotOf(cx+dx, cy+dy, cz+dz)]; j >= 0; j = next[j]) {
+            if (nx*outNor[j*3] + ny*outNor[j*3+1] + nz*outNor[j*3+2] <= 0.5) continue;
+            const rPair = Math.min(ri, outR[j] * sc);
+            const d2 = (x - outPos[j*3])**2 + (y - outPos[j*3+1])**2 + (z - outPos[j*3+2])**2;
+            if (d2 < rPair * rPair) { ok = false; break; }
+          }
+        }
+      }
+      if (ok) {
+        taken[i] = 1;
+        outPos[nOut*3] = x; outPos[nOut*3+1] = y; outPos[nOut*3+2] = z;
+        outNor[nOut*3] = nx; outNor[nOut*3+1] = ny; outNor[nOut*3+2] = nz;
+        outR[nOut] = rRatio * stCand[i];
+        put(nOut); out[nOut++] = i;
+      }
+    }
+  }
+
+  const p = outPos.slice(0, nOut * 3), n = outNor.slice(0, nOut * 3);
+  const c = new Float32Array(nOut * 3), oDs = new Uint8Array(nOut), oFl = new Uint8Array(nOut), oSt = new Float32Array(nOut);
+  const oUvf = new Float32Array(nOut * 8), oUvLim = new Float32Array(nOut * 4);
+  const oTex = new Int16Array(nOut), oTint = new Float32Array(nOut * 3);
+  for (let i = 0; i < nOut; i++) {
+    const q = out[i];
+    c.set(col.subarray(q*3, q*3+3), i*3);
+    oDs[i] = ds[q]; oFl[i] = flArr[q]; oSt[i] = stCand[q];
+    oUvf.set(uvf.subarray(q*8, q*8+8), i*8);
+    oUvLim.set(uvLim.subarray(q*4, q*4+4), i*4);
+    oTex[i] = tex[q]; oTint.set(tint.subarray(q*3, q*3+3), i*3);
+  }
+  return { n: nOut, pos: p, nor: n, col: c, ds: oDs, flags: oFl, stFixed: oSt, uvf: oUvf, uvLim: oUvLim, tex: oTex, tint: oTint, area: soup.rawArea };
 }
 
 // Area-weighted progressive farthest-point scatter into wave packets with per-packet adaptive radius & UV derivatives
@@ -282,7 +612,7 @@ function scatterSponzaPackets(soup, target = 210000, over = 3.2) {
   const pos = new Float32Array(M * 3), nor = new Float32Array(M * 3), col = new Float32Array(M * 3);
   const radHint = new Float32Array(M);
   const uvf = new Float32Array(M * 8), uvLim = new Float32Array(M * 4);
-  const tex = new Int16Array(M).fill(-1), tint = new Float32Array(M * 3), ds = new Uint8Array(M);
+  const tex = new Int16Array(M).fill(-1), tint = new Float32Array(M * 3), ds = new Uint8Array(M), flArr = new Uint8Array(M);
   const { cdf, nT, area, texs } = soup;
   let k = 0;
 
@@ -316,6 +646,7 @@ function scatterSponzaPackets(soup, target = 210000, over = 3.2) {
     nor[k*3] = nx/nl; nor[k*3+1] = ny/nl; nor[k*3+2] = nz/nl;
     col[k*3] = cr; col[k*3+1] = cg; col[k*3+2] = cb;
     ds[k] = fl & 1;
+    flArr[k] = fl;
 
     const e1x = soup.pos[o+3]-soup.pos[o], e1y = soup.pos[o+4]-soup.pos[o+1], e1z = soup.pos[o+5]-soup.pos[o+2];
     const e2x = soup.pos[o+6]-soup.pos[o], e2y = soup.pos[o+7]-soup.pos[o+1], e2z = soup.pos[o+8]-soup.pos[o+2];
@@ -331,8 +662,10 @@ function scatterSponzaPackets(soup, target = 210000, over = 3.2) {
       const du1 = soup.uv[uo+2] - soup.uv[uo], du2 = soup.uv[uo+4] - soup.uv[uo];
       const dv1 = soup.uv[uo+3] - soup.uv[uo+1], dv2 = soup.uv[uo+5] - soup.uv[uo+1];
       const u8 = k * 8;
-      uvf[u8]   = (du1*Ax + du2*Bx) / n2; uvf[u8+1] = (du1*Ay + du2*By) / n2; uvf[u8+2] = (du1*Az + du2*Bz) / n2; uvf[u8+3] = tu;
-      uvf[u8+4] = (dv1*Ax + dv2*Bx) / n2; uvf[u8+5] = (dv1*Ay + dv2*By) / n2; uvf[u8+6] = (dv1*Az + dv2*Bz) / n2; uvf[u8+7] = tv;
+      const dux = (du1*Ax + du2*Bx) / n2, duy = (du1*Ay + du2*By) / n2, duz = (du1*Az + du2*Bz) / n2;
+      const dvx = (dv1*Ax + dv2*Bx) / n2, dvy = (dv1*Ay + dv2*By) / n2, dvz = (dv1*Az + dv2*Bz) / n2;
+      uvf[u8]   = dux; uvf[u8+1] = duy; uvf[u8+2] = duz; uvf[u8+3] = tu;
+      uvf[u8+4] = dvx; uvf[u8+5] = dvy; uvf[u8+6] = dvz; uvf[u8+7] = tv;
       const uA = soup.uv[uo], uB = soup.uv[uo+2], uC = soup.uv[uo+4];
       const vA = soup.uv[uo+1], vB = soup.uv[uo+3], vC = soup.uv[uo+5];
       uvLim[k*4] = Math.min(uA, uB, uC); uvLim[k*4+1] = Math.min(vA, vB, vC);
@@ -380,7 +713,7 @@ function scatterSponzaPackets(soup, target = 210000, over = 3.2) {
   }
 
   const p = outPos.slice(0, nOut * 3);
-  const n = new Float32Array(nOut * 3), c = new Float32Array(nOut * 3), oDs = new Uint8Array(nOut), oRh = new Float32Array(nOut);
+  const n = new Float32Array(nOut * 3), c = new Float32Array(nOut * 3), oDs = new Uint8Array(nOut), oFl = new Uint8Array(nOut), oRh = new Float32Array(nOut);
   const oUvf = new Float32Array(nOut * 8), oUvLim = new Float32Array(nOut * 4);
   const oTex = new Int16Array(nOut), oTint = new Float32Array(nOut * 3);
   for (let i = 0; i < nOut; i++) {
@@ -388,13 +721,14 @@ function scatterSponzaPackets(soup, target = 210000, over = 3.2) {
     n.set(nor.subarray(q*3, q*3+3), i*3);
     c.set(col.subarray(q*3, q*3+3), i*3);
     oDs[i] = ds[q];
+    oFl[i] = flArr[q];
     oRh[i] = radHint[q];
     oUvf.set(uvf.subarray(q*8, q*8+8), i*8);
     oUvLim.set(uvLim.subarray(q*4, q*4+4), i*4);
     oTex[i] = tex[q];
     oTint.set(tint.subarray(q*3, q*3+3), i*3);
   }
-  return { n: nOut, pos: p, nor: n, col: c, ds: oDs, radHint: oRh, uvf: oUvf, uvLim: oUvLim, tex: oTex, tint: oTint, area: effArea };
+  return { n: nOut, pos: p, nor: n, col: c, ds: oDs, flags: oFl, radHint: oRh, uvf: oUvf, uvLim: oUvLim, tex: oTex, tint: oTint, area: effArea };
 }
 
 // ============================================================ Main WebGPU Engine
@@ -413,7 +747,7 @@ async function start() {
     requiredLimits: {
       maxStorageBufferBindingSize: Math.min(256 * 1024 * 1024, adapter.limits.maxStorageBufferBindingSize),
       maxBufferSize: Math.min(256 * 1024 * 1024, adapter.limits.maxBufferSize),
-      maxStorageBuffersPerShaderStage: Math.min(10, adapter.limits.maxStorageBuffersPerShaderStage),
+      maxStorageBuffersPerShaderStage: Math.min(12, adapter.limits.maxStorageBuffersPerShaderStage),
     },
   });
   device.addEventListener('uncapturederror', e => fail('WebGPU error: ' + e.error.message));
@@ -429,7 +763,9 @@ async function start() {
   const soup = await loadSponzaGltf(setStatus);
   setStatus(`Scattering ${soup.nT.toLocaleString()} triangles into progressive wave packets…`);
   await new Promise(r => setTimeout(r, 10));
-  const pts = scatterSponzaPackets(soup, 210000, 3.2);
+  const ptsBase = scatterSponzaPackets(soup, 210000, 3.2);
+  let pts = ptsBase;
+  let cachedEdges = null, cachedPtsAdap = null, cachedPtsAdapMask = null, cachedClipBase = null, cachedClipAdap = null, cachedClipAdapMask = null;
 
   // Build 2D texture array with mipmaps on GPU/CPU
   setStatus(`Uploading ${soup.texs.length} × ${ATLAS_SIZE}² textures & GPU sharpness pass…`);
@@ -459,31 +795,63 @@ async function start() {
   const atlasSmp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 4 });
 
   // Scale-adaptive wave-packet geometry parameters (tight sn eliminates cross-face destructive interference on arches & drapes!)
-  const nPkts = pts.n;
-  const hMean = Math.sqrt(pts.area / nPkts);
-  const stBase = 1.05 * hMean;
-  const K = 1.55 / Math.max(0.18 * stBase, 1e-3);
+  let nPkts = pts.n;
+  let hMean = Math.sqrt(pts.area / nPkts);
+  let stBase = 1.05 * hMean;
+  let K = 1.55 / Math.max(0.18 * stBase, 1e-3);
   const amp = 1 / (2 * Math.PI * 1.21);
 
   // Pack GPU Packet buffer (96 B/pkt) + PktUv buffer (64 B/pkt)
-  const packedPkts = new Float32Array(nPkts * 24);
-  const packedUv = new Float32Array(nPkts * 16);
-  for (let i = 0; i < nPkts; i++) {
-    const o = i * 24, j = i * 3;
-    const stI = Math.max(0.42 * hMean, Math.min(1.12 * hMean, pts.radHint[i] * 0.95 + 0.32 * hMean));
-    const snI = 0.18 * stI;
-    packedPkts[o] = pts.pos[j]; packedPkts[o+1] = pts.pos[j+1]; packedPkts[o+2] = pts.pos[j+2]; packedPkts[o+3] = stI;
-    packedPkts[o+4] = pts.nor[j]; packedPkts[o+5] = pts.nor[j+1]; packedPkts[o+6] = pts.nor[j+2]; packedPkts[o+7] = snI;
-    packedPkts[o+8] = 0; packedPkts[o+9] = amp; packedPkts[o+10] = 0; packedPkts[o+11] = 0;
-    packedPkts[o+12] = pts.col[j]; packedPkts[o+13] = pts.col[j+1]; packedPkts[o+14] = pts.col[j+2]; packedPkts[o+15] = pts.ds[i];
-    const uo = i * 16, s8 = i * 8, l4 = i * 4;
-    packedUv.set(pts.uvf.subarray(s8, s8 + 8), uo);
-    packedUv[uo+8] = pts.tex[i]; packedUv[uo+9] = pts.tint[j]; packedUv[uo+10] = pts.tint[j+1]; packedUv[uo+11] = pts.tint[j+2];
-    packedUv.set(pts.uvLim.subarray(l4, l4 + 4), uo + 12);
+  let cfgDiscMul = 1.24, cfgStFloor = 0.42, cfgAlphaSky = false, cfgClipSeed = false, cfgAdaptive = false, cfgDsFix = false, cfgAlphaDistCap = false, cfgFallthrough = false, cfgHashedAlpha = false, cfgIsoBg = false;
+  let packedPkts = new Float32Array(nPkts * 24);
+  let packedUv = new Float32Array(nPkts * 16);
+  function computeStArray(ptSet, stFloor = cfgStFloor) {
+    const out = new Float32Array(ptSet.n);
+    if (ptSet.stFixed) { out.set(ptSet.stFixed); return out; }
+    const hm = Math.sqrt(ptSet.area / ptSet.n);
+    for (let i = 0; i < ptSet.n; i++) {
+      out[i] = Math.max(stFloor * hm, Math.min(1.12 * hm, ptSet.radHint[i] * 0.95 + (stFloor < 0.42 ? stFloor * 0.75 : 0.32) * hm));
+    }
+    return out;
   }
-  const pktBuf = mkBuf(packedPkts.byteLength, ST);
+  function repackPackets(stFloor = cfgStFloor, clipInfo = null) {
+    const stArr = computeStArray(pts, stFloor);
+    if (packedPkts.length !== pts.n * 24) packedPkts = new Float32Array(pts.n * 24);
+    for (let i = 0; i < pts.n; i++) {
+      const o = i * 24, j = i * 3;
+      const stI = stArr[i];
+      const snI = 0.18 * stI;
+      const aScale = clipInfo ? clipInfo.ampScale[i] : 1;
+      packedPkts[o] = pts.pos[j]; packedPkts[o+1] = pts.pos[j+1]; packedPkts[o+2] = pts.pos[j+2]; packedPkts[o+3] = stI;
+      packedPkts[o+4] = pts.nor[j]; packedPkts[o+5] = pts.nor[j+1]; packedPkts[o+6] = pts.nor[j+2]; packedPkts[o+7] = snI;
+      packedPkts[o+8] = 0; packedPkts[o+9] = amp * aScale; packedPkts[o+10] = 0; packedPkts[o+11] = pts.flags[i];
+      packedPkts[o+12] = pts.col[j]; packedPkts[o+13] = pts.col[j+1]; packedPkts[o+14] = pts.col[j+2]; packedPkts[o+15] = pts.ds[i];
+      if (clipInfo) {
+        const c8 = i * 8;
+        packedPkts[o+16] = clipInfo.clip[c8];   packedPkts[o+17] = clipInfo.clip[c8+1]; packedPkts[o+18] = clipInfo.clip[c8+2]; packedPkts[o+19] = clipInfo.clip[c8+3];
+        packedPkts[o+20] = clipInfo.clip[c8+4]; packedPkts[o+21] = clipInfo.clip[c8+5]; packedPkts[o+22] = clipInfo.clip[c8+6]; packedPkts[o+23] = clipInfo.clip[c8+7];
+      } else {
+        packedPkts[o+16] = 0; packedPkts[o+17] = 0; packedPkts[o+18] = 0; packedPkts[o+19] = 0;
+        packedPkts[o+20] = 0; packedPkts[o+21] = 0; packedPkts[o+22] = 0; packedPkts[o+23] = 0;
+      }
+    }
+    return stArr;
+  }
+  function packUvFrom(ptSet) {
+    const out = new Float32Array(ptSet.n * 16);
+    for (let i = 0; i < ptSet.n; i++) {
+      const j = i * 3, uo = i * 16, s8 = i * 8, l4 = i * 4;
+      out.set(ptSet.uvf.subarray(s8, s8 + 8), uo);
+      out[uo+8] = ptSet.tex[i]; out[uo+9] = ptSet.tint[j]; out[uo+10] = ptSet.tint[j+1]; out[uo+11] = ptSet.tint[j+2];
+      out.set(ptSet.uvLim.subarray(l4, l4 + 4), uo + 12);
+    }
+    return out;
+  }
+  repackPackets(cfgStFloor, null);
+  packedUv = packUvFrom(pts);
+  let pktBuf = mkBuf(packedPkts.byteLength, ST);
   device.queue.writeBuffer(pktBuf, 0, packedPkts);
-  const pktUvBuf = mkBuf(packedUv.byteLength, ST);
+  let pktUvBuf = mkBuf(packedUv.byteLength, ST);
   device.queue.writeBuffer(pktUvBuf, 0, packedUv);
 
   // Build GI Surfel Hierarchy directly from the progressive wave-packet prefix (first NK = 8,192 packets!)
@@ -526,7 +894,7 @@ async function start() {
   const giDirectBuf = mkBuf(NK * 16, ST);
   const giRadA = mkBuf(NK * 16, ST), giRadB = mkBuf(NK * 16, ST);
   const giIrradA = mkBuf(NK * 16, ST), giIrradB = mkBuf(NK * 16, ST);
-  const pktGiBuf = mkBuf(nPkts * 16, ST);
+  let pktGiBuf = mkBuf(nPkts * 16, ST);
 
   // Triangle VBO for direct-only reference
   const triVbo = mkBuf(soup.triVboData.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
@@ -544,9 +912,9 @@ async function start() {
 
   // Screen & tile buffers
   const MAX_REFS = 16_000_000;
-  const projEvalBuf = mkBuf(nPkts * 48, ST);
-  const projClipBuf = mkBuf(nPkts * 24, ST);
-  const projBoundsBuf = mkBuf(nPkts * 16, ST);
+  let projEvalBuf = mkBuf(nPkts * 48, ST);
+  let projClipBuf = mkBuf(nPkts * 24, ST);
+  let projBoundsBuf = mkBuf(nPkts * 16, ST);
   const visCountBuf = mkBuf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
   const maxTiles = Math.ceil(2560 / 16) * Math.ceil(1440 / 16);
   const tileCountsBuf = mkBuf(maxTiles * 4, ST);
@@ -558,11 +926,14 @@ async function start() {
   const camUbo = mkBuf(384, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const giUbo = mkBuf(288, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const triUbo = mkBuf(320, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const discUbo = mkBuf(112, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
 
   // Compile all pipelines in parallel
   setStatus('Compiling WebGPU pipelines…');
+  const triMod = device.createShaderModule({ code: SHADER_SPONZA_TRI });
+  const triVbufLayout = [{ arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] }];
   const [
-    pPktSh, pProj, pScan, pBin, pGiDir, pGiBnc, pGiSpr, pRes, pBlit, pTriSh, pTri
+    pPktSh, pProj, pScan, pBin, pGiDir, pGiBnc, pGiSpr, pRes, pBlit, pTriSh, pTri, pDiscs, pSplitBlit, pResCmp, pTriCmp
   ] = await Promise.all([
     device.createRenderPipelineAsync({
       layout: 'auto',
@@ -585,41 +956,80 @@ async function start() {
     }),
     device.createRenderPipelineAsync({
       layout: 'auto',
-      vertex: {
-        module: device.createShaderModule({ code: SHADER_SPONZA_TRI }), entryPoint: 'vsTriSh',
-        buffers: [{ arrayStride: 36, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x3' }] }],
-      },
+      vertex: { module: triMod, entryPoint: 'vsTriSh', buffers: triVbufLayout },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
     }),
     device.createRenderPipelineAsync({
       layout: 'auto',
-      vertex: {
-        module: device.createShaderModule({ code: SHADER_SPONZA_TRI }), entryPoint: 'vsTri',
-        buffers: [{ arrayStride: 36, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x3' }] }],
-      },
-      fragment: { module: device.createShaderModule({ code: SHADER_SPONZA_TRI }), entryPoint: 'fsTri', targets: [{ format: fmt }] },
+      vertex: { module: triMod, entryPoint: 'vsTri', buffers: triVbufLayout },
+      fragment: { module: triMod, entryPoint: 'fsTri', targets: [{ format: fmt }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: device.createShaderModule({ code: SHADER_SPONZA_DISCS }), entryPoint: 'vsDisc' },
+      fragment: { module: device.createShaderModule({ code: SHADER_SPONZA_DISCS }), entryPoint: 'fsDisc', targets: [{ format: fmt }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: device.createShaderModule({ code: SHADER_SPONZA_SPLIT_BLIT }), entryPoint: 'vsSplitBlit' },
+      fragment: { module: device.createShaderModule({ code: SHADER_SPONZA_SPLIT_BLIT }), entryPoint: 'fsSplitBlit', targets: [{ format: fmt }] },
+    }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_CMP }), entryPoint: 'csMainCmp' } }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: triMod, entryPoint: 'vsTri', buffers: triVbufLayout },
+      fragment: { module: triMod, entryPoint: 'fsTriCmp', targets: [{ format: 'rgba8unorm' }, { format: 'rgba32float' }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
     }),
   ]);
 
-  // Static BindGroups
-  const bgPktSh = device.createBindGroup({ layout: pPktSh.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: pktBuf } }] });
-  const bgProj = device.createBindGroup({ layout: pProj.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: pktBuf } },
-    { binding: 2, resource: { buffer: pktGiBuf } }, { binding: 3, resource: { buffer: projEvalBuf } },
-    { binding: 4, resource: { buffer: projClipBuf } }, { binding: 5, resource: { buffer: projBoundsBuf } },
-    { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } }] });
+  // Packet-dependent BindGroups (rebuilt if packet set switches between baseline and Step 2 adaptive)
+  let bgPktSh, bgProj, bgBin, bgGiSprA, bgGiSprB, bgDiscs;
+  function rebuildPacketBindGroups() {
+    bgPktSh = device.createBindGroup({ layout: pPktSh.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: pktBuf } }] });
+    bgProj = device.createBindGroup({ layout: pProj.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: pktBuf } },
+      { binding: 2, resource: { buffer: pktGiBuf } }, { binding: 3, resource: { buffer: projEvalBuf } },
+      { binding: 4, resource: { buffer: projClipBuf } }, { binding: 5, resource: { buffer: projBoundsBuf } },
+      { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } }] });
+    bgBin = device.createBindGroup({ layout: pBin.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: visCountBuf } },
+      { binding: 2, resource: { buffer: projBoundsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
+      { binding: 4, resource: { buffer: tilePktsBuf } }] });
+    bgGiSprA = device.createBindGroup({ layout: pGiSpr.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: pktBuf } },
+      { binding: 2, resource: { buffer: surfelBuf } }, { binding: 3, resource: { buffer: giCellBuf } },
+      { binding: 4, resource: { buffer: giCellIdxBuf } }, { binding: 5, resource: { buffer: giIrradA } },
+      { binding: 6, resource: { buffer: pktGiBuf } }] });
+    bgGiSprB = device.createBindGroup({ layout: pGiSpr.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: pktBuf } },
+      { binding: 2, resource: { buffer: surfelBuf } }, { binding: 3, resource: { buffer: giCellBuf } },
+      { binding: 4, resource: { buffer: giCellIdxBuf } }, { binding: 5, resource: { buffer: giIrradB } },
+      { binding: 6, resource: { buffer: pktGiBuf } }] });
+    bgDiscs = device.createBindGroup({ layout: pDiscs.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: discUbo } }, { binding: 1, resource: { buffer: pktBuf } }, { binding: 2, resource: { buffer: pktGiBuf } }] });
+    if (outTex) {
+      bgRes = device.createBindGroup({ layout: pRes.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projEvalBuf } },
+        { binding: 2, resource: { buffer: projClipBuf } }, { binding: 3, resource: { buffer: tileOffsetsBuf } },
+        { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: outTex.createView() },
+        { binding: 6, resource: shadowView }, { binding: 7, resource: shadowSmp },
+        { binding: 8, resource: { buffer: pktUvBuf } }, { binding: 9, resource: atlasView },
+        { binding: 10, resource: atlasSmp }, { binding: 11, resource: { buffer: surfelBuf } },
+        { binding: 12, resource: { buffer: giCellBuf } }, { binding: 13, resource: { buffer: giCellIdxBuf } }] });
+    }
+  }
   const bgScan = device.createBindGroup({ layout: pScan.getBindGroupLayout(0), entries: [
     { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: tileCountsBuf } },
     { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
     { binding: 4, resource: { buffer: statsBuf } }] });
-  const bgBin = device.createBindGroup({ layout: pBin.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: visCountBuf } },
-    { binding: 2, resource: { buffer: projBoundsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
-    { binding: 4, resource: { buffer: tilePktsBuf } }] });
   const bgGiDir = device.createBindGroup({ layout: pGiDir.getBindGroupLayout(0), entries: [
     { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: surfelBuf } },
     { binding: 2, resource: { buffer: giCellBuf } }, { binding: 3, resource: { buffer: giCellIdxBuf } },
@@ -633,25 +1043,76 @@ async function start() {
     { binding: 8, resource: { buffer: radOut } }] });
   const bgGiBncAB = mkGiBncBg(giRadA, giIrradA, giIrradB, giRadB);
   const bgGiBncBA = mkGiBncBg(giRadB, giIrradB, giIrradA, giRadA);
-  const bgGiSprA = device.createBindGroup({ layout: pGiSpr.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: pktBuf } },
-    { binding: 2, resource: { buffer: surfelBuf } }, { binding: 3, resource: { buffer: giCellBuf } },
-    { binding: 4, resource: { buffer: giCellIdxBuf } }, { binding: 5, resource: { buffer: giIrradA } },
-    { binding: 6, resource: { buffer: pktGiBuf } }] });
   const bgTriSh = device.createBindGroup({ layout: pTriSh.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: triUbo } }] });
   const bgTri = device.createBindGroup({ layout: pTri.getBindGroupLayout(0), entries: [
     { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: atlasView },
     { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView }, { binding: 4, resource: shadowSmp }] });
+  const bgTriCmp = device.createBindGroup({ layout: pTriCmp.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: atlasView },
+    { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView }, { binding: 4, resource: shadowSmp }] });
+  let curW = 0, curH = 0, outTex = null, triDepth = null, bgRes = null, bgBlit = null, bgSplitBlit = null;
+  rebuildPacketBindGroups();
 
-  // Screen resources
-  let curW = 0, curH = 0, outTex = null, triDepth = null, bgRes = null, bgBlit = null;
+  function mountPacketSet(useAdaptive, useClips, stFloor = 0.42, useAlphaDistCap = false) {
+    let nextPts;
+    if (useAdaptive && useAlphaDistCap) {
+      if (!cachedPtsAdapMask) cachedPtsAdapMask = scatterSponzaAdaptive(soup, { alphaDistCap: true });
+      nextPts = cachedPtsAdapMask;
+    } else if (useAdaptive) {
+      if (!cachedPtsAdap) cachedPtsAdap = scatterSponzaAdaptive(soup, { alphaDistCap: false });
+      nextPts = cachedPtsAdap;
+    } else {
+      nextPts = ptsBase;
+    }
+    let clipInfo = null;
+    if (useClips) {
+      if (!cachedEdges) cachedEdges = extractFeatureEdges(soup);
+      if (useAdaptive && useAlphaDistCap) {
+        if (!cachedClipAdapMask) cachedClipAdapMask = applyFeatureClipsAdaptive(nextPts, cachedEdges, computeStArray(nextPts, stFloor));
+        clipInfo = cachedClipAdapMask;
+      } else if (useAdaptive) {
+        if (!cachedClipAdap) cachedClipAdap = applyFeatureClipsAdaptive(nextPts, cachedEdges, computeStArray(nextPts, stFloor));
+        clipInfo = cachedClipAdap;
+      } else {
+        if (!cachedClipBase || stFloor !== 0.42) cachedClipBase = applyFeatureClipsAdaptive(nextPts, cachedEdges, computeStArray(nextPts, stFloor));
+        clipInfo = cachedClipBase;
+      }
+    }
+    const sizeChanged = nextPts.n !== nPkts || nextPts !== pts;
+    pts = nextPts;
+    nPkts = pts.n;
+    hMean = Math.sqrt(pts.area / nPkts);
+    stBase = useAdaptive ? 0.22 : 1.05 * hMean;
+    K = 1.55 / Math.max(0.18 * stBase, 1e-3);
+    cfgAdaptive = useAdaptive;
+    cfgAlphaDistCap = useAlphaDistCap;
+    cfgStFloor = stFloor;
+    repackPackets(stFloor, clipInfo);
+    if (sizeChanged) {
+      packedUv = packUvFrom(pts);
+      pktBuf.destroy(); pktUvBuf.destroy(); pktGiBuf.destroy();
+      projEvalBuf.destroy(); projClipBuf.destroy(); projBoundsBuf.destroy();
+      pktBuf = mkBuf(packedPkts.byteLength, ST);
+      pktUvBuf = mkBuf(packedUv.byteLength, ST);
+      pktGiBuf = mkBuf(nPkts * 16, ST);
+      projEvalBuf = mkBuf(nPkts * 48, ST);
+      projClipBuf = mkBuf(nPkts * 24, ST);
+      projBoundsBuf = mkBuf(nPkts * 16, ST);
+      device.queue.writeBuffer(pktUvBuf, 0, packedUv);
+      rebuildPacketBindGroups();
+    }
+    device.queue.writeBuffer(pktBuf, 0, packedPkts);
+    shadowDirty = true;
+    giResetCount = 3;
+    return { nPkts, clip1: clipInfo?.nClip1 ?? 0, clip2: clipInfo?.nClip2 ?? 0, edges: cachedEdges?.length ?? 0 };
+  }
   function ensureScreen(w, h) {
     if (w === curW && h === curH && outTex) return;
     curW = w; curH = h;
     canvas.width = w; canvas.height = h;
     ctx.configure({ device, format: fmt, alphaMode: 'opaque' });
     outTex?.destroy(); triDepth?.destroy();
-    outTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    outTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
     triDepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
     bgRes = device.createBindGroup({ layout: pRes.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projEvalBuf } },
@@ -662,6 +1123,7 @@ async function start() {
       { binding: 10, resource: atlasSmp }, { binding: 11, resource: { buffer: surfelBuf } },
       { binding: 12, resource: { buffer: giCellBuf } }, { binding: 13, resource: { buffer: giCellIdxBuf } }] });
     bgBlit = device.createBindGroup({ layout: pBlit.getBindGroupLayout(0), entries: [{ binding: 0, resource: outTex.createView() }] });
+    bgSplitBlit = device.createBindGroup({ layout: pSplitBlit.getBindGroupLayout(0), entries: [{ binding: 0, resource: outTex.createView() }] });
   }
 
   // GPU timestamp query pool (16 timestamps = 8 passes)
@@ -722,7 +1184,7 @@ async function start() {
       basis.up[0], basis.up[1], basis.up[2], 0.15,
       basis.fwd[0], basis.fwd[1], basis.fwd[2], 90.0,
       w, h, tx, ty,
-      K, 0.0, 1.95, 1.24,
+      K, 0.0, 1.95, cfgDiscMul,
       0.08, 0.010, 0.72, 0.04,
       nPkts, MAX_REFS, 0.52, shadowOn,
       L.sunDir[0], L.sunDir[1], L.sunDir[2], sunInt,
@@ -730,18 +1192,19 @@ async function start() {
       shOrigin[0], shOrigin[1], shOrigin[2], shHalfExtent,
       L.shRight[0], L.shRight[1], L.shRight[2], shDepthSpan,
       L.shUp[0], L.shUp[1], L.shUp[2], SH_RES,
-      L.shFwd[0], L.shFwd[1], L.shFwd[2], 0,
+      L.shFwd[0], L.shFwd[1], L.shFwd[2], (cfgAlphaSky ? 1 : 0) | (cfgClipSeed ? 2 : 0) | (cfgDsFix ? 4 : 0) | (cfgFallthrough ? 8 : 0) | (cfgHashedAlpha ? 16 : 0),
       giStr, viewMode, uvOn, ATLAS_SIZE * 2 * tanY / h,
       ...L.lan0Pos, ...L.lan0Col,
       ...L.lan1Pos, ...L.lan1Col,
       ...L.lan2Pos, ...L.lan2Col,
-      gMin[0], gMin[1], gMin[2], 0,
+      gMin[0], gMin[1], gMin[2], cfgIsoBg ? 1 : 0,
       gInv[0], gInv[1], gInv[2], giDiscR * giDiscR,
       GX, GY, GZ, expo,
     ]);
     device.queue.writeBuffer(camUbo, 0, camArr);
 
-    const isMulti = viewMode === 0 || viewMode === 3 ? 1 : 0;
+    const camMode = viewMode === 7 ? 0 : viewMode;
+    const isMulti = (viewMode === 0 || viewMode === 3 || viewMode === 6 || viewMode === 7) ? 1 : 0;
     const blendAlpha = resetGi ? 1.0 : ($('animLan').checked || $('animSun').checked ? 0.30 : 0.14);
     const giArr = new Float32Array([
       NK, nPkts, giDiscR * giDiscR, frameIdx,
@@ -755,13 +1218,21 @@ async function start() {
       ...L.lan0Pos, ...L.lan0Col,
       ...L.lan1Pos, ...L.lan1Col,
       ...L.lan2Pos, ...L.lan2Col,
-      gMin[0], gMin[1], gMin[2], 0,
+      gMin[0], gMin[1], gMin[2], cfgIsoBg ? 1 : 0,
       gInv[0], gInv[1], gInv[2], 1.0 / (2.0 * 0.85 * 0.85),
       GX, GY, GZ, 0,
     ]);
     device.queue.writeBuffer(giUbo, 0, giArr);
 
     const vp = perspectiveVP(basis, w / h, fovY, 0.08, 90);
+    const discArr = new Float32Array(28);
+    discArr.set(vp, 0);
+    discArr.set([basis.pos[0], basis.pos[1], basis.pos[2], 0], 16);
+    discArr.set([L.sunDir[0], L.sunDir[1], L.sunDir[2], 0], 20);
+    discArr.set([expo, 0, 0, 0], 24);
+    device.queue.writeBuffer(discUbo, 0, discArr);
+    // Patch camArr viewMode slot when split mode (7 -> 0 for tile resolve)
+    if (viewMode === 7) device.queue.writeBuffer(camUbo, 14 * 16 + 4, new Float32Array([camMode]));
     const triArr = new Float32Array(80);
     triArr.set(vp, 0);
     triArr.set([basis.pos[0], basis.pos[1], basis.pos[2], 0], 16);
@@ -823,16 +1294,35 @@ async function start() {
       if (timed && hasTs) {
         for (let k = 2; k <= 5; k++) { const cp = enc.beginComputePass({ timestampWrites: ts(k) }); cp.end(); }
       }
+    } else if (viewMode === 6) {
+      // Buffer view: every stored wave packet drawn as an outlined disc at its exact stored radius st!
+      const giCp = enc.beginComputePass();
+      giCp.setPipeline(pGiDir); giCp.setBindGroup(0, bgGiDir); giCp.dispatchWorkgroups(Math.ceil(NK / 64));
+      giCp.setPipeline(pGiBnc); giCp.setBindGroup(0, bgGiBncAB); giCp.dispatchWorkgroups(NK);
+      giCp.setBindGroup(0, bgGiBncBA); giCp.dispatchWorkgroups(NK);
+      giCp.setPipeline(pGiSpr); giCp.setBindGroup(0, bgGiSprA); giCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+      giCp.end();
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0.04, g: 0.06, b: 0.10, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+        depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      });
+      rp.setPipeline(pDiscs); rp.setBindGroup(0, bgDiscs); rp.draw(6, nPkts);
+      rp.end();
     } else {
-      // Pass 1: Live Wave-Packet Multi-Bounce GI (Direct + 2x Bounce + Spread)
+      // Pass 1: Live Wave-Packet GI — 1-Bounce truly runs 1 bounce dispatch; Multi-Bounce runs 2 bounce dispatches!
       const runGi = viewMode !== 2 && viewMode !== 4;
+      const twoBounce = viewMode !== 1;
       const giCp = enc.beginComputePass({ timestampWrites: ts(1) });
       if (runGi) {
         giCp.setPipeline(pGiDir); giCp.setBindGroup(0, bgGiDir); giCp.dispatchWorkgroups(Math.ceil(NK / 64));
         giCp.setPipeline(pGiBnc);
         giCp.setBindGroup(0, bgGiBncAB); giCp.dispatchWorkgroups(NK);
-        giCp.setBindGroup(0, bgGiBncBA); giCp.dispatchWorkgroups(NK);
-        giCp.setPipeline(pGiSpr); giCp.setBindGroup(0, bgGiSprA); giCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+        if (twoBounce) {
+          giCp.setBindGroup(0, bgGiBncBA); giCp.dispatchWorkgroups(NK);
+          giCp.setPipeline(pGiSpr); giCp.setBindGroup(0, bgGiSprA); giCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+        } else {
+          giCp.setPipeline(pGiSpr); giCp.setBindGroup(0, bgGiSprB); giCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+        }
       }
       giCp.end();
 
@@ -850,13 +1340,27 @@ async function start() {
       resCp.setPipeline(pRes); resCp.setBindGroup(0, bgRes); resCp.dispatchWorkgroups(tx, ty);
       resCp.end();
 
-      // Pass 4: Blit to canvas
-      const bp = enc.beginRenderPass({
-        colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
-        timestampWrites: ts(4),
-      });
-      bp.setPipeline(pBlit); bp.setBindGroup(0, bgBlit); bp.draw(3);
-      bp.end();
+      // Pass 4: Blit (or Split: Left=Triangles Direct | Right=Wave Packets GI + 2px divider!)
+      if (viewMode === 7) {
+        const tp = enc.beginRenderPass({
+          colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0.25, g: 0.45, b: 0.78, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+          depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        });
+        tp.setPipeline(pTri); tp.setBindGroup(0, bgTri); tp.setVertexBuffer(0, triVbo); tp.draw(triVerts);
+        tp.end();
+        const sp = enc.beginRenderPass({
+          colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'load', storeOp: 'store' }],
+        });
+        sp.setPipeline(pSplitBlit); sp.setBindGroup(0, bgSplitBlit); sp.draw(3);
+        sp.end();
+      } else {
+        const bp = enc.beginRenderPass({
+          colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+          timestampWrites: ts(4),
+        });
+        bp.setPipeline(pBlit); bp.setBindGroup(0, bgBlit); bp.draw(3);
+        bp.end();
+      }
     }
 
     if (timed && hasTs) {
@@ -951,6 +1455,36 @@ async function start() {
       }
       return device.queue.onSubmittedWorkDone();
     },
+    async benchGi32(twoBounce = true, repeats = 32, trials = 10) {
+      if (!hasTs) return null;
+      const L = computeLighting(time);
+      writeUniforms(1280, 800, L, false);
+      const times = [];
+      for (let t = 0; t < trials; t++) {
+        const enc = device.createCommandEncoder();
+        const cp = enc.beginComputePass({ timestampWrites: { querySet: tsSet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } });
+        for (let r = 0; r < repeats; r++) {
+          cp.setPipeline(pGiDir); cp.setBindGroup(0, bgGiDir); cp.dispatchWorkgroups(Math.ceil(NK / 64));
+          cp.setPipeline(pGiBnc); cp.setBindGroup(0, bgGiBncAB); cp.dispatchWorkgroups(NK);
+          if (twoBounce) {
+            cp.setBindGroup(0, bgGiBncBA); cp.dispatchWorkgroups(NK);
+            cp.setPipeline(pGiSpr); cp.setBindGroup(0, bgGiSprA); cp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+          } else {
+            cp.setPipeline(pGiSpr); cp.setBindGroup(0, bgGiSprB); cp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+          }
+        }
+        cp.end();
+        enc.resolveQuerySet(tsSet, 0, 2, tsResolve, 0);
+        enc.copyBufferToBuffer(tsResolve, 0, tsRead, 0, 16);
+        device.queue.submit([enc.finish()]);
+        await tsRead.mapAsync(GPUMapMode.READ);
+        const q = new BigInt64Array(tsRead.getMappedRange().slice(0));
+        tsRead.unmap();
+        times.push(Number(q[1] - q[0]) * 1e-6 / repeats);
+      }
+      const s = [...times].sort((a, b) => a - b);
+      return { repeats, trials, NK, nPkts, twoBounce, giPerFrameMs: +(s[s.length >> 1] || 0).toFixed(4) };
+    },
     async benchAll() {
       pausedLoop = true;
       const out = {};
@@ -960,11 +1494,680 @@ async function start() {
         out[label + '_800p'] = await bench(1280, 800, 40);
         out[label + '_1080p'] = await bench(1920, 1080, 40);
       }
-      $('viewMode').value = '0';
+      $('viewMode').value = '1'; out.gi32_oneBounce = await window.sponza.benchGi32(false, 32, 10);
+      $('viewMode').value = '0'; out.gi32_multiBounce = await window.sponza.benchGi32(true, 32, 10);
       pausedLoop = false;
       return out;
     },
     bench,
+    setFix(opts = {}) {
+      if (opts.discMul !== undefined) cfgDiscMul = +opts.discMul;
+      if (opts.alphaSky !== undefined) cfgAlphaSky = !!opts.alphaSky;
+      if (opts.dsFix !== undefined) cfgDsFix = !!opts.dsFix;
+      if (opts.fallthrough !== undefined) cfgFallthrough = !!opts.fallthrough;
+      if (opts.hashedAlpha !== undefined) cfgHashedAlpha = !!opts.hashedAlpha;
+      const wantAdap = opts.adaptive !== undefined ? !!opts.adaptive : cfgAdaptive;
+      const wantClips = opts.clipSeed !== undefined ? !!opts.clipSeed : cfgClipSeed;
+      const wantFloor = opts.stFloor !== undefined ? +opts.stFloor : cfgStFloor;
+      const wantCap = opts.alphaDistCap !== undefined ? !!opts.alphaDistCap : cfgAlphaDistCap;
+      const needMount = (wantAdap !== cfgAdaptive) || (wantClips !== cfgClipSeed) || (wantFloor !== cfgStFloor) || (wantCap !== cfgAlphaDistCap);
+      cfgClipSeed = wantClips;
+      if (needMount) return mountPacketSet(wantAdap, wantClips, wantFloor, wantCap);
+      shadowDirty = true;
+      return { nPkts };
+    },
+    async compare(preset = 'courtyard', opts = {}) {
+      pausedLoop = true;
+      const w = opts.w || 1280, h = opts.h || 800;
+      const savedView = $('viewMode').value;
+      const savedPreset = $('preset').value;
+      const savedLan = $('lanterns').checked;
+      const savedAnim = $('animLan').checked;
+      const savedFix = { discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed, adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough, hashedAlpha: cfgHashedAlpha };
+      if (opts.lanterns !== undefined) $('lanterns').checked = !!opts.lanterns;
+      $('animLan').checked = false;
+      if (opts.discMul !== undefined || opts.stFloor !== undefined || opts.alphaSky !== undefined || opts.clipSeed !== undefined || opts.adaptive !== undefined || opts.dsFix !== undefined || opts.alphaDistCap !== undefined || opts.fallthrough !== undefined || opts.hashedAlpha !== undefined) {
+        window.sponza.setFix(opts);
+      }
+      applyPreset(preset);
+      ensureScreen(w, h);
+      const L = computeLighting(1.3);
+      const nPx = w * h;
+      const bpr4 = (w * 4 + 255) & ~255;
+      const bpr16 = (w * 16 + 255) & ~255;
+
+      // Offscreen targets & readback buffers (created per compare call, destroyed at end)
+      const triColTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+      const triInfoTex = device.createTexture({ size: [w, h], format: 'rgba32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+      const cmpWorkBuf = mkBuf(nPx * 32, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+      const tileStatsBuf = mkBuf(64, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+      const bgResCmp = device.createBindGroup({ layout: pResCmp.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projEvalBuf } },
+        { binding: 2, resource: { buffer: projClipBuf } }, { binding: 3, resource: { buffer: tileOffsetsBuf } },
+        { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: outTex.createView() },
+        { binding: 6, resource: shadowView }, { binding: 7, resource: shadowSmp },
+        { binding: 8, resource: { buffer: pktUvBuf } }, { binding: 9, resource: atlasView },
+        { binding: 10, resource: atlasSmp }, { binding: 11, resource: { buffer: surfelBuf } },
+        { binding: 12, resource: { buffer: giCellBuf } }, { binding: 13, resource: { buffer: giCellIdxBuf } },
+        { binding: 14, resource: { buffer: cmpWorkBuf } }, { binding: 15, resource: { buffer: tileStatsBuf } },
+      ] });
+
+      const readTriCol = mkBuf(bpr4 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+      const readTriInfo = mkBuf(bpr16 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+      const readPktCol = mkBuf(bpr4 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+      const readCmpWork = mkBuf(nPx * 32, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+      const readTileStats = mkBuf(64, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+
+      // 1. Render Triangle Direct Reference (view 5) with triangle shadow map
+      $('viewMode').value = '5';
+      writeUniforms(w, h, L, false);
+      {
+        const enc = device.createCommandEncoder();
+        if ($('shadows').checked) {
+          const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
+          sp.setPipeline(pTriSh); sp.setBindGroup(0, bgTriSh); sp.setVertexBuffer(0, triVbo); sp.draw(triVerts); sp.end();
+        }
+        const rp = enc.beginRenderPass({
+          colorAttachments: [
+            { view: triColTex.createView(), clearValue: { r: 0.25, g: 0.45, b: 0.78, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+            { view: triInfoTex.createView(), clearValue: { r: 80.0, g: -1.0, b: 0.0, a: 0.0 }, loadOp: 'clear', storeOp: 'store' },
+          ],
+          depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        });
+        rp.setPipeline(pTriCmp); rp.setBindGroup(0, bgTriCmp); rp.setVertexBuffer(0, triVbo); rp.draw(triVerts); rp.end();
+        enc.copyTextureToBuffer({ texture: triColTex }, { buffer: readTriCol, bytesPerRow: bpr4 }, [w, h]);
+        enc.copyTextureToBuffer({ texture: triInfoTex }, { buffer: readTriInfo, bytesPerRow: bpr16 }, [w, h]);
+        device.queue.submit([enc.finish()]);
+      }
+
+      // 2. Render Wave-Packet Direct (view 2) with packet shadow map + instrumented work counters
+      $('viewMode').value = '2';
+      const { tx, ty } = writeUniforms(w, h, L, false);
+      {
+        const enc = device.createCommandEncoder();
+        if ($('shadows').checked) {
+          const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
+          sp.setPipeline(pPktSh); sp.setBindGroup(0, bgPktSh); sp.draw(6, nPkts); sp.end();
+        }
+        enc.clearBuffer(visCountBuf, 0, 16);
+        enc.clearBuffer(tileCountsBuf, 0, tx * ty * 4);
+        enc.clearBuffer(tileStatsBuf, 0, 64);
+        const binCp = enc.beginComputePass();
+        binCp.setPipeline(pProj); binCp.setBindGroup(0, bgProj); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+        binCp.setPipeline(pScan); binCp.setBindGroup(0, bgScan); binCp.dispatchWorkgroups(1);
+        binCp.setPipeline(pBin);  binCp.setBindGroup(0, bgBin);  binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+        binCp.end();
+        const resCp = enc.beginComputePass();
+        resCp.setPipeline(pResCmp); resCp.setBindGroup(0, bgResCmp); resCp.dispatchWorkgroups(tx, ty);
+        resCp.end();
+        enc.copyTextureToBuffer({ texture: outTex }, { buffer: readPktCol, bytesPerRow: bpr4 }, [w, h]);
+        enc.copyBufferToBuffer(cmpWorkBuf, 0, readCmpWork, 0, nPx * 32);
+        enc.copyBufferToBuffer(tileStatsBuf, 0, readTileStats, 0, 64);
+        device.queue.submit([enc.finish()]);
+      }
+
+      // 3. Time the actual uninstrumented direct-only packet path (default pRes) for GPU ms
+      const timedRun = opts.skipBench ? null : await bench(w, h, 24);
+
+      await Promise.all([
+        readTriCol.mapAsync(GPUMapMode.READ), readTriInfo.mapAsync(GPUMapMode.READ),
+        readPktCol.mapAsync(GPUMapMode.READ), readCmpWork.mapAsync(GPUMapMode.READ),
+        readTileStats.mapAsync(GPUMapMode.READ),
+      ]);
+      const triCol = new Uint8Array(readTriCol.getMappedRange().slice(0));
+      const triInfo = new Float32Array(readTriInfo.getMappedRange().slice(0));
+      const pktCol = new Uint8Array(readPktCol.getMappedRange().slice(0));
+      const cwU32 = new Uint32Array(readCmpWork.getMappedRange().slice(0));
+      const cwF32 = new Float32Array(cwU32.buffer);
+      const tStats = new Uint32Array(readTileStats.getMappedRange().slice(0));
+      readTriCol.unmap(); readTriInfo.unmap(); readPktCol.unmap(); readCmpWork.unmap(); readTileStats.unmap();
+
+      triColTex.destroy(); triInfoTex.destroy(); cmpWorkBuf.destroy(); tileStatsBuf.destroy();
+      readTriCol.destroy(); readTriInfo.destroy(); readPktCol.destroy(); readCmpWork.destroy(); readTileStats.destroy();
+
+      // Score pixels
+      let nOver = 0, nOverMasked = 0, nOverDs = 0, nOverOther = 0;
+      let nHole = 0, nHoleMasked = 0, nHoleDs = 0, nHoleOther = 0;
+      let nMatch = 0, nBothSky = 0, nTriHit = 0;
+      let sumD2 = 0, sumRelD2 = 0, sumC2 = 0;
+      const inTileArr = new Uint32Array(nPx), seedTestArr = new Uint32Array(nPx), seedFrontArr = new Uint32Array(nPx);
+      const passDistArr = new Uint32Array(nPx), contribArr = new Uint32Array(nPx);
+      let sumInTile = 0, sumSeedTest = 0, sumSeedFront = 0, sumPassDist = 0, sumContrib = 0;
+      let nPktHit = 0, sumPassDistHit = 0, sumContribHit = 0;
+
+      const stride4 = bpr4, stride16 = bpr16 >> 2;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const pi = y * w + x;
+          const o4 = y * stride4 + x * 4;
+          const o16 = y * stride16 + x * 4;
+          const cw = pi * 8;
+
+          const triT = triInfo[o16];
+          const triFl = Math.round(triInfo[o16 + 1]);
+          const triHit = triInfo[o16 + 2] > 0.5;
+          const pktT = cwF32[cw];
+          const pktFl = cwU32[cw + 1];
+          const seedFront = cwU32[cw + 2];
+          const pktHit = cwU32[cw + 3] > 0;
+          const inTile = cwU32[cw + 4];
+          const seedTest = cwU32[cw + 5];
+          const passDist = cwU32[cw + 6];
+          const contrib1 = cwU32[cw + 7];
+
+          inTileArr[pi] = inTile; seedTestArr[pi] = seedTest; seedFrontArr[pi] = seedFront;
+          passDistArr[pi] = passDist; contribArr[pi] = contrib1;
+          sumInTile += inTile; sumSeedTest += seedTest; sumSeedFront += seedFront;
+          sumPassDist += passDist; sumContrib += contrib1;
+          if (pktHit) { nPktHit++; sumPassDistHit += passDist; sumContribHit += contrib1; }
+
+          if (triHit) nTriHit++;
+          if (!triHit && !pktHit) {
+            nBothSky++;
+          } else if (pktHit && (!triHit || pktT < triT * 0.99)) {
+            nOver++;
+            if (pktFl & 2) nOverMasked++;
+            else if (pktFl & 1) nOverDs++;
+            else nOverOther++;
+          } else if (triHit && (!pktHit || pktT > triT * 1.01)) {
+            nHole++;
+            if (triFl & 2) nHoleMasked++;
+            else if (triFl & 1) nHoleDs++;
+            else nHoleOther++;
+          } else {
+            nMatch++;
+            const dd = pktT - triT;
+            sumD2 += dd * dd;
+            sumRelD2 += (dd / Math.max(triT, 1e-3)) ** 2;
+            const dr = (pktCol[o4] - triCol[o4]) / 255;
+            const dg = (pktCol[o4+1] - triCol[o4+1]) / 255;
+            const db = (pktCol[o4+2] - triCol[o4+2]) / 255;
+            sumC2 += (dr * dr + dg * dg + db * db) / 3;
+          }
+        }
+      }
+
+      const p95 = arr => { const s = Uint32Array.from(arr).sort(); return s[Math.floor(s.length * 0.95)] || 0; };
+      const pct = v => +(100 * v / nPx).toFixed(3);
+      const totBinned = tStats[0] || 1;
+
+      const runNPkts = nPkts;
+      // Restore state
+      $('viewMode').value = savedView;
+      $('lanterns').checked = savedLan;
+      $('animLan').checked = savedAnim;
+      applyPreset(savedPreset);
+      window.sponza.setFix(savedFix);
+      pausedLoop = false;
+
+      return {
+        preset, w, h, nPkts: runNPkts,
+        cfg: { discMul: opts.discMul ?? savedFix.discMul, stFloor: opts.stFloor ?? savedFix.stFloor, alphaSky: !!(opts.alphaSky ?? savedFix.alphaSky), clipSeed: !!(opts.clipSeed ?? savedFix.clipSeed) },
+        overhangPct: pct(nOver),
+        overhangByMat: { maskedPct: pct(nOverMasked), doubleSidedPct: pct(nOverDs), otherPct: pct(nOverOther) },
+        holePct: pct(nHole),
+        holeByMat: { maskedPct: pct(nHoleMasked), doubleSidedPct: pct(nHoleDs), otherPct: pct(nHoleOther) },
+        matchPct: pct(nMatch),
+        skyPct: pct(nBothSky),
+        depthRmsM: +Math.sqrt(sumD2 / Math.max(nMatch, 1)).toFixed(4),
+        depthRelRmsPct: +(100 * Math.sqrt(sumRelD2 / Math.max(nMatch, 1))).toFixed(3),
+        colorRmse: +Math.sqrt(sumC2 / Math.max(nMatch, 1)).toFixed(4),
+        gpuDirectMs: timedRun ? timedRun.totalMs : null,
+        gpuResolveMs: timedRun ? timedRun.resolveMs : null,
+        work: {
+          inTile: { mean: +(sumInTile / nPx).toFixed(1), p95: p95(inTileArr) },
+          seedTested: { mean: +(sumSeedTest / nPx).toFixed(1), p95: p95(seedTestArr) },
+          seedFront: { mean: +(sumSeedFront / nPx).toFixed(1), p95: p95(seedFrontArr) },
+          passedDist: { meanAll: +(sumPassDist / nPx).toFixed(1), meanHit: +(sumPassDistHit / Math.max(nPktHit, 1)).toFixed(1), p95: p95(passDistArr) },
+          contrib1pct: { meanAll: +(sumContrib / nPx).toFixed(2), meanHit: +(sumContribHit / Math.max(nPktHit, 1)).toFixed(2), p95: p95(contribArr) },
+          totalBinnedRefs: tStats[0],
+          hiddenBehindTilePct: +(100 * tStats[1] / totBinned).toFixed(2),
+          slabKeptPct: +(100 * tStats[2] / totBinned).toFixed(2),
+          fullHitTiles: tStats[4], totalTiles: tStats[3], slabTiles: tStats[5],
+        },
+      };
+    },
+    async runStep6(w = 1280, h = 800, liveView = null) {
+      pausedLoop = true;
+      const GLASS_SETS = {
+        sheerWide: [
+          { x: -4.6, y0: 0.6, y1: 3.8, z0: -1.7, z1: 0.7, col: [0.95, 0.14, 0.16], alpha: 0.42 }, // Ruby
+          { x: -3.3, y0: 0.8, y1: 4.0, z0: -1.0, z1: 1.4, col: [0.12, 0.38, 0.96], alpha: 0.48 }, // Cobalt
+          { x: -2.0, y0: 0.7, y1: 3.9, z0: -1.5, z1: 1.0, col: [0.98, 0.68, 0.10], alpha: 0.45 }, // Amber
+          { x: -0.6, y0: 0.5, y1: 4.1, z0: -1.2, z1: 1.3, col: [0.10, 0.85, 0.36], alpha: 0.40 }, // Emerald
+        ],
+        richClose: [
+          { x: -4.60, y0: 0.6, y1: 3.8, z0: -1.7, z1: 0.7, col: [0.95, 0.12, 0.14], alpha: 0.72 }, // Ruby
+          { x: -4.15, y0: 0.8, y1: 4.0, z0: -1.0, z1: 1.4, col: [0.10, 0.35, 0.98], alpha: 0.70 }, // Cobalt
+          { x: -3.70, y0: 0.7, y1: 3.9, z0: -1.5, z1: 1.0, col: [0.98, 0.72, 0.08], alpha: 0.68 }, // Amber
+          { x: -3.25, y0: 0.5, y1: 4.1, z0: -1.2, z1: 1.3, col: [0.08, 0.88, 0.32], alpha: 0.65 }, // Emerald
+        ],
+      };
+
+      const savedFix = { discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed, adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough, hashedAlpha: cfgHashedAlpha };
+      window.sponza.setFix({ adaptive: true, clipSeed: true, dsFix: true, discMul: 1.24 });
+      const nOpq = nPkts;
+
+      // Compile Step 6 pipelines lazily (zero overhead on default startup)
+      const oitTriMod = device.createShaderModule({ code: SHADER_SPONZA_OIT_TRI });
+      const oitCompMod = device.createShaderModule({ code: SHADER_SPONZA_OIT_COMP });
+      const oitPktMod = device.createShaderModule({ code: SHADER_SPONZA_OIT_PKT });
+      const glassLayout = [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x4' }] }];
+      const [pTriLin, pGlassSort, pGlassWboit, pOitComp, pOitCompSwap, pOitPkt] = await Promise.all([
+        device.createRenderPipelineAsync({
+          layout: 'auto', vertex: { module: oitTriMod, entryPoint: 'vsTriLin', buffers: triVbufLayout },
+          fragment: { module: oitTriMod, entryPoint: 'fsTriLin', targets: [{ format: 'rgba16float' }] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+        }),
+        device.createRenderPipelineAsync({
+          layout: 'auto', vertex: { module: oitTriMod, entryPoint: 'vsGlass', buffers: glassLayout },
+          fragment: { module: oitTriMod, entryPoint: 'fsGlassSorted', targets: [{
+            format: 'rgba16float',
+            blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } },
+          }] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
+        }),
+        device.createRenderPipelineAsync({
+          layout: 'auto', vertex: { module: oitTriMod, entryPoint: 'vsGlass', buffers: glassLayout },
+          fragment: { module: oitTriMod, entryPoint: 'fsGlassWboit', targets: [
+            { format: 'rgba16float', blend: { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } } },
+            { format: 'rgba16float', blend: { color: { srcFactor: 'zero', dstFactor: 'one-minus-src', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one-minus-src', operation: 'add' } } },
+          ] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less' },
+        }),
+        device.createRenderPipelineAsync({
+          layout: 'auto', vertex: { module: oitCompMod, entryPoint: 'vsOitComp' },
+          fragment: { module: oitCompMod, entryPoint: 'fsOitComp', targets: [{ format: 'rgba8unorm' }] },
+        }),
+        device.createRenderPipelineAsync({
+          layout: 'auto', vertex: { module: oitCompMod, entryPoint: 'vsOitComp' },
+          fragment: { module: oitCompMod, entryPoint: 'fsOitComp', targets: [{ format: fmt }] },
+        }),
+        device.createComputePipelineAsync({ layout: 'auto', compute: { module: oitPktMod, entryPoint: 'csOitMain' } }),
+      ]);
+
+      ensureScreen(w, h);
+      const bgLinTex = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
+      const bgSortTex = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      const accTex = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      const revTex = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      const outSortTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+      const outWboitTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+      const outBgTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+      const compUbo = mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      const glassVboSort = mkBuf(4 * 6 * 28, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
+      const glassVboUnsort = mkBuf(4 * 6 * 28, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
+
+      const packGlassVbo = panes => {
+        const arr = new Float32Array(panes.length * 6 * 7);
+        let at = 0;
+        for (const p of panes) {
+          const verts = [
+            [p.x, p.y0, p.z0], [p.x, p.y0, p.z1], [p.x, p.y1, p.z1],
+            [p.x, p.y0, p.z0], [p.x, p.y1, p.z1], [p.x, p.y1, p.z0],
+          ];
+          for (const v of verts) {
+            arr[at++] = v[0]; arr[at++] = v[1]; arr[at++] = v[2];
+            arr[at++] = p.col[0]; arr[at++] = p.col[1]; arr[at++] = p.col[2]; arr[at++] = p.alpha;
+          }
+        }
+        return arr;
+      };
+
+      const bgTriLin = device.createBindGroup({ layout: pTriLin.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: atlasView },
+        { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView }, { binding: 4, resource: shadowSmp }] });
+      const bgGlassSort = device.createBindGroup({ layout: pGlassSort.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: triUbo } }] });
+      const bgGlassWboit = device.createBindGroup({ layout: pGlassWboit.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: triUbo } }] });
+      const bgCompSort = device.createBindGroup({ layout: pOitComp.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: compUbo } }, { binding: 1, resource: bgSortTex.createView() },
+        { binding: 2, resource: accTex.createView() }, { binding: 3, resource: revTex.createView() }] });
+      const bgCompWboit = device.createBindGroup({ layout: pOitComp.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: compUbo } }, { binding: 1, resource: bgLinTex.createView() },
+        { binding: 2, resource: accTex.createView() }, { binding: 3, resource: revTex.createView() }] });
+
+      const bpr4 = (w * 4 + 255) & ~255;
+      const rdSort = mkBuf(bpr4 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+      const rdWboit = mkBuf(bpr4 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+      const rdPktIso = mkBuf(bpr4 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+      const rdPktFull = mkBuf(bpr4 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+      const rdBgOnly = mkBuf(bpr4 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+
+      const savedView = $('viewMode').value, savedPreset = $('preset').value, savedLan = $('lanterns').checked;
+      $('lanterns').checked = false;
+      const L = computeLighting(1.3);
+      const expo = +$('expo').value;
+      const tx = Math.ceil(w / 16), ty = Math.ceil(h / 16);
+      const savedNPkts = nPkts;
+
+      // High-res timing (repeats=16 for sub-tick raster passes so we don't quantize to 0.000 ms!)
+      const timePass = async (encodeOnce, repeats = 1, trials = 12) => {
+        for (let i = 0; i < 3; i++) { const enc = device.createCommandEncoder(); encodeOnce(enc, false, false); device.queue.submit([enc.finish()]); }
+        await device.queue.onSubmittedWorkDone();
+        const msArr = [];
+        for (let t = 0; t < trials; t++) {
+          const enc = device.createCommandEncoder();
+          for (let r = 0; r < repeats; r++) encodeOnce(enc, r === 0, r === repeats - 1);
+          if (hasTs) { enc.resolveQuerySet(tsSet, 0, 2, tsResolve, 0); enc.copyBufferToBuffer(tsResolve, 0, tsRead, 0, 16); }
+          device.queue.submit([enc.finish()]);
+          if (hasTs) {
+            await tsRead.mapAsync(GPUMapMode.READ);
+            const q = new BigInt64Array(tsRead.getMappedRange().slice(0));
+            tsRead.unmap();
+            msArr.push(Number(q[1] - q[0]) * 1e-6 / repeats);
+          }
+        }
+        msArr.sort((a, b) => a - b);
+        return +(msArr[msArr.length >> 1] || 0).toFixed(4);
+      };
+
+      const allResults = {};
+      const setNames = liveView ? ['richClose'] : ['sheerWide', 'richClose'];
+      for (const setName of setNames) {
+        const GLASS_PANES = GLASS_SETS[setName];
+        device.queue.writeBuffer(glassVboUnsort, 0, packGlassVbo(GLASS_PANES));
+
+        // Build glass wave packets (~1,710 exact edge-clipped discs appended onto Step 2+3 Sponza packets)
+        const gPos = [], gNor = [], gCol = [], gSt = [], gAlpha = [], gClip = [];
+        const spacing = 0.14, stG = 0.115;
+        for (const pn of GLASS_PANES) {
+          const ny = Math.ceil((pn.y1 - pn.y0) / spacing), nz = Math.ceil((pn.z1 - pn.z0) / spacing);
+          const dy = (pn.y1 - pn.y0) / ny, dz = (pn.z1 - pn.z0) / nz;
+          for (let iy = 0; iy < ny; iy++) for (let iz = 0; iz < nz; iz++) {
+            const y = pn.y0 + (iy + 0.5) * dy, z = pn.z0 + (iz + 0.5) * dz;
+            gPos.push(pn.x, y, z); gNor.push(1, 0, 0); gCol.push(pn.col[0], pn.col[1], pn.col[2]);
+            gSt.push(stG); gAlpha.push(pn.alpha);
+            const cA = (y - pn.y0 < pn.y1 - y) ? [0, -2, 0, -2 * pn.y0] : [0, 2, 0, 2 * pn.y1];
+            const cB = (z - pn.z0 < pn.z1 - z) ? [0, 0, -2, -2 * pn.z0] : [0, 0, 2, 2 * pn.z1];
+            gClip.push(...cA, ...cB);
+          }
+        }
+        const nGlass = gSt.length, nTot = nOpq + nGlass;
+        const combPkts = new Float32Array(nTot * 24);
+        combPkts.set(packedPkts, 0);
+        for (let i = 0; i < nGlass; i++) {
+          const o = (nOpq + i) * 24, j = i * 3, c8 = i * 8, stI = gSt[i];
+          combPkts[o] = gPos[j]; combPkts[o+1] = gPos[j+1]; combPkts[o+2] = gPos[j+2]; combPkts[o+3] = stI;
+          combPkts[o+4] = gNor[j]; combPkts[o+5] = gNor[j+1]; combPkts[o+6] = gNor[j+2]; combPkts[o+7] = 0.18 * stI;
+          combPkts[o+8] = 0; combPkts[o+9] = amp; combPkts[o+10] = gAlpha[i]; combPkts[o+11] = 5;
+          combPkts[o+12] = gCol[j]; combPkts[o+13] = gCol[j+1]; combPkts[o+14] = gCol[j+2]; combPkts[o+15] = 1;
+          combPkts.set(gClip.slice(c8, c8 + 8), o + 16);
+        }
+        const combUv = new Float32Array(nTot * 16);
+        combUv.set(packedUv, 0);
+        for (let i = 0; i < nGlass; i++) combUv[(nOpq + i) * 16 + 8] = -1;
+
+        const oitPktBuf = mkBuf(combPkts.byteLength, ST); device.queue.writeBuffer(oitPktBuf, 0, combPkts);
+        const oitUvBuf = mkBuf(combUv.byteLength, ST); device.queue.writeBuffer(oitUvBuf, 0, combUv);
+        const oitGiBuf = mkBuf(nTot * 16, ST);
+        const oitEvalBuf = mkBuf(nTot * 48, ST);
+        const oitClipBuf = mkBuf(nTot * 24, ST);
+        const oitBoundsBuf = mkBuf(nTot * 16, ST);
+
+        const bgProjOit = device.createBindGroup({ layout: pProj.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: oitPktBuf } },
+          { binding: 2, resource: { buffer: oitGiBuf } }, { binding: 3, resource: { buffer: oitEvalBuf } },
+          { binding: 4, resource: { buffer: oitClipBuf } }, { binding: 5, resource: { buffer: oitBoundsBuf } },
+          { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } }] });
+        const bgBinOit = device.createBindGroup({ layout: pBin.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: visCountBuf } },
+          { binding: 2, resource: { buffer: oitBoundsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
+          { binding: 4, resource: { buffer: tilePktsBuf } }] });
+        const bgOitPkt = device.createBindGroup({ layout: pOitPkt.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: oitEvalBuf } },
+          { binding: 2, resource: { buffer: oitClipBuf } }, { binding: 3, resource: { buffer: tileOffsetsBuf } },
+          { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: outTex.createView() },
+          { binding: 6, resource: shadowView }, { binding: 7, resource: shadowSmp },
+          { binding: 8, resource: { buffer: oitUvBuf } }, { binding: 9, resource: atlasView },
+          { binding: 10, resource: atlasSmp }, { binding: 11, resource: bgLinTex.createView() }] });
+
+        nPkts = nTot;
+        allResults[setName] = {};
+        const presetList = liveView ? ['courtyard'] : ['courtyard', 'glassRev'];
+        for (const presetName of presetList) {
+          applyPreset(presetName);
+          const sortedPanes = [...GLASS_PANES].sort((a, b) => Math.abs(b.x - cam.pos[0]) - Math.abs(a.x - cam.pos[0]));
+          device.queue.writeBuffer(glassVboSort, 0, packGlassVbo(sortedPanes));
+          cfgIsoBg = true;
+          writeUniforms(w, h, L, false);
+
+          // Render triangle shadow map + opaque linear-HDR background once
+          {
+            const enc = device.createCommandEncoder();
+            const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } });
+            sp.setPipeline(pTriSh); sp.setBindGroup(0, bgTriSh); sp.setVertexBuffer(0, triVbo); sp.draw(triVerts); sp.end();
+            const rp = enc.beginRenderPass({
+              colorAttachments: [{ view: bgLinTex.createView(), clearValue: { r: 0.25, g: 0.45, b: 0.78, a: 80.0 }, loadOp: 'clear', storeOp: 'store' }],
+              depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+            });
+            rp.setPipeline(pTriLin); rp.setBindGroup(0, bgTriLin); rp.setVertexBuffer(0, triVbo); rp.draw(triVerts); rp.end();
+            enc.copyTextureToTexture({ texture: bgLinTex }, { texture: bgSortTex }, [w, h]);
+            device.queue.submit([enc.finish()]);
+          }
+
+          device.queue.writeBuffer(compUbo, 0, new Float32Array([expo, 0, 0, 0]));
+          {
+            const enc = device.createCommandEncoder();
+            const bp = enc.beginRenderPass({ colorAttachments: [{ view: outBgTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+            bp.setPipeline(pOitComp); bp.setBindGroup(0, bgCompWboit); bp.draw(3); bp.end();
+            enc.copyTextureToBuffer({ texture: outBgTex }, { buffer: rdBgOnly, bytesPerRow: bpr4 }, [w, h]);
+            device.queue.submit([enc.finish()]);
+          }
+
+          // 1. Sorted Triangle Reference (timed over 16 repeats for sub-tick resolution!)
+          const encSorted = (enc, isFirst, isLast) => {
+            enc.copyTextureToTexture({ texture: bgLinTex }, { texture: bgSortTex }, [w, h]);
+            const gp = enc.beginRenderPass({
+              colorAttachments: [{ view: bgSortTex.createView(), loadOp: 'load', storeOp: 'store' }],
+              depthStencilAttachment: { view: triDepth.createView(), depthLoadOp: 'load', depthStoreOp: 'store' },
+              ...(isFirst && hasTs ? { timestampWrites: { querySet: tsSet, beginningOfPassWriteIndex: 0 } } : {}),
+            });
+            gp.setPipeline(pGlassSort); gp.setBindGroup(0, bgGlassSort); gp.setVertexBuffer(0, glassVboSort); gp.draw(4 * 6); gp.end();
+            const cp = enc.beginRenderPass({
+              colorAttachments: [{ view: outSortTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+              ...(isLast && hasTs ? { timestampWrites: { querySet: tsSet, endOfPassWriteIndex: 1 } } : {}),
+            });
+            cp.setPipeline(pOitComp); cp.setBindGroup(0, bgCompSort); cp.draw(3); cp.end();
+          };
+          device.queue.writeBuffer(compUbo, 0, new Float32Array([expo, 0, 0, 0]));
+          const triSortedGlassMs = liveView ? 0 : await timePass(encSorted, 16, 10);
+          {
+            const enc = device.createCommandEncoder(); encSorted(enc, false, false);
+            enc.copyTextureToBuffer({ texture: outSortTex }, { buffer: rdSort, bytesPerRow: bpr4 }, [w, h]);
+            device.queue.submit([enc.finish()]);
+          }
+
+          // 2. McGuire & Bavoil (2013) WBOIT (timed over 16 repeats!)
+          const encWboit = (enc, isFirst, isLast) => {
+            const gp = enc.beginRenderPass({
+              colorAttachments: [
+                { view: accTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+                { view: revTex.createView(), clearValue: { r: 1, g: 1, b: 1, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+              ],
+              depthStencilAttachment: { view: triDepth.createView(), depthLoadOp: 'load', depthStoreOp: 'store' },
+              ...(isFirst && hasTs ? { timestampWrites: { querySet: tsSet, beginningOfPassWriteIndex: 0 } } : {}),
+            });
+            gp.setPipeline(pGlassWboit); gp.setBindGroup(0, bgGlassWboit); gp.setVertexBuffer(0, glassVboUnsort); gp.draw(4 * 6); gp.end();
+            const cp = enc.beginRenderPass({
+              colorAttachments: [{ view: outWboitTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+              ...(isLast && hasTs ? { timestampWrites: { querySet: tsSet, endOfPassWriteIndex: 1 } } : {}),
+            });
+            cp.setPipeline(pOitComp); cp.setBindGroup(0, bgCompWboit); cp.draw(3); cp.end();
+          };
+          device.queue.writeBuffer(compUbo, 0, new Float32Array([expo, 1, 0, 0]));
+          const triWboitGlassMs = liveView ? 0 : await timePass(encWboit, 16, 10);
+          {
+            const enc = device.createCommandEncoder(); encWboit(enc, false, false);
+            enc.copyTextureToBuffer({ texture: outWboitTex }, { buffer: rdWboit, bytesPerRow: bpr4 }, [w, h]);
+            device.queue.submit([enc.finish()]);
+          }
+
+          // 3. Wave-Packet Multi-Layer OIT (iso & full unified pass)
+          const encPktOit = (enc, isFirst, isLast) => {
+            enc.clearBuffer(visCountBuf, 0, 16);
+            enc.clearBuffer(tileCountsBuf, 0, tx * ty * 4);
+            const bp = enc.beginComputePass(isFirst && hasTs ? { timestampWrites: { querySet: tsSet, beginningOfPassWriteIndex: 0 } } : undefined);
+            bp.setPipeline(pProj); bp.setBindGroup(0, bgProjOit); bp.dispatchWorkgroups(Math.ceil(nTot / 64));
+            bp.setPipeline(pScan); bp.setBindGroup(0, bgScan); bp.dispatchWorkgroups(1);
+            bp.setPipeline(pBin);  bp.setBindGroup(0, bgBinOit); bp.dispatchWorkgroups(Math.ceil(nTot / 64));
+            bp.end();
+            const rp = enc.beginComputePass(isLast && hasTs ? { timestampWrites: { querySet: tsSet, endOfPassWriteIndex: 1 } } : undefined);
+            rp.setPipeline(pOitPkt); rp.setBindGroup(0, bgOitPkt); rp.dispatchWorkgroups(tx, ty);
+            rp.end();
+          };
+          cfgIsoBg = true; writeUniforms(w, h, L, false);
+          const pktOitIsoMs = liveView ? 0 : await timePass(encPktOit, 1, 20);
+          {
+            const enc = device.createCommandEncoder(); encPktOit(enc, false, false);
+            enc.copyTextureToBuffer({ texture: outTex }, { buffer: rdPktIso, bytesPerRow: bpr4 }, [w, h]);
+            device.queue.submit([enc.finish()]);
+          }
+
+          cfgIsoBg = false; writeUniforms(w, h, L, false);
+          const pktOitFullMs = liveView ? 0 : await timePass(encPktOit, 1, 20);
+          {
+            const enc = device.createCommandEncoder(); encPktOit(enc, false, false);
+            enc.copyTextureToBuffer({ texture: outTex }, { buffer: rdPktFull, bytesPerRow: bpr4 }, [w, h]);
+            device.queue.submit([enc.finish()]);
+          }
+
+          if (liveView) {
+            const enc = device.createCommandEncoder();
+            if (liveView === 'sorted' || liveView === 'wboit') {
+              device.queue.writeBuffer(compUbo, 0, new Float32Array([expo, liveView === 'wboit' ? 1 : 0, 0, 0]));
+              const bgSwap = device.createBindGroup({ layout: pOitCompSwap.getBindGroupLayout(0), entries: [
+                { binding: 0, resource: { buffer: compUbo } },
+                { binding: 1, resource: (liveView === 'sorted' ? bgSortTex : bgLinTex).createView() },
+                { binding: 2, resource: accTex.createView() }, { binding: 3, resource: revTex.createView() }] });
+              const sp = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+              sp.setPipeline(pOitCompSwap); sp.setBindGroup(0, bgSwap); sp.draw(3); sp.end();
+            } else {
+              const bp = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+              bp.setPipeline(pBlit); bp.setBindGroup(0, bgBlit); bp.draw(3); bp.end();
+            }
+            device.queue.submit([enc.finish()]);
+            await device.queue.onSubmittedWorkDone();
+            document.body.dataset.glassDone = '1';
+            continue;
+          }
+
+          await Promise.all([
+            rdBgOnly.mapAsync(GPUMapMode.READ), rdSort.mapAsync(GPUMapMode.READ),
+            rdWboit.mapAsync(GPUMapMode.READ), rdPktIso.mapAsync(GPUMapMode.READ), rdPktFull.mapAsync(GPUMapMode.READ),
+          ]);
+          const aBg = new Uint8Array(rdBgOnly.getMappedRange().slice(0));
+          const aSort = new Uint8Array(rdSort.getMappedRange().slice(0));
+          const aWboit = new Uint8Array(rdWboit.getMappedRange().slice(0));
+          const aIso = new Uint8Array(rdPktIso.getMappedRange().slice(0));
+          const aFull = new Uint8Array(rdPktFull.getMappedRange().slice(0));
+          rdBgOnly.unmap(); rdSort.unmap(); rdWboit.unmap(); rdPktIso.unmap(); rdPktFull.unmap();
+
+          let nGlassPx = 0, sWboit = 0, sIso = 0, sFull = 0, mWboit = 0, mIso = 0;
+          let sWboitAll = 0, sIsoAll = 0;
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const o = y * bpr4 + x * 4;
+              const isG = Math.abs(aSort[o] - aBg[o]) + Math.abs(aSort[o+1] - aBg[o+1]) + Math.abs(aSort[o+2] - aBg[o+2]) > 3;
+              const eW = ((aWboit[o]-aSort[o])**2 + (aWboit[o+1]-aSort[o+1])**2 + (aWboit[o+2]-aSort[o+2])**2) / (3 * 255 * 255);
+              const eI = ((aIso[o]-aSort[o])**2 + (aIso[o+1]-aSort[o+1])**2 + (aIso[o+2]-aSort[o+2])**2) / (3 * 255 * 255);
+              const eF = ((aFull[o]-aSort[o])**2 + (aFull[o+1]-aSort[o+1])**2 + (aFull[o+2]-aSort[o+2])**2) / (3 * 255 * 255);
+              sWboitAll += eW; sIsoAll += eI;
+              if (isG) {
+                nGlassPx++; sWboit += eW; sIso += eI; sFull += eF;
+                const dW = Math.max(Math.abs(aWboit[o]-aSort[o]), Math.abs(aWboit[o+1]-aSort[o+1]), Math.abs(aWboit[o+2]-aSort[o+2])) / 255;
+                const dI = Math.max(Math.abs(aIso[o]-aSort[o]), Math.abs(aIso[o+1]-aSort[o+1]), Math.abs(aIso[o+2]-aSort[o+2])) / 255;
+                if (dW > mWboit) mWboit = dW;
+                if (dI > mIso) mIso = dI;
+              }
+            }
+          }
+          const nPx = w * h;
+          allResults[setName][presetName] = {
+            preset: presetName, set: setName, w, h, nOpqPkts: nOpq, nGlassPkts: nGlass,
+            glassCoveragePct: +(100 * nGlassPx / nPx).toFixed(2),
+            triSortedGlassMs, triWboitGlassMs, pktOitIsoMs, pktOitFullMs,
+            wboitVsSorted: { glassRmse: +Math.sqrt(sWboit / Math.max(nGlassPx, 1)).toFixed(4), fullFrameRmse: +Math.sqrt(sWboitAll / nPx).toFixed(4), maxAbsErr: +mWboit.toFixed(4) },
+            pktOitIsoVsSorted: { glassRmse: +Math.sqrt(sIso / Math.max(nGlassPx, 1)).toFixed(4), fullFrameRmse: +Math.sqrt(sIsoAll / nPx).toFixed(4), maxAbsErr: +mIso.toFixed(4) },
+            pktOitFullVsSorted: { glassRmse: +Math.sqrt(sFull / Math.max(nGlassPx, 1)).toFixed(4) },
+          };
+        }
+        [oitPktBuf, oitUvBuf, oitGiBuf, oitEvalBuf, oitClipBuf, oitBoundsBuf].forEach(b => b.destroy());
+      }
+
+      nPkts = savedNPkts; cfgIsoBg = false;
+      $('viewMode').value = savedView; $('lanterns').checked = savedLan; applyPreset(savedPreset);
+      window.sponza.setFix(savedFix);
+      [compUbo, glassVboSort, glassVboUnsort, rdSort, rdWboit, rdPktIso, rdPktFull, rdBgOnly].forEach(b => b.destroy());
+      [bgLinTex, bgSortTex, accTex, revTex, outSortTex, outWboitTex, outBgTex].forEach(t => t.destroy());
+      if (!liveView) pausedLoop = false;
+      return allResults;
+    },
+    async runStep45() {
+      const presets = ['courtyard', 'colonnade', 'banners', 'gallery', 'bannerBack'];
+      const out = { step23_ds: {}, step5a_distCap: {}, step5b_fallthrough: {}, step5b_hashed: {} };
+      const base23 = { adaptive: true, clipSeed: true, discMul: 1.24, dsFix: false, alphaDistCap: false, fallthrough: false, hashedAlpha: false };
+      out.step23_bannerBack = await window.sponza.compare('bannerBack', base23);
+
+      // Step 4: double-sided accept + normal flip
+      const cfg4 = { ...base23, dsFix: true };
+      for (const p of presets) out.step23_ds[p] = await window.sponza.compare(p, cfg4);
+
+      // Step 5a: build-time masked-texel distance cap (zero draw cost)
+      const t5a = performance.now();
+      const cfg5a = { ...cfg4, alphaDistCap: true };
+      const info5a = window.sponza.setFix(cfg5a);
+      out.metaStep5a = { ...info5a, buildMs: Math.round(performance.now() - t5a) };
+      for (const p of presets) out.step5a_distCap[p] = await window.sponza.compare(p, cfg5a);
+
+      // Step 5b: draw-time 3-layer alpha cut-out fall-through (tile-gated)
+      const cfg5b = { ...cfg5a, fallthrough: true, hashedAlpha: false };
+      for (const p of presets) out.step5b_fallthrough[p] = await window.sponza.compare(p, cfg5b);
+
+      // Step 5b + Wyman & McGuire (2017) hashed alpha option on courtyard & banners
+      const cfg5bh = { ...cfg5a, fallthrough: true, hashedAlpha: true };
+      for (const p of ['courtyard', 'banners']) out.step5b_hashed[p] = await window.sponza.compare(p, cfg5bh);
+
+      window.sponza.setFix({ adaptive: false, clipSeed: false, discMul: 1.24, stFloor: 0.42, dsFix: false, alphaDistCap: false, fallthrough: false, hashedAlpha: false });
+      return out;
+    },
+    async runStep23() {
+      const presets = ['courtyard', 'colonnade', 'banners', 'gallery'];
+      const out = { step3Only: {}, step2Only: {}, step23: {}, step23_d105: {} };
+      const t0 = performance.now();
+      const info3 = window.sponza.setFix({ adaptive: false, clipSeed: true, discMul: 1.24, stFloor: 0.42 });
+      out.metaStep3 = { ...info3, buildMs: Math.round(performance.now() - t0) };
+      for (const p of presets) out.step3Only[p] = await window.sponza.compare(p, { adaptive: false, clipSeed: true, discMul: 1.24 });
+
+      const t1 = performance.now();
+      const info2 = window.sponza.setFix({ adaptive: true, clipSeed: false, discMul: 1.24 });
+      out.metaStep2 = { ...info2, buildMs: Math.round(performance.now() - t1) };
+      for (const p of presets) out.step2Only[p] = await window.sponza.compare(p, { adaptive: true, clipSeed: false, discMul: 1.24 });
+
+      const t2 = performance.now();
+      const info23 = window.sponza.setFix({ adaptive: true, clipSeed: true, discMul: 1.24 });
+      out.metaStep23 = { ...info23, buildMs: Math.round(performance.now() - t2) };
+      for (const p of presets) out.step23[p] = await window.sponza.compare(p, { adaptive: true, clipSeed: true, discMul: 1.24 });
+
+      for (const p of presets) out.step23_d105[p] = await window.sponza.compare(p, { adaptive: true, clipSeed: true, discMul: 1.05 });
+
+      // Restore baseline
+      window.sponza.setFix({ adaptive: false, clipSeed: false, discMul: 1.24, stFloor: 0.42 });
+      return out;
+    },
+    async runStep1() {
+      const presets = ['courtyard', 'colonnade', 'banners', 'gallery'];
+      const baseline = {}, probeDisc1 = {}, probeFloor01 = {}, probeAlphaSky = {};
+      for (const p of presets) {
+        baseline[p] = await window.sponza.compare(p, {});
+        probeDisc1[p] = await window.sponza.compare(p, { discMul: 1.0, skipBench: true });
+        probeFloor01[p] = await window.sponza.compare(p, { stFloor: 0.10, skipBench: true });
+        probeAlphaSky[p] = await window.sponza.compare(p, { alphaSky: true, skipBench: true });
+      }
+      return { baseline, probeDisc1, probeFloor01, probeAlphaSky };
+    },
   };
 
   let lastMs = performance.now(), fpsAcc = 0, fpsCnt = 0, fpsDisp = 0;
@@ -996,9 +2199,22 @@ async function start() {
     device.queue.submit([enc.finish()]);
 
     if (frameIdx % 15 === 0) {
-      const mLabel = ['Multi-Bounce GI', '1-Bounce GI', 'Direct Only', 'GI Bleed Only', 'Tile Heatmap', 'Plain Triangles'][+$('viewMode').value];
+      const mLabel = ['Multi-Bounce GI', '1-Bounce GI', 'Direct Only', 'GI Bleed Only', 'Tile Heatmap', 'Plain Triangles', 'Outlined Packet Discs', 'Split · Tri | Packets'][+$('viewMode').value] || 'View';
       setStatus(`${mLabel} · ${fpsDisp} FPS (${w}×${h})\n${nPkts.toLocaleString()} wave packets ← ${soup.nT.toLocaleString()} tris\nGI: ${NK.toLocaleString()} surfels · 32×16×24 DDA grid\nBuild: ${window.sponza.buildMs} ms`);
     }
+  }
+
+  // Optional URL switches for live inspection of Steps 2–5 fixes (default = untouched baseline!)
+  if (qs.get('adaptive') === '1' || qs.get('clips') === '1' || qs.get('discMul') || qs.get('ds') === '1' || qs.get('alphaCap') === '1' || qs.get('fallthrough') === '1') {
+    window.sponza.setFix({
+      adaptive: qs.get('adaptive') === '1',
+      clipSeed: qs.get('clips') === '1',
+      discMul: qs.get('discMul') ? +qs.get('discMul') : 1.24,
+      dsFix: qs.get('ds') === '1',
+      alphaDistCap: qs.get('alphaCap') === '1',
+      fallthrough: qs.get('fallthrough') === '1',
+      hashedAlpha: qs.get('hashed') === '1',
+    });
   }
 
   if (qs.get('bench') === '1') {
@@ -1009,6 +2225,42 @@ async function start() {
     const outObj = { buildMs: window.sponza.buildMs, results: window.__benchDone };
     $('benchOut').textContent = JSON.stringify(outObj, null, 2);
     console.log('SPONZA_BENCH:', JSON.stringify(outObj));
+  } else if (qs.get('compare') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Running Step 1 + 1b compare & probes across all 4 presets...';
+    await window.sponza.stepFrames(4, 1280, 800);
+    const step1 = await window.sponza.runStep1();
+    $('viewMode').value = '0'; applyPreset('courtyard'); giResetCount = 2; shadowDirty = true;
+    const defaultBench800p = await bench(1280, 800, 40);
+    window.__cmpDone = { step1, defaultBench800p };
+    $('benchOut').textContent = JSON.stringify(window.__cmpDone, null, 2);
+    console.log('SPONZA_STEP1:', JSON.stringify(window.__cmpDone));
+  } else if (qs.get('step23') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Running Step 2 & Step 3 ablation matrix across all 4 presets...';
+    await window.sponza.stepFrames(4, 1280, 800);
+    window.__step23Done = await window.sponza.runStep23();
+    $('benchOut').textContent = JSON.stringify(window.__step23Done, null, 2);
+    console.log('SPONZA_STEP23:', JSON.stringify(window.__step23Done));
+  } else if (qs.get('step45') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Running Step 4 + 5a + 5b ablation matrix across all 5 presets...';
+    await window.sponza.stepFrames(4, 1280, 800);
+    window.__step45Done = await window.sponza.runStep45();
+    $('benchOut').textContent = JSON.stringify(window.__step45Done, null, 2);
+    console.log('SPONZA_STEP45:', JSON.stringify(window.__step45Done));
+  } else if (qs.get('step6') === '1' || qs.get('glass')) {
+    const liveView = qs.get('glass') || null;
+    if (!liveView) {
+      $('benchOut').style.display = 'block';
+      $('benchOut').textContent = 'Running Step 6 real transparency benchmark (Sorted Ref vs WBOIT vs Wave-Packet OIT)...';
+    }
+    await window.sponza.stepFrames(2, 1280, 800);
+    window.__step6Done = await window.sponza.runStep6(1280, 800, liveView);
+    if (!liveView) {
+      $('benchOut').textContent = JSON.stringify(window.__step6Done, null, 2);
+      console.log('SPONZA_STEP6:', JSON.stringify(window.__step6Done));
+    }
   }
   requestAnimationFrame(loop);
 }
