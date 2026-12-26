@@ -19,7 +19,8 @@ All ball clips: `wild/balls.html?hideui=1` plus the options given. Camera throug
 | 6b | "Some of that speed was bought" | Card: "Far lights are grouped: no sharp shadows from them" | Card |
 | 7 | Matter | Three blobs fall, fuse and splash; let the torn edges show | Clip m1: `resonant/matter.html?hideui=1`, reset then record 6 s; then preset `split`, 5 s |
 | 8 | What this is not | Card, three lines: "No single technique is new" / "No triangle scene with the same lighting to compare" / "One computer, one run each" | Card |
-| 9 | Close | Links card: github.com/Pryme8/perception-rendering-lab and the Pages site; credit "Andrew V. Butt Sr., aka Pryme8"; "Built with AI agents; measurements re-run before reporting". b1 behind | Card |
+| 9a | Close: "You do not have to take our word" | Screen capture of the README section "Reproduce the numbers", then the console running `balls.accuracy` and printing 0.0234 | To record |
+| 9 | Close: "The links are below" | Links card: github.com/Pryme8/perception-rendering-lab and the Pages site; credit "Andrew V. Butt Sr., aka Pryme8"; "Built with AI agents; measurements re-run before reporting". b1 behind | Card |
 
 ## Scaling clips and their counter cards (section 5)
 

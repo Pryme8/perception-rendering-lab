@@ -1,7 +1,7 @@
 # Ball scene film, narration draft 1. One sentence a line, the format scripts/narration_svp.py in FLMaestro reads.
 # [pause S] on its own line waits S seconds. Lines starting with # are notes, not spoken.
 # Numbers come from PAPER_NOTES.md, "Ball scene at scale and packet matter" and its correction (2026-12-25).
-# About 520 words: near three and a half minutes with the pauses.
+# About 560 words: near three and three quarter minutes with the pauses.
 
 # --- 1. Cold open
 Sixteen thousand objects.
@@ -76,5 +76,8 @@ These are measurements from one computer.
 [pause 1.5]
 
 # --- 9. Close
+You do not have to take our word for any of this.
 Everything is public, and it runs in a web browser.
+The page that lists each number also lists the command that produced it.
+Run it on your own machine, and if your result disagrees with ours, tell us.
 The links are below.

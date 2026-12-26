@@ -185,6 +185,28 @@ from localhost; opening the files directly disables WebGPU.
 Codec scripts (Node): `node thread/rd_compare.mjs` (RSI5 against Draco and the re-sampling baselines on
 generated shapes), `node thread/subdiv_compress.mjs`, `node thread/advanced_compress.mjs`.
 
+## Reproduce the numbers
+
+You do not have to take the figures on this page on trust. Start the server as above, open the page in
+Chrome or Edge, open the developer console (F12) and paste the call. Keep the tab visible and leave the page
+alone while it runs; a hidden tab or a click during a run changes the result. Your GPU will give different
+times; the accuracy and stability figures should match.
+
+| Figure on this page | Page | Call |
+|---|---|---|
+| Ball scene timing, one row | `wild/balls.html` | `await balls.benchOne(16384, 1024, 'auto', [[1280,800],[1920,1080]], 40, null, {mix:'balls', morph:'some'})` (change the first two numbers for other rows) |
+| Ball scene timing, whole table | `wild/balls.html?scalebench=1` | runs by itself and prints the table on the page; takes several minutes |
+| Ball scene accuracy, 0.023 | `wild/balls.html` | `await balls.accuracy(16384, 1280, 800, 64, null, {mix:'balls', morph:'some', lights:1024})` then read `rms01` |
+| Ball scene stability, 600 frames | `wild/balls.html` | `await balls.stability(16384, 600, 640, 400, null, {mix:'balls', morph:'some', lights:1024})` |
+| Packet matter timing | `resonant/matter.html` | `await matter.benchSingle(16384, 1280, 800, 0)` |
+| Gaze-dependent detail | `resonant/engine.html` | `await eng.fovCompare(1920, 1080)` and `await eng.statCompare(1920, 1080)` |
+| RSI5 against Draco | Node | `node thread/rd_compare.mjs` (the scan rows need the files named in `thread/scan_cases.mjs`) |
+
+Times are GPU timestamp queries, medians of 40 frames, not frame rate. The 262,144-body row needs about
+504 MB of GPU buffers and will fail on a GPU or browser that allows less. If you get a number that disagrees
+with this page, please open an issue with your GPU, browser and the output: that is the most useful thing
+anyone can send us.
+
 ## Repository
 
 `main` holds the merged state of every method; each method also has a branch `method/<name>`. Measurements,
