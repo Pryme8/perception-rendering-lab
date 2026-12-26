@@ -3,6 +3,9 @@
 //
 //   node thread/self_similarity.mjs            (bunny, armadillo: see scan_cases.mjs for the files; facade is generated)
 //   SS_BITS=14 node thread/self_similarity.mjs (quantisation step = bounding-box diagonal / 2^bits, default 12)
+//   SS_MODELS=town,bunny SS_LEVELS=0.01,0.025,0.05 SS_MS=8e6 node thread/self_similarity.mjs
+//     (the town is Hill Valley, fetched into memory from babylonjs.com as the demos do, 60 MB, cropped as in the engine;
+//      its flat patches, those within one step of a plane, are counted and left out of the scores)
 //
 // Method. Each model is sampled with 2 million points on its triangles. Patches are discs of radius 2.5%, 5%, 10% and
 // 20% of the bounding-box diagonal around farthest-point-sampled centres. A patch is a height field over its tangent
@@ -23,8 +26,8 @@
 // height fields cannot represent folded patches (those with under 90% of cells filled are dropped); one grid size.
 import { loadScans } from './scan_cases.mjs';
 
-const G = 16, NROT = 16, NVAR = NROT * 2, LEVELS = [0.025, 0.05, 0.1, 0.2], BITS = +process.env.SS_BITS || 12;
-const TMAX = 300, KMAX = 1500, MS = 2e6, SCALE_BITS = 10, COEF_BITS = 12, SHIFT_BITS = 12, TOP = 3;
+const G = 16, NROT = 16, NVAR = NROT * 2, LEVELS = (process.env.SS_LEVELS || '0.025,0.05,0.1,0.2').split(',').map(Number), BITS = +process.env.SS_BITS || 12;
+const TMAX = 300, KMAX = 1500, MS = +process.env.SS_MS || 2e6, SCALE_BITS = 10, COEF_BITS = 12, SHIFT_BITS = 12, TOP = 3;
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
 // ---- grid cells inside the disc, mirror permutation, orthonormal polynomial basis
@@ -56,6 +59,21 @@ function facade() {
   for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { const o = (j * (n + 1) + i) * 3, x = i / n * 2 - 1, y = j / n * 2 - 1; pos[o] = x; pos[o + 1] = y; pos[o + 2] = f(x, y); }
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1; tris.push(a, b, d, a, d, c); }
   return { label: `Generated facade, 36 repeated windows (${(n + 1) * (n + 1)} vertices)`, mesh: { pos, tris: Uint32Array.from(tris) } };
+}
+
+// ---- Hill Valley as a triangle soup, placed and cropped as resonant/engine.html does
+async function town() {
+  const data = await (await fetch('https://www.babylonjs.com/Scenes/hillvalley/HillValley.babylon')).json(), crop = [-85, -2, -45, 60, 30, 45], pos = [];
+  const quat = (rx, ry, rz) => { const cy = Math.cos(ry * .5), sy = Math.sin(ry * .5), cp = Math.cos(rx * .5), sp = Math.sin(rx * .5), cr = Math.cos(rz * .5), sr = Math.sin(rz * .5); return [cy * sp * cr + sy * cp * sr, sy * cp * cr - cy * sp * sr, cy * cp * sr - sy * sp * cr, cy * cp * cr + sy * sp * sr]; };
+  const rot = (q, v) => { const [x, y, z, w] = q, tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]); return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx]; };
+  for (const m of data.meshes ?? []) {
+    if (!m.positions?.length || !m.indices?.length || m.isEnabled === false || m.isVisible === false || /sky/i.test(m.name || '')) continue;
+    const tr = m.position ?? [0, 0, 0], sc = m.scaling ?? [1, 1, 1], rq = m.rotationQuaternion ?? quat(...(m.rotation ?? [0, 0, 0])), mp = m.positions, idx = m.indices;
+    const X = i => { const v = rot(rq, [mp[i * 3] * sc[0], mp[i * 3 + 1] * sc[1], mp[i * 3 + 2] * sc[2]]); return [v[0] + tr[0], v[1] + tr[1], v[2] + tr[2]]; };
+    for (let q = 0; q + 2 < idx.length; q += 3) { const a = X(idx[q]), b = X(idx[q + 1]), c = X(idx[q + 2]), gx = (a[0] + b[0] + c[0]) / 3, gy = (a[1] + b[1] + c[1]) / 3, gz = (a[2] + b[2] + c[2]) / 3;
+      if (gx <= crop[0] || gx >= crop[3] || gy <= crop[1] || gy >= crop[4] || gz <= crop[2] || gz >= crop[5]) continue; pos.push(...a, ...b, ...c); }
+  }
+  return { label: `Hill Valley town (${pos.length / 9} triangles)`, skipFlat: true, mesh: { pos: Float64Array.from(pos), tris: Uint32Array.from({ length: pos.length / 3 }, (_, i) => i) } };
 }
 
 // ---- sample the triangles, hash the samples, pick patch centres, build patches
@@ -123,7 +141,7 @@ function prepare(model, seed) {
     build(x, y, z, F, r, k % NROT, k % NROT + 1, (kk, rw, f) => { cv2 = f; project(rw, 0, tmp, 0, nb); });
     if (k >= NROT) for (let e = 0; e < D; e++) out[mirror[e]] = tmp[e]; else out.set(tmp); return cv2; };
   const norms = v => v.map(a => { const o = new Float64Array(NVAR); for (let k = 0; k < NVAR; k++) { let s = 0; for (let e = 0; e < D; e++) s += a[k * D + e] ** 2; o[k] = s; } return o; });
-  return { label: model.label, diag, area, centre, rad, lev, cover, vp, vq, np: norms(vp), nq: norms(vq), n: centre.length, shifted };
+  return { label: model.label, skipFlat: !!model.skipFlat, diag, area, centre, rad, lev, cover, vp, vq, np: norms(vp), nq: norms(vq), n: centre.length, shifted };
 }
 
 // ---- best reference for one target vector: the TOP patches by fixed-position score, each refined in position
@@ -157,7 +175,10 @@ function measure(tgt, other) {
   console.log('  size  targets | left-over height RMS, median, % of the patch\'s own   | rebuilt within one step, %  | bits per sample, side information included');
   console.log('   %diag        | own ref  other ref  quadratic  own+quad  other+quad | own ref  quadratic  own+quad | A neigh   B own   Bd own  B other  C quad   D own+q  D other+q');
   for (let L = 0; L < LEVELS.length; L++) {
-    const ids = []; for (let i = 0; i < tgt.n && ids.length < TMAX; i++) if (tgt.lev[i] === L && tgt.cover[i] >= .9) ids.push(i);
+    const ids = []; let flat = 0, seen = 0;
+    for (let i = 0; i < tgt.n && ids.length < TMAX; i++) { if (tgt.lev[i] !== L || tgt.cover[i] < .9) continue; seen++;
+      if (tgt.skipFlat && Math.sqrt(tgt.np[i][0] / D) < tgt.diag / 2 ** BITS / tgt.rad[i]) { flat++; continue; } ids.push(i); }
+    if (tgt.skipFlat) console.log(`  ${(LEVELS[L] * 100).toFixed(1)}%: ${flat} of ${seen} patches looked at are flat to within one step and are left out`);
     const step = tgt.diag / 2 ** BITS, sy = { A: [], B: [], Bd: [], Bo: [], C: [], Dd: [], Do: [] }, rat = { own: [], oth: [], quad: [], ownq: [], othq: [] }, within = { own: 0, quad: 0, ownq: 0 };
     const q = new Int32Array(D), nOwn = tgt.cover.filter(c => c >= .9).length, nOth = other.cover.filter(c => c >= .9).length;
     for (const i of ids) {
@@ -180,7 +201,8 @@ function measure(tgt, other) {
 }
 
 const t0 = performance.now(), which = (process.env.SS_MODELS || 'bunny,armadillo,facade').split(',');
-const src = { facade: () => facade() }; for (const s of loadScans(which.filter(w => w !== 'facade'), 1)) src[s.label.includes('bunny') ? 'bunny' : 'armadillo'] = () => s;
+const src = { facade: () => facade() }; if (which.includes('town')) { const t = await town(); src.town = () => t; }
+for (const s of loadScans(which.filter(w => w !== 'facade' && w !== 'town'), 1)) src[s.label.includes('bunny') ? 'bunny' : 'armadillo'] = () => s;
 const prep = {}; for (const w of which) { prep[w] = prepare(src[w](), 11 + which.indexOf(w)); console.log(`prepared ${w}: ${prep[w].n} patches, ${D} samples a patch, ${((performance.now() - t0) / 1000).toFixed(0)} s`); }
-for (const w of which) measure(prep[w], prep[which.find(o => o !== w && o !== 'facade') || which.find(o => o !== w) || w]);
+for (const w of which) measure(prep[w], prep[which.find(o => o !== w && o !== 'facade' && o !== 'town') || which.find(o => o !== w) || w]);
 console.log(`\n${((performance.now() - t0) / 1000).toFixed(0)} s`);
