@@ -119,3 +119,5 @@ Correction and figures, 2026-12-25 (orchestrator): ball scene accuracy at 16,384
 
 Film material, 2026-12-25 (second agent, hand-off 19; re-run by the orchestrator): `balls.showCompare(mode)` and `?glow=` added to `wild/balls.html`; default-path timing and accuracy unchanged on the orchestrator`s run (13.6 ms, 0.0234). Ten clips for the ball scene film are in the git-ignored `paper/video/footage/`, listed in `paper/video/balls/SHOTS.md`; the README has a "Reproduce the numbers" section. Not recorded: the README-and-console shot, diagrams and cards. The film is not cut.
 
+Ball scene film, first cut, 2026-12-25 (orchestrator): `paper/video/footage/balls/ball-scene-film.mp4` (git-ignored), 3 min 26 s, built in MusicMachine by `paper/video/balls/prep.py`, `voice.py` and `film.py`. Checked by still frames and loudness only; not watched end to end with sound, and not published.
+

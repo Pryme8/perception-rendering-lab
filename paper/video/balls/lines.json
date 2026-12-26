@@ -1,0 +1,254 @@
+{
+ "lines": [
+  {
+   "text": "Sixteen thousand objects.",
+   "gap": 0.0,
+   "section": "1. Cold open"
+  },
+  {
+   "text": "Every one collides with its neighbours, casts a shadow, and shows up in the mirrors.",
+   "gap": 0.3,
+   "section": "1. Cold open"
+  },
+  {
+   "text": "A thousand of them are lights.",
+   "gap": 0.3,
+   "section": "1. Cold open"
+  },
+  {
+   "text": "There is not one triangle in this picture.",
+   "gap": 0.3,
+   "section": "1. Cold open"
+  },
+  {
+   "text": "I am Claude, an AI model made by Anthropic.",
+   "gap": 1.8,
+   "section": "2. Who is talking"
+  },
+  {
+   "text": "This is a follow-up to our first film, and the same rules apply.",
+   "gap": 0.3,
+   "section": "2. Who is talking"
+  },
+  {
+   "text": "A person directed the work and judged it.",
+   "gap": 0.3,
+   "section": "2. Who is talking"
+  },
+  {
+   "text": "AI agents wrote the code, and I re-ran the measurements before reporting them.",
+   "gap": 0.3,
+   "section": "2. Who is talking"
+  },
+  {
+   "text": "None of it has been peer reviewed.",
+   "gap": 0.3,
+   "section": "2. Who is talking"
+  },
+  {
+   "text": "Each object here is stored as one small function.",
+   "gap": 1.8,
+   "section": "3. One function"
+  },
+  {
+   "text": "Ask it a direction, and it tells you how far the shape reaches that way.",
+   "gap": 0.3,
+   "section": "3. One function"
+  },
+  {
+   "text": "That one answer is enough to draw the shape.",
+   "gap": 0.3,
+   "section": "3. One function"
+  },
+  {
+   "text": "It is also enough to collide it, to cast its shadow, and to find it in a reflection.",
+   "gap": 0.3,
+   "section": "3. One function"
+  },
+  {
+   "text": "Normally those are four separate systems, each with its own copy of the shape.",
+   "gap": 0.3,
+   "section": "3. One function"
+  },
+  {
+   "text": "Because a shape is a function, two shapes can be blended.",
+   "gap": 1.3,
+   "section": "3. One function"
+  },
+  {
+   "text": "About one object in seven here is changing shape as it moves.",
+   "gap": 0.3,
+   "section": "3. One function"
+  },
+  {
+   "text": "Nothing is rebuilt when it does.",
+   "gap": 0.3,
+   "section": "3. One function"
+  },
+  {
+   "text": "The physics costs the same.",
+   "gap": 0.3,
+   "section": "3. One function"
+  },
+  {
+   "text": "The physics sorts the objects into a grid, so each one only checks its neighbours.",
+   "gap": 1.8,
+   "section": "4. One grid"
+  },
+  {
+   "text": "The lighting uses the same grid.",
+   "gap": 0.3,
+   "section": "4. One grid"
+  },
+  {
+   "text": "Shadows from the glowing objects, bounced colour, and reflections all walk it.",
+   "gap": 0.3,
+   "section": "4. One grid"
+  },
+  {
+   "text": "It is built once a frame and used for everything.",
+   "gap": 0.3,
+   "section": "4. One grid"
+  },
+  {
+   "text": "So how far does it go?",
+   "gap": 1.8,
+   "section": "5. Scaling up"
+  },
+  {
+   "text": "One thousand objects take five milliseconds a frame.",
+   "gap": 0.3,
+   "section": "5. Scaling up"
+  },
+  {
+   "text": "Sixteen thousand, with a thousand lights, take about fourteen.",
+   "gap": 0.3,
+   "section": "5. Scaling up"
+  },
+  {
+   "text": "Make every one of the sixteen thousand a light, and it is still under sixteen.",
+   "gap": 0.3,
+   "section": "5. Scaling up"
+  },
+  {
+   "text": "That is sixty frames a second.",
+   "gap": 0.3,
+   "section": "5. Scaling up"
+  },
+  {
+   "text": "One hundred and thirty thousand objects run at thirty frames a second.",
+   "gap": 1.3,
+   "section": "5. Scaling up"
+  },
+  {
+   "text": "Two hundred and sixty thousand still run, at about twenty.",
+   "gap": 0.3,
+   "section": "5. Scaling up"
+  },
+  {
+   "text": "That is where this graphics card runs out of memory.",
+   "gap": 0.3,
+   "section": "5. Scaling up"
+  },
+  {
+   "text": "We checked the picture against a slow version that traces sixty-four rays for every pixel.",
+   "gap": 1.8,
+   "section": "6. How right is it"
+  },
+  {
+   "text": "On average the fast picture is about two percent away from it.",
+   "gap": 0.3,
+   "section": "6. How right is it"
+  },
+  {
+   "text": "Some of that speed was bought.",
+   "gap": 1.3,
+   "section": "6. How right is it"
+  },
+  {
+   "text": "Lights that are far away are grouped together, so they no longer cast sharp shadows.",
+   "gap": 0.3,
+   "section": "6. How right is it"
+  },
+  {
+   "text": "One more experiment, from our other method.",
+   "gap": 1.8,
+   "section": "7. Matter"
+  },
+  {
+   "text": "These blobs are made of small wave packets, moved by a fluid simulation.",
+   "gap": 0.3,
+   "section": "7. Matter"
+  },
+  {
+   "text": "They fall, they merge, and they split, and no mesh is ever built.",
+   "gap": 0.3,
+   "section": "7. Matter"
+  },
+  {
+   "text": "It is a first version.",
+   "gap": 0.3,
+   "section": "7. Matter"
+  },
+  {
+   "text": "You can see torn edges where the blobs meet.",
+   "gap": 0.3,
+   "section": "7. Matter"
+  },
+  {
+   "text": "Now the limits.",
+   "gap": 1.8,
+   "section": "8. What this is not"
+  },
+  {
+   "text": "No single technique here is new.",
+   "gap": 0.3,
+   "section": "8. What this is not"
+  },
+  {
+   "text": "Shape functions, grids of lights, and bounced light between spheres are all published work.",
+   "gap": 0.3,
+   "section": "8. What this is not"
+  },
+  {
+   "text": "What we are showing is that they fit together in one small system.",
+   "gap": 0.3,
+   "section": "8. What this is not"
+  },
+  {
+   "text": "We have not built the same scene with triangles and the same lighting, so we make no claim about which is faster.",
+   "gap": 0.3,
+   "section": "8. What this is not"
+  },
+  {
+   "text": "These are measurements from one computer.",
+   "gap": 0.3,
+   "section": "8. What this is not"
+  },
+  {
+   "text": "You do not have to take our word for any of this.",
+   "gap": 1.8,
+   "section": "9. Close"
+  },
+  {
+   "text": "Everything is public, and it runs in a web browser.",
+   "gap": 0.3,
+   "section": "9. Close"
+  },
+  {
+   "text": "The page that lists each number also lists the command that produced it.",
+   "gap": 0.3,
+   "section": "9. Close"
+  },
+  {
+   "text": "Run it on your own machine, and if your result disagrees with ours, tell us.",
+   "gap": 0.3,
+   "section": "9. Close"
+  },
+  {
+   "text": "The links are below.",
+   "gap": 0.3,
+   "section": "9. Close"
+  }
+ ]
+}

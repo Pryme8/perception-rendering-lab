@@ -1,0 +1,5982 @@
+{
+  "name": "untitled",
+  "tempo": 60.0,
+  "time_sig": [
+    4,
+    4
+  ],
+  "sample_rate": 48000,
+  "markers": [],
+  "tracks": [
+    {
+      "name": "Backing",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\backing2.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 0.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "bed": {
+          "length": 206.338,
+          "notes": [
+            [
+              0.0,
+              206.338,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "bed",
+          "start": 0.0
+        }
+      ],
+      "automation": []
+    },
+    {
+      "name": "Narration 1",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l001-d15e5929.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Sixteen thousand objects.": {
+          "length": 1.636542,
+          "notes": [
+            [
+              0.0,
+              1.636542,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Sixteen thousand objects.",
+          "start": 1.2
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 2",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l002-664a9951.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Every one collides with its…": {
+          "length": 4.705375,
+          "notes": [
+            [
+              0.0,
+              4.705375,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Every one collides with its…",
+          "start": 3.136542
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 3",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l003-098b0715.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "A thousand of them are…": {
+          "length": 1.65025,
+          "notes": [
+            [
+              0.0,
+              1.65025,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "A thousand of them are…",
+          "start": 8.141917
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 4",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l004-fdb07fc9.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "There is not one triangle in…": {
+          "length": 2.280333,
+          "notes": [
+            [
+              0.0,
+              2.280333,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "There is not one triangle in…",
+          "start": 10.092167
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 5",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l005-5cb09bf1.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "I am Claude, an AI model made…": {
+          "length": 3.354042,
+          "notes": [
+            [
+              0.0,
+              3.354042,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "I am Claude, an AI model made…",
+          "start": 14.1725
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 6",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l006-5d86ead5.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "This is a follow-up to our…": {
+          "length": 3.89275,
+          "notes": [
+            [
+              0.0,
+              3.89275,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "This is a follow-up to our…",
+          "start": 17.826542
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 7",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l007-5f9eaa39.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "A person directed the work…": {
+          "length": 2.334833,
+          "notes": [
+            [
+              0.0,
+              2.334833,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "A person directed the work…",
+          "start": 22.019292
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 8",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l008-5fab5f35.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "AI agents wrote the code, and…": {
+          "length": 4.788833,
+          "notes": [
+            [
+              0.0,
+              4.788833,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "AI agents wrote the code, and…",
+          "start": 24.654125
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 9",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l009-6fbd6135.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "None of it has been peer…": {
+          "length": 1.861458,
+          "notes": [
+            [
+              0.0,
+              1.861458,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "None of it has been peer…",
+          "start": 29.742958
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 10",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l010-7f06aeb9.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Each object here is stored as…": {
+          "length": 3.092542,
+          "notes": [
+            [
+              0.0,
+              3.092542,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Each object here is stored as…",
+          "start": 33.404416
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 11",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l011-a07e1dcd.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Ask it a direction, and it…": {
+          "length": 4.097833,
+          "notes": [
+            [
+              0.0,
+              4.097833,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Ask it a direction, and it…",
+          "start": 36.796958
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 12",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l012-d4bc3859.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "That one answer is enough to…": {
+          "length": 2.581583,
+          "notes": [
+            [
+              0.0,
+              2.581583,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "That one answer is enough to…",
+          "start": 41.194791
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 13",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l013-b4cf6805.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "It is also enough to collide…": {
+          "length": 5.185125,
+          "notes": [
+            [
+              0.0,
+              5.185125,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "It is also enough to collide…",
+          "start": 44.076374
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 14",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l014-95613635.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Normally those are four…": {
+          "length": 4.808375,
+          "notes": [
+            [
+              0.0,
+              4.808375,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Normally those are four…",
+          "start": 49.561499
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 15",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l015-e8202529.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Because a shape is a…": {
+          "length": 3.212,
+          "notes": [
+            [
+              0.0,
+              3.212,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Because a shape is a…",
+          "start": 55.669874
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 16",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l016-1deea6d5.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "About one object in seven…": {
+          "length": 4.179833,
+          "notes": [
+            [
+              0.0,
+              4.179833,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "About one object in seven…",
+          "start": 59.181874
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 17",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l017-0a15493d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Nothing is rebuilt when it…": {
+          "length": 1.8015,
+          "notes": [
+            [
+              0.0,
+              1.8015,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Nothing is rebuilt when it…",
+          "start": 63.661707
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 18",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l018-c35cb3d5.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "The physics costs the same.": {
+          "length": 1.587208,
+          "notes": [
+            [
+              0.0,
+              1.587208,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "The physics costs the same.",
+          "start": 65.763207
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 19",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l019-c7b24471.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "The physics sorts the objects…": {
+          "length": 4.99475,
+          "notes": [
+            [
+              0.0,
+              4.99475,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "The physics sorts the objects…",
+          "start": 69.150415
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 20",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l020-9d56b82d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "The lighting uses the same…": {
+          "length": 1.996167,
+          "notes": [
+            [
+              0.0,
+              1.996167,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "The lighting uses the same…",
+          "start": 74.445165
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 21",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l021-fff68cbd.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Shadows from the glowing…": {
+          "length": 4.605458,
+          "notes": [
+            [
+              0.0,
+              4.605458,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Shadows from the glowing…",
+          "start": 76.741332
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 22",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l022-7044897d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "It is built once a frame and…": {
+          "length": 3.053958,
+          "notes": [
+            [
+              0.0,
+              3.053958,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "It is built once a frame and…",
+          "start": 81.64679
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 23",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l023-58ea2d51.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "So how far does it go?": {
+          "length": 1.433375,
+          "notes": [
+            [
+              0.0,
+              1.433375,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "So how far does it go?",
+          "start": 86.500748
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 24",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l024-89b6834d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "One thousand objects take…": {
+          "length": 3.19475,
+          "notes": [
+            [
+              0.0,
+              3.19475,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "One thousand objects take…",
+          "start": 88.234123
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 25",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l025-a5e346c1.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Sixteen thousand, with a…": {
+          "length": 3.739625,
+          "notes": [
+            [
+              0.0,
+              3.739625,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Sixteen thousand, with a…",
+          "start": 91.728873
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 26",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l026-23d06845.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Make every one of the sixteen…": {
+          "length": 4.601708,
+          "notes": [
+            [
+              0.0,
+              4.601708,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Make every one of the sixteen…",
+          "start": 95.768498
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 27",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l027-decfea2d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "That is sixty frames a…": {
+          "length": 1.801167,
+          "notes": [
+            [
+              0.0,
+              1.801167,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "That is sixty frames a…",
+          "start": 100.670206
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 28",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l028-fdacda99.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "One hundred and thirty…": {
+          "length": 4.238375,
+          "notes": [
+            [
+              0.0,
+              4.238375,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "One hundred and thirty…",
+          "start": 103.771373
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 29",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l029-1c842265.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Two hundred and sixty…": {
+          "length": 3.648417,
+          "notes": [
+            [
+              0.0,
+              3.648417,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Two hundred and sixty…",
+          "start": 108.309748
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 30",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l030-03eeecb1.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "That is where this graphics…": {
+          "length": 3.033875,
+          "notes": [
+            [
+              0.0,
+              3.033875,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "That is where this graphics…",
+          "start": 112.258165
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 31",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l031-dfe05825.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "We checked the picture…": {
+          "length": 5.542083,
+          "notes": [
+            [
+              0.0,
+              5.542083,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "We checked the picture…",
+          "start": 117.09204
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 32",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l032-96bc630d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "On average the fast picture…": {
+          "length": 3.721208,
+          "notes": [
+            [
+              0.0,
+              3.721208,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "On average the fast picture…",
+          "start": 122.934123
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 33",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l033-b88b338d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Some of that speed was…": {
+          "length": 1.550917,
+          "notes": [
+            [
+              0.0,
+              1.550917,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Some of that speed was…",
+          "start": 127.955331
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 34",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l034-d9c27b7d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Lights that are far away are…": {
+          "length": 4.980125,
+          "notes": [
+            [
+              0.0,
+              4.980125,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Lights that are far away are…",
+          "start": 129.806248
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 35",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l035-d326c655.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "One more experiment, from our…": {
+          "length": 2.461833,
+          "notes": [
+            [
+              0.0,
+              2.461833,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "One more experiment, from our…",
+          "start": 136.586373
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 36",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l036-7dd41035.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "These blobs are made of small…": {
+          "length": 4.849083,
+          "notes": [
+            [
+              0.0,
+              4.849083,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "These blobs are made of small…",
+          "start": 139.348206
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 37",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l037-9cf01ae5.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "They fall, they merge, and…": {
+          "length": 3.729083,
+          "notes": [
+            [
+              0.0,
+              3.729083,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "They fall, they merge, and…",
+          "start": 144.497289
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 38",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l038-8fa9a12d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "It is a first version.": {
+          "length": 1.356375,
+          "notes": [
+            [
+              0.0,
+              1.356375,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "It is a first version.",
+          "start": 148.526372
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 39",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l039-f2f369d1.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "You can see torn edges where…": {
+          "length": 2.562125,
+          "notes": [
+            [
+              0.0,
+              2.562125,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "You can see torn edges where…",
+          "start": 150.182747
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 40",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l040-4384e0e9.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Now the limits.": {
+          "length": 1.034542,
+          "notes": [
+            [
+              0.0,
+              1.034542,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Now the limits.",
+          "start": 154.544872
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 41",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l041-22596355.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "No single technique here is…": {
+          "length": 1.948917,
+          "notes": [
+            [
+              0.0,
+              1.948917,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "No single technique here is…",
+          "start": 155.879414
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 42",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l042-738ee219.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Shape functions, grids of…": {
+          "length": 5.223583,
+          "notes": [
+            [
+              0.0,
+              5.223583,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Shape functions, grids of…",
+          "start": 158.128331
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 43",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l043-dd8c1559.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "What we are showing is that…": {
+          "length": 3.75675,
+          "notes": [
+            [
+              0.0,
+              3.75675,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "What we are showing is that…",
+          "start": 163.651914
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 44",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l044-72fe9efd.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "We have not built the same…": {
+          "length": 6.573042,
+          "notes": [
+            [
+              0.0,
+              6.573042,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "We have not built the same…",
+          "start": 167.708664
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 45",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l045-0b3840e9.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "These are measurements from…": {
+          "length": 2.225958,
+          "notes": [
+            [
+              0.0,
+              2.225958,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "These are measurements from…",
+          "start": 174.581706
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 46",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l046-1a8b2be5.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "You do not have to take our…": {
+          "length": 2.481125,
+          "notes": [
+            [
+              0.0,
+              2.481125,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "You do not have to take our…",
+          "start": 178.607664
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 47",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l047-854f3be9.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Everything is public, and it…": {
+          "length": 3.291333,
+          "notes": [
+            [
+              0.0,
+              3.291333,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Everything is public, and it…",
+          "start": 181.388789
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 48",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l048-04c3b141.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "The page that lists each…": {
+          "length": 4.122042,
+          "notes": [
+            [
+              0.0,
+              4.122042,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "The page that lists each…",
+          "start": 184.980122
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 49",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l049-02572d41.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Run it on your own machine,…": {
+          "length": 4.4195,
+          "notes": [
+            [
+              0.0,
+              4.4195,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Run it on your own machine,…",
+          "start": 189.402164
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 50",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l050-5b29354d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "The links are below.": {
+          "length": 1.21625,
+          "notes": [
+            [
+              0.0,
+              1.21625,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "The links are below.",
+          "start": 194.121664
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    }
+  ],
+  "buses": [
+    {
+      "name": "Narration",
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false
+    }
+  ],
+  "master": {
+    "volume_db": 0.0,
+    "effects": []
+  },
+  "modulation": {
+    "automation": [
+      {
+        "name": "Narration duck",
+        "points": [
+          [
+            0.0,
+            0.5
+          ],
+          [
+            1.05,
+            0.5
+          ],
+          [
+            1.2,
+            0.0
+          ],
+          [
+            12.3725,
+            0.0
+          ],
+          [
+            12.9725,
+            0.5
+          ],
+          [
+            14.0225,
+            0.5
+          ],
+          [
+            14.1725,
+            0.0
+          ],
+          [
+            31.604416,
+            0.0
+          ],
+          [
+            32.204416,
+            0.5
+          ],
+          [
+            33.254416,
+            0.5
+          ],
+          [
+            33.404416,
+            0.0
+          ],
+          [
+            54.369874,
+            0.0
+          ],
+          [
+            54.969874,
+            0.5
+          ],
+          [
+            55.519874,
+            0.5
+          ],
+          [
+            55.669874,
+            0.0
+          ],
+          [
+            67.350415,
+            0.0
+          ],
+          [
+            67.950415,
+            0.5
+          ],
+          [
+            69.000415,
+            0.5
+          ],
+          [
+            69.150415,
+            0.0
+          ],
+          [
+            84.700748,
+            0.0
+          ],
+          [
+            85.300748,
+            0.5
+          ],
+          [
+            86.350748,
+            0.5
+          ],
+          [
+            86.500748,
+            0.0
+          ],
+          [
+            102.471373,
+            0.0
+          ],
+          [
+            103.071373,
+            0.5
+          ],
+          [
+            103.621373,
+            0.5
+          ],
+          [
+            103.771373,
+            0.0
+          ],
+          [
+            115.29204,
+            0.0
+          ],
+          [
+            115.89204,
+            0.5
+          ],
+          [
+            116.94204,
+            0.5
+          ],
+          [
+            117.09204,
+            0.0
+          ],
+          [
+            126.655331,
+            0.0
+          ],
+          [
+            127.255331,
+            0.5
+          ],
+          [
+            127.805331,
+            0.5
+          ],
+          [
+            127.955331,
+            0.0
+          ],
+          [
+            134.786373,
+            0.0
+          ],
+          [
+            135.386373,
+            0.5
+          ],
+          [
+            136.436373,
+            0.5
+          ],
+          [
+            136.586373,
+            0.0
+          ],
+          [
+            152.744872,
+            0.0
+          ],
+          [
+            153.344872,
+            0.5
+          ],
+          [
+            154.394872,
+            0.5
+          ],
+          [
+            154.544872,
+            0.0
+          ],
+          [
+            176.807664,
+            0.0
+          ],
+          [
+            177.407664,
+            0.5
+          ],
+          [
+            178.457664,
+            0.5
+          ],
+          [
+            178.607664,
+            0.0
+          ],
+          [
+            195.337914,
+            0.0
+          ],
+          [
+            195.937914,
+            0.5
+          ]
+        ],
+        "placements": [
+          {
+            "start": 0.0,
+            "offset": 0.0
+          }
+        ],
+        "target": "track:Backing/volume",
+        "min": -6.0,
+        "max": 6.0,
+        "curve": "linear",
+        "mode": "add"
+      }
+    ],
+    "controllers": [],
+    "links": []
+  },
+  "video": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30.0,
+    "media": [
+      {
+        "name": "b1-balls-open",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\mp4\\b1-balls-open.mp4",
+        "seconds": 13.9,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "b2-balls-closeup",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\mp4\\b2-balls-closeup.mp4",
+        "seconds": 11.933333,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "b3-balls-1k",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\mp4\\b3-balls-1k.mp4",
+        "seconds": 5.933333,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "b4-balls-16k",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\mp4\\b4-balls-16k.mp4",
+        "seconds": 5.933333,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "b5b-balls-16k-allglow-glow012",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\mp4\\b5b-balls-16k-allglow-glow012.mp4",
+        "seconds": 5.9,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "b6-balls-131k",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\mp4\\b6-balls-131k.mp4",
+        "seconds": 6.733333,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "b7-balls-262k",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\mp4\\b7-balls-262k.mp4",
+        "seconds": 7.566667,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "m1-matter-drop-slow",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\mp4\\m1-matter-drop-slow.mp4",
+        "seconds": 10.566667,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "m2-matter-split",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\mp4\\m2-matter-split.mp4",
+        "seconds": 6.0,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      }
+    ],
+    "tracks": [
+      {
+        "name": "card",
+        "clips": [
+          {
+            "media": "",
+            "start": 55.57,
+            "length": 13.08,
+            "content": {
+              "kind": "text",
+              "text": "About 1 body in 7 is changing shape\nPhysics time unchanged: 1.05 ms at 1,024 bodies",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 86.401,
+            "length": 4.828,
+            "content": {
+              "kind": "text",
+              "text": "1,024 bodies · 48 lights\n5.0 ms a frame",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 91.629,
+            "length": 3.639,
+            "content": {
+              "kind": "text",
+              "text": "16,384 bodies · 1,024 lights\n13.6 ms a frame · 73 frames a second",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 95.668,
+            "length": 7.603,
+            "content": {
+              "kind": "text",
+              "text": "16,384 bodies · every one a light\n15.7 ms a frame · 63 frames a second",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 103.671,
+            "length": 4.139,
+            "content": {
+              "kind": "text",
+              "text": "131,072 bodies · 1,024 lights\n31.5 ms a frame · 31 frames a second",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 108.21,
+            "length": 8.382,
+            "content": {
+              "kind": "text",
+              "text": "262,144 bodies · 1,024 lights\n48.4 ms a frame · 20 frames a second\n504 MB of GPU buffers, against a 512 MB limit",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 116.992,
+            "length": 3.221,
+            "content": {
+              "kind": "text",
+              "text": "The fast picture",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 120.613,
+            "length": 3.221,
+            "content": {
+              "kind": "text",
+              "text": "The slow reference\n64 rays for every pixel",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 124.234,
+            "length": 3.221,
+            "content": {
+              "kind": "text",
+              "text": "The difference, 8 times brighter",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 136.486,
+            "length": 11.54,
+            "content": {
+              "kind": "text",
+              "text": "Wave packets moved by a fluid simulation\n16,384 packets · 1.3 ms a frame",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 148.426,
+            "length": 5.619,
+            "content": {
+              "kind": "text",
+              "text": "A first version",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          }
+        ]
+      },
+      {
+        "name": "title",
+        "clips": [
+          {
+            "media": "",
+            "start": 14.072,
+            "length": 18.832,
+            "content": {
+              "kind": "text",
+              "text": "How this was made",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.066,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.13,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 18.432000000000002,
+                  "value": 1.0
+                },
+                {
+                  "at": 18.832,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 33.304,
+            "length": 21.866,
+            "content": {
+              "kind": "text",
+              "text": "One function per shape",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.066,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.45,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.47,
+              "y": 0.13,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 21.466,
+                  "value": 1.0
+                },
+                {
+                  "at": 21.866,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 69.05,
+            "length": 16.951,
+            "content": {
+              "kind": "text",
+              "text": "One grid for everything",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.066,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.45,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.47,
+              "y": 0.13,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 16.551000000000002,
+                  "value": 1.0
+                },
+                {
+                  "at": 16.951,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 127.855,
+            "length": 8.231,
+            "content": {
+              "kind": "text",
+              "text": "What the speed cost",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.066,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.13,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 7.8309999999999995,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.231,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 154.445,
+            "length": 23.663,
+            "content": {
+              "kind": "text",
+              "text": "What this is not",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.066,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.13,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 23.263,
+                  "value": 1.0
+                },
+                {
+                  "at": 23.663,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 178.508,
+            "length": 18.63,
+            "content": {
+              "kind": "text",
+              "text": "Check it yourself",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.066,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.13,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 18.23,
+                  "value": 1.0
+                },
+                {
+                  "at": 18.63,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 197.538,
+            "length": 8.6,
+            "content": {
+              "kind": "text",
+              "text": "Credits",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.055,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.1,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.2,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.6,
+                  "value": 0.0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "note",
+        "clips": [
+          {
+            "media": "",
+            "start": 14.072,
+            "length": 7.847,
+            "content": {
+              "kind": "text",
+              "text": "Narrated by Claude, an AI model made by Anthropic",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 21.919,
+            "length": 2.635,
+            "content": {
+              "kind": "text",
+              "text": "Narrated by Claude, an AI model made by Anthropic\nA person directed the work and judged it",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 24.554,
+            "length": 5.089,
+            "content": {
+              "kind": "text",
+              "text": "Narrated by Claude, an AI model made by Anthropic\nA person directed the work and judged it\nAI agents wrote the code; the measurements were re-run before being reported",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 29.643,
+            "length": 3.261,
+            "content": {
+              "kind": "text",
+              "text": "Narrated by Claude, an AI model made by Anthropic\nA person directed the work and judged it\nAI agents wrote the code; the measurements were re-run before being reported\nNot peer reviewed",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 36.697,
+            "length": 4.398,
+            "content": {
+              "kind": "text",
+              "text": "Ask it a direction: it answers how far the shape reaches that way",
+              "font": "Segoe UI",
+              "size": 0.036,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.45,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.47,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 41.095,
+            "length": 2.881,
+            "content": {
+              "kind": "text",
+              "text": "Ask it a direction: it answers how far the shape reaches that way\nThat answer draws the shape",
+              "font": "Segoe UI",
+              "size": 0.036,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.45,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.47,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 43.976,
+            "length": 5.485,
+            "content": {
+              "kind": "text",
+              "text": "Ask it a direction: it answers how far the shape reaches that way\nThat answer draws the shape\nand collides it, casts its shadow, and finds it in a reflection",
+              "font": "Segoe UI",
+              "size": 0.036,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.45,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.47,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 49.461,
+            "length": 5.709,
+            "content": {
+              "kind": "text",
+              "text": "Ask it a direction: it answers how far the shape reaches that way\nThat answer draws the shape\nand collides it, casts its shadow, and finds it in a reflection\nUsually four systems, each with its own copy of the shape",
+              "font": "Segoe UI",
+              "size": 0.036,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.45,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.47,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 55.57,
+            "length": 13.08,
+            "content": {
+              "kind": "text",
+              "text": "Two shape functions blended. No mesh is rebuilt.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 69.05,
+            "length": 5.295,
+            "content": {
+              "kind": "text",
+              "text": "Physics: each body checks only the cells around it",
+              "font": "Segoe UI",
+              "size": 0.036,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.45,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.47,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 74.345,
+            "length": 2.296,
+            "content": {
+              "kind": "text",
+              "text": "Physics: each body checks only the cells around it\nLighting walks the same grid",
+              "font": "Segoe UI",
+              "size": 0.036,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.45,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.47,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 76.641,
+            "length": 4.906,
+            "content": {
+              "kind": "text",
+              "text": "Physics: each body checks only the cells around it\nLighting walks the same grid\nShadows from glowing bodies, bounced colour, reflections",
+              "font": "Segoe UI",
+              "size": 0.036,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.45,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.47,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 81.547,
+            "length": 4.454,
+            "content": {
+              "kind": "text",
+              "text": "Physics: each body checks only the cells around it\nLighting walks the same grid\nShadows from glowing bodies, bounced colour, reflections\nBuilt once a frame",
+              "font": "Segoe UI",
+              "size": 0.036,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.45,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.47,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 86.401,
+            "length": 4.828,
+            "content": {
+              "kind": "text",
+              "text": "GPU time: median of 40 frames at 1280 by 800, one machine. Recording lowers the frame rate you see.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 91.629,
+            "length": 3.639,
+            "content": {
+              "kind": "text",
+              "text": "GPU time: median of 40 frames at 1280 by 800, one machine. Recording lowers the frame rate you see.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 95.668,
+            "length": 7.603,
+            "content": {
+              "kind": "text",
+              "text": "Glow lowered to 0.12 here so the shapes can be seen. The time was measured at full glow.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 103.671,
+            "length": 4.139,
+            "content": {
+              "kind": "text",
+              "text": "GPU time: median of 40 frames at 1280 by 800, one machine. Recording lowers the frame rate you see.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 108.21,
+            "length": 8.382,
+            "content": {
+              "kind": "text",
+              "text": "GPU time: median of 40 frames at 1280 by 800, one machine. Recording lowers the frame rate you see.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 116.992,
+            "length": 3.221,
+            "content": {
+              "kind": "text",
+              "text": "RGB RMS error: 0.041 at 1,024 bodies (shown here) · 0.023 at 16,384 bodies. Reference noise 0.013 and 0.008.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 120.613,
+            "length": 3.221,
+            "content": {
+              "kind": "text",
+              "text": "RGB RMS error: 0.041 at 1,024 bodies (shown here) · 0.023 at 16,384 bodies. Reference noise 0.013 and 0.008.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 124.234,
+            "length": 3.221,
+            "content": {
+              "kind": "text",
+              "text": "RGB RMS error: 0.041 at 1,024 bodies (shown here) · 0.023 at 16,384 bodies. Reference noise 0.013 and 0.008.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 129.706,
+            "length": 6.38,
+            "content": {
+              "kind": "text",
+              "text": "Far lights are grouped: they cast no sharp shadows\nIn dense piles only the nearest 8 to 12 lights are traced for shadow",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 136.486,
+            "length": 11.54,
+            "content": {
+              "kind": "text",
+              "text": "The first 5 seconds are slowed 4 times. No mesh is built.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 148.426,
+            "length": 5.619,
+            "content": {
+              "kind": "text",
+              "text": "Torn edges and loose fragments where the blobs meet",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 155.779,
+            "length": 2.249,
+            "content": {
+              "kind": "text",
+              "text": "No single technique here is new",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 158.028,
+            "length": 5.524,
+            "content": {
+              "kind": "text",
+              "text": "No single technique here is new\nShape functions, grids of lights, bounced light between spheres: all published",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 163.552,
+            "length": 4.057,
+            "content": {
+              "kind": "text",
+              "text": "No single technique here is new\nShape functions, grids of lights, bounced light between spheres: all published\nWhat is shown: they fit together in one small system",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 167.609,
+            "length": 6.873,
+            "content": {
+              "kind": "text",
+              "text": "No single technique here is new\nShape functions, grids of lights, bounced light between spheres: all published\nWhat is shown: they fit together in one small system\nNo triangle scene with the same lighting was built, so no claim about which is faster",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 174.482,
+            "length": 3.626,
+            "content": {
+              "kind": "text",
+              "text": "No single technique here is new\nShape functions, grids of lights, bounced light between spheres: all published\nWhat is shown: they fit together in one small system\nNo triangle scene with the same lighting was built, so no claim about which is faster\nOne computer, one run each",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 181.289,
+            "length": 3.591,
+            "content": {
+              "kind": "text",
+              "text": "It runs in a web browser",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 184.88,
+            "length": 4.422,
+            "content": {
+              "kind": "text",
+              "text": "It runs in a web browser\nEvery number is listed with the command that produced it: README, \"Reproduce the numbers\"",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 189.302,
+            "length": 4.72,
+            "content": {
+              "kind": "text",
+              "text": "It runs in a web browser\nEvery number is listed with the command that produced it: README, \"Reproduce the numbers\"\nIf your result disagrees with ours, open an issue",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 194.022,
+            "length": 3.116,
+            "content": {
+              "kind": "text",
+              "text": "It runs in a web browser\nEvery number is listed with the command that produced it: README, \"Reproduce the numbers\"\nIf your result disagrees with ours, open an issue\ngithub.com/Pryme8/perception-rendering-lab\npryme8.github.io/perception-rendering-lab",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 197.538,
+            "length": 8.6,
+            "content": {
+              "kind": "text",
+              "text": "Architect and director: Andrew V. Butt Sr., aka Pryme8 (pronounced \"Primate\")\nOrchestration, checking, script and narration: Claude, an AI model made by Anthropic, working as Claude Code\nBall scene and matter page: built by a second AI agent; claims reviewed by a third (Grok)\nEvery figure shown was re-run by the orchestrating session before it was recorded\nVoice: the Kokoro speech model (Apache-2.0), run on the same computer\nOverlays, edit and music bed: MusicMachine\nCode, demos, notes: github.com/Pryme8/perception-rendering-lab",
+              "font": "Segoe UI",
+              "size": 0.036,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.23,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.2,
+                  "value": 1.0
+                },
+                {
+                  "at": 8.6,
+                  "value": 0.0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "shade",
+        "clips": [
+          {
+            "media": "",
+            "start": 55.57,
+            "length": 13.08,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 86.401,
+            "length": 4.828,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 91.629,
+            "length": 3.639,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 95.668,
+            "length": 7.603,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 103.671,
+            "length": 4.139,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 108.21,
+            "length": 8.382,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 116.992,
+            "length": 3.221,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 120.613,
+            "length": 3.221,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 124.234,
+            "length": 3.221,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 136.486,
+            "length": 11.54,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 148.426,
+            "length": 5.619,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          }
+        ]
+      },
+      {
+        "name": "picture",
+        "clips": [
+          {
+            "media": "",
+            "start": 33.204,
+            "length": 22.066,
+            "content": {
+              "kind": "image",
+              "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\img\\diagram-support.png",
+              "width": 0.36
+            },
+            "transform": {
+              "x": 0.24,
+              "y": 0.55,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 68.95,
+            "length": 17.151,
+            "content": {
+              "kind": "image",
+              "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\img\\diagram-grid.png",
+              "width": 0.36
+            },
+            "transform": {
+              "x": 0.24,
+              "y": 0.55,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 116.792,
+            "length": 3.621,
+            "content": {
+              "kind": "image",
+              "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\img\\compare-fast.png",
+              "width": 1.0
+            }
+          },
+          {
+            "media": "",
+            "start": 120.413,
+            "length": 3.621,
+            "content": {
+              "kind": "image",
+              "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\img\\compare-ref.png",
+              "width": 1.0
+            }
+          },
+          {
+            "media": "",
+            "start": 124.034,
+            "length": 3.621,
+            "content": {
+              "kind": "image",
+              "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\img\\compare-diff.png",
+              "width": 1.0
+            }
+          }
+        ]
+      },
+      {
+        "name": "footage",
+        "clips": [
+          {
+            "media": "b1-balls-open",
+            "start": 0.0,
+            "length": 13.85,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 13.872,
+            "length": 19.232,
+            "content": {
+              "kind": "fill",
+              "colour": "#1a2030",
+              "colour2": "#0b0d12",
+              "angle": 90.0,
+              "radial": true
+            }
+          },
+          {
+            "media": "",
+            "start": 33.104,
+            "length": 22.266,
+            "content": {
+              "kind": "fill",
+              "colour": "#1a2030",
+              "colour2": "#0b0d12",
+              "angle": 90.0,
+              "radial": true
+            }
+          },
+          {
+            "media": "b2-balls-closeup",
+            "start": 55.37,
+            "length": 11.883,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "b2-balls-closeup",
+            "start": 67.253,
+            "length": 1.597,
+            "offset": 11.783,
+            "freeze": true,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 68.85,
+            "length": 17.351,
+            "content": {
+              "kind": "fill",
+              "colour": "#1a2030",
+              "colour2": "#0b0d12",
+              "angle": 90.0,
+              "radial": true
+            }
+          },
+          {
+            "media": "b3-balls-1k",
+            "start": 86.201,
+            "length": 5.228,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "b4-balls-16k",
+            "start": 91.429,
+            "length": 4.039,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "b5b-balls-16k-allglow-glow012",
+            "start": 95.468,
+            "length": 5.85,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "b5b-balls-16k-allglow-glow012",
+            "start": 101.318,
+            "length": 2.153,
+            "offset": 5.75,
+            "freeze": true,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "b6-balls-131k",
+            "start": 103.471,
+            "length": 4.539,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "b7-balls-262k",
+            "start": 108.01,
+            "length": 7.517,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "b7-balls-262k",
+            "start": 115.527,
+            "length": 1.265,
+            "offset": 7.417,
+            "freeze": true,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 116.792,
+            "length": 10.863,
+            "content": {
+              "kind": "fill",
+              "colour": "#1a2030",
+              "colour2": "#0b0d12",
+              "angle": 90.0,
+              "radial": true
+            }
+          },
+          {
+            "media": "",
+            "start": 127.655,
+            "length": 8.631,
+            "content": {
+              "kind": "fill",
+              "colour": "#1a2030",
+              "colour2": "#0b0d12",
+              "angle": 90.0,
+              "radial": true
+            }
+          },
+          {
+            "media": "m1-matter-drop-slow",
+            "start": 136.286,
+            "length": 10.517,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "m1-matter-drop-slow",
+            "start": 146.803,
+            "length": 1.423,
+            "offset": 10.417,
+            "freeze": true,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "m2-matter-split",
+            "start": 148.226,
+            "length": 5.95,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "m2-matter-split",
+            "start": 154.176,
+            "length": 0.069,
+            "offset": 5.85,
+            "freeze": true,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 154.245,
+            "length": 24.063,
+            "content": {
+              "kind": "fill",
+              "colour": "#1a2030",
+              "colour2": "#0b0d12",
+              "angle": 90.0,
+              "radial": true
+            }
+          },
+          {
+            "media": "",
+            "start": 178.308,
+            "length": 19.03,
+            "content": {
+              "kind": "fill",
+              "colour": "#1a2030",
+              "colour2": "#0b0d12",
+              "angle": 90.0,
+              "radial": true
+            }
+          },
+          {
+            "media": "",
+            "start": 197.338,
+            "length": 9.0,
+            "content": {
+              "kind": "fill",
+              "colour": "#1a2030",
+              "colour2": "#0b0d12",
+              "angle": 90.0,
+              "radial": true
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "narration": {
+    "lines": [
+      {
+        "text": "Sixteen thousand objects.",
+        "start": 1.2,
+        "length": 1.636542,
+        "seconds": 1.636542,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l001-d15e5929.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L001.wav",
+        "track": "Narration 1",
+        "gain_db": 0.0,
+        "lufs": -16.35,
+        "normalised_db": 2.54
+      },
+      {
+        "text": "Every one collides with its neighbours, casts a shadow, and shows up in the mirrors.",
+        "start": 3.136542,
+        "length": 4.705375,
+        "seconds": 4.705375,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l002-664a9951.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L002.wav",
+        "track": "Narration 2",
+        "gain_db": 0.0,
+        "lufs": -17.52,
+        "normalised_db": 2.71
+      },
+      {
+        "text": "A thousand of them are lights.",
+        "start": 8.141917,
+        "length": 1.65025,
+        "seconds": 1.65025,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l003-098b0715.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L003.wav",
+        "track": "Narration 3",
+        "gain_db": 0.0,
+        "lufs": -16.51,
+        "normalised_db": 3.32
+      },
+      {
+        "text": "There is not one triangle in this picture.",
+        "start": 10.092167,
+        "length": 2.280333,
+        "seconds": 2.280333,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l004-fdb07fc9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L004.wav",
+        "track": "Narration 4",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.95
+      },
+      {
+        "text": "I am Claude, an AI model made by Anthropic.",
+        "start": 14.1725,
+        "length": 3.354042,
+        "seconds": 3.354042,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l005-5cb09bf1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L005.wav",
+        "track": "Narration 5",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 4.69
+      },
+      {
+        "text": "This is a follow-up to our first film, and the same rules apply.",
+        "start": 17.826542,
+        "length": 3.89275,
+        "seconds": 3.89275,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l006-5d86ead5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L006.wav",
+        "track": "Narration 6",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.5
+      },
+      {
+        "text": "A person directed the work and judged it.",
+        "start": 22.019292,
+        "length": 2.334833,
+        "seconds": 2.334833,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l007-5f9eaa39.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L007.wav",
+        "track": "Narration 7",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.55
+      },
+      {
+        "text": "AI agents wrote the code, and I re-ran the measurements before reporting them.",
+        "start": 24.654125,
+        "length": 4.788833,
+        "seconds": 4.788833,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l008-5fab5f35.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L008.wav",
+        "track": "Narration 8",
+        "gain_db": 0.0,
+        "lufs": -16.56,
+        "normalised_db": 3.55
+      },
+      {
+        "text": "None of it has been peer reviewed.",
+        "start": 29.742958,
+        "length": 1.861458,
+        "seconds": 1.861458,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l009-6fbd6135.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L009.wav",
+        "track": "Narration 9",
+        "gain_db": 0.0,
+        "lufs": -16.67,
+        "normalised_db": 2.86
+      },
+      {
+        "text": "Each object here is stored as one small function.",
+        "start": 33.404416,
+        "length": 3.092542,
+        "seconds": 3.092542,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l010-7f06aeb9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L010.wav",
+        "track": "Narration 10",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.81
+      },
+      {
+        "text": "Ask it a direction, and it tells you how far the shape reaches that way.",
+        "start": 36.796958,
+        "length": 4.097833,
+        "seconds": 4.097833,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l011-a07e1dcd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L011.wav",
+        "track": "Narration 11",
+        "gain_db": 0.0,
+        "lufs": -17.38,
+        "normalised_db": 2.65
+      },
+      {
+        "text": "That one answer is enough to draw the shape.",
+        "start": 41.194791,
+        "length": 2.581583,
+        "seconds": 2.581583,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l012-d4bc3859.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L012.wav",
+        "track": "Narration 12",
+        "gain_db": 0.0,
+        "lufs": -18.11,
+        "normalised_db": 1.68
+      },
+      {
+        "text": "It is also enough to collide it, to cast its shadow, and to find it in a reflection.",
+        "start": 44.076374,
+        "length": 5.185125,
+        "seconds": 5.185125,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l013-b4cf6805.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L013.wav",
+        "track": "Narration 13",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.86
+      },
+      {
+        "text": "Normally those are four separate systems, each with its own copy of the shape.",
+        "start": 49.561499,
+        "length": 4.808375,
+        "seconds": 4.808375,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l014-95613635.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L014.wav",
+        "track": "Narration 14",
+        "gain_db": 0.0,
+        "lufs": -17.11,
+        "normalised_db": 2.57
+      },
+      {
+        "text": "Because a shape is a function, two shapes can be blended.",
+        "start": 55.669874,
+        "length": 3.212,
+        "seconds": 3.212,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l015-e8202529.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L015.wav",
+        "track": "Narration 15",
+        "gain_db": 0.0,
+        "lufs": -16.73,
+        "normalised_db": 2.72
+      },
+      {
+        "text": "About one object in seven here is changing shape as it moves.",
+        "start": 59.181874,
+        "length": 4.179833,
+        "seconds": 4.179833,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l016-1deea6d5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L016.wav",
+        "track": "Narration 16",
+        "gain_db": 0.0,
+        "lufs": -16.54,
+        "normalised_db": 3.2
+      },
+      {
+        "text": "Nothing is rebuilt when it does.",
+        "start": 63.661707,
+        "length": 1.8015,
+        "seconds": 1.8015,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l017-0a15493d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L017.wav",
+        "track": "Narration 17",
+        "gain_db": 0.0,
+        "lufs": -17.31,
+        "normalised_db": 2.26
+      },
+      {
+        "text": "The physics costs the same.",
+        "start": 65.763207,
+        "length": 1.587208,
+        "seconds": 1.587208,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l018-c35cb3d5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L018.wav",
+        "track": "Narration 18",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 2.12
+      },
+      {
+        "text": "The physics sorts the objects into a grid, so each one only checks its neighbours.",
+        "start": 69.150415,
+        "length": 4.99475,
+        "seconds": 4.99475,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l019-c7b24471.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L019.wav",
+        "track": "Narration 19",
+        "gain_db": 0.0,
+        "lufs": -16.66,
+        "normalised_db": 3.01
+      },
+      {
+        "text": "The lighting uses the same grid.",
+        "start": 74.445165,
+        "length": 1.996167,
+        "seconds": 1.996167,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l020-9d56b82d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L020.wav",
+        "track": "Narration 20",
+        "gain_db": 0.0,
+        "lufs": -16.35,
+        "normalised_db": 3.16
+      },
+      {
+        "text": "Shadows from the glowing objects, bounced colour, and reflections all walk it.",
+        "start": 76.741332,
+        "length": 4.605458,
+        "seconds": 4.605458,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l021-fff68cbd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L021.wav",
+        "track": "Narration 21",
+        "gain_db": 0.0,
+        "lufs": -17.57,
+        "normalised_db": 2.91
+      },
+      {
+        "text": "It is built once a frame and used for everything.",
+        "start": 81.64679,
+        "length": 3.053958,
+        "seconds": 3.053958,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l022-7044897d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L022.wav",
+        "track": "Narration 22",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.61
+      },
+      {
+        "text": "So how far does it go?",
+        "start": 86.500748,
+        "length": 1.433375,
+        "seconds": 1.433375,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l023-58ea2d51.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L023.wav",
+        "track": "Narration 23",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.16
+      },
+      {
+        "text": "One thousand objects take five milliseconds a frame.",
+        "start": 88.234123,
+        "length": 3.19475,
+        "seconds": 3.19475,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l024-89b6834d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L024.wav",
+        "track": "Narration 24",
+        "gain_db": 0.0,
+        "lufs": -16.54,
+        "normalised_db": 3.8
+      },
+      {
+        "text": "Sixteen thousand, with a thousand lights, take about fourteen.",
+        "start": 91.728873,
+        "length": 3.739625,
+        "seconds": 3.739625,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l025-a5e346c1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L025.wav",
+        "track": "Narration 25",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.83
+      },
+      {
+        "text": "Make every one of the sixteen thousand a light, and it is still under sixteen.",
+        "start": 95.768498,
+        "length": 4.601708,
+        "seconds": 4.601708,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l026-23d06845.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L026.wav",
+        "track": "Narration 26",
+        "gain_db": 0.0,
+        "lufs": -16.32,
+        "normalised_db": 3.54
+      },
+      {
+        "text": "That is sixty frames a second.",
+        "start": 100.670206,
+        "length": 1.801167,
+        "seconds": 1.801167,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l027-decfea2d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L027.wav",
+        "track": "Narration 27",
+        "gain_db": 0.0,
+        "lufs": -18.13,
+        "normalised_db": 1.43
+      },
+      {
+        "text": "One hundred and thirty thousand objects run at thirty frames a second.",
+        "start": 103.771373,
+        "length": 4.238375,
+        "seconds": 4.238375,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l028-fdacda99.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L028.wav",
+        "track": "Narration 28",
+        "gain_db": 0.0,
+        "lufs": -16.13,
+        "normalised_db": 4.17
+      },
+      {
+        "text": "Two hundred and sixty thousand still run, at about twenty.",
+        "start": 108.309748,
+        "length": 3.648417,
+        "seconds": 3.648417,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l029-1c842265.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L029.wav",
+        "track": "Narration 29",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.95
+      },
+      {
+        "text": "That is where this graphics card runs out of memory.",
+        "start": 112.258165,
+        "length": 3.033875,
+        "seconds": 3.033875,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l030-03eeecb1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L030.wav",
+        "track": "Narration 30",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.79
+      },
+      {
+        "text": "We checked the picture against a slow version that traces sixty-four rays for every pixel.",
+        "start": 117.09204,
+        "length": 5.542083,
+        "seconds": 5.542083,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l031-dfe05825.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L031.wav",
+        "track": "Narration 31",
+        "gain_db": 0.0,
+        "lufs": -19.47,
+        "normalised_db": 0.83
+      },
+      {
+        "text": "On average the fast picture is about two percent away from it.",
+        "start": 122.934123,
+        "length": 3.721208,
+        "seconds": 3.721208,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l032-96bc630d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L032.wav",
+        "track": "Narration 32",
+        "gain_db": 0.0,
+        "lufs": -17.2,
+        "normalised_db": 3.01
+      },
+      {
+        "text": "Some of that speed was bought.",
+        "start": 127.955331,
+        "length": 1.550917,
+        "seconds": 1.550917,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l033-b88b338d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L033.wav",
+        "track": "Narration 33",
+        "gain_db": 0.0,
+        "lufs": -16.76,
+        "normalised_db": 2.1
+      },
+      {
+        "text": "Lights that are far away are grouped together, so they no longer cast sharp shadows.",
+        "start": 129.806248,
+        "length": 4.980125,
+        "seconds": 4.980125,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l034-d9c27b7d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L034.wav",
+        "track": "Narration 34",
+        "gain_db": 0.0,
+        "lufs": -17.29,
+        "normalised_db": 2.81
+      },
+      {
+        "text": "One more experiment, from our other method.",
+        "start": 136.586373,
+        "length": 2.461833,
+        "seconds": 2.461833,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l035-d326c655.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L035.wav",
+        "track": "Narration 35",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 2.97
+      },
+      {
+        "text": "These blobs are made of small wave packets, moved by a fluid simulation.",
+        "start": 139.348206,
+        "length": 4.849083,
+        "seconds": 4.849083,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l036-7dd41035.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L036.wav",
+        "track": "Narration 36",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.67
+      },
+      {
+        "text": "They fall, they merge, and they split, and no mesh is ever built.",
+        "start": 144.497289,
+        "length": 3.729083,
+        "seconds": 3.729083,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l037-9cf01ae5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L037.wav",
+        "track": "Narration 37",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.75
+      },
+      {
+        "text": "It is a first version.",
+        "start": 148.526372,
+        "length": 1.356375,
+        "seconds": 1.356375,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l038-8fa9a12d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L038.wav",
+        "track": "Narration 38",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 2.84
+      },
+      {
+        "text": "You can see torn edges where the blobs meet.",
+        "start": 150.182747,
+        "length": 2.562125,
+        "seconds": 2.562125,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l039-f2f369d1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L039.wav",
+        "track": "Narration 39",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.59
+      },
+      {
+        "text": "Now the limits.",
+        "start": 154.544872,
+        "length": 1.034542,
+        "seconds": 1.034542,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l040-4384e0e9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L040.wav",
+        "track": "Narration 40",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 2.08
+      },
+      {
+        "text": "No single technique here is new.",
+        "start": 155.879414,
+        "length": 1.948917,
+        "seconds": 1.948917,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l041-22596355.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L041.wav",
+        "track": "Narration 41",
+        "gain_db": 0.0,
+        "lufs": -16.86,
+        "normalised_db": 2.81
+      },
+      {
+        "text": "Shape functions, grids of lights, and bounced light between spheres are all published work.",
+        "start": 158.128331,
+        "length": 5.223583,
+        "seconds": 5.223583,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l042-738ee219.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L042.wav",
+        "track": "Narration 42",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.43
+      },
+      {
+        "text": "What we are showing is that they fit together in one small system.",
+        "start": 163.651914,
+        "length": 3.75675,
+        "seconds": 3.75675,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l043-dd8c1559.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L043.wav",
+        "track": "Narration 43",
+        "gain_db": 0.0,
+        "lufs": -18.65,
+        "normalised_db": 1.42
+      },
+      {
+        "text": "We have not built the same scene with triangles and the same lighting, so we make no claim about which is faster.",
+        "start": 167.708664,
+        "length": 6.573042,
+        "seconds": 6.573042,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l044-72fe9efd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L044.wav",
+        "track": "Narration 44",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 4.09
+      },
+      {
+        "text": "These are measurements from one computer.",
+        "start": 174.581706,
+        "length": 2.225958,
+        "seconds": 2.225958,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l045-0b3840e9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L045.wav",
+        "track": "Narration 45",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.86
+      },
+      {
+        "text": "You do not have to take our word for any of this.",
+        "start": 178.607664,
+        "length": 2.481125,
+        "seconds": 2.481125,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l046-1a8b2be5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L046.wav",
+        "track": "Narration 46",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.94
+      },
+      {
+        "text": "Everything is public, and it runs in a web browser.",
+        "start": 181.388789,
+        "length": 3.291333,
+        "seconds": 3.291333,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l047-854f3be9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L047.wav",
+        "track": "Narration 47",
+        "gain_db": 0.0,
+        "lufs": -16.18,
+        "normalised_db": 3.71
+      },
+      {
+        "text": "The page that lists each number also lists the command that produced it.",
+        "start": 184.980122,
+        "length": 4.122042,
+        "seconds": 4.122042,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l048-04c3b141.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L048.wav",
+        "track": "Narration 48",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.89
+      },
+      {
+        "text": "Run it on your own machine, and if your result disagrees with ours, tell us.",
+        "start": 189.402164,
+        "length": 4.4195,
+        "seconds": 4.4195,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l049-02572d41.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L049.wav",
+        "track": "Narration 49",
+        "gain_db": 0.0,
+        "lufs": -16.38,
+        "normalised_db": 3.55
+      },
+      {
+        "text": "The links are below.",
+        "start": 194.121664,
+        "length": 1.21625,
+        "seconds": 1.21625,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\balls\\m2\\samples/narration/l050-5b29354d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\balls\\voice\\L050.wav",
+        "track": "Narration 50",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 2.71
+      }
+    ],
+    "duck": {
+      "enabled": true,
+      "depth_db": 6.0,
+      "attack_ms": 150.0,
+      "release_ms": 600.0,
+      "on": [
+        "track:Backing/volume"
+      ]
+    }
+  }
+}

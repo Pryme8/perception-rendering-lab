@@ -99,3 +99,20 @@ Notes for the edit:
   at glow 0.12 has not been measured. Still: `paper/figures/sm-balls-16k-allglow-dim.png`.
 - **Shot 9a** (README and console on screen) is not recorded: the recorder captures the canvas only. Record it
   as an ordinary screen capture, or use a card.
+
+## First cut (2026-12-25, orchestrator)
+
+`paper/video/footage/balls/ball-scene-film.mp4` (git-ignored): 3 min 26 s, 1920 by 1080, 30 frames a second,
+H.264 and AAC, 192 MB, -17 LUFS. Built by `prep.py`, `voice.py` and `film.py` in this folder; the M2 project is
+`m2/film.json` and the cut list is `m2/cut.txt`. Voice: Kokoro, the first film's blend. Bed: the first film's.
+
+Differences from the shot list above:
+- Shots 3a and 4 are still diagrams (`diagram-support.png`, `diagram-grid.png`, drawn by `prep.py`) beside
+  bullet text, not animations.
+- Shot 6a is three full-frame stills in turn (fast, reference, difference), with both error figures on screen.
+- Shot 9a (README and console on screen) is replaced by the "Check it yourself" card.
+- Every clip plays at real speed and is cut or held to fit its words; the scaling clips are cut after 4 to 5 s,
+  so the pull-back does not always finish. The matter drop is slowed four times for its first 5 s and says so.
+- Clips are 16:10 and are scaled to fill 16:9, so a strip is lost top and bottom.
+Checked: 19 still frames from the timeline (`m2/check-*.png`, not tracked), a contact sheet of six frames from
+the export, loudness, and that the only black is the trimmed tail. Not watched end to end with sound.
