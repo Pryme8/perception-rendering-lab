@@ -9,3 +9,6 @@ paper/video/m2/check-*.png
 paper/video/m2/samples/
 
 .comms/
+paper/video/balls/m2/*.autosave.json
+paper/video/balls/m2/check-*.png
+paper/video/balls/m2/samples/
