@@ -1804,6 +1804,25 @@ async function start() {
   // and the two gaze-thinned packet renders are captured as well. Each is compared with the full picture on statistics pooled over
   // discs whose diameter is half their eccentricity (Freeman and Simoncelli 2011): mean luminance, contrast (standard deviation),
   // and gradient energy in four orientations at two scales (4 and 12 pixels; finer than that is below the assumed acuity past a few degrees). No viewers; luminance only.
+  // Pictures for the viewer test (resonant/viewer-test.html): the same still frame drawn at full detail and with each
+  // gaze-dependent reduction, gaze fixed at `gaze`. Returns [{ name, blob }] of PNGs; changes nothing else.
+  async function stimuli(w = 1280, h = 720, gaze = [.5, .5]) {
+    const keepW = canvas.width, keepH = canvas.height, keepAnim = $('anim').checked, keepFov = { ...opts.fov };
+    $('anim').checked = false; canvas.width = w; canvas.height = h; ensureScreen(w, h); opts.fov.x = gaze[0]; opts.fov.y = gaze[1];
+    const c2 = new OffscreenCanvas(w, h), g2 = c2.getContext('2d');
+    const out = [], shot = async (name, set) => { Object.assign(opts.fov, { on: false, vrs: 0, fill: 0, skipR2Ecc: 0, cap: 1.8 }, set);
+      shadowDirty = true; giFrames = $('gi').checked ? 10 : 0; giReset = true;
+      for (let i = 0; i < 14; i++) render(false, false, w, h);
+      await device.queue.onSubmittedWorkDone(); render(false, false, w, h);
+      g2.drawImage(canvas, 0, 0); out.push({ name, blob: await c2.convertToBlob({ type: 'image/png' }) }); };
+    await shot('full', {});
+    await shot('filter', { vrs: 1, fill: 1 });                        // one shaded pixel per block, filtered
+    await shot('noise', { vrs: 1, fill: 2 });                         // the same plus packet-contrast noise
+    await shot('combo', { vrs: 1, fill: 2, on: true, cap: 1.8 });     // and packets thinned to a spacing ratio of 1.8
+    await shot('coarse', { vrs: 1, fill: 0, on: true, cap: 5 });      // deliberately visible: copied blocks, spacing ratio 5
+    Object.assign(opts.fov, keepFov); $('anim').checked = keepAnim; canvas.width = keepW; canvas.height = keepH; ensureScreen(keepW, keepH); shadowDirty = true;
+    return out;
+  }
   async function statCompare(w = 1920, h = 1080, gaze = [.5, .5]) {
     const keepW = canvas.width, keepH = canvas.height, keepAnim = $('anim').checked, keepFov = { ...opts.fov };
     $('anim').checked = false; canvas.width = w; canvas.height = h; ensureScreen(w, h); opts.fov.x = gaze[0]; opts.fov.y = gaze[1];
@@ -2174,7 +2193,7 @@ async function start() {
         `Screen+Sh VRAM: ${((canvas.width*canvas.height*4 + SH_RES*SH_RES*4)/1048576).toFixed(1)} MB (zero MRT stack)`;
     }
   }
-  window.eng = { loadScene, bench, fovCompare, flickerPooled, statCompare, vrsCompare, flickerCompare, runVrsSuite, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
+  window.eng = { loadScene, bench, stimuli, fovCompare, flickerPooled, statCompare, vrsCompare, flickerCompare, runVrsSuite, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
   requestAnimationFrame(loop);
 }
 start().catch(e => { console.error(e); fail(e.message); });

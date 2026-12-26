@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Viewer test: can you see the reduced periphery?</title>
+<!--
+  A two-interval forced-choice test on pre-rendered pictures from the tile engine (eng.stimuli in engine.html).
+  Each trial shows the same frame twice for half a second each, once at full detail and once with detail reduced
+  away from the centre, in random order, while the viewer looks at a dot in the centre. The viewer says which one
+  was at full detail. At chance (50%) the reduction was not seen.
+
+  No eye tracker: half a second is short, but nothing checks that the eyes stayed on the dot.
+  Still pictures only: flicker is not tested. Nothing leaves the browser; results are kept in localStorage.
+  URL options: ?reps=3 (trials per picture and condition), ?ms=500 (time each picture is shown), ?auto=1 (answers at
+  random, for checking the page; such runs are marked and must not be reported).
+-->
+<style>
+  :root { color-scheme: dark; --ink:#ece7df; --dim:#a39d94; --line:#ffffff24; --hot:#f2a36b; --bg:#212228; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:40px 24px 64px; }
+  h1 { font-size:26px; font-weight:600; margin:0 0 10px; }
+  h2 { font-size:18px; font-weight:600; margin:28px 0 10px; }
+  p, li { color:var(--dim); } p { margin:0 0 12px; } b { color:var(--ink); font-weight:600; }
+  button { font:inherit; color:var(--ink); background:#15161b; border:1px solid var(--line); border-radius:8px; padding:10px 16px; cursor:pointer; }
+  button:hover, button:focus-visible { border-color:var(--hot); outline:none; }
+  button.go { border-color:var(--hot); }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:14px 0; }
+  #card { height:calc(var(--w) / 1.586); width:var(--w); border:2px solid var(--hot); border-radius:10px; margin:10px 0; }
+  input[type=range] { width:320px; }
+  table { border-collapse:collapse; width:100%; font-size:15px; margin:10px 0; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:500; }
+  textarea { width:100%; height:150px; background:#15161b; color:var(--ink); border:1px solid var(--line); border-radius:8px; font:13px/1.4 ui-monospace,Consolas,monospace; padding:10px; }
+  .warn { color:var(--hot); }
+  #stage { position:fixed; inset:0; background:var(--bg); display:none; cursor:none; }
+  #stage img { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); visibility:hidden; image-rendering:pixelated; }
+  #dot { position:absolute; left:50%; top:50%; width:10px; height:10px; margin:-5px 0 0 -5px; border-radius:50%; background:#fff; box-shadow:0 0 0 3px #000; }
+  #ask { position:absolute; left:0; right:0; top:calc(50% + 40px); text-align:center; display:none; cursor:default; }
+  #ask p { color:var(--ink); font-size:18px; }
+  #count { position:absolute; left:16px; bottom:12px; color:#ffffff50; font-size:13px; }
+</style>
+</head>
+<body>
+<main id="pages">
+  <section id="p-intro">
+    <h1>Can you see the reduced periphery?</h1>
+    <p>This is a short test, about five minutes. It asks whether a rendering shortcut is visible. Away from the point you are looking at, the picture is drawn with less detail. If that works, you should not be able to tell.</p>
+    <p><b>What you will do.</b> Keep your eyes on the white dot in the centre. The same picture flashes twice, half a second each. One of the two is at full detail, the other has a reduced periphery. Say which one was at full detail by pressing <b>1</b> or <b>2</b>. If you cannot tell, guess: guessing is the expected answer when the shortcut works.</p>
+    <p><b>What it cannot check.</b> There is no eye tracker, so nothing confirms your eyes stayed on the dot; please keep them there. The pictures are stills, so flicker is not tested.</p>
+    <p><b>Your data.</b> Nothing is sent anywhere. Results stay in this browser, and you can copy them as text at the end.</p>
+    <p id="sizewarn" class="warn" hidden></p>
+    <div class="row"><button class="go" id="b-start">Set up the screen</button></div>
+  </section>
+
+  <section id="p-cal" hidden>
+    <h1>Set up the screen</h1>
+    <p>Hold a bank card (or any card that size, 85.6 mm wide) against the screen and drag the slider until the box is exactly as wide as the card. This tells the page how big your pixels are.</p>
+    <div id="card" style="--w:320px"></div>
+    <div class="row"><input type="range" id="cardw" min="180" max="700" value="320" step="1" aria-label="Width of the box"><span id="cardpx"></span></div>
+    <p>Sit so your eyes are <b id="dist">?</b> from the screen, and keep that distance. At that distance 40 pixels cover one degree of your view, which is what the pictures were made for.</p>
+    <p>The test runs full screen. Dim the room if you can, and close anything that might pop up.</p>
+    <div class="row"><button class="go" id="b-practice">Go full screen and practise</button><button id="b-skipcal">I can't measure: use 60 cm and continue</button></div>
+  </section>
+
+  <section id="p-ready" hidden>
+    <h1>Practice done</h1>
+    <p>Those three were deliberately easy. The real ones are harder, and there is no feedback. Remember: eyes on the dot, guess if unsure.</p>
+    <p><span id="ntrials"></span> trials, with a pause halfway.</p>
+    <div class="row"><button class="go" id="b-run">Start</button></div>
+  </section>
+
+  <section id="p-done" hidden>
+    <h1>Results</h1>
+    <p id="autonote" class="warn" hidden>This run answered at random (?auto=1). It tests the page, not a viewer. Do not report it.</p>
+    <table id="res"><thead><tr><th>Condition</th><th>What was reduced</th><th>Correct</th><th>Chance of this or better by guessing</th><th>Reading</th></tr></thead><tbody></tbody></table>
+    <p>Reading the table: 50% is guessing. "Not told apart" means your score could easily come from guessing at this number of trials; it does not prove the difference is invisible. "Seen" means guessing would rarely do this well (less than 1 time in 20).</p>
+    <p>The "coarse" condition is meant to be seen. If you did not see it, the run says little: check your distance and that the picture was full screen.</p>
+    <h2>Copy your result</h2>
+    <textarea id="out" readonly></textarea>
+    <div class="row"><button id="b-copy">Copy</button><button id="b-again">Run again</button></div>
+    <p>One viewer is one data point. Several viewers, or several runs, are needed before anything is claimed.</p>
+  </section>
+</main>
+
+<div id="stage">
+  <img id="imA" alt=""><img id="imB" alt="">
+  <div id="dot"></div>
+  <div id="ask"><p id="askt">Which one was at full detail?</p>
+    <div class="row" style="justify-content:center"><button id="k1">1 · the first</button><button id="k2">2 · the second</button></div>
+    <p id="fb" style="font-size:15px;color:var(--dim)"></p></div>
+  <div id="count"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id), q = new URLSearchParams(location.search);
+const W = 1280, H = 720, PPD = 40;
+const REPS = Math.max(1, Math.min(8, +q.get('reps') || 3)), MS = Math.max(100, Math.min(3000, +q.get('ms') || 500)), GAP = 300, FIX = 700, AUTO = q.get('auto') === '1';
+const PICS = ['show-a', 'show-b', 'city-a', 'city-b'];
+const CONDS = [
+  ['filter', 'One shaded pixel per block away from the centre, filtered'],
+  ['noise', 'The same, plus noise matched to the surface contrast'],
+  ['combo', 'Noise fill, and surface packets thinned to a spacing ratio of 1.8'],
+  ['coarse', 'Copied blocks and packets thinned to a ratio of 5 (meant to be visible)'],
+];
+const src = (pic, v) => `../paper/figures/vt-${pic}-${v}.png`;
+const show = id => { for (const s of document.querySelectorAll('#pages > section')) s.hidden = s.id !== id; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Wait a number of milliseconds measured in display frames, so pictures change on a frame boundary.
+const frames = ms => new Promise(r => { const t0 = performance.now(); const f = t => (t - t0 >= ms - 4 ? r(t - t0) : requestAnimationFrame(f)); requestAnimationFrame(f); });
+
+const state = { pxPerCm: null, distCm: null, calibrated: false, trials: [], log: [], started: null };
+const cache = new Map();
+async function load(url) {
+  if (!cache.has(url)) { const im = new Image(); im.src = url; await im.decode(); cache.set(url, im); }
+  return cache.get(url);
+}
+
+// --- screen size
+function devSize() { return [Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio)]; }
+function sizeCheck() {
+  const [w, h] = [Math.round(screen.width * devicePixelRatio), Math.round(screen.height * devicePixelRatio)];
+  const bad = w < W || h < H;
+  $('sizewarn').hidden = !bad;
+  if (bad) $('sizewarn').textContent = `This screen is ${w} by ${h} pixels. The pictures are ${W} by ${H} and must be shown pixel for pixel, so the test cannot run here.`;
+  $('b-start').disabled = bad;
+}
+sizeCheck();
+
+// --- calibration
+function cardUpdate() {
+  const css = +$('cardw').value;
+  $('card').style.setProperty('--w', css + 'px');
+  state.pxPerCm = css * devicePixelRatio / 8.56;                       // device pixels per centimetre
+  state.distCm = PPD / state.pxPerCm / Math.tan(Math.PI / 180);
+  $('cardpx').textContent = `${(state.pxPerCm).toFixed(1)} pixels per cm`;
+  $('dist').textContent = `${Math.round(state.distCm)} cm (${(state.distCm / 2.54).toFixed(0)} in)`;
+}
+$('cardw').addEventListener('input', cardUpdate); cardUpdate();
+$('b-start').onclick = () => show('p-cal');
+
+// --- one trial
+const imA = $('imA'), imB = $('imB');
+function place(el, im) { el.src = im.src; el.style.width = (W / devicePixelRatio) + 'px'; el.style.height = (H / devicePixelRatio) + 'px'; }
+function answer() {
+  if (AUTO) return sleep(30).then(() => (Math.random() < .5 ? 1 : 2));
+  return new Promise(res => {
+    const done = v => { removeEventListener('keydown', key); $('k1').onclick = $('k2').onclick = null; res(v); };
+    const key = e => { if (e.key === '1' || e.key === '2') done(+e.key); };
+    addEventListener('keydown', key); $('k1').onclick = () => done(1); $('k2').onclick = () => done(2);
+  });
+}
+async function trial(t, i, n, feedback) {
+  const [full, red] = await Promise.all([load(src(t.pic, 'full')), load(src(t.pic, t.cond))]);
+  const fullFirst = Math.random() < .5;
+  place(imA, fullFirst ? full : red); place(imB, fullFirst ? red : full);
+  await Promise.all([imA.decode(), imB.decode()]);
+  $('count').textContent = `${i + 1} of ${n}`;
+  $('ask').style.display = 'none'; $('stage').style.cursor = 'none';
+  await frames(AUTO ? 20 : FIX);
+  imA.style.visibility = 'visible'; const d1 = await frames(AUTO ? 20 : MS); imA.style.visibility = 'hidden';
+  await frames(AUTO ? 20 : GAP);
+  imB.style.visibility = 'visible'; const d2 = await frames(AUTO ? 20 : MS); imB.style.visibility = 'hidden';
+  $('fb').textContent = ''; $('ask').style.display = 'block'; $('stage').style.cursor = 'default';
+  const t0 = performance.now(), said = await answer(), correct = (said === 1) === fullFirst;
+  if (feedback) { $('fb').textContent = correct ? 'Right.' : 'It was the other one.'; await sleep(900); }
+  return { pic: t.pic, cond: t.cond, fullFirst, said, correct, rt: Math.round(performance.now() - t0), shown: [Math.round(d1), Math.round(d2)] };
+}
+async function fullscreen() {
+  $('stage').style.display = 'block';
+  try { await Promise.race([$('stage').requestFullscreen({ navigationUI: 'hide' }), sleep(1500)]); } catch (e) { /* carries on in the window */ }
+  await sleep(400);
+  const [w, h] = devSize();
+  if (w < W || h < H) { await leave(); alert(`The window is ${w} by ${h} pixels; the pictures need ${W} by ${H}. Make the window larger or set the browser zoom to 100%.`); return false; }
+  return true;
+}
+async function leave() { if (document.fullscreenElement) { try { await Promise.race([document.exitFullscreen(), sleep(1500)]); } catch (e) {} } $('stage').style.display = 'none'; }
+
+// --- the run
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+async function practice() {
+  if (!(await fullscreen())) return;
+  const pr = shuffle(PICS.slice()).slice(0, 3).map(pic => ({ pic, cond: 'coarse' }));
+  for (let i = 0; i < pr.length; i++) await trial(pr[i], i, pr.length, true);
+  await leave();
+  state.trials = shuffle(PICS.flatMap(pic => CONDS.flatMap(([cond]) => Array.from({ length: REPS }, () => ({ pic, cond })))));
+  $('ntrials').textContent = state.trials.length;
+  show('p-ready');
+}
+$('b-practice').onclick = () => { state.calibrated = true; practice(); };
+$('b-skipcal').onclick = () => { state.calibrated = false; state.distCm = 60; practice(); };
+$('b-run').onclick = async () => {
+  if (!(await fullscreen())) return;
+  state.log = []; state.started = new Date().toISOString();
+  const n = state.trials.length;
+  for (let i = 0; i < n; i++) {
+    if (i === Math.floor(n / 2) && !AUTO) {
+      $('askt').textContent = 'Halfway. Rest your eyes, then press 1 or 2 to go on.'; $('ask').style.display = 'block'; await answer(); $('askt').textContent = 'Which one was at full detail?';
+    }
+    state.log.push(await trial(state.trials[i], i, n, false));
+  }
+  await leave(); results();
+};
+
+// --- results
+function pGuess(k, n) {                                               // chance of k or more right out of n by guessing
+  let p = 0, c = 1;
+  for (let i = 0; i <= n; i++) { if (i >= k) p += c; c = c * (n - i) / (i + 1); }
+  return p / 2 ** n;
+}
+function results() {
+  const tb = $('res').tBodies[0]; tb.innerHTML = '';
+  const rows = CONDS.map(([cond, what]) => {
+    const t = state.log.filter(l => l.cond === cond), k = t.filter(l => l.correct).length, n = t.length, p = pGuess(k, n);
+    return { cond, what, k, n, p, seen: p < .05 };
+  });
+  for (const r of rows) {
+    const tr = tb.insertRow();
+    for (const v of [r.cond, r.what, `${r.k} of ${r.n} (${Math.round(100 * r.k / Math.max(1, r.n))}%)`, r.p < .001 ? 'under 0.001' : r.p.toFixed(3), r.seen ? 'Seen' : 'Not told apart']) tr.insertCell().textContent = v;
+  }
+  const [dw, dh] = [Math.round(screen.width * devicePixelRatio), Math.round(screen.height * devicePixelRatio)];
+  const rec = { test: 'viewer-test v1', auto: AUTO, started: state.started, reps: REPS, ms: MS, pictures: `${W}x${H}`, screen: `${dw}x${dh}`, dpr: devicePixelRatio,
+    calibrated: state.calibrated, pxPerCm: state.pxPerCm && +state.pxPerCm.toFixed(2), distanceCm: state.distCm && Math.round(state.distCm),
+    conditions: Object.fromEntries(rows.map(r => [r.cond, { correct: r.k, n: r.n, pGuess: +r.p.toFixed(4) }])),
+    firstIntervalChosen: state.log.filter(l => l.said === 1).length, trials: state.log.map(l => [l.pic, l.cond, l.fullFirst ? 1 : 2, l.said, l.rt, l.shown[0], l.shown[1]]) };
+  if (!AUTO) { try { const all = JSON.parse(localStorage.getItem('vt-results') || '[]'); all.push(rec); localStorage.setItem('vt-results', JSON.stringify(all)); } catch (e) {} }
+  $('out').value = JSON.stringify(rec);
+  $('autonote').hidden = !AUTO;
+  window.vt = { last: rec, rows };
+  show('p-done');
+}
+$('b-copy').onclick = async () => { $('out').select(); try { await navigator.clipboard.writeText($('out').value); $('b-copy').textContent = 'Copied'; } catch (e) { document.execCommand('copy'); } };
+$('b-again').onclick = () => show('p-cal');
+if (AUTO) window.vtAuto = async () => { state.distCm = 60; await practice(); $('b-run').click(); };
+</script>
+</body>
+</html>
