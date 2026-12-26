@@ -1063,3 +1063,54 @@ Not done: a picture comparison, the f32 path, a curved seed disc, creased shapes
 `.rsi` files (curvature is refitted at load, so none needed), 1080p, more than one run. Prior work to cite when
 written up, from memory and unchecked: differential points (Kalaiah and Varshney 2001), algebraic point set
 surfaces (Guennebaud and Gross 2007).
+
+## Slice-shaped cuts at inside corners in the tile engine, 2026-12-26 (orchestrator; owner's idea; `resonant/engine.html?wedge=1`; 1280 by 800; one run)
+
+Idea (owner): a disc is drawn whole or not at all at some edges; let a disc store a slice (an arc from/to) so that
+half discs and other slices can be drawn. What the engine had already: up to two straight cut planes per packet, and a
+disc is kept only where it is inside both. That covers a straight edge and an outside corner. It cannot describe an
+inside corner (the part to keep is wider than a half disc). Built: an "either cut" pair (keep what is inside one cut
+or the other), chosen at build time for packets within reach of a corner where two edges share an end point and each
+runs off on the outer side of the other, and only when no third edge crosses the disc. Stored in the existing eight
+floats (length of the second plane vector 4 or 8 marks the pair), tested in the half-float resolve shader behind the
+switch; with the switch off the shader text equals the committed one.
+
+Test shapes with exact answers (`?scene=ctCross|ctFrame|ctBlock&target=N`): a cross and a window frame as open flat
+plates (4 inside corners each, 8 and 4 outside corners) and a cross-shaped block 0.4 thick (creases). Score: 150,000
+random pixels; reference by exact ray test (plates) or sphere tracing of the exact distance (block); a pixel the
+engine draws where the shape is not is overhang, given as a percentage of the shape's own pixels (19,896 / 30,833 /
+27,098). `eng.measureAccuracy` now also splits the counts by region (within two packet sizes of an inside corner, an
+outside corner, an edge, or none).
+
+| Shape | Packets | No cuts (`&clips=0`) | Today's cuts (both) | Either-cut pair |
+|---|---|---|---|---|
+| cross plate | 120 | 37.6% overhang | 0.035%, no holes | same pixels (36 packets carry a pair) |
+| cross plate | 488 | 18.1% | 0.015%, no holes | same pixels (39) |
+| cross plate | 1,959 | 9.4% | 0, no holes | same pixels (43) |
+| cross plate | 7,739 | 5.0% | 0, no holes | same pixels (40) |
+| window frame | 120 | 38.8% | 0.013%, no holes | same pixels (35) |
+| window frame | 500 | 20.0% | 0.010%, no holes | same pixels (40) |
+| window frame | 1,988 | 10.2% | 0.003%, no holes | same pixels (37) |
+| window frame | 7,837 | 5.3% | 0, no holes | same pixels (42) |
+| cross block | 230 | not run | 0.98% overhang, no holes, RMS 0.069% | same pixels (45) |
+| cross block | 941 | not run | 0.44%, no holes, RMS 0.0041% | same pixels (74) |
+| cross block | 1,857 | not run | 0.31%, no holes, RMS 0.0022% | same pixels (81) |
+| cross block | 7,683 | not run | 0.11%, no holes, RMS 0.0008% | same pixels (64) |
+
+Counts in every region were identical with and without the pair at all seven packet counts tried (60 to 8,000) on all
+three shapes. Under-resolved rows (frame at 60 packets 2.4% overhang; block at 50 and 107 packets 30% and 8.5%) are
+equally bad in both modes.
+
+Reading: cutting discs is what removes the overhang (5% to 38% of the shape down to 0.03% or less on the plates), and
+the engine's existing two cuts already do it, inside corners included. The pair changes nothing because a cut only
+decides which disc may start the search at a pixel; about eight discs overlap every point, some of them lie on the
+pixel's own side of the corner and pass both cuts, and the final position comes from the summed field, which is not
+cut. So no hole is caused by today's rule at inside corners, on these shapes. What is left on the block (0.1% to 1%
+of its pixels) sits at outside corners and straight crease edges, not at inside corners.
+Existing scenes: `cube`, `show` and `arch64` contain no such corner (0 pairs), same times as before.
+Consequence for Sponza: its remaining holes (1.4% to 4.6%) and overhang (4% to 7%) are not explained by the form of
+the cut. Candidates, none measured: the Sponza page's own clip code, discs larger than the feature (three or more
+edges across a disc), curved silhouettes (no edge to cut at), cut-out textures. The same shapes run through the
+Sponza page's builder would tell.
+Not done: thin features narrower than a disc, corners that are not right angles, the f32 path, an `.rsi` round trip
+with the new flag codes (the writer and reader were changed for them), more than one run.

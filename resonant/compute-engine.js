@@ -1340,7 +1340,7 @@ const VRS_ZERO_A: f32 = 127. / 255.;
 
 // shader-f16 split SoA tile resolve (48-byte ProjEval16 + 24-byte ProjClip16 only in Round 0, BATCH=64 in 4.5 KB workgroup memory).
 // Keeps world pos (xyz) and phase (w) in f32; runs inner-loop envelope distance & dot products natively in f16 with zero divisions.
-export const SHADER_RESOLVE_F16 = (kind, withVrs = false, withCurv = false) => 'enable f16;\n' + COMMON_STRUCTS + /* wgsl */`
+export const SHADER_RESOLVE_F16 = (kind, withVrs = false, withCurv = false, withWedge = false) => 'enable f16;\n' + COMMON_STRUCTS + /* wgsl */`
 struct ProjEval16 {
   p_ph: vec4f,         // 16B: xyz = wp (f32), w = phase (f32)
   n_rc2: vec4<f16>,    //  8B: xyz = wn (f16), w = rCut2 (f16)
@@ -1396,7 +1396,15 @@ fn clipReject16(dq: vec3<f16>, cA: vec4<f16>, cB: vec4<f16>, rad: f16) -> vec2f 
   let slack = 0.015h * rad;
   var pushed = 0.;
   let la = length(cA.xyz);
-  if (la > 0.5h) {
+${withWedge ? `  let lbW = length(cB.xyz);
+  if (lbW > 3.h && la > 0.5h) {      // either-cut pair (inside corner): keep what is inside A or inside B
+    let sdA = (dot(cA.xyz, dq) + cA.w) / la;
+    let sdB = (dot(cB.xyz, dq) + cB.w) / lbW;
+    if (sdA > select(slack, 0.h, la > 1.5h) && sdB > select(slack, 0.h, lbW > 6.h)) { return vec2f(1., 0.); }
+    if (sdA > 0.h && sdB > 0.h) { pushed = 1.; }
+    return vec2f(0., pushed);
+  }
+` : ''}  if (la > 0.5h) {
     let sd = (dot(cA.xyz, dq) + cA.w) / la;
     let sa = select(slack, 0.h, la > 1.5h);
     if (sd > sa) { return vec2f(1., 0.); }
