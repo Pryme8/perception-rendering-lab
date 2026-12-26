@@ -846,3 +846,31 @@ Patches across time (2026-12-26, orchestrator; `node thread/temporal_patches.mjs
 | split 182-239 (0.1) | 2.13 | 3.18 | 2.13 | 2.13 | 2.13 | 2.17 | 3.18 |
 
 Reading. Against storing each particle's change from its previous position, chunks with a transform save 31% to 47% while the fluid moves, and each layer of the idea contributes: shift, then affine (9% to 17% better than shift), then a quadratic bend at 64 chunks of about 250 particles (2% to 8% better than affine at its best chunk count), and coding the affine coefficients as differences from the parent chunk cuts the coefficient bits by 20% to 30%. But a free per-particle predictor, constant-velocity extrapolation from the two previous frames, beats all of them while the fluid moves fast (9.93 against 11.16; 5.11 against 6.42), because each particle's own momentum says more than its neighbours' common motion. Chunks fitted on top of the extrapolation add 1% to 11%. In slow motion (under one grid step a frame) chunks win by 4% to 9% over extrapolation; at rest nothing beats the plain difference. So on this fluid the idea works as described but is not the best predictor on its own. Limits: one simulation and two scenarios; a fluid is close to the hardest case for chunk motion; particles keep their index (all schemes rely on it); plain histogram entropy per 60-frame segment; coefficient steps not tuned; no rigid or articulated animation tried, no published dynamic point cloud codec run, no prior-art search (motion-compensated and affine prediction are standard in video and dynamic point cloud coding).
+
+## Patches across time on the ball scene, 2026-12-26 (orchestrator, `TP_SETS=balls-4096 node thread/temporal_patches.mjs`, one run)
+
+Data: 4,096 bodies of `wild/balls.html` (613 morphing, default mix), 240 frames at 60 Hz from a reset, positions and
+rotations read from the physics buffer (captured from outside the page; the page was not edited), saved to the
+git-ignored `thread/external/balls-4096.f32`. 32 surface points a body (131,072 points), 12-bit grid (36 bits raw).
+Static bodies are spheres of their bound radius; morphing bodies blend a sphere and a rounded cube by the recorded
+radius (stand-ins for the real shape pairs). Bits per point per frame:
+
+| Frames | A previous | B extrapolated | body chunk, shift | body chunk, rigid | body chunk, affine | body chunk, quadratic | best kd chunks (not aligned with bodies) | rigid on extrapolation |
+|---|---|---|---|---|---|---|---|---|
+| 2-61 | 9.20 | 4.92 | 5.59 | 3.96 | 4.33 | 6.99 | 6.20 | 5.00 |
+| 62-121 | 8.04 | 4.65 | 5.11 | 3.89 | 4.28 | 7.00 | 5.31 | 4.85 |
+| 122-181 | 7.45 | 4.56 | 4.86 | 3.81 | 4.17 | 6.92 | 4.74 | 4.78 |
+| 182-239 | 7.80 | 4.55 | 5.07 | 3.80 | 4.17 | 6.91 | 4.83 | 4.77 |
+
+Reading: with one chunk per body and a rigid transform (shift plus rotation, 6 numbers, 0.6 to 0.7 bits a point), the
+chunk form is 16% to 20% below per-point extrapolation and 49% to 57% below per-point differences, in every segment.
+Affine (12 numbers) is 8% to 10% worse than rigid, the quadratic bend much worse (30 numbers for 32 points). Chunks
+cut by a kd-tree that ignores body boundaries never reach extrapolation, so the gain comes from the right
+segmentation, not from chunking as such. Fitting the transform on the extrapolated points is worse than on the
+previous frame.
+Limits: about 3.2 of the 3.8 to 4.0 bits are residual from rounding each point to the grid in both frames, a floor
+this point-wise test cannot go under; a store that keeps each body's local points once and codes only poses (which is
+what the scene already is) would pay almost nothing per point, so this shows the direction, not the size of the gain.
+Morphing bodies are not scored separately and use stand-in shapes; body membership is assumed known; transforms are
+not predicted from the previous frame's transform; one run; no published codec; no prior-art search. Fluid figures
+re-run after the script change: unchanged.
