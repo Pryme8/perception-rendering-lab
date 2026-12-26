@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reflective Atrium · Exact Support-Map Hall of Mirrors (WebGPU)</title>
+<style>
+  :root { color-scheme: dark; --ink:#ece8df; --dim:#9d9890; --line:#ffffff24; --hot:#7fd1c9; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#07090e; color:var(--ink); font:13px/1.4 "Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+  canvas:active { cursor:grabbing; }
+  #panel { position:fixed; left:14px; top:14px; width:316px; max-height:calc(100vh - 28px); overflow-y:auto; background:#10131be8; border:1px solid var(--line); border-radius:9px; padding:12px 14px; display:grid; gap:7px; backdrop-filter:blur(8px); }
+  label { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  label.check { justify-content:flex-start; }
+  select, button { font:inherit; color:inherit; background:#1e2330; border:1px solid var(--line); border-radius:6px; padding:5px 8px; cursor:pointer; }
+  select { flex:1; }
+  .row { display:flex; gap:6px; }
+  .row button { flex:1; }
+  input[type=range] { flex:1; accent-color:var(--hot); }
+  input[type=checkbox] { accent-color:var(--hot); }
+  .val { width:38px; text-align:right; color:var(--hot); font-variant-numeric:tabular-nums; font-size:12px; }
+  #stats { color:var(--dim); font-size:11.5px; font-variant-numeric:tabular-nums; white-space:pre-line; border-top:1px solid var(--line); padding-top:8px; }
+  #error { position:fixed; inset:0; display:none; place-content:center; padding:24px; text-align:center; background:#07090e; color:#f88; font-size:15px; }
+  body.hideui #panel { display:none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <strong>Reflective Atrium · Hall of Mirrors</strong>
+  <div style="color:var(--dim);font-size:11px">100% Exact Support-Map Solids · Zero Triangles · Zero BVH · GPU GJK/EPA Physics · 3-Bounce Live Mirrors</div>
+  <label>Bodies<select id="nDyn">
+    <option value="512">512 dynamic + 60 arch solids</option>
+    <option value="1024" selected>1,024 dynamic + 60 arch solids</option>
+    <option value="2048">2,048 dynamic + 60 arch solids</option>
+    <option value="4096">4,096 dynamic + 60 arch solids</option>
+  </select></label>
+  <label>Camera<select id="preset">
+    <option value="hall" selected>Grand Reflective Nave</option>
+    <option value="mirror">Mirror Triptych &amp; Obelisk</option>
+    <option value="colonnade">Colonnade &amp; Marble Floor</option>
+    <option value="aerial">High Vault Overview</option>
+  </select></label>
+  <label>Mirror Bounces<select id="bounces">
+    <option value="1">1 Bounce</option>
+    <option value="2">2 Bounces</option>
+    <option value="3" selected>3 Bounces (Recursive Hall)</option>
+  </select></label>
+  <label>Morphing<select id="morph">
+    <option value="2" selected>All morphing solids</option>
+    <option value="1">Every 3rd solid morphs</option>
+    <option value="0">Rigid (no morph)</option>
+  </select></label>
+  <label>Floor Gloss<input type="range" id="gloss" min="0" max="1" step="0.05" value="0.65"><span class="val" id="glossV">0.65</span></label>
+  <label>Sun Soft<input type="range" id="soft" min="0" max="0.09" step="0.005" value="0.045"><span class="val" id="softV">0.045</span></label>
+  <label class="check"><input type="checkbox" id="reflOn" checked>Live Multi-Bounce Mirrors</label>
+  <label class="check"><input type="checkbox" id="emitOn" checked>Glowing Lanterns (Two-Tier Grid)</label>
+  <label class="check"><input type="checkbox" id="giOn" checked>Dynamic 1-Bounce GI Bleed</label>
+  <label class="check"><input type="checkbox" id="shOn" checked>128² Exact Soft Area Shadows</label>
+  <label class="check"><input type="checkbox" id="animOn" checked>Live GPU Physics &amp; Swirl</label>
+  <div class="row">
+    <button id="benchBtn">Bench 800p / 1080p</button>
+    <button id="resetBtn">Reset Hall</button>
+  </div>
+  <div style="color:var(--dim);font-size:10.5px">Drag: orbit · Scroll: zoom · Right-drag: pan</div>
+  <div id="stats">Baking exact 64² support maps…</div>
+</div>
+<div id="error" role="alert"></div>
+<pre id="benchOut" style="display:none;position:fixed;right:12px;top:12px;max-width:56vw;max-height:calc(100vh - 24px);overflow:auto;margin:0;padding:10px 12px;background:#0e1118f2;border:1px solid #ffffff2a;border-radius:8px;color:#e8f0e8;font:11px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap;z-index:20"></pre>
+
+<script type="module">
+import {
+  SHADER_PHYS_GJK, SHADER_PHYS_EPA, SHADER_PHYS_SOLVE,
+} from './gpu-physics.js';
+import {
+  SHADER_SCALE_INDIRECT, SHADER_SCALE_SHADOW_BIN,
+} from './balls-shaders.js';
+import {
+  SHADER_ATRIUM_PREP, SHADER_ATRIUM_INTEGRATE, SHADER_ATRIUM_GRID,
+  SHADER_ATRIUM_EMIT_GRID, SHADER_ATRIUM_GEOM, SHADER_ATRIUM_DIRECT,
+  SHADER_ATRIUM_EMIT_GI, SHADER_ATRIUM_REFLECT, SHADER_ATRIUM_COMPOSITE,
+} from './atrium-shaders.js';
+
+const $ = id => document.getElementById(id);
+const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; console.error(m); };
+const qs = new URLSearchParams(location.search);
+if (qs.get('hideui') === '1') document.body.classList.add('hideui');
+if (qs.get('n')) $('nDyn').value = qs.get('n');
+if (qs.get('bounces')) $('bounces').value = qs.get('bounces');
+
+const seeded = s => () => (s = Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x9e3779b9 | 0, ((s ^ (s >>> 13)) >>> 0) / 2 ** 32);
+
+// ============================================================ Exact Convex Support Functions (baked to 64x64 octahedral maps)
+const S = 64;
+const HALF = 12.0;
+
+function octDec(u, v) {
+  let x = u * 2 - 1, y = v * 2 - 1;
+  let z = 1 - Math.abs(x) - Math.abs(y);
+  if (z < 0) {
+    const ox = x, oy = y;
+    x = (1 - Math.abs(oy)) * (ox >= 0 ? 1 : -1);
+    y = (1 - Math.abs(ox)) * (oy >= 0 ? 1 : -1);
+  }
+  const l = Math.hypot(x, y, z) || 1;
+  return [x / l, y / l, z / l];
+}
+
+// Helper: convex hull vertex support
+function hullSup(verts, bevel = 0.04) {
+  return (nx, ny, nz) => {
+    let best = -1e9, bx = 0, by = 0, bz = 0;
+    for (let i = 0; i < verts.length; i++) {
+      const v = verts[i], d = v[0]*nx + v[1]*ny + v[2]*nz;
+      if (d > best) { best = d; bx = v[0]; by = v[1]; bz = v[2]; }
+    }
+    return [bx + nx*bevel, by + ny*bevel, bz + nz*bevel];
+  };
+}
+const boxSup = (hx, hy, hz, r = 0.05) => (nx, ny, nz) => [
+  Math.sign(nx) * hx + nx * r, Math.sign(ny) * hy + ny * r, Math.sign(nz) * hz + nz * r
+];
+function prismVerts(nSides, r, hy, topScale = 1) {
+  const v = [];
+  for (let i = 0; i < nSides; i++) {
+    const a = (i / nSides) * Math.PI * 2 + Math.PI / nSides;
+    const c = Math.cos(a), s = Math.sin(a);
+    v.push([c * r, -hy, s * r], [c * r * topScale, hy, s * r * topScale]);
+  }
+  return v;
+}
+function obeliskVerts() {
+  const v = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const c = Math.cos(a), s = Math.sin(a);
+    v.push([c * 0.92, -3.1, s * 0.92], [c * 0.68, 2.35, s * 0.68]);
+  }
+  v.push([0, 3.35, 0]); // Pyramidion apex
+  return v;
+}
+function gemVerts() {
+  const v = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    v.push([Math.cos(a) * 0.92, 0.25, Math.sin(a) * 0.92], [Math.cos(a) * 0.92, -0.25, Math.sin(a) * 0.92]);
+  }
+  v.push([0, 0.95, 0], [0, -0.95, 0]);
+  return v;
+}
+const SHAPES = [
+  // 0: unit sphere (analytic fast-path!)
+  { name: 'sphere', fn: (nx, ny, nz) => [nx, ny, nz], bound: 1.0 },
+  // 1: rounded stone block / cube
+  { name: 'cube', fn: boxSup(0.84, 0.84, 0.84, 0.10), bound: 1.56 },
+  // 2: fluted octagonal column (tall architectural pillar)
+  { name: 'pillar', fn: hullSup(prismVerts(8, 0.56, 3.15, 0.94), 0.04), bound: 3.28 },
+  // 3: architectural architrave / lintel beam (long along Z)
+  { name: 'beamZ', fn: boxSup(0.46, 0.36, 2.02, 0.05), bound: 2.16 },
+  // 4: faceted monumental chrome obelisk
+  { name: 'obelisk', fn: hullSup(obeliskVerts(), 0.03), bound: 3.42 },
+  // 5: faceted crystal gem (dynamic morph)
+  { name: 'gem', fn: hullSup(gemVerts(), 0.05), bound: 1.02 },
+  // 6: rounded capsule (dynamic morph)
+  { name: 'capsule', fn: (nx, ny, nz) => [nx * 0.58, ny * 0.58 + Math.sign(ny) * 0.58, nz * 0.58], bound: 1.18 },
+  // 7: monumental mirror wall panel (wide along X, tall along Y, slim along Z)
+  { name: 'mirrorWall', fn: boxSup(3.15, 3.05, 0.14, 0.03), bound: 4.42 },
+  // 8: transverse vault arch beam (long along X)
+  { name: 'beamX', fn: boxSup(2.85, 0.34, 0.42, 0.05), bound: 2.95 },
+];
+
+function bakeSupportMaps() {
+  const data = new Float32Array(SHAPES.length * S * S * 4);
+  for (let li = 0; li < SHAPES.length; li++) {
+    const fn = SHAPES[li].fn;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const [nx, ny, nz] = octDec(x / (S - 1), y / (S - 1));
+      const p = fn(nx, ny, nz);
+      const o = ((li * S + y) * S + x) * 4;
+      data[o] = p[0]; data[o + 1] = p[1]; data[o + 2] = p[2]; data[o + 3] = 0;
+    }
+  }
+  return data;
+}
+
+// Bounding proxy box mesh for deferred G-buffer rasterizer (36 verts, scaled per body by bound radius r)
+function makeUnitProxyBox() {
+  const v = [
+    [-1,-1, 1],[ 1,-1, 1],[ 1, 1, 1], [-1,-1, 1],[ 1, 1, 1],[-1, 1, 1],
+    [ 1,-1,-1],[-1,-1,-1],[-1, 1,-1], [ 1,-1,-1],[-1, 1,-1],[ 1, 1,-1],
+    [ 1,-1, 1],[ 1,-1,-1],[ 1, 1,-1], [ 1,-1, 1],[ 1, 1,-1],[ 1, 1, 1],
+    [-1,-1,-1],[-1,-1, 1],[-1, 1, 1], [-1,-1,-1],[-1, 1, 1],[-1, 1,-1],
+    [-1, 1, 1],[ 1, 1, 1],[ 1, 1,-1], [-1, 1, 1],[ 1, 1,-1],[-1, 1,-1],
+    [-1,-1,-1],[ 1,-1,-1],[ 1,-1, 1], [-1,-1,-1],[ 1,-1, 1],[-1,-1, 1],
+  ];
+  return new Float32Array(v.flat());
+}
+// Wait: vsProxy uses local directly, so we scale local by P.a.x in vsProxy OR generate per-shape proxy?
+// Actually let's check vsProxy in atrium-shaders.js: it transforms `local` by `P.m0..m2`, NOT scaled by `P.a.x`!
+// So we pass `local * r`? No! Look at how `balls.html` does it: `vsProxy` expects `local` already in shape local coords,
+// OR we scale by `P.a.x` inside `vsProxy`! Scaling unit cube `[-1,1]^3` by `P.a.x * 1.03` inside `vsProxy` works for EVERY shape & EVERY morph radius automatically!
+
+const qAxis = (ax, ay, az, ang) => {
+  const s = Math.sin(ang * 0.5), l = Math.hypot(ax, ay, az) || 1;
+  return [ax/l*s, ay/l*s, az/l*s, Math.cos(ang * 0.5)];
+};
+
+// ============================================================ Camera Presets
+const PRESETS = {
+  hall:      { yaw: 0.0,   pitch: 0.14, dist: 16.2, target: [0, 2.5, -1.0] },
+  mirror:    { yaw: 0.36,  pitch: 0.08, dist: 9.8,  target: [0, 2.6, -2.5] },
+  colonnade: { yaw: 0.72,  pitch: 0.11, dist: 13.5, target: [-1.5, 2.1, -0.5] },
+  aerial:    { yaw: 0.58,  pitch: 0.58, dist: 21.5, target: [0, 1.8, 0] },
+};
+const cam = { ...PRESETS.hall, target: [...PRESETS.hall.target] };
+function applyPreset(name) {
+  const p = PRESETS[name] || PRESETS.hall;
+  cam.yaw = p.yaw; cam.pitch = p.pitch; cam.dist = p.dist; cam.target = [...p.target];
+  $('preset').value = name;
+}
+if (qs.get('preset')) applyPreset(qs.get('preset'));
+
+function camBasis() {
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+  const pos = [cam.target[0] + cam.dist * cp * sy, Math.max(0.45, cam.target[1] + cam.dist * sp), cam.target[2] + cam.dist * cp * cy];
+  let fx = cam.target[0] - pos[0], fy = cam.target[1] - pos[1], fz = cam.target[2] - pos[2];
+  const fl = Math.hypot(fx, fy, fz) || 1;
+  const fwd = [fx/fl, fy/fl, fz/fl];
+  let rx = -fwd[2], rz = fwd[0]; const rl = Math.hypot(rx, rz) || 1;
+  const right = [rx/rl, 0, rz/rl];
+  const up = [right[1]*fwd[2]-right[2]*fwd[1], right[2]*fwd[0]-right[0]*fwd[2], right[0]*fwd[1]-right[1]*fwd[0]];
+  return { pos, fwd, right, up };
+}
+
+// ============================================================ Build Monumental Hall of Mirrors + Dynamic Solids
+function buildAtriumScene(nDyn) {
+  const bodies = [];
+  const mats = [];
+  const pushBody = (pos, quat, im, iI, layerA, layerB, mm, phase, wa, wb, col, emit, mir) => {
+    const bA = SHAPES[layerA].bound, bB = SHAPES[layerB].bound;
+    const rad = wa * bA + wb * bB;
+    bodies.push({ pos, quat, im, iI, layerA, layerB, mm, phase, wa, wb, bA, bB, rad, col, isLantern: mir < -0.5 });
+    mats.push({ emit, mir, alb: col, r: rad });
+  };
+
+  // --- STATIC ARCHITECTURAL SOLIDS (100% exact convex support maps, im=0, iI=0) ---
+  const stone = [0.76, 0.72, 0.65];
+  const darkMarble = [0.18, 0.19, 0.23];
+  const goldTrim = [0.85, 0.71, 0.42];
+  const silverMir = [0.95, 0.96, 0.99];
+  const warmMir = [0.98, 0.93, 0.84];
+
+  // 1. Central Chrome Mirror Obelisk + Stepped Dark Marble Pedestal
+  pushBody([0, 0.36, 0], [0,0,0,1], 0, 0, 1, 0, 0, 0, 1.45, 0, darkMarble, [0,0,0], 0.35);
+  pushBody([0, 3.85, 0], [0,0,0,1], 0, 0, 4, 0, 0, 0, 1.0, 0, silverMir, [0,0,0], 0.96);
+
+  // 2. Twin Colonnades: 5 fluted octagonal stone columns per side + plinths + architrave beams + overhead vault ribs
+  const colXs = [-5.4, 5.4];
+  const colZs = [-8.0, -4.0, 0.0, 4.0, 8.0];
+  for (const cx of colXs) {
+    for (const cz of colZs) {
+      pushBody([cx, 0.32, cz], [0,0,0,1], 0, 0, 1, 0, 0, 0, 0.76, 0, darkMarble, [0,0,0], 0.2); // Plinth
+      pushBody([cx, 3.65, cz], [0,0,0,1], 0, 0, 2, 0, 0, 0, 1.0, 0, stone, [0,0,0], 0.0);       // Fluted Column
+      pushBody([cx, 6.95, cz], [0,0,0,1], 0, 0, 1, 0, 0, 0, 0.72, 0, goldTrim, [0,0,0], 0.55);  // Gilded Capital
+    }
+    // Longitudinal stone architrave beams linking columns
+    for (let k = 0; k < colZs.length - 1; k++) {
+      const midZ = 0.5 * (colZs[k] + colZs[k + 1]);
+      pushBody([cx, 7.55, midZ], [0,0,0,1], 0, 0, 3, 0, 0, 0, 1.0, 0, stone, [0,0,0], 0.0);
+    }
+  }
+  // Overhead transverse vault ribs framing the open sunlit roof
+  for (const cz of [-8.0, -4.0, 0.0, 4.0, 8.0]) {
+    pushBody([-2.6, 8.05, cz], qAxis(0, 0, 1, 0.16), 0, 0, 8, 0, 0, 0, 0.95, 0, stone, [0,0,0], 0.0);
+    pushBody([ 2.6, 8.05, cz], qAxis(0, 0, 1, -0.16), 0, 0, 8, 0, 0, 0, 0.95, 0, stone, [0,0,0], 0.0);
+  }
+
+  // 3. Monumental Hall of Mirrors Walls (angled triptych back alcove + flanking gallery mirrors!)
+  // Back triptych (center + two angled wings creating multi-bounce kaleidoscope reflections!)
+  pushBody([ 0.0, 3.15, -10.6], [0,0,0,1], 0, 0, 7, 0, 0, 0, 1.02, 0, silverMir, [0,0,0], 0.97);
+  pushBody([-6.1, 3.15, -9.2],  qAxis(0, 1, 0,  0.42), 0, 0, 7, 0, 0, 0, 1.0, 0, warmMir, [0,0,0], 0.96);
+  pushBody([ 6.1, 3.15, -9.2],  qAxis(0, 1, 0, -0.42), 0, 0, 7, 0, 0, 0, 1.0, 0, warmMir, [0,0,0], 0.96);
+  // Left & Right Gallery Mirror Walls (angled slightly inward)
+  pushBody([-10.4, 3.15, -3.4], qAxis(0, 1, 0, Math.PI * 0.5 - 0.12), 0, 0, 7, 0, 0, 0, 1.0, 0, silverMir, [0,0,0], 0.96);
+  pushBody([-10.4, 3.15,  3.4], qAxis(0, 1, 0, Math.PI * 0.5 + 0.12), 0, 0, 7, 0, 0, 0, 1.0, 0, silverMir, [0,0,0], 0.96);
+  pushBody([ 10.4, 3.15, -3.4], qAxis(0, 1, 0, -Math.PI * 0.5 + 0.12), 0, 0, 7, 0, 0, 0, 1.0, 0, silverMir, [0,0,0], 0.96);
+  pushBody([ 10.4, 3.15,  3.4], qAxis(0, 1, 0, -Math.PI * 0.5 - 0.12), 0, 0, 7, 0, 0, 0, 1.0, 0, silverMir, [0,0,0], 0.96);
+  // Two smaller flanking chrome mirror totems in front nave corners
+  pushBody([-3.2, 2.2, 7.6], qAxis(0, 1, 0, 0.55), 0, 0, 4, 0, 0, 0, 0.62, 0, warmMir, [0,0,0], 0.95);
+  pushBody([ 3.2, 2.2, 7.6], qAxis(0, 1, 0, -0.55), 0, 0, 4, 0, 0, 0, 0.62, 0, warmMir, [0,0,0], 0.95);
+
+  const nStatic = bodies.length;
+
+  // --- DYNAMIC COLLIDING, MORPHING, CHROME & GLOWING SOLIDS ---
+  const rnd = seeded(2026);
+  const emitPalette = [
+    [4.4, 2.1, 0.45],  // Deep amber-gold lantern
+    [0.45, 3.6, 5.2],  // Electric cyan lantern
+    [4.8, 0.65, 2.5],  // Vivid magenta-rose lantern
+    [0.65, 4.2, 1.8],  // Rich emerald lantern
+  ];
+  const mattePalette = [
+    [0.72, 0.14, 0.12], [0.12, 0.48, 0.66], [0.78, 0.52, 0.12],
+    [0.16, 0.58, 0.32], [0.62, 0.18, 0.58], [0.68, 0.64, 0.58],
+  ];
+  const scaleR = nDyn <= 1024 ? 0.33 : nDyn <= 2048 ? 0.27 : 0.22;
+
+  for (let i = 0; i < nDyn; i++) {
+    // Distribute cleanly around nave & aisles, avoiding central obelisk & columns
+    let px = 0, py = 0, pz = 0;
+    for (let tries = 0; tries < 12; tries++) {
+      const ang = rnd() * Math.PI * 2;
+      const rad = 2.0 + Math.sqrt(rnd()) * 7.6;
+      px = Math.cos(ang) * rad;
+      pz = Math.sin(ang) * rad;
+      py = 0.65 + rnd() * 5.6;
+      // Avoid column cores at x = ±5.4
+      if (Math.abs(Math.abs(px) - 5.4) < 0.95 && Math.abs(((pz + 10) % 4) - 2) > 1.1) continue;
+      break;
+    }
+    const q = qAxis(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5, rnd() * Math.PI * 2);
+    const kind = rnd();
+    let layerA = 0, layerB = 5, mm = 1, wa = scaleR, wb = 0;
+    let col = mattePalette[i % mattePalette.length], emit = [0,0,0], mir = 0.0;
+
+    if (kind < 0.08) {
+      // Glowing floating lantern
+      layerA = (i % 2 === 0) ? 0 : 5;
+      layerB = 0; mm = 0;
+      wa = scaleR * (layerA === 0 ? 0.74 : 0.66); wb = 0;
+      emit = emitPalette[i % emitPalette.length];
+      col = [1, 1, 1];
+      mir = -1.0;
+    } else if (kind < 0.28) {
+      // Chrome / gold mirror sphere or morphing mirror gem
+      layerA = (i % 3 === 0) ? 5 : 0;
+      layerB = (i % 3 === 0) ? 0 : 5;
+      mm = (i % 3 === 0) ? 1 : 0;
+      wa = scaleR * (layerA === 0 ? 1.12 : 0.92);
+      wb = mm ? scaleR * 0.85 : 0;
+      col = (i % 4 === 0) ? [0.98, 0.84, 0.56] : [0.95, 0.97, 1.0];
+      mir = 0.95;
+    } else {
+      // Morphing vivid convex solid (gem <-> capsule <-> rounded cube <-> sphere)
+      const pairs = [[5, 6], [1, 0], [6, 5], [5, 1]];
+      const pr = pairs[i % pairs.length];
+      layerA = pr[0]; layerB = pr[1]; mm = 1;
+      wa = scaleR * (layerA === 1 ? 0.62 : 0.86);
+      wb = scaleR * (layerB === 1 ? 0.62 : 0.86);
+      mir = (i % 7 === 0) ? 0.55 : 0.0;
+    }
+    const mass = Math.max(0.2, (wa + wb) ** 3 * 12);
+    pushBody([px, py, pz], q, 1 / mass, 2.5 / (mass * Math.max(wa * wa, 0.04)), layerA, layerB, mm, rnd(), wa, wb, col, emit, mir);
+  }
+  return { bodies, mats, nStatic, nTotal: bodies.length };
+}
+
+// ============================================================ Main WebGPU App
+async function start() {
+  if (!navigator.gpu) return fail('WebGPU is not available in this browser.');
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) return fail('No WebGPU adapter found.');
+  const hasTs = adapter.features.has('timestamp-query');
+  const reqFeats = [];
+  if (hasTs) reqFeats.push('timestamp-query');
+  const device = await adapter.requestDevice({
+    requiredFeatures: reqFeats,
+    requiredLimits: {
+      maxStorageBufferBindingSize: Math.min(256 * 1024 * 1024, adapter.limits.maxStorageBufferBindingSize),
+      maxBufferSize: Math.min(256 * 1024 * 1024, adapter.limits.maxBufferSize),
+      maxStorageBuffersPerShaderStage: Math.min(10, adapter.limits.maxStorageBuffersPerShaderStage),
+    },
+  });
+  device.addEventListener('uncapturederror', e => fail('WebGPU error: ' + e.error.message));
+
+  const canvas = $('c');
+  const ctx = canvas.getContext('webgpu');
+  const fmt = navigator.gpu.getPreferredCanvasFormat();
+  const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+  const mkBuf = (size, usage) => device.createBuffer({ size: Math.max(16, (size + 15) & ~15), usage });
+  const setStatus = m => { $('stats').textContent = m; };
+
+  // Upload 64x64 support-map texture array (9 shapes)
+  const mapData = bakeSupportMaps();
+  const mapTex = device.createTexture({
+    size: [S, S, SHAPES.length], format: 'rgba32float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: mapTex }, mapData, { bytesPerRow: S * 16, rowsPerImage: S }, [S, S, SHAPES.length]);
+  const mapView = mapTex.createView({ dimension: '2d-array' });
+  const mapSmp = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest' }); // rgba32float non-filterable safe!
+
+  //Wait: check filterability of rgba32float! Without 'float32-filterable', rgba32float requires 'nearest' OR rgba16float with 'linear'!
+  // Let's use rgba16float with linear filtering (same as wild/balls.html!) so support-map interpolation is silky smooth & universally supported!
+  mapTex.destroy();
+  const f32ToF16 = v => {
+    const f = new Float32Array([v]), u = new Uint32Array(f.buffer)[0];
+    const s = (u >> 16) & 0x8000, e = ((u >> 23) & 0xff) - 112, m = (u >> 13) & 0x3ff;
+    if (e <= 0) return s; if (e >= 31) return s | 0x7c00;
+    return s | (e << 10) | m;
+  };
+  const mapF16 = new Uint16Array(mapData.length);
+  for (let i = 0; i < mapData.length; i++) mapF16[i] = f32ToF16(mapData[i]);
+  const mapTex16 = device.createTexture({
+    size: [S, S, SHAPES.length], format: 'rgba16float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: mapTex16 }, mapF16, { bytesPerRow: S * 8, rowsPerImage: S }, [S, S, SHAPES.length]);
+  const mapView16 = mapTex16.createView({ dimension: '2d-array' });
+  const mapSmpLin = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+
+  // Unit bounding proxy cube scaled by P.a.x inside vsProxy (edit vsProxy below? No — scale by P.a.x in atrium-shaders.js! Let's check!)
+  // Wait: let's patch vsProxy in atrium-shaders.js to multiply `local * (P.a.x * 1.04)` so a single 36-vert unit cube bounds EVERY static & morphing solid tightly!
+  const proxyVerts = makeUnitProxyBox();
+  const proxyVbo = mkBuf(proxyVerts.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
+  device.queue.writeBuffer(proxyVbo, 0, proxyVerts);
+
+  setStatus('Compiling WebGPU support-map & mirror pipelines…');
+  const modPrep = device.createShaderModule({ code: SHADER_ATRIUM_PREP(S) });
+  const modInt  = device.createShaderModule({ code: SHADER_ATRIUM_INTEGRATE(S) });
+  const modGrid = device.createShaderModule({ code: SHADER_ATRIUM_GRID(S, true) });
+  const modInd  = device.createShaderModule({ code: SHADER_SCALE_INDIRECT });
+  const modGjk  = device.createShaderModule({ code: SHADER_PHYS_GJK(S, true) });
+  const modEpa  = device.createShaderModule({ code: SHADER_PHYS_EPA(S, true) });
+  const modSlv  = device.createShaderModule({ code: SHADER_PHYS_SOLVE(S) });
+  const modShB  = device.createShaderModule({ code: SHADER_SCALE_SHADOW_BIN });
+  const modEmG  = device.createShaderModule({ code: SHADER_ATRIUM_EMIT_GRID(S) });
+  const modGeom = device.createShaderModule({ code: SHADER_ATRIUM_GEOM(S) });
+  const modDir  = device.createShaderModule({ code: SHADER_ATRIUM_DIRECT(S) });
+  const modEmGi = device.createShaderModule({ code: SHADER_ATRIUM_EMIT_GI(S) });
+  const modRefl = device.createShaderModule({ code: SHADER_ATRIUM_REFLECT(S) });
+  const modComp = device.createShaderModule({ code: SHADER_ATRIUM_COMPOSITE });
+
+  const [
+    pPrep, pInt, pGCount, pGScanB, pGScanT, pGScanA, pGFill, pGBroad,
+    pInd, pGjk, pEpa, pSlvC, pSlvA,
+    pShBnd, pShCnt, pShScn, pShFil,
+    pEmCnt, pEmScn, pEmFil, pEmCrs,
+    pGeom, pDir, pEmGi, pRefl, pComp,
+  ] = await Promise.all([
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modPrep, entryPoint: 'csAtriumPrep' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modInt,  entryPoint: 'csAtriumIntegrate' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csGridCount' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csGridScanBlocks' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csGridScanTop' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csGridScanAdd' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csGridFill' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csGridBroad' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modInd,  entryPoint: 'csPrepInd' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGjk,  entryPoint: 'csPhysGjk' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modEpa,  entryPoint: 'csPhysEpa' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modSlv,  entryPoint: 'csSolveContacts' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modSlv,  entryPoint: 'csSolveApply' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modShB,  entryPoint: 'csShBounds' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modShB,  entryPoint: 'csShCount' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modShB,  entryPoint: 'csShScan' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modShB,  entryPoint: 'csShFill' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modEmG,  entryPoint: 'csEmitCount' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modEmG,  entryPoint: 'csEmitScan' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modEmG,  entryPoint: 'csEmitFill' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modEmG,  entryPoint: 'csEmitCoarse' } }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modGeom, entryPoint: 'vsProxy', buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }] },
+      fragment: { module: modGeom, entryPoint: 'fsGeom', targets: [{ format: 'rgba32float' }, { format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list', cullMode: 'front' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modDir, entryPoint: 'vsFull' },
+      fragment: { module: modDir, entryPoint: 'fsDirect', targets: [{ format: 'rgba16float' }] },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modEmGi, entryPoint: 'vsFull' },
+      fragment: { module: modEmGi, entryPoint: 'fsEmitGi', targets: [{ format: 'rgba16float' }] },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modRefl, entryPoint: 'vsFull' },
+      fragment: { module: modRefl, entryPoint: 'fsReflect', targets: [{ format: 'rgba16float' }] },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modComp, entryPoint: 'vsFull' },
+      fragment: { module: modComp, entryPoint: 'fsComposite', targets: [{ format: fmt }] },
+    }),
+  ]);
+
+  // GPU timestamp pool (12 timestamps = 6 passes)
+  const tsSet = hasTs ? device.createQuerySet({ type: 'timestamp', count: 12 }) : null;
+  const tsResolve = hasTs ? mkBuf(12 * 8, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC) : null;
+  const tsRead = hasTs ? mkBuf(12 * 8, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST) : null;
+
+  // Scene & buffers
+  const GRID_G = 32, N_CELLS = GRID_G ** 3, NUM_BLOCKS = N_CELLS / 256;
+  const SH_G = 128, SH_CELLS = SH_G * SH_G;
+
+  let SState = null;
+  function mountScene(nDyn) {
+    if (SState) SState.bufs.forEach(b => b.destroy());
+    const sc = buildAtriumScene(nDyn);
+    const N = sc.nTotal, nStatic = sc.nStatic;
+    const maxPairs = Math.max(40000, N * 28);
+    const maxContacts = Math.max(30000, N * 22);
+    const maxShRefs = Math.max(400000, N * 120);
+
+    const bodyData = new Float32Array(N * 28);
+    const partData = new Float32Array(N * 24);
+    const matData  = new Float32Array(N * 8);
+    const instIds  = new Uint32Array(N);
+
+    for (let i = 0; i < N; i++) {
+      const b = sc.bodies[i], m = sc.mats[i];
+      instIds[i] = i;
+      const o = i * 28;
+      bodyData[o]=b.pos[0]; bodyData[o+1]=b.pos[1]; bodyData[o+2]=b.pos[2]; bodyData[o+3]=b.rad;
+      bodyData[o+4]=b.quat[0]; bodyData[o+5]=b.quat[1]; bodyData[o+6]=b.quat[2]; bodyData[o+7]=b.quat[3];
+      bodyData[o+8]=0; bodyData[o+9]=0; bodyData[o+10]=0; bodyData[o+11]=b.im;
+      bodyData[o+12]=0; bodyData[o+13]=0; bodyData[o+14]=0; bodyData[o+15]=b.iI;
+      bodyData[o+16]=b.layerA; bodyData[o+17]=b.layerB; bodyData[o+18]=b.mm; bodyData[o+19]=b.phase;
+      bodyData[o+20]=b.wa; bodyData[o+21]=b.wb; bodyData[o+22]=b.bA; bodyData[o+23]=b.bB;
+      bodyData[o+24]=b.col[0]; bodyData[o+25]=b.col[1]; bodyData[o+26]=b.col[2]; bodyData[o+27]=b.isLantern ? -1 : (b.im <= 0 ? 1 : 0);
+
+      const q = b.quat, x=q[0], y=q[1], z=q[2], w=q[3];
+      const po = i * 24;
+      partData[po]=1-2*(y*y+z*z); partData[po+1]=2*(x*y+z*w); partData[po+2]=2*(x*z-y*w); partData[po+3]=b.pos[0];
+      partData[po+4]=2*(x*y-z*w); partData[po+5]=1-2*(x*x+z*z); partData[po+6]=2*(y*z+x*w); partData[po+7]=b.pos[1];
+      partData[po+8]=2*(x*z+y*w); partData[po+9]=2*(y*z-x*w); partData[po+10]=1-2*(x*x+y*y); partData[po+11]=b.pos[2];
+      partData[po+12]=b.rad; partData[po+13]=b.layerA; partData[po+14]=b.layerB; partData[po+15]=0;
+      partData[po+16]=b.wa; partData[po+17]=b.wb; partData[po+18]=0; partData[po+19]=0;
+      partData[po+20]=b.col[0]; partData[po+21]=b.col[1]; partData[po+22]=b.col[2]; partData[po+23]=b.im <= 0 ? 1 : 0;
+
+      const mo = i * 8;
+      matData[mo]=m.emit[0]; matData[mo+1]=m.emit[1]; matData[mo+2]=m.emit[2]; matData[mo+3]=m.mir;
+      matData[mo+4]=m.alb[0]; matData[mo+5]=m.alb[1]; matData[mo+6]=m.alb[2]; matData[mo+7]=m.r;
+    }
+
+    const bBodies = mkBuf(bodyData.byteLength, ST); device.queue.writeBuffer(bBodies, 0, bodyData);
+    const bParts  = mkBuf(partData.byteLength, ST); device.queue.writeBuffer(bParts, 0, partData);
+    const bMats   = mkBuf(matData.byteLength, ST);  device.queue.writeBuffer(bMats, 0, matData);
+    const bInst   = mkBuf(instIds.byteLength, ST);  device.queue.writeBuffer(bInst, 0, instIds);
+    const bPairs  = mkBuf(maxPairs * 8, ST);
+    const bJobs   = mkBuf(maxPairs * 144, ST);
+    const bCont   = mkBuf(maxContacts * 48, ST);
+    const bAcc    = mkBuf(N * 40, ST);
+    const bCnts   = mkBuf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+    const bInd    = mkBuf(36, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
+    const bGCounts = mkBuf(N_CELLS * 4, ST);
+    const bGCells  = mkBuf(N_CELLS * 8, ST);
+    const bGCurs   = mkBuf(N_CELLS * 4, ST);
+    const bGIdx    = mkBuf(N * 4, ST);
+    const bGPosR   = mkBuf(N * 16, ST);
+    const bBlkSum  = mkBuf(NUM_BLOCKS * 4, ST);
+    const bShTmp   = mkBuf(N * 16, ST);
+    const bShMeta  = mkBuf(64, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
+    const bShCnt   = mkBuf(SH_CELLS * 4, ST);
+    const bShGrid  = mkBuf(SH_CELLS * 8, ST);
+    const bShCurs  = mkBuf(SH_CELLS * 4, ST);
+    const bShList  = mkBuf(maxShRefs * 4, ST);
+    const bShDiag  = mkBuf(16, ST);
+    const bEmCnt   = mkBuf(N_CELLS * 4, ST);
+    const bEmCells = mkBuf(N_CELLS * 8, ST);
+    const bEmCurs  = mkBuf(N_CELLS * 4, ST);
+    const bEmGrid  = mkBuf(Math.max(N, 64) * 32, ST);
+    const bCrsAcc  = mkBuf(512 * 32, ST);
+    const bCrsOut  = mkBuf(16 + 512 * 32, GPUBufferUsage.STORAGE | GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+
+    const uPhys = mkBuf(48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const uPhysBase = mkBuf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const uGcfg = mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const uInd  = mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const uShB  = mkBuf(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const uRen  = mkBuf(208, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const uComp = mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    device.queue.writeBuffer(uGcfg, 0, new Uint32Array([GRID_G, N_CELLS, NUM_BLOCKS, 0]));
+    device.queue.writeBuffer(uInd, 0, new Uint32Array([maxPairs, maxContacts, 0, 0]));
+
+    const mkBg = (p, ents) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: ents });
+    const bgPrep = mkBg(pPrep, [{ binding:0, resource:{buffer:uPhys} }, { binding:1, resource:{buffer:bBodies} }, { binding:2, resource:{buffer:bParts} }, { binding:3, resource:{buffer:bCnts} }]);
+    const bgInt  = mkBg(pInt,  [{ binding:0, resource:{buffer:uPhys} }, { binding:1, resource:{buffer:bBodies} }, { binding:2, resource:{buffer:bParts} }]);
+    const bgGCnt = mkBg(pGCount, [{ binding:0, resource:{buffer:uPhys} }, { binding:1, resource:{buffer:bParts} }, { binding:5, resource:{buffer:bCnts} }, { binding:6, resource:{buffer:bGCounts} }, { binding:12, resource:{buffer:uGcfg} }]);
+    const bgGScB = mkBg(pGScanB, [{ binding:6, resource:{buffer:bGCounts} }, { binding:7, resource:{buffer:bGCells} }, { binding:12, resource:{buffer:uGcfg} }, { binding:13, resource:{buffer:bBlkSum} }]);
+    const bgGScT = mkBg(pGScanT, [{ binding:12, resource:{buffer:uGcfg} }, { binding:13, resource:{buffer:bBlkSum} }]);
+    const bgGScA = mkBg(pGScanA, [{ binding:7, resource:{buffer:bGCells} }, { binding:8, resource:{buffer:bGCurs} }, { binding:12, resource:{buffer:uGcfg} }, { binding:13, resource:{buffer:bBlkSum} }]);
+    const bgGFil = mkBg(pGFill,  [{ binding:0, resource:{buffer:uPhys} }, { binding:1, resource:{buffer:bParts} }, { binding:5, resource:{buffer:bCnts} }, { binding:8, resource:{buffer:bGCurs} }, { binding:9, resource:{buffer:bGIdx} }, { binding:11, resource:{buffer:bGPosR} }, { binding:12, resource:{buffer:uGcfg} }]);
+    const bgGBrd = mkBg(pGBroad, [
+      { binding:0, resource:{buffer:uPhys} }, { binding:1, resource:{buffer:bParts} }, { binding:2, resource:mapView16 },
+      { binding:3, resource:{buffer:bPairs} }, { binding:4, resource:{buffer:bCont} }, { binding:5, resource:{buffer:bCnts} },
+      { binding:7, resource:{buffer:bGCells} }, { binding:9, resource:{buffer:bGIdx} }, { binding:10, resource:mapSmpLin },
+      { binding:11, resource:{buffer:bGPosR} }, { binding:12, resource:{buffer:uGcfg} }]);
+    const bgInd  = mkBg(pInd,  [{ binding:0, resource:{buffer:bCnts} }, { binding:1, resource:{buffer:bInd} }, { binding:2, resource:{buffer:uInd} }]);
+    const bgGjk  = mkBg(pGjk,  [{ binding:0, resource:{buffer:uPhysBase} }, { binding:1, resource:{buffer:bParts} }, { binding:2, resource:mapView16 }, { binding:3, resource:{buffer:bPairs} }, { binding:4, resource:{buffer:bJobs} }, { binding:5, resource:{buffer:bCont} }, { binding:6, resource:{buffer:bCnts} }, { binding:7, resource:mapSmpLin }]);
+    const bgEpa  = mkBg(pEpa,  [{ binding:0, resource:{buffer:uPhysBase} }, { binding:1, resource:{buffer:bParts} }, { binding:2, resource:mapView16 }, { binding:3, resource:{buffer:bJobs} }, { binding:4, resource:{buffer:bCont} }, { binding:5, resource:{buffer:bCnts} }, { binding:6, resource:mapSmpLin }]);
+    const bgSlvC = mkBg(pSlvC, [{ binding:0, resource:{buffer:uPhysBase} }, { binding:1, resource:{buffer:bBodies} }, { binding:2, resource:{buffer:bCont} }, { binding:3, resource:{buffer:bCnts} }, { binding:4, resource:{buffer:bAcc} }]);
+    const bgSlvA = mkBg(pSlvA, [{ binding:0, resource:{buffer:uPhysBase} }, { binding:1, resource:{buffer:bBodies} }, { binding:4, resource:{buffer:bAcc} }]);
+
+    const bgShBnd = mkBg(pShBnd, [{ binding:0, resource:{buffer:uShB} }, { binding:1, resource:{buffer:bParts} }, { binding:2, resource:{buffer:bShTmp} }, { binding:3, resource:{buffer:bShMeta} }, { binding:4, resource:{buffer:bShCnt} }]);
+    const bgShCnt = mkBg(pShCnt, [{ binding:0, resource:{buffer:uShB} }, { binding:2, resource:{buffer:bShTmp} }, { binding:3, resource:{buffer:bShMeta} }, { binding:4, resource:{buffer:bShCnt} }]);
+    const bgShScn = mkBg(pShScn, [{ binding:0, resource:{buffer:uShB} }, { binding:3, resource:{buffer:bShMeta} }, { binding:4, resource:{buffer:bShCnt} }, { binding:5, resource:{buffer:bShCurs} }, { binding:6, resource:{buffer:bShGrid} }, { binding:8, resource:{buffer:bShDiag} }]);
+    const bgShFil = mkBg(pShFil, [{ binding:0, resource:{buffer:uShB} }, { binding:2, resource:{buffer:bShTmp} }, { binding:3, resource:{buffer:bShMeta} }, { binding:5, resource:{buffer:bShCurs} }, { binding:7, resource:{buffer:bShList} }]);
+
+    const bgEmCnt = mkBg(pEmCnt, [{ binding:0, resource:{buffer:uRen} }, { binding:1, resource:{buffer:bParts} }, { binding:4, resource:{buffer:bMats} }, { binding:5, resource:{buffer:bEmCnt} }, { binding:9, resource:{buffer:bCrsAcc} }]);
+    const bgEmScn = mkBg(pEmScn, [{ binding:0, resource:{buffer:uRen} }, { binding:5, resource:{buffer:bEmCnt} }, { binding:6, resource:{buffer:bEmCells} }, { binding:7, resource:{buffer:bEmCurs} }]);
+    const bgEmFil = mkBg(pEmFil, [{ binding:0, resource:{buffer:uRen} }, { binding:1, resource:{buffer:bParts} }, { binding:4, resource:{buffer:bMats} }, { binding:7, resource:{buffer:bEmCurs} }, { binding:8, resource:{buffer:bEmGrid} }]);
+    const bgEmCrs = mkBg(pEmCrs, [{ binding:0, resource:{buffer:uRen} }, { binding:9, resource:{buffer:bCrsAcc} }, { binding:10, resource:{buffer:bCrsOut} }]);
+    const bgGeom  = mkBg(pGeom,  [{ binding:0, resource:{buffer:uRen} }, { binding:1, resource:{buffer:bParts} }, { binding:2, resource:mapView16 }, { binding:3, resource:mapSmpLin }, { binding:4, resource:{buffer:bInst} }]);
+
+    SState = {
+      N, nStatic, nDyn, maxPairs, maxContacts, maxShRefs,
+      bufs: [bBodies,bParts,bMats,bInst,bPairs,bJobs,bCont,bAcc,bCnts,bInd,bGCounts,bGCells,bGCurs,bGIdx,bGPosR,bBlkSum,bShTmp,bShMeta,bShCnt,bShGrid,bShCurs,bShList,bShDiag,bEmCnt,bEmCells,bEmCurs,bEmGrid,bCrsAcc,bCrsOut,uPhys,uPhysBase,uGcfg,uInd,uShB,uRen,uComp],
+      bBodies,bParts,bMats,bCnts,bInd,bGCounts,bGCells,bGIdx,bGPosR,bShMeta,bShCnt,bShGrid,bShList,bEmCnt,bEmCells,bEmGrid,bCrsAcc,bCrsOut,
+      uPhys,uPhysBase,uShB,uRen,uComp,
+      bgPrep,bgInt,bgGCnt,bgGScB,bgGScT,bgGScA,bgGFil,bgGBrd,bgInd,bgGjk,bgEpa,bgSlvC,bgSlvA,
+      bgShBnd,bgShCnt,bgShScn,bgShFil,bgEmCnt,bgEmScn,bgEmFil,bgEmCrs,bgGeom,
+    };
+    rebuildScreenBinds();
+  }
+
+  let curW = 0, curH = 0, gbPos = null, gbNorm = null, gbDepth = null, tDirect = null, tEmitGi = null, tRefl = null;
+  let bgDir = null, bgEmGi = null, bgRefl = null, bgComp = null;
+  function rebuildScreenBinds() {
+    if (!SState || !gbPos) return;
+    const S0 = SState;
+    const mkBg = (p, ents) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: ents });
+    bgDir = mkBg(pDir, [
+      { binding:0, resource:{buffer:S0.uRen} }, { binding:1, resource:{buffer:S0.bParts} },
+      { binding:2, resource:mapView16 }, { binding:3, resource:mapSmpLin },
+      { binding:4, resource:gbPos.createView() }, { binding:5, resource:gbNorm.createView() },
+      { binding:6, resource:{buffer:S0.bShGrid} }, { binding:7, resource:{buffer:S0.bShList} }, { binding:8, resource:{buffer:S0.bMats} }]);
+    bgEmGi = mkBg(pEmGi, [
+      { binding:0, resource:{buffer:S0.uRen} }, { binding:1, resource:{buffer:S0.bParts} },
+      { binding:2, resource:mapView16 }, { binding:3, resource:mapSmpLin },
+      { binding:4, resource:gbPos.createView() }, { binding:5, resource:gbNorm.createView() },
+      { binding:6, resource:{buffer:S0.bMats} }, { binding:7, resource:{buffer:S0.bEmGrid} },
+      { binding:8, resource:{buffer:S0.bEmCells} }, { binding:9, resource:{buffer:S0.bGCells} },
+      { binding:10, resource:{buffer:S0.bGIdx} }, { binding:11, resource:{buffer:S0.bGPosR} }, { binding:12, resource:{buffer:S0.bCrsOut} }]);
+    bgRefl = mkBg(pRefl, [
+      { binding:0, resource:{buffer:S0.uRen} }, { binding:1, resource:{buffer:S0.bParts} },
+      { binding:2, resource:mapView16 }, { binding:3, resource:mapSmpLin },
+      { binding:4, resource:gbPos.createView() }, { binding:5, resource:gbNorm.createView() },
+      { binding:6, resource:{buffer:S0.bMats} }, { binding:7, resource:{buffer:S0.bGCells} },
+      { binding:8, resource:{buffer:S0.bGIdx} }, { binding:9, resource:{buffer:S0.bGPosR} },
+      { binding:10, resource:{buffer:S0.bShGrid} }, { binding:11, resource:{buffer:S0.bShList} }, { binding:12, resource:{buffer:S0.bCrsOut} }]);
+    bgComp = mkBg(pComp, [
+      { binding:0, resource:tDirect.createView() }, { binding:1, resource:tEmitGi.createView() },
+      { binding:2, resource:tRefl.createView() }, { binding:3, resource:{buffer:S0.uComp} }]);
+  }
+  function ensureScreen(w, h) {
+    if (w === curW && h === curH && gbPos) return;
+    curW = w; curH = h;
+    canvas.width = w; canvas.height = h;
+    ctx.configure({ device, format: fmt, alphaMode: 'opaque' });
+    [gbPos, gbNorm, gbDepth, tDirect, tEmitGi, tRefl].forEach(t => t?.destroy());
+    const RT = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+    gbPos   = device.createTexture({ size: [w, h], format: 'rgba32float', usage: RT });
+    gbNorm  = device.createTexture({ size: [w, h], format: 'rgba16float', usage: RT });
+    gbDepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    tDirect = device.createTexture({ size: [w, h], format: 'rgba16float', usage: RT });
+    tEmitGi = device.createTexture({ size: [w, h], format: 'rgba16float', usage: RT });
+    tRefl   = device.createTexture({ size: [w, h], format: 'rgba16float', usage: RT });
+    rebuildScreenBinds();
+  }
+
+  mountScene(+$('nDyn').value);
+
+  // Sun direction (angled sunlit skylights pouring diagonally through the arched hall)
+  const sunDir = [0.42, 0.78, 0.46];
+  { const l = Math.hypot(...sunDir); sunDir[0]/=l; sunDir[1]/=l; sunDir[2]/=l; }
+  const shU = (() => {
+    const up = [0, 1, 0];
+    let x = up[1]*sunDir[2] - up[2]*sunDir[1], y = up[2]*sunDir[0] - up[0]*sunDir[2], z = up[0]*sunDir[1] - up[1]*sunDir[0];
+    const l = Math.hypot(x, y, z) || 1; return [x/l, y/l, z/l];
+  })();
+  const shV = [sunDir[1]*shU[2]-sunDir[2]*shU[1], sunDir[2]*shU[0]-sunDir[0]*shU[2], sunDir[0]*shU[1]-sunDir[1]*shU[0]];
+
+  let time = 0, frameIdx = 0;
+  function encodeFrame(enc, w, h, dt, doPhys, timed = false) {
+    const S0 = SState;
+    const wgN = Math.ceil(S0.N / 64);
+    const ts = i => timed && hasTs ? { querySet: tsSet, beginningOfPassWriteIndex: i*2, endOfPassWriteIndex: i*2 + 1 } : undefined;
+    const morphMode = +$('morph').value;
+    const softAmp = +$('soft').value;
+    const shOn = $('shOn').checked ? 1 : 0;
+
+    device.queue.writeBuffer(S0.uPhys, 0, new Float32Array([
+      dt, time, HALF, S0.N, S0.maxPairs, S0.maxContacts, 9.5, 0.35,
+      S0.nStatic, 1.0, morphMode, 0,
+    ]));
+    device.queue.writeBuffer(S0.uPhysBase, 0, new Float32Array([dt, time, HALF, S0.N, S0.maxPairs, S0.maxContacts, 9.5, 0.35]));
+
+    // Pass 0: GPU Rigid-Body Physics (Prep + 32³ Dynamic Grid + Static-Arch Broad + GJK/EPA + 3x Jacobi + Integrate)
+    if (doPhys) {
+      enc.clearBuffer(S0.bCnts, 0, 16);
+      enc.clearBuffer(S0.bGCounts, 0, N_CELLS * 4);
+      const cp = enc.beginComputePass({ timestampWrites: ts(0) });
+      cp.setPipeline(pPrep);   cp.setBindGroup(0, S0.bgPrep);  cp.dispatchWorkgroups(wgN);
+      cp.setPipeline(pGCount); cp.setBindGroup(0, S0.bgGCnt);  cp.dispatchWorkgroups(wgN);
+      cp.setPipeline(pGScanB); cp.setBindGroup(0, S0.bgGScB);  cp.dispatchWorkgroups(NUM_BLOCKS);
+      cp.setPipeline(pGScanT); cp.setBindGroup(0, S0.bgGScT);  cp.dispatchWorkgroups(1);
+      cp.setPipeline(pGScanA); cp.setBindGroup(0, S0.bgGScA);  cp.dispatchWorkgroups(NUM_BLOCKS);
+      cp.setPipeline(pGFill);  cp.setBindGroup(0, S0.bgGFil);  cp.dispatchWorkgroups(wgN);
+      cp.setPipeline(pGBroad); cp.setBindGroup(0, S0.bgGBrd);  cp.dispatchWorkgroups(wgN);
+      cp.setPipeline(pInd);    cp.setBindGroup(0, S0.bgInd);   cp.dispatchWorkgroups(1);
+      cp.setPipeline(pGjk);    cp.setBindGroup(0, S0.bgGjk);   cp.dispatchWorkgroupsIndirect(S0.bInd, 0);
+      cp.setPipeline(pInd);    cp.setBindGroup(0, S0.bgInd);   cp.dispatchWorkgroups(1);
+      cp.setPipeline(pEpa);    cp.setBindGroup(0, S0.bgEpa);   cp.dispatchWorkgroupsIndirect(S0.bInd, 12);
+      cp.setPipeline(pInd);    cp.setBindGroup(0, S0.bgInd);   cp.dispatchWorkgroups(1);
+      for (let it = 0; it < 3; it++) {
+        cp.setPipeline(pSlvC); cp.setBindGroup(0, S0.bgSlvC); cp.dispatchWorkgroupsIndirect(S0.bInd, 24);
+        cp.setPipeline(pSlvA); cp.setBindGroup(0, S0.bgSlvA); cp.dispatchWorkgroups(wgN);
+      }
+      cp.setPipeline(pInt);    cp.setBindGroup(0, S0.bgInt);   cp.dispatchWorkgroups(wgN);
+      cp.end();
+    } else if (timed && hasTs) {
+      const cp = enc.beginComputePass({ timestampWrites: ts(0) }); cp.end();
+    }
+
+    // Write render + shadow-bin uniforms
+    const basis = camBasis();
+    const tanY = Math.tan(0.52), tanX = tanY * (w / h);
+    const shMin = -18.5, shSpan = 37.0, shZMin = -20.0, shZMax = 22.0;
+    const cellSize = Math.max((2 * HALF) / GRID_G, 0.75);
+    const flags = 1 | ($('emitOn').checked ? 2 : 0) | ($('giOn').checked ? 4 : 0) | ($('reflOn').checked ? 8 : 0);
+
+    device.queue.writeBuffer(S0.uShB, 0, new Float32Array([
+      sunDir[0], sunDir[1], sunDir[2], softAmp,
+      shU[0], shU[1], shU[2], S0.N,
+      shV[0], shV[1], shV[2], SH_G,
+      S0.maxShRefs, 1.0 / Math.max(sunDir[1], 0.15), shOn, 0,
+    ]));
+    device.queue.writeBuffer(S0.uRen, 0, new Float32Array([
+      basis.pos[0], basis.pos[1], basis.pos[2], 1.15,
+      basis.right[0], basis.right[1], basis.right[2], tanX,
+      basis.up[0], basis.up[1], basis.up[2], tanY,
+      basis.fwd[0], basis.fwd[1], basis.fwd[2], softAmp,
+      w, h, S0.N, shOn,
+      sunDir[0], sunDir[1], sunDir[2], HALF,
+      shU[0], shU[1], shU[2], shMin,
+      shV[0], shV[1], shV[2], shMin,
+      SH_G / shSpan, SH_G / shSpan, SH_G, shOn,
+      shZMin, 255 / (shZMax - shZMin), shZMax, 1,
+      -HALF, 0, -HALF, cellSize,
+      S0.nStatic, flags, +$('bounces').value, 0.85,
+      GRID_G, 8, 2, +$('gloss').value,
+    ]));
+    device.queue.writeBuffer(S0.uComp, 0, new Float32Array([0.92, 0, 0, 0]));
+
+    // Pass 1: 128² GPU Shadow Tile Bin + Two-Tier Emitter Grid
+    enc.clearBuffer(S0.bShCnt, 0, SH_CELLS * 4);
+    enc.clearBuffer(S0.bEmCnt, 0, N_CELLS * 4);
+    enc.clearBuffer(S0.bCrsAcc, 0, 512 * 32);
+    const cpAux = enc.beginComputePass({ timestampWrites: ts(1) });
+    if (shOn) {
+      cpAux.setPipeline(pShBnd); cpAux.setBindGroup(0, S0.bgShBnd); cpAux.dispatchWorkgroups(1);
+      cpAux.setPipeline(pShCnt); cpAux.setBindGroup(0, S0.bgShCnt); cpAux.dispatchWorkgroups(wgN);
+      cpAux.setPipeline(pShScn); cpAux.setBindGroup(0, S0.bgShScn); cpAux.dispatchWorkgroups(1);
+      cpAux.setPipeline(pShFil); cpAux.setBindGroup(0, S0.bgShFil); cpAux.dispatchWorkgroups(wgN);
+    }
+    cpAux.setPipeline(pEmCnt); cpAux.setBindGroup(0, S0.bgEmCnt); cpAux.dispatchWorkgroups(wgN);
+    cpAux.setPipeline(pEmScn); cpAux.setBindGroup(0, S0.bgEmScn); cpAux.dispatchWorkgroups(1);
+    cpAux.setPipeline(pEmFil); cpAux.setBindGroup(0, S0.bgEmFil); cpAux.dispatchWorkgroups(wgN);
+    cpAux.setPipeline(pEmCrs); cpAux.setBindGroup(0, S0.bgEmCrs); cpAux.dispatchWorkgroups(1);
+    cpAux.end();
+    if (shOn) enc.copyBufferToBuffer(S0.bShMeta, 0, S0.uRen, 96, 64);
+
+    // Pass 2: Deferred Support-Map Proxy G-Buffer
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [
+          { view: gbPos.createView(), clearValue: { r:0, g:0, b:0, a:-1 }, loadOp: 'clear', storeOp: 'store' },
+          { view: gbNorm.createView(), clearValue: { r:0, g:0, b:0, a:0 }, loadOp: 'clear', storeOp: 'store' },
+        ],
+        depthStencilAttachment: { view: gbDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        timestampWrites: ts(2),
+      });
+      rp.setPipeline(pGeom); rp.setBindGroup(0, S0.bgGeom); rp.setVertexBuffer(0, proxyVbo); rp.draw(36, S0.N);
+      rp.end();
+    }
+
+    // Pass 3: Direct Sun + Exact Soft Area Shadows
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: tDirect.createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
+        timestampWrites: ts(3),
+      });
+      rp.setPipeline(pDir); rp.setBindGroup(0, bgDir); rp.draw(3);
+      rp.end();
+    }
+
+    // Pass 4: Two-Tier Glowing Lanterns + Dynamic 1-Bounce GI Bleed
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: tEmitGi.createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
+        timestampWrites: ts(4),
+      });
+      rp.setPipeline(pEmGi); rp.setBindGroup(0, bgEmGi); rp.draw(3);
+      rp.end();
+    }
+
+    // Pass 5: Live 1..3-Bounce Recursive Mirror Reflections + Marble Floor Reflections + Composite
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: tRefl.createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
+        timestampWrites: ts(5),
+      });
+      rp.setPipeline(pRefl); rp.setBindGroup(0, bgRefl); rp.draw(3);
+      rp.end();
+    }
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r:0, g:0, b:0, a:1 }, loadOp: 'clear', storeOp: 'store' }],
+      });
+      rp.setPipeline(pComp); rp.setBindGroup(0, bgComp); rp.draw(3);
+      rp.end();
+    }
+
+    if (timed && hasTs) {
+      enc.resolveQuerySet(tsSet, 0, 12, tsResolve, 0);
+      enc.copyBufferToBuffer(tsResolve, 0, tsRead, 0, 12 * 8);
+    }
+    frameIdx++;
+  }
+
+  async function bench(w = 1280, h = 800, n = 40) {
+    ensureScreen(w, h);
+    for (let i = 0; i < 6; i++) {
+      const enc = device.createCommandEncoder();
+      encodeFrame(enc, w, h, 1 / 60, true, false);
+      device.queue.submit([enc.finish()]);
+      time += 1 / 60;
+    }
+    await device.queue.onSubmittedWorkDone();
+    const rec = { phys: [], aux: [], geom: [], dir: [], emGi: [], refl: [], tot: [] };
+    for (let i = 0; i < n; i++) {
+      const enc = device.createCommandEncoder();
+      encodeFrame(enc, w, h, 1 / 60, true, true);
+      device.queue.submit([enc.finish()]);
+      time += 1 / 60;
+      if (hasTs) {
+        await tsRead.mapAsync(GPUMapMode.READ);
+        const q = new BigInt64Array(tsRead.getMappedRange().slice(0));
+        tsRead.unmap();
+        const ms = k => Number(q[k*2 + 1] - q[k*2]) * 1e-6;
+        const p0=ms(0), p1=ms(1), p2=ms(2), p3=ms(3), p4=ms(4), p5=ms(5);
+        rec.phys.push(p0); rec.aux.push(p1); rec.geom.push(p2); rec.dir.push(p3); rec.emGi.push(p4); rec.refl.push(p5);
+        rec.tot.push(p0+p1+p2+p3+p4+p5);
+      }
+    }
+    const med = a => { const s = [...a].sort((x, y) => x - y); return +(s[s.length >> 1] || 0).toFixed(3); };
+    return { w, h, n, nDyn: SState.nDyn, nStatic: SState.nStatic, bounces: +$('bounces').value, physMs: med(rec.phys), auxMs: med(rec.aux), geomMs: med(rec.geom), dirMs: med(rec.dir), emitGiMs: med(rec.emGi), reflMs: med(rec.refl), totalMs: med(rec.tot) };
+  }
+
+  // Orbit controls
+  let drag = 0, lx = 0, ly = 0;
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('pointerdown', e => { drag = e.button === 2 ? 2 : 1; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointerup', () => { drag = 0; });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+    if (drag === 1) { cam.yaw -= dx * 0.006; cam.pitch = Math.max(-0.1, Math.min(1.35, cam.pitch + dy * 0.006)); }
+    else { const b = camBasis(); for (let k = 0; k < 3; k++) cam.target[k] += (-b.right[k]*dx + b.up[k]*dy) * 0.015; }
+  });
+  canvas.addEventListener('wheel', e => { cam.dist = Math.max(3.5, Math.min(34, cam.dist * (1 + e.deltaY * 0.001))); }, { passive: true });
+
+  $('nDyn').addEventListener('change', e => mountScene(+e.target.value));
+  $('preset').addEventListener('change', e => applyPreset(e.target.value));
+  $('gloss').addEventListener('input', e => { $('glossV').textContent = (+e.target.value).toFixed(2); });
+  $('soft').addEventListener('input', e => { $('softV').textContent = (+e.target.value).toFixed(3); });
+  $('resetBtn').addEventListener('click', () => mountScene(+$('nDyn').value));
+
+  let pausedLoop = false;
+  $('benchBtn').addEventListener('click', async () => {
+    pausedLoop = true;
+    setStatus('Benchmarking 40 frames at 800p & 1080p…');
+    const r8 = await bench(1280, 800, 40);
+    const r10 = await bench(1920, 1080, 40);
+    setStatus(`800p: ${r8.totalMs} ms (phys ${r8.physMs} + geom ${r8.geomMs} + dir ${r8.dirMs} + emitGI ${r8.emitGiMs} + refl ${r8.reflMs})\n1080p: ${r10.totalMs} ms (phys ${r10.physMs} + geom ${r10.geomMs} + dir ${r10.dirMs} + emitGI ${r10.emitGiMs} + refl ${r10.reflMs})`);
+    pausedLoop = false;
+  });
+
+  window.atrium = {
+    ready: true,
+    setPreset(p) { applyPreset(p); },
+    setCount(n) { $('nDyn').value = String(n); mountScene(n); },
+    setBounces(b) { $('bounces').value = String(b); },
+    stepFrames(n = 30, w = 1280, h = 800) {
+      ensureScreen(w, h);
+      for (let i = 0; i < n; i++) {
+        const enc = device.createCommandEncoder();
+        encodeFrame(enc, w, h, 1 / 60, true, false);
+        device.queue.submit([enc.finish()]);
+        time += 1 / 60;
+      }
+      return device.queue.onSubmittedWorkDone();
+    },
+    async benchAll() {
+      pausedLoop = true;
+      const out = {};
+      for (const n of [1024, 2048]) {
+        $('nDyn').value = String(n); mountScene(n);
+        out[`n${n}_800p`] = await bench(1280, 800, 40);
+        out[`n${n}_1080p`] = await bench(1920, 1080, 40);
+      }
+      $('nDyn').value = '1024'; mountScene(1024);
+      pausedLoop = false;
+      return out;
+    },
+    bench,
+  };
+
+  let lastMs = performance.now(), fpsAcc = 0, fpsCnt = 0, fpsDisp = 0;
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (pausedLoop) return;
+    const dt = Math.min((now - lastMs) * 0.001, 0.033);
+    lastMs = now;
+    if ($('animOn').checked) time += dt;
+    fpsAcc += dt; fpsCnt++;
+    if (fpsAcc >= 0.5) { fpsDisp = Math.round(fpsCnt / fpsAcc); fpsAcc = 0; fpsCnt = 0; }
+
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    const w = Math.max(64, Math.floor(innerWidth * dpr));
+    const h = Math.max(64, Math.floor(innerHeight * dpr));
+    ensureScreen(w, h);
+    const enc = device.createCommandEncoder();
+    encodeFrame(enc, w, h, 1 / 60, $('animOn').checked, false);
+    device.queue.submit([enc.finish()]);
+
+    if (frameIdx % 15 === 0) {
+      setStatus(`${fpsDisp} FPS (${w}×${h}) · ${$('bounces').value}-bounce mirrors\n${SState.nStatic} arch solids + ${SState.nDyn.toLocaleString()} dynamic solids\nZero triangles · Zero BVH · GPU GJK/EPA + 128² shadow tiles`);
+    }
+  }
+
+  if (qs.get('bench') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Running Reflective Atrium 40-frame GPU benchmarks at 800p & 1080p...';
+    await window.atrium.stepFrames(40, 1280, 800);
+    window.__benchDone = await window.atrium.benchAll();
+    $('benchOut').textContent = JSON.stringify(window.__benchDone, null, 2);
+    console.log('ATRIUM_BENCH:', JSON.stringify(window.__benchDone));
+  }
+  requestAnimationFrame(loop);
+}
+
+start().catch(e => fail(e.stack || String(e)));
+</script>
+</body>
+</html>

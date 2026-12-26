@@ -874,3 +874,27 @@ what the scene already is) would pay almost nothing per point, so this shows the
 Morphing bodies are not scored separately and use stand-in shapes; body membership is assumed known; transforms are
 not predicted from the previous frame's transform; one run; no published codec; no prior-art search. Fluid figures
 re-run after the script change: unchanged.
+
+## Three new showcases, 2026-12-26 (second agent, hand-offs 26 and 27; benchmarks re-run once by the orchestrator)
+
+All figures are GPU timestamp medians over 40 frames from each page's `?bench=1`, orchestrator's run (second agent's
+in brackets). The timer on this machine reports in steps of about 0.066 ms, so entries of 0.07 to 0.2 ms are one to
+three steps and carry up to half a step of error each. No console errors on any page.
+
+- `resonant/sponza.html` (Khronos Sponza, 262,267 triangles converted on load to 210,000 packets; the first 8,192
+  packets also carry bounced light in a 32x16x24 grid): 1.70 ms at 1280 by 800 (1.64), 2.43 ms at 1080p (2.36); of
+  that 0.46 ms is the bounced light. Packets without bounced light 1.25 / 1.97 ms. The same scene as plain triangles
+  with direct light only: 0.13 ms at 1280 by 800. The one-bounce and multi-bounce rows cost the same.
+- `wild/atrium.html` (59 static support-map solids plus moving ones, three-bounce mirrors, soft shadows): 1,024
+  bodies 5.11 / 7.27 ms (5.31 / 7.47); 2,048 bodies 7.08 / 9.63 ms (7.41 / 9.70).
+- `resonant/sponza-hybrid.html` (triangles for what is seen first, packets for bounced light, support maps for moving
+  bodies): triangles with direct light 0.39 / 0.66 ms; triangles plus packet bounced light 0.52 / 0.85 ms; all three
+  with 512 bodies 3.47 / 5.31 ms (3.54 / 5.31); with 1,024 bodies 4.06 / 5.96 ms (4.06 / 6.10).
+
+Reading: the hybrid is the first page where packets add something to triangles at a small measured cost (about
+0.13 to 0.2 ms for bounced light, two or three timer steps) instead of replacing them at a large one. No accuracy
+figure exists for the bounced light on any of the three (no path-traced or many-ray reference), and no comparison
+with a conventional way of getting bounced light on triangles (light probes, screen-space, ray tracing).
+Not checked: pictures beyond one look at each page, the other views and presets, the seams and gaps the second agent
+lists, 600-frame stability, the 4,096 and 256 body rows. Sponza is read from the git-ignored `thread/external/sponza/`
+(downloaded with the owner's approval), so the two Sponza pages do not run on the public site.
