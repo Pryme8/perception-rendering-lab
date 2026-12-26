@@ -33,7 +33,8 @@
 <main>
   <h1>Perception rendering lab</h1>
   <p class="lead">Three ways to represent and draw 3D shapes without triangles, each a working WebGPU demo with measurements.</p>
-  <p>None of them beats triangles at drawing a static scene. Each makes something else cheap that triangles need a separate system for. The report states what is proved, what is measured and what is only seen.</p>
+  <p>The strongest demonstration is the ball scene: up to 262,144 bodies that collide, cast soft shadows, light each other and reflect, every frame, from one shape function per body. No single technique in it is new; the combination is what is unusual.</p>
+  <p>On ordinary static scenes these methods are slower than triangles. Each makes something else cheap that triangles need a separate system for. The report and lab notes state what is measured, what is not, and what is only seen.</p>
   <div class="row">
     <a class="btn" href="https://youtu.be/aAc3wzRM9cA" style="border-color:var(--hot)">Watch the film (13 min, YouTube)</a>
     <a class="btn" href="https://github.com/Pryme8/perception-rendering-lab">Code on GitHub</a>
@@ -43,6 +44,9 @@
 
   <h2>Demos</h2>
   <div class="grid">
+    <a class="card" href="wild/balls.html"><div><b>The ball scene (newest)</b><span>16,384 bodies and 1,024 glowing lights by default: collisions, soft shadows, bounced colour and reflections redone every frame, some bodies morphing. Add ?n=65536 or ?lights=16384 to push it. Needs a strong GPU.</span></div></a>
+    <a class="card" href="resonant/matter.html"><div><b>Packet matter (newest)</b><span>Wave packets moved by a fluid simulation: blobs fall, merge and split with no mesh built. First version; artefacts where blobs meet.</span></div></a>
+    <a class="card" href="resonant/engine.html"><div><b>Gaze-dependent detail</b><span>In the tile engine, tick "Detail follows the pointer". Scored by vision models only, no viewers.</span></div></a>
     <a class="card" href="resonant/"><img src="paper/figures/res-figure.png" alt="A figure made of wave packets"><div><b>Resonant surfaces</b><span>Wave packets; a surface is where their phases agree. Choose a model, then "Packets draw themselves".</span></div></a>
     <a class="card" href="resonant/"><img src="paper/figures/res-plasma.png" alt="Plasma ball"><div><b>Plasma ball</b><span>In the resonant surfaces demo, model "Plasma ball". Tendrils are bundles of packets that fuse in the wave sum.</span></div></a>
     <a class="card" href="resonant/"><img src="paper/figures/res-smoke.png" alt="A figure dissolving into smoke"><div><b>Dissolve into smoke</b><span>Same demo, "dissolve" slider. Released packets stay in the same sum and show as haze.</span></div></a>
@@ -68,13 +72,15 @@
     <tr><td>Resonant surfaces</td><td>0.04 to 0.3% of model size against the source mesh</td><td>0.4 to 0.8 ms at 1080p; triangles under 0.07 ms</td><td>Detail by truncating the file, ripples, smoke, distance query, light cache, all from one sum</td></tr>
     <tr><td>Gathered light</td><td>0.96 to 0.98 correlation with ray-traced sky light</td><td>0.48 ms</td><td>Sky, occlusion, bounces and glow, settled in one to four frames</td></tr>
     <tr><td>Support maps</td><td>0.002 to 0.06% surface error; collider within 0.0001 units of the picture at the median</td><td>0.09 to 0.16 ms; triangles 3 to 9 times faster</td><td>One image is picture, collider and operand of shape arithmetic</td></tr>
+    <tr><td>Ball scene (support maps)</td><td>RGB RMS error 0.02 to 0.03 against a 64-ray reference at 16,384 bodies</td><td>At 1280 by 800: 13.6 ms for 16,384 bodies and 1,024 lights; 15.7 ms with all 16,384 glowing; 31.5 ms for 131,072 bodies; 48.4 ms for 262,144</td><td>Collision, soft shadows, emitted and bounced light and reflections from one shape function and one grid. No triangle scene with the same lighting to compare against</td></tr>
+    <tr><td>Gaze-dependent detail</td><td>scored by models of peripheral vision, no viewers</td><td>Town still frame 1.39 to 0.62 ms at 1080p</td><td>Fewer packets and fewer shaded pixels away from the gaze; consistent with published work, not a new result</td></tr>
     <tr><td>One thread</td><td>0.06% at 30,000 samples</td><td>not a renderer</td><td>Packet files of 8.5 bytes a packet in place of 16</td></tr>
-    <tr><td>RSI5 packet file</td><td>0.001 to 0.016% surface error on the Stanford bunny and Armadillo</td><td>decodes 4 to 8 times slower than Draco mesh</td><td>Files 1.2 to 1.4 times smaller than Draco mesh with stored normals on those scans at equal surface error, and level with Draco when it rebuilds normals from its triangles; returns new points, not the original mesh</td></tr>
+    <tr><td>RSI5 packet file</td><td>0.001 to 0.016% surface error on the Stanford bunny and Armadillo</td><td>decodes 4 to 8 times slower than Draco mesh</td><td>First version: files 1.2 to 1.4 times smaller than Draco mesh with stored normals on those scans at equal surface error, and level with Draco when it rebuilds normals. Second version, no normals stored: 1.5 to 3 times smaller than Draco mesh without normals at coarse to medium accuracy, level or larger at fine accuracy. Returns new points, not the original mesh; a member of the normal-mesh family, not a new idea</td></tr>
   </table>
   <p style="margin-top:14px"><small>Measured on one machine. Settings, references and limits are in the report and in each folder's CONCEPT.md.</small></p>
 
   <h2>Who did what</h2>
-  <p>Directed and architected by the repository owner. The concepts, mathematics, code, measurements and text were produced by Claude (Anthropic) under that direction. Nothing here has been peer reviewed.</p>
+  <p>Directed and architected by the repository owner. The concepts, mathematics, code, measurements and text were produced by Claude (Anthropic) under that direction; from 2026-12-24 a second AI agent built much of the engine and showcase code and a third reviewed claims. Nothing here has been peer reviewed.</p>
 </main>
 </body>
 </html>

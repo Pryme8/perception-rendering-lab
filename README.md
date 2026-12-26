@@ -10,34 +10,109 @@ perception links are analogies, not tested claims.
 
 ## Where things stand
 
-- **None of the three methods beats triangles at drawing a static scene.** On a real town (Hill Valley) they are
-  about 11 to 56 times slower. Each makes something else cheap that triangles need a separate system for:
-  shadows, collision, level of detail, small files.
-- **The most checkable result so far is a file format, `RSI5`.** On two standard scans it makes files about
-  1.2 to 1.4 times smaller than Draco's mesh mode at equal surface error, and decodes 4 to 8 times slower.
-  That is against Draco storing normals. When Draco stores none and rebuilds them from its triangles (fair on
-  these scans, at about 0.3 degrees more normal error), it is level with RSI5 on both scans: 0.87 to 1.17 times
-  RSI5's size, smaller at coarse precision and larger at fine. So RSI5 is not yet shown to be ahead on scans. It solves an easier problem than Draco and its idea is not new; see [the section below](#rsi5-what-was-measured).
+- **The strongest demonstration is a scene of colliding, lit bodies with no triangles**
+  ([`wild/balls.html`](wild/balls.html)). Every body is one small shape function, and that one function is
+  what gets drawn, collided, shadowed and reflected. 16,384 bodies with every one of them a light source run
+  at about 63 frames a second at 1280 by 800; 131,072 bodies at about 30; 262,144 at about 20.
+  [Figures and limits below](#the-ball-scene).
+- **No single technique in it is new.** Support functions, grid broad phases, clustered lights and form-factor
+  bounce light are all published. What is unusual is the combination: one shape function and one grid serving
+  physics and lighting together, at this scale, in a browser. No like-for-like triangle scene with the same
+  lighting has been built, so there is no "faster than" claim.
+- **On ordinary static scenes these methods are slower than triangles.** On a real town (Hill Valley) they are
+  about 7 to 56 times slower, depending on method and settings.
+- **The file format `RSI5` is a real mesh compressor, of a known family.** With no normals stored, its second
+  version is 1.5 to 3 times smaller than Draco mesh without normals at coarse to medium accuracy on two
+  standard scans, level or larger at fine accuracy, and cannot reach a mesh's finest accuracy.
+  [Details below](#rsi5-what-was-measured).
+- **Two perception experiments are done and neither is a result to claim.** Both match published work and were
+  scored by vision models, not by viewers or an eye tracker. [Details below](#perception-experiments).
 - Everything here is early: weeks of work, one machine, demos rather than engines, nothing peer reviewed.
-  Film, forum posts and some figures in the report predate the latest measurements.
+  The film, forum posts and parts of the report predate these measurements.
 
 ## The three methods
 
 | Method | Folder | Idea | What it gives | Cost today |
 |---|---|---|---|---|
-| Resonant surfaces | `resonant/` | A shape is a list of small oriented wave packets; the surface is where their phases agree. | Depth, normals, shadows, gathered light, glass, mist, a distance query and level of detail from one sum. | Moving showcase scene: 1.0 ms static, 1.7 ms dynamic at 1080p. Hill Valley with textures: 1.9 to 3.3 ms against 0.07 ms for triangles. |
-| Support maps | `wild/` | A convex part is stored as an image of its farthest point in every direction. | The same image is drawn, casts soft shadows and is the collider. | 1,024 bodies simulated and drawn with soft shadows in about 2.2 ms at 1280 by 800. Hill Valley as sealed solids with shadows: 1.0 to 1.3 ms against 0.1 ms for triangles. |
+| Resonant surfaces | `resonant/` | A shape is a list of small oriented wave packets; the surface is where their phases agree. | Depth, normals, shadows, gathered light, glass, mist, a distance query and level of detail from one sum. | Moving showcase scene: 1.0 ms static, 1.7 ms dynamic at 1080p. Hill Valley with textures: 1.4 to 2.8 ms, or 0.5 to 2.1 ms with gaze-dependent detail, against 0.07 ms for triangles. |
+| Support maps | `wild/` | A convex part is stored as an image of its farthest point in every direction. | The same image is drawn, casts soft shadows and is the collider. | 16,384 bodies with collisions, soft shadows, 1,024 glowing lights, bounced colour and reflections in 13.6 ms at 1280 by 800. Hill Valley as sealed solids with shadows: 1.0 to 1.3 ms against 0.1 ms for triangles. |
 | One thread | `thread/` | One curve wound over the surface so any prefix is the whole shape at lower detail. | Not a renderer. A storage order and a family of packet codecs, ending in `RSI5`. | See below. |
 
-Demos: `resonant/index.html` (Babylon.js), `resonant/engine.html` (pure WebGPU tile engine), `wild/index.html`,
+Demos: `wild/balls.html` (the ball scene), `resonant/matter.html` (packets moved by a fluid simulation),
+`resonant/index.html` (Babylon.js), `resonant/engine.html` (pure WebGPU tile engine), `wild/index.html`,
 `wild/collide.html`, `wild/scene.html`, `wild/sdf-baseline.html` (sphere-tracing baseline), `thread/`.
 Each method folder has a `CONCEPT.md` with the maths, the closest prior work, results and limits.
+
+## The ball scene
+
+[`wild/balls.html`](wild/balls.html): bodies stirred in an arena, mostly balls with boxes, pills, cylinders,
+gems and cones, about 15% of them morphing between two shapes, about 16% mirror-like. Collisions, soft lamp
+shadows, light from the glowing bodies, one bounce of colour and one to two bounces of reflection are all
+redone every frame from the physics grid. URL options: `?n=` bodies, `?lights=` glowing bodies, `?grid=`.
+
+GPU time for everything, median of 40 frames, one run on one machine (2026-12-25):
+
+| Bodies | Glowing lights | 1280 by 800 | 1080p |
+|---:|---:|---:|---:|
+| 1,024 | 48 | 5.0 ms | 7.4 ms |
+| 16,384 | 1,024 | 13.6 ms | 20.1 ms |
+| 16,384 | 16,384 | 15.7 ms | 23.1 ms |
+| 65,536 | 1,024 | 20.8 ms | 29.0 ms |
+| 131,072 | 1,024 | 31.5 ms | 44.1 ms |
+| 262,144 | 1,024 | 48.4 ms | 66.1 ms |
+
+- **Morphing costs physics nothing.** A morphing body is a weighted blend of two shape functions; no mesh is
+  rebuilt. It does cost lighting time, because a morphing body cannot take the fast exact-sphere path.
+- **Accuracy** against a slow 64-ray reference at 16,384 bodies: RGB RMS error 0.032 overall on one run, 0.023
+  on another; the difference is not explained. The reference's own noise is about 0.012.
+- **Stability:** 600 frames at 16,384 bodies with no invalid values and nothing leaving the arena.
+- **What limits it:** reflections are the largest cost from 16,384 bodies up. Past 65,536 the grid is capped
+  at 64 cells a side, so cells fill and physics slows faster than the count grows. At 262,144 the buffers
+  reach 504 MB against a 512 MB cap.
+- **What was traded away:** far lights are merged into coarse cells and cast no sharp shadows; in dense
+  all-glowing piles only the nearest 8 to 12 lights are traced for shadow.
+- **Not measured:** a triangle scene with the same lighting; stability beyond 16,384 bodies on a second run;
+  whether the drawn shape and the collider agree exactly on morphing bodies.
+
+[`resonant/matter.html`](resonant/matter.html) is a second new page: 4,096 to 32,768 wave packets moved by a
+particle fluid simulation on the GPU, so blobs fall, merge and split with no mesh built. 1.3 ms a frame at
+16,384 packets at 1280 by 800 and 2.0 ms at 32,768 at 1080p. It has been looked at only briefly; disc-shaped
+artefacts show where blobs meet, and no meshed-fluid comparison was built.
+
+## Perception experiments
+
+Both run in the tile engine (`resonant/engine.html`). Both were scored by published models of peripheral
+vision, with no viewers and no eye tracker, and both agree with earlier work. They are groundwork.
+
+- **Detail follows the gaze.** Packets are thinned with distance from the gaze point. On the showcase scene at
+  1080p, 3.2 times fewer packets gave 1.5 times less GPU time on a still scene (0.98 to 0.66 ms). Nested point
+  subsets by eccentricity are prior work (RTGS / MetaSapiens, 2024).
+- **Fewer shaded pixels in the periphery.** One pixel per block is shaded away from the gaze (4.6% of pixels at
+  1080p) and the gaps are filled by filtering plus noise whose strength comes from each packet's own colour
+  contrast. With thinning as well, a still frame of the town drops from 1.39 to 0.62 ms. Against plain
+  filtering, the noise fill brings a pooled-statistics difference on the town from 4.9 / 32 / 17.5% to
+  3.2 / 19.5 / 11.6% (contrast, fine edges, coarse edges). Consistent with Patney et al. 2016, Walton et al.
+  2021 and Tariq et al. 2022.
 
 ## RSI5: what was measured
 
 `RSI5` is the file format for resonant-surface packets. It does not store the points it is given. It places
 its own points on the surface, at positions the decoder can work out for itself, and sends one predicted
 height residual for each, level by level, plus normals and colour.
+
+**Where it ended up (second version, 2026-12-25).** The second version can leave normals out and rebuild them
+from the decoded positions. Scored on a two-sided error (reconstruction against the original mesh, both ways),
+with no normals stored, against Draco mesh without normals:
+
+| Scan | Coarse accuracy | Medium | Fine | Finest |
+|---|---|---|---|---|
+| Bunny | Draco about 1.9 times larger | about 1.5 times larger | Draco about 10% smaller | only Draco reaches it |
+| Armadillo | Draco 2.5 to 3 times larger | about 2 times larger | about 1.2 times larger | only Draco reaches it |
+
+Rebuilt normals are 2.1 to 2.9 degrees off on the bunny (Draco 1.6 to 2.3) and 3.4 to 4.3 on the Armadillo
+(Draco 3.9 to 5.8). One run each; the scoring reconstruction for point files is our own and has not been
+compared with a standard tool such as Metro. Tables in [PAPER_NOTES.md](PAPER_NOTES.md). The rest of this
+section describes the first version, with normals stored.
 
 **On standard scans** (Stanford bunny, 35,947 vertices; Armadillo, 172,974 vertices; 10-bit normals; no colour;
 one run each; `RD_SCANS=bunny,armadillo node thread/rd_compare.mjs`):
@@ -91,6 +166,8 @@ One run each on one machine unless the notes say otherwise; details and settings
 - **Support maps, soft shadows:** correlation with a 64-ray reference of 0.9987 on the car scene.
 - **Start-up:** `wild/index.html` reaches its first frame in about 3.3 s with a warm shader cache.
 
+- **Ball scene and perception experiments:** see the sections above.
+
 ## Run
 
 ```
@@ -114,5 +191,7 @@ anyone, human or AI agent, working here are in [AGENTS.md](AGENTS.md).
 
 Directed and architected by the repository owner, who set the aim, asked the questions that started each
 method, chose what to keep and judged the results. The concepts, mathematics, code, measurements, literature
-searches and text were produced by Claude (Anthropic) under that direction. Nothing here has been peer
+searches and text were produced by Claude (Anthropic) under that direction. From 2026-12-24 a second AI agent
+built much of the engine, codec and showcase code and a third (Grok) reviewed claims; the Claude session re-ran
+their results before recording them, and the notes say what was not re-run. Nothing here has been peer
 reviewed; the report's "Threats to validity" section lists what to distrust first.
