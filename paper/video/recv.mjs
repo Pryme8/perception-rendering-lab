@@ -10,6 +10,10 @@ http.createServer((q, r) => {
   if (q.method === 'POST' && fig) { const ps = []; let n = 0; q.on('data', c => { n += c.length; if (n < 3e7) ps.push(c); }); q.on('end', () => { const b = Buffer.concat(ps);
     if (n >= 3e7 || b.length < 8 || b.readUInt32BE(0) !== 0x89504e47) { r.statusCode = 400; r.end('not a PNG'); return; }
     fs.writeFileSync(path.join(dir, '..', '..', 'figures', fig[1] + '.png'), b); r.end(String(b.length)); }); return; }
+  const dat = /^\/data\/([a-z0-9-]+)\.f32$/.exec(q.url || '');   // raw float32 measurement data for thread/external/ (git-ignored)
+  if (q.method === 'POST' && dat) { const ps = []; let n = 0; q.on('data', c => { n += c.length; if (n < 3e8) ps.push(c); }); q.on('end', () => { const b = Buffer.concat(ps);
+    if (n >= 3e8 || b.length % 4) { r.statusCode = 400; r.end('not float32 data'); return; }
+    fs.writeFileSync(path.join(dir, '..', '..', '..', 'thread', 'external', dat[1] + '.f32'), b); r.end(String(b.length)); }); return; }
   const m = /^\/save\/([a-z0-9-]+)\.webm$/.exec(q.url || '');
   if (q.method !== 'POST' || !m) { r.statusCode = 404; r.end(); return; }
   const parts = []; let size = 0; q.on('data', c => { size += c.length; if (size < 6e8) parts.push(c); }); q.on('end', () => { const b = Buffer.concat(parts);

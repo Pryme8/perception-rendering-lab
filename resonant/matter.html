@@ -1244,6 +1244,30 @@ async function start() {
     return full;
   }
 
+  // Measuring code only (orchestrator): particle positions of `frames` consecutive 60 Hz frames after a reset, for
+  // thread/temporal_patches.mjs. Returns { nMatter, frames: [Float32Array of x y z w per particle] }.
+  async function record(preset = 'drop', n = 16384, frames = 240) {
+    if (isBusy) return { error: 'busy' };
+    isBusy = true;
+    const keep = { preset: state.preset, nTotal: state.nTotal, time: state.time }, out = [];
+    resetScene(preset, n);
+    const P = curP;
+    try {
+      for (let f = 0; f < frames; f++) {
+        writeSimUniforms(0, 0);
+        const enc = device.createCommandEncoder();
+        encodeSimPass(enc, null);
+        enc.copyBufferToBuffer(posABuf, 0, posReadBuf, 0, P.nTotal * 16);
+        device.queue.submit([enc.finish()]);
+        state.time += 1 / 60;
+        await posReadBuf.mapAsync(GPUMapMode.READ);
+        out.push(new Float32Array(posReadBuf.getMappedRange().slice(0, P.nMatter * 16)));
+        posReadBuf.unmap();
+      }
+    } finally { resetScene(keep.preset, keep.nTotal); state.time = keep.time; isBusy = false; }
+    return { nMatter: P.nMatter, frames: out };
+  }
+
   window.matter = {
     setCount: n => { if (isBusy) return; const c = Math.max(256, Math.min(MAX_PKTS, (n | 0) || 16384)); $('pktCount').value = String(c); resetScene(state.preset, c); },
     setPreset: p => { if (isBusy) return; $('preset').value = p; resetScene(p, state.nTotal); },
@@ -1254,6 +1278,7 @@ async function start() {
     bench,
     benchSingle,
     stability,
+    record,
     runBenchAndStability,
     state,
     cam,
