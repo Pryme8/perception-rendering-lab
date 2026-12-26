@@ -1,0 +1,57 @@
+THREE METHODS, ONE FRAME: what we tried, what worked, what failed
+Draft narration, 2026-12-26. About four and a half minutes. Every figure is GPU time at 1280 by 800, one run,
+from the pages' own benchmarks (PAPER_NOTES.md, "Three new showcases"). Nothing here is recorded yet.
+
+1. WHAT WE WERE TRYING  (0:00)
+We set out to draw 3D scenes without triangles. Three ideas. Wave packets: a surface is where many small waves
+agree. Support maps: a solid is one function that says how far it reaches in any direction. And one thread: a
+storage order for points. The hope was that a different description of shape would make hard things cheap.
+
+2. HOW A TRIANGLE RENDERER SEES A FRAME  (0:25)
+First, the conventional picture. Triangles are drawn into a depth buffer: the nearest surface wins each pixel.
+A second pass from the sun gives a shadow map. Then every pixel is lit. Here is the Sponza atrium done that way:
+depth, shadow map, final picture. A third of a millisecond. Sharp, fast, and nearly black wherever the sun does not
+reach, because nothing in this pipeline knows that light bounces.
+
+3. WAVE PACKETS ALONE: WHERE IT FAILED  (0:55)
+Now replace the triangles with 210,000 wave packets. There is no depth buffer of triangles. The screen is cut
+into tiles, each tile lists the packets that touch it, and every pixel sums their waves. This is the tile map.
+The result: four times slower, and packets near the camera show as large discs that cover arches and banners.
+As a replacement for triangles on a static building, this does not work, and we say so.
+
+4. WHAT THE PACKETS ARE GOOD FOR  (1:30)
+But the same packets carry something triangles do not. Each one is a small patch of surface with a colour, so
+each can receive light and pass it on. Put the first few thousand in a coarse grid and let them trade light.
+This is that bounced light on its own. Colour from the banners reaches the stone.
+
+5. THE HYBRID: WHERE IT WORKED  (1:55)
+So keep the triangles for what is seen, and use packets only for the light that bounces. Same building, same
+sharp edges. The measured extra cost is about an eighth of a millisecond, which is close to the resolution of our
+timer, so treat it as small, not as exact. At this sun angle the difference is modest. We have not yet measured
+how accurate this bounced light is, and we have not compared it with the usual ways of doing the same job.
+
+6. SUPPORT MAPS: MOVING BODIES  (2:30)
+The third method handles what moves. Each body is one function. The same function is used to draw it, to find
+collisions, to cast a soft shadow and to trace a reflection. Here are the buffers: which body owns each pixel,
+its surface direction, the shadow tiles, the grid that finds neighbours for collisions and for light.
+A triangle engine keeps a mesh for drawing, a second shape for physics, and a separate structure for reflections.
+Here it is one description. Nothing is rebuilt when a body changes shape.
+
+7. ALL THREE IN ONE FRAME  (3:10)
+Together: triangles for walls, packets for bounced light, support maps for five hundred colliding bodies. They
+share one depth buffer, shown here coloured by which method drew each pixel. Three and a half milliseconds.
+Glowing bodies light the walls through the packets; mirror bodies reflect the building.
+
+8. NO TRIANGLES AT ALL  (3:40)
+And a hall built only from support maps, a thousand moving bodies, mirrors reflecting up to three times.
+Five milliseconds. The limits show: shapes must be convex, so the building is blocky, and reflections are noisy.
+
+9. WHAT IS TRUE AND WHAT IS NOT  (4:05)
+What failed: packets and support maps as general replacements for triangles. On static scenes they are slower,
+sometimes far slower, and packets alone look worse. What worked: each method doing one job it is suited to,
+inside a frame that triangles still anchor. None of the individual techniques is new. Surface-point bounced
+light, tiled shadows and grid reflections are published. What we tested is one representation serving several
+jobs. Still owed: an accuracy reference for the bounced light, and a comparison with conventional bounced light.
+The code and every number are public, and you can re-run them.
+
+CREDIT  Andrew V. Butt Sr., aka Pryme8. Built with AI agents; their contribution is disclosed in the repository.
