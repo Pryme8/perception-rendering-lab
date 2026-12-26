@@ -898,3 +898,41 @@ with a conventional way of getting bounced light on triangles (light probes, scr
 Not checked: pictures beyond one look at each page, the other views and presets, the seams and gaps the second agent
 lists, 600-frame stability, the 4,096 and 256 body rows. Sponza is read from the git-ignored `thread/external/sponza/`
 (downloaded with the owner's approval), so the two Sponza pages do not run on the public site.
+
+## Curved packets, 2026-12-26 (orchestrator, `node resonant/curved_packets.mjs`, one run, about 95 s)
+
+The owner's idea: a packet's wave fronts are flat; give each packet its surface curvature. A CPU model of the tile
+engine's rules (same field, same two phase-lock passes, same seed disc and two refinement steps), NOT the engine:
+double precision, exact normals, uniform packet size, no creases or clips. Shapes with exact answers: sphere, torus,
+and a sphere with +-10% bumps. 3,000 rays. Error = distance of the found point from the exact surface, as a
+percentage of the shape's diameter (RMS). "Fitted" estimates curvature from how neighbouring packets' normals turn,
+with no knowledge of the shape. Sizing rule sn = 0.18 st (the fixed-wavelength rule gives the same picture).
+
+| Packets | sphere flat | sphere curved | torus flat | torus curved | torus fitted | bumpy flat | bumpy curved | bumpy fitted |
+|---|---|---|---|---|---|---|---|---|
+| ~500 | 0.0546 | 0.0026 | 0.2356 | 0.0292 | 0.0307 | 0.1005 | 0.0796 | 0.0847 |
+| ~1,000 | 0.0247 | 0.0007 | 0.0751 | 0.0057 | 0.0061 | 0.0356 | 0.0174 | 0.0207 |
+| ~2,000 | 0.0128 | 0.0002 | 0.0282 | 0.0018 | 0.0018 | 0.0142 | 0.0036 | 0.0045 |
+| ~4,000 | 0.0061 | <0.0001 | 0.0108 | 0.0006 | 0.0007 | 0.0064 | 0.0011 | 0.0013 |
+| ~8,000 | 0.0030 | <0.0001 | 0.0047 | 0.0002 | 0.0002 | 0.0034 | 0.0004 | 0.0004 |
+| ~16,000 | 0.0016 | <0.0001 | 0.0022 | 0.0001 | 0.0001 | 0.0017 | 0.0001 | 0.0001 |
+
+Reading:
+- Flat packets halve their error when the count doubles; curved ones cut it by about four. At equal error curved
+  needs about 7 to 8 times fewer packets on the torus (curved at ~1,000 or ~2,000 against flat at ~8,000 or ~16,000)
+  and about 4 times fewer on the bumpy sphere once the bumps are resolved (curved at ~2,000 against flat at ~8,000).
+  At ~500 packets on the bumpy sphere there is almost no gain: neither form resolves the bumps.
+- Fitted curvature is within 10% to 25% of exact curvature from ~1,000 packets up, so the shape's formula is not needed.
+- Holes go from 0.05% to 0.4% of rays to none on the sphere and bumpy sphere. False hits at the silhouette are
+  unchanged or slightly worse at ~500 packets and zero for both from ~2,000.
+- Normals improve about 2 times on the sphere and torus and hardly at all on the bumpy sphere.
+- Zero phase against implicit moving least squares (same weights, plain mean of distances): the two agree within a
+  few percent from ~2,000 packets, and at ~500 the plain mean is equal or better (torus 0.117 against 0.236).
+  So on smooth shapes the phase rule gives no accuracy advantage. Creases were not tested.
+- Scale: at 1280 by 800 a shape filling the screen has pixels of about 0.1% of its diameter, so flat packets are
+  already below a pixel from ~1,000 packets on these shapes. The gain to expect is fewer packets (memory, file size,
+  projection and binning), not a better-looking picture, and not the per-pixel pass: that depends on how many
+  packets overlap a pixel, which stays the same when packets get fewer and larger.
+Not done: the engine itself (16-bit floats, clips, the curved seed disc for grazing rays), creased or scanned
+models, a GPU time figure, fitted curvature from mesh normals, prior-art check (differential points 2001 and
+algebraic point set surfaces 2007 are cited from memory).
