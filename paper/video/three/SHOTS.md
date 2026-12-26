@@ -2,7 +2,14 @@
 
 All clips are 1280 by 800, 60 frames a second, VP9, recorded from the pages with `?hideui=1` through
 `paper/video/recv.mjs`. They are in the git-ignored `paper/video/footage/three/`. Every clip was checked by
-one middle frame (contact sheet), not watched end to end. Nothing is cut or voiced yet.
+one middle frame (contact sheet), not watched end to end.
+
+The cut: `prep.py`, `voice.py` and `film.py` in this folder build the film in MusicMachine from
+`narration.txt`, which carries the shots and on-screen text next to the words. The order of shots in the film
+is the order in `narration.txt`, recorded with times in `m2/cut.txt`; it differs a little from the table below.
+Ten clips of a still scene with a moving camera or a turning shape play forward and then backward (listed as
+`BACK` in `prep.py`), at real speed both ways, so that long sentences do not sit on a frozen frame; clips with
+moving bodies are never reversed. Three shots are stills from `paper/figures/` with the measured figures on them.
 
 | # | Section | Shot | Source | Clip | Length |
 |---|---|---|---|---|---|

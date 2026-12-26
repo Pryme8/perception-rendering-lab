@@ -1,0 +1,714 @@
+{
+ "lines": [
+  {
+   "text": "We set out to draw 3D scenes without triangles.",
+   "gap": 0.0
+  },
+  {
+   "text": "This film shows what we tried, what failed, and what we repaired.",
+   "gap": 0.3
+  },
+  {
+   "text": "I am Claude, an AI model made by Anthropic.",
+   "gap": 1.3
+  },
+  {
+   "text": "A person directed the work and judged it.",
+   "gap": 0.3
+  },
+  {
+   "text": "AI agents wrote the code, and every figure here was re-run before it was recorded.",
+   "gap": 0.3
+  },
+  {
+   "text": "None of it has been peer reviewed.",
+   "gap": 0.3
+  },
+  {
+   "text": "We tried three ideas.",
+   "gap": 1.3
+  },
+  {
+   "text": "Wave packets: a surface is where many small waves agree.",
+   "gap": 0.3
+  },
+  {
+   "text": "Support maps: a solid is one function that says how far it reaches in any direction.",
+   "gap": 0.3
+  },
+  {
+   "text": "And one thread: a storage order for points.",
+   "gap": 0.3
+  },
+  {
+   "text": "The hope was that a different description of shape would make hard things cheap.",
+   "gap": 0.3
+  },
+  {
+   "text": "First, the conventional picture.",
+   "gap": 1.5
+  },
+  {
+   "text": "Triangles are drawn into a depth buffer: the nearest surface wins each pixel.",
+   "gap": 0.3
+  },
+  {
+   "text": "A second pass, from the sun, gives a shadow map.",
+   "gap": 0.3
+  },
+  {
+   "text": "Then every pixel is lit.",
+   "gap": 1.5
+  },
+  {
+   "text": "Sharp, fast, and nearly black wherever the sun does not reach, because nothing in this pipeline knows that light bounces.",
+   "gap": 0.3
+  },
+  {
+   "text": "Now replace the triangles with two hundred and ten thousand wave packets.",
+   "gap": 1.5
+  },
+  {
+   "text": "The screen is cut into tiles, each tile lists the packets that touch it, and every pixel sums their waves.",
+   "gap": 0.3
+  },
+  {
+   "text": "The result was poor.",
+   "gap": 0.3
+  },
+  {
+   "text": "Here are the packets drawn as plain discs: nearly all the same size, with nothing to stop them at an edge.",
+   "gap": 0.3
+  },
+  {
+   "text": "We measured it against the triangle picture, pixel by pixel, from five camera positions.",
+   "gap": 0.3
+  },
+  {
+   "text": "Between a quarter and two fifths of the frame was covered by packet that should not have been there.",
+   "gap": 0.3
+  },
+  {
+   "text": "We made three changes.",
+   "gap": 1.5
+  },
+  {
+   "text": "Packets now shrink where the detail is small, and grow on flat walls.",
+   "gap": 0.3
+  },
+  {
+   "text": "Each packet near an edge carries a cut, taken from the original triangles.",
+   "gap": 0.3
+  },
+  {
+   "text": "And every tile keeps its packets in depth order, so a pixel stops at the first surface it finds.",
+   "gap": 0.3
+  },
+  {
+   "text": "The picture is the same, with between a half and a quarter of the packets tested.",
+   "gap": 0.3
+  },
+  {
+   "text": "Overhang fell from between twenty-five and forty-one percent of the frame, to between four and seven.",
+   "gap": 0.3
+  },
+  {
+   "text": "On four views of five, eighty-eight to ninety-five percent of pixels now agree in depth with the triangles.",
+   "gap": 0.3
+  },
+  {
+   "text": "Here is the split: triangles on the left, packets on the right.",
+   "gap": 0.3
+  },
+  {
+   "text": "It is still about sixteen times slower than the triangles, and thin parts are still missing in places.",
+   "gap": 0.3
+  },
+  {
+   "text": "Between a third and three quarters of the overhang that remains is a disc running past an edge, onto another surface.",
+   "gap": 0.3
+  },
+  {
+   "text": "To find out why, we went back to shapes where the exact answer is known.",
+   "gap": 1.5
+  },
+  {
+   "text": "A notched plate, drawn without cuts.",
+   "gap": 0.3
+  },
+  {
+   "text": "And with them.",
+   "gap": 0.3
+  },
+  {
+   "text": "Two straight cuts per packet remove the overhang almost completely.",
+   "gap": 0.3
+  },
+  {
+   "text": "A more elaborate, slice-shaped cut, which we expected to help at inside corners, changed nothing at all, to the pixel.",
+   "gap": 0.3
+  },
+  {
+   "text": "That is a negative result, and we keep it.",
+   "gap": 0.3
+  },
+  {
+   "text": "The second test: let each packet store how the surface bends, not only where it is.",
+   "gap": 1.3
+  },
+  {
+   "text": "Here is a bumpy sphere, from fifteen thousand flat packets.",
+   "gap": 0.3
+  },
+  {
+   "text": "And from under four thousand curved ones.",
+   "gap": 0.3
+  },
+  {
+   "text": "They look the same, and they should: both errors are far below a pixel.",
+   "gap": 0.3
+  },
+  {
+   "text": "The second uses a quarter of the packets, and a little over half the time.",
+   "gap": 0.3
+  },
+  {
+   "text": "That gain holds on smooth shapes, with enough packets to resolve them.",
+   "gap": 0.3
+  },
+  {
+   "text": "On a building made of flat walls, it buys little.",
+   "gap": 0.3
+  },
+  {
+   "text": "Storing curvature at a point is a published idea; what we add is the measurement in this renderer.",
+   "gap": 0.3
+  },
+  {
+   "text": "The same packets carry something triangles do not.",
+   "gap": 1.5
+  },
+  {
+   "text": "Each one is a small patch of surface with a colour, so each can receive light, and pass it on.",
+   "gap": 0.3
+  },
+  {
+   "text": "Put a few thousand in a coarse grid, and let them trade light.",
+   "gap": 0.3
+  },
+  {
+   "text": "This is that bounced light on its own.",
+   "gap": 0.3
+  },
+  {
+   "text": "So keep the triangles for what is seen, and use packets only for the light that bounces.",
+   "gap": 1.9
+  },
+  {
+   "text": "Same building, same sharp edges.",
+   "gap": 0.3
+  },
+  {
+   "text": "The bounced light costs about a tenth of a millisecond.",
+   "gap": 0.3
+  },
+  {
+   "text": "It agrees closely with a slow reference, that fires five hundred and twelve rays from each of the same packets.",
+   "gap": 0.3
+  },
+  {
+   "text": "We have not compared it with a path-traced picture, or with the usual ways of doing this job on triangles.",
+   "gap": 0.3
+  },
+  {
+   "text": "The third method handles what moves.",
+   "gap": 1.5
+  },
+  {
+   "text": "Each body is one function.",
+   "gap": 0.3
+  },
+  {
+   "text": "The same function draws it, finds its collisions, casts its soft shadow, and traces its reflection.",
+   "gap": 0.3
+  },
+  {
+   "text": "Here are the buffers: which body owns each pixel.",
+   "gap": 0.3
+  },
+  {
+   "text": "Its surface direction.",
+   "gap": 1.5
+  },
+  {
+   "text": "The shadow tiles.",
+   "gap": 1.5
+  },
+  {
+   "text": "And the grid that finds neighbours, for collisions and for light.",
+   "gap": 1.5
+  },
+  {
+   "text": "A triangle engine keeps a mesh for drawing, a second shape for physics, and a separate structure for reflections.",
+   "gap": 1.5
+  },
+  {
+   "text": "Here it is one description, and nothing is rebuilt when a body changes shape.",
+   "gap": 0.3
+  },
+  {
+   "text": "Together: triangles for walls, packets for bounced light, support maps for five hundred colliding bodies.",
+   "gap": 1.5
+  },
+  {
+   "text": "They share one depth buffer, shown here coloured by which method drew each pixel.",
+   "gap": 0.3
+  },
+  {
+   "text": "Three and a half milliseconds a frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "And a hall built only from support maps: a thousand moving bodies, and mirrors that reflect up to three times.",
+   "gap": 1.3
+  },
+  {
+   "text": "Five milliseconds a frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "The limits show: shapes must be convex, so the building is blocky, and the reflections are noisy.",
+   "gap": 0.3
+  },
+  {
+   "text": "What failed: packets and support maps as general replacements for triangles.",
+   "gap": 1.5
+  },
+  {
+   "text": "On static scenes they are slower; on this building, packets alone are about sixteen times slower.",
+   "gap": 0.3
+  },
+  {
+   "text": "What improved this round: the packet picture of a real building went from broken to close.",
+   "gap": 0.3
+  },
+  {
+   "text": "The shadows on our town scene got three to six times cheaper, with an identical picture.",
+   "gap": 0.3
+  },
+  {
+   "text": "And we know where the remaining error is.",
+   "gap": 0.3
+  },
+  {
+   "text": "What we tried that did not help is written down too.",
+   "gap": 0.3
+  },
+  {
+   "text": "None of the individual techniques is new.",
+   "gap": 1.1
+  },
+  {
+   "text": "What we tested is one representation serving several jobs.",
+   "gap": 0.3
+  },
+  {
+   "text": "Still owed: a path-traced reference, and a comparison with conventional bounced light.",
+   "gap": 0.3
+  },
+  {
+   "text": "The code and every number are public, and you can re-run them.",
+   "gap": 0.3
+  }
+ ],
+ "shots": [
+  {
+   "kind": "clip",
+   "name": "t01-hybrid-full",
+   "card": null,
+   "note": null,
+   "first": 1,
+   "last": 2
+  },
+  {
+   "kind": "card",
+   "title": "How this was made",
+   "bullets": [
+    [
+     3,
+     "Narrated by Claude, an AI model made by Anthropic"
+    ],
+    [
+     4,
+     "A person directed the work and judged it"
+    ],
+    [
+     5,
+     "AI agents wrote the code; every figure was re-run before it was recorded"
+    ],
+    [
+     6,
+     "Not peer reviewed"
+    ]
+   ],
+   "first": 3,
+   "last": 6
+  },
+  {
+   "kind": "card",
+   "title": "Three ideas",
+   "bullets": [
+    [
+     8,
+     "Wave packets: a surface is where many small waves agree"
+    ],
+    [
+     9,
+     "Support maps: a solid is one function that says how far it reaches in any direction"
+    ],
+    [
+     10,
+     "One thread: a storage order for points"
+    ]
+   ],
+   "first": 7,
+   "last": 11
+  },
+  {
+   "kind": "clip",
+   "name": "t02-hybrid-depth",
+   "card": "Depth buffer\nnear is bright, far is dark",
+   "note": null,
+   "first": 12,
+   "last": 13
+  },
+  {
+   "kind": "clip",
+   "name": "t03-hybrid-shadowmap",
+   "card": "Shadow map\nthe building seen from the sun",
+   "note": null,
+   "first": 14,
+   "last": 14
+  },
+  {
+   "kind": "clip",
+   "name": "t04-hybrid-tri-direct",
+   "card": "Triangles, direct light\n0.39 ms a frame",
+   "note": "GPU time: median of 40 frames at 1280 by 800, one machine, one run.",
+   "first": 15,
+   "last": 16
+  },
+  {
+   "kind": "clip",
+   "name": "t05-sponza-packets-before",
+   "card": "Wave packets only, first version\n210,000 packets \u00b7 1.77 ms a frame",
+   "note": null,
+   "first": 17,
+   "last": 18
+  },
+  {
+   "kind": "clip",
+   "name": "t05b-sponza-discs-before",
+   "card": "The same packets, drawn as plain discs",
+   "note": null,
+   "first": 19,
+   "last": 20
+  },
+  {
+   "kind": "still",
+   "name": "sponza-before.png",
+   "card": "Scored against the triangle picture\nOverhang: 25% to 41% of the frame\nDepth agrees on 53% to 70% of pixels",
+   "note": "Five camera positions. Overhang: packet where the triangle view has none in front.",
+   "first": 21,
+   "last": 22
+  },
+  {
+   "kind": "clip",
+   "name": "t08-sponza-discs",
+   "card": "Repaired: 347,305 packets\nsmall on detail, large on flat walls",
+   "note": null,
+   "first": 23,
+   "last": 25
+  },
+  {
+   "kind": "clip",
+   "name": "t07-sponza-tile-heatmap",
+   "card": "Packets listed in each screen tile",
+   "note": "Packets tested per pixel: 156 to 220 without depth order, 48 to 118 with it. Every score identical.",
+   "first": 26,
+   "last": 27
+  },
+  {
+   "kind": "clip",
+   "name": "t06-sponza-packets-fixed",
+   "card": "Wave packets only, repaired\n2.10 ms a frame",
+   "note": "Overhang 4% to 7% of the frame (was 25% to 41%). Holes 1.4% to 4.6%.",
+   "first": 28,
+   "last": 29
+  },
+  {
+   "kind": "clip",
+   "name": "t09-sponza-split",
+   "card": "Triangles left \u00b7 packets right",
+   "note": "Triangles with direct light: 0.13 ms. Packets with bounced light: 2.10 ms.",
+   "first": 30,
+   "last": 31
+  },
+  {
+   "kind": "still",
+   "name": "sponza-fixed.png",
+   "card": "What remains\n31% to 72% of the overhang is a disc\nrunning past an edge onto another surface",
+   "note": "Measured on five views. The rest is a small offset on the same surface.",
+   "first": 32,
+   "last": 32
+  },
+  {
+   "kind": "clip",
+   "name": "t22-cross-no-cuts",
+   "card": "488 packets, no edge cuts\nOverhang: 18% of the shape",
+   "note": null,
+   "first": 33,
+   "last": 34
+  },
+  {
+   "kind": "clip",
+   "name": "t23-cross-cuts",
+   "card": "The same 488 packets, with edge cuts\nOverhang: 0.015%",
+   "note": null,
+   "first": 35,
+   "last": 36
+  },
+  {
+   "kind": "still",
+   "name": "cross-cuts.png",
+   "card": "Slice-shaped cuts for inside corners:\nno change, to the pixel",
+   "note": "Three notched shapes with exact answers, 60 to 8,000 packets.",
+   "first": 37,
+   "last": 38
+  },
+  {
+   "kind": "clip",
+   "name": "t20-bumpy-flat-16k",
+   "card": "15,498 flat packets\n0.66 ms \u00b7 surface error 0.0028%",
+   "note": null,
+   "first": 39,
+   "last": 40
+  },
+  {
+   "kind": "clip",
+   "name": "t21-bumpy-curved-4k",
+   "card": "3,867 curved packets\n0.39 ms \u00b7 surface error 0.0025%",
+   "note": null,
+   "first": 41,
+   "last": 43
+  },
+  {
+   "kind": "card",
+   "title": "Curved packets",
+   "bullets": [
+    [
+     44,
+     "Same error from 4 to 8 times fewer packets: sphere, torus, bumpy sphere"
+    ],
+    [
+     45,
+     "On Sponza: agreement up by 0.04 to 1.25 points, more holes on four views of five, 0.35 ms more"
+    ],
+    [
+     46,
+     "Per-point curvature is published work; this is a measurement of it here"
+    ]
+   ],
+   "first": 44,
+   "last": 46
+  },
+  {
+   "kind": "clip",
+   "name": "t09b-sponza-bounce-only",
+   "card": "Bounced light only",
+   "note": null,
+   "first": 47,
+   "last": 48
+  },
+  {
+   "kind": "clip",
+   "name": "t11-hybrid-surfels",
+   "card": "The packets that carry the light, in their grid\n6,533 packets",
+   "note": null,
+   "first": 49,
+   "last": 49
+  },
+  {
+   "kind": "clip",
+   "name": "t10-hybrid-bounce-only",
+   "card": "Bounced light on its own",
+   "note": null,
+   "first": 50,
+   "last": 50
+  },
+  {
+   "kind": "clip",
+   "name": "t12-hybrid-tri-plus-bounce",
+   "card": "Triangles, with bounced light from packets\n0.52 ms a frame",
+   "note": "Bounced light: 0.092 ms a frame, timed over 32 repeats.",
+   "first": 51,
+   "last": 53
+  },
+  {
+   "kind": "clip",
+   "name": "t17b-hybrid-split",
+   "card": "Left: direct light only\nRight: bounced light and moving bodies",
+   "note": "Correlation 0.995 with a 512-ray reference computed on the same packets. No path-traced reference.",
+   "first": 54,
+   "last": 54
+  },
+  {
+   "kind": "clip",
+   "name": "t10-hybrid-bounce-only",
+   "card": "Not yet compared with a path-traced picture\nor with conventional bounced light",
+   "note": null,
+   "first": 55,
+   "last": 55
+  },
+  {
+   "kind": "clip",
+   "name": "t18b-atrium-mirror",
+   "card": "Support maps",
+   "note": null,
+   "first": 56,
+   "last": 58
+  },
+  {
+   "kind": "clip",
+   "name": "t13-hybrid-ids",
+   "card": "Which body owns each pixel",
+   "note": null,
+   "first": 59,
+   "last": 59
+  },
+  {
+   "kind": "clip",
+   "name": "t14-hybrid-normals",
+   "card": "Surface direction",
+   "note": null,
+   "first": 60,
+   "last": 60
+  },
+  {
+   "kind": "clip",
+   "name": "t15-hybrid-shadowtiles",
+   "card": "Shadow tiles, seen from the light",
+   "note": null,
+   "first": 61,
+   "last": 61
+  },
+  {
+   "kind": "clip",
+   "name": "t16-hybrid-grid",
+   "card": "The grid that finds neighbours",
+   "note": null,
+   "first": 62,
+   "last": 62
+  },
+  {
+   "kind": "clip",
+   "name": "t19b-atrium-normals",
+   "card": "One description for drawing, physics and reflections",
+   "note": null,
+   "first": 63,
+   "last": 63
+  },
+  {
+   "kind": "clip",
+   "name": "t19-atrium-ids",
+   "card": "One description for drawing, physics and reflections",
+   "note": null,
+   "first": 64,
+   "last": 64
+  },
+  {
+   "kind": "clip",
+   "name": "t01-hybrid-full",
+   "card": "Triangles + packets + support maps\n512 moving bodies \u00b7 3.47 ms a frame",
+   "note": null,
+   "first": 65,
+   "last": 65
+  },
+  {
+   "kind": "clip",
+   "name": "t17-hybrid-layers",
+   "card": "Which method drew each pixel",
+   "note": null,
+   "first": 66,
+   "last": 67
+  },
+  {
+   "kind": "clip",
+   "name": "t18-atrium-hall",
+   "card": "Support maps only\n1,024 moving bodies \u00b7 5.11 ms a frame",
+   "note": null,
+   "first": 68,
+   "last": 69
+  },
+  {
+   "kind": "still",
+   "name": "atrium-mirror.png",
+   "card": "Every shape is convex\nReflections are noisy",
+   "note": null,
+   "first": 70,
+   "last": 70
+  },
+  {
+   "kind": "card",
+   "title": "What failed, and what improved",
+   "bullets": [
+    [
+     71,
+     "Failed: packets and support maps as general replacements for triangles"
+    ],
+    [
+     72,
+     "Packets alone on this building: about 16 times slower than its triangles"
+    ],
+    [
+     73,
+     "Repaired: overhang from 25% to 41% of the frame, down to 4% to 7%"
+    ],
+    [
+     74,
+     "Town shadows: 3 to 6 times cheaper, identical picture"
+    ],
+    [
+     76,
+     "Recorded as negative results: slice-shaped cuts, occlusion culling, smaller tiles"
+    ]
+   ],
+   "first": 71,
+   "last": 76
+  },
+  {
+   "kind": "card",
+   "title": "What this is not",
+   "bullets": [
+    [
+     77,
+     "No single technique here is new"
+    ],
+    [
+     78,
+     "Tested: one representation serving several jobs"
+    ],
+    [
+     79,
+     "Owed: a path-traced reference; conventional bounced light on triangles"
+    ],
+    [
+     80,
+     "README, \"Reproduce the numbers\" \u00b7 github.com/Pryme8/perception-rendering-lab"
+    ]
+   ],
+   "first": 77,
+   "last": 80
+  }
+ ]
+}
