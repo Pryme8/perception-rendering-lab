@@ -1002,3 +1002,64 @@ The surfel view is very dark at 1280 by 800.
 Left out of the commit: `wild/balls.html` and `wild/balls-shaders.js`, where the ray counters share the files with the
 parked gaze switches (which add a visible control group). Not re-run: gaze modes, the `step3Only` hole doubling
 cause, long-run stability, 1080p for the disc score, other camera views.
+
+## Curved packets in the tile engine, 2026-12-26 (orchestrator; `resonant/engine.html?curved=1`, half-float path; 1280 by 800; one run)
+
+Port: curvature is fitted on the CPU at build time from how the normals of a packet's neighbours turn (no knowledge of
+the shape; packets on creases or with too few neighbours stay flat), stored as a symmetric tensor per packet (32 bytes
+canonical, 16 bytes projected), used by the phase lock, rotated by the instance in the projection pass, and applied in
+the resolve pass (offset from the paraboloid q.Bq/2 instead of the plane; normal tilted to n - Bq). Shader variants
+are compiled only with `?curved=1`; without it the build, projection and resolve shader texts equal the committed
+ones apart from blank lines. The seed disc stays flat. The f32 path is not ported.
+
+Accuracy on shapes with exact answers (`?scene=ctSphere|ctTorus|ctBumpy&target=N`; packets placed on the exact surface
+with exact normals; 8,000 pixels sampled, 1,700 to 2,100 on the shape; error = distance of the found point from the
+exact surface, RMS, as a percentage of the engine's fit size 1.15):
+
+| Packets | sphere flat | sphere curved | torus flat | torus curved | bumpy flat | bumpy curved |
+|---|---|---|---|---|---|---|
+| ~480 | 0.0877 | 0.0232 | 0.186 | 0.186 (none fitted) | 0.117 | 0.123 |
+| ~960 | 0.0604 | 0.0073 | 0.0776 | 0.0986 (352 of 959 fitted) | 0.0574 | 0.0227 |
+| ~1,930 | 0.0270 | 0.0026 | 0.0493 | 0.0205 | 0.0284 | 0.0102 |
+| ~3,870 | 0.0090 | 0.00057 | 0.0198 | 0.0048 | 0.0116 | 0.0025 |
+| ~7,740 | 0.0049 | 0.00016 | 0.0086 | 0.0012 | 0.0059 | 0.00067 |
+| ~15,470 | 0.0025 | 0.00006 | 0.0048 | 0.0003 | 0.0028 | 0.00021 |
+
+Holes on these shapes: 0.6% to 2.8% of rays flat, 0.3% to 1.0% curved (the rest are grazing rays at the silhouette).
+Equal accuracy: curved at ~3,870 packets matches flat at ~15,470 on the torus and the bumpy sphere (4 times fewer);
+on the sphere curved at ~1,930 matches flat at ~15,470 (8 times fewer). Below about 1,000 packets on the torus and
+500 on the bumpy sphere there is no gain, and the torus at ~960 is worse: neighbours' normals differ by more than the
+crease threshold, so only some packets get a curvature.
+
+GPU time (timer step 0.066 ms; still scene total / with everything redone / resolve pass alone):
+
+| Scene | Packets | Flat | Curved |
+|---|---|---|---|
+| bumpy | 3,867 | 0.33 / 0.46 / 0.26 ms, error 0.0113 | 0.39 / 0.52 / 0.33 ms, error 0.0024 |
+| bumpy | 15,498 | 0.66 / 1.05 / 0.59 ms, error 0.0027 | 0.79 / 1.25 / 0.72 ms, error 0.00019 |
+| torus | 3,851 | 0.33 / 0.46 / 0.26 ms, error 0.0192 | 0.39 / 0.52 / 0.33 ms, error 0.0045 |
+| torus | 15,460 | 0.72 / 0.98 / 0.59 ms, error 0.0048 | 0.85 / 1.18 / 0.72 ms, error 0.00027 |
+
+So curvature costs one to two timer steps (about 10% to 25% of the resolve pass) at equal packet count, and at equal
+accuracy (curved at ~3,870 against flat at ~15,470) the frame costs 0.39 against 0.66 to 0.72 ms still and 0.52
+against 0.98 to 1.05 ms with everything redone: about 1.7 to 2 times less. Correction to the CPU-model entry above:
+the resolve pass does get cheaper with fewer packets (0.26 ms at ~3,870, 0.59 ms at ~15,470), because a pixel walks
+its whole 16-pixel tile's list, not only the packets that overlap it.
+
+Existing scenes, scored against their own source triangles (4,000 pixels; flat -> curved):
+
+| Scene | Packets (fitted) | Holes % | Extra % | Surface RMS % | Still / redone ms |
+|---|---|---|---|---|---|
+| show | 36,452 (12,346) | 0.10 -> 0.40 | 0 -> 0.30 | 0.0938 -> 0.0989 | 0.66 / 1.38 -> 0.79 / 1.57 |
+| knot | 15,488 (all) | 3.97 -> 2.78 | 0 -> 0 | 0.0382 -> 0.0362 | 0.46 / 1.05 -> 0.52 / 1.18 |
+| c60 | 32,799 (19,421) | 2.32 -> 1.16 | 1.16 -> 1.93 | 0.160 -> 0.170 | 0.66 / 1.44 -> 0.79 / 1.64 |
+| figure | 10,605 (8,370) | 1.36 -> 0.68 | 0 -> 0 | 0.0707 -> 0.0708 | 0.33 / 0.98 -> 0.33 / 1.05 |
+
+No accuracy gain there, and 10% to 20% more time. These packets sit on the facets of a coarse mesh and the reference
+is that mesh, so a curved packet is being scored against the flat facets it was sampled from; holes halve on three
+scenes and rise on `show`. Curvature pays where the source is a smooth surface (analytic shapes, scans, dense meshes)
+and the packet count can then be cut; it does nothing for a low-polygon model drawn at its own resolution.
+Not done: a picture comparison, the f32 path, a curved seed disc, creased shapes, a dense scan (bunny / Armadillo),
+`.rsi` files (curvature is refitted at load, so none needed), 1080p, more than one run. Prior work to cite when
+written up, from memory and unchecked: differential points (Kalaiah and Varshney 2001), algebraic point set
+surfaces (Guennebaud and Gross 2007).
