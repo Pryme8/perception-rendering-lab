@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Where the three methods stand</title>
+<style>
+  :root { color-scheme: dark; --ink:#ece7df; --dim:#a39d94; --line:#ffffff24; --hot:#f2a36b; --bad:#e08a8a; --good:#9fd0a4; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0b0b0e; color:var(--ink); font:16px/1.55 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+  main { max-width:1180px; margin:0 auto; padding:48px 24px 72px; }
+  h1 { font-size:30px; font-weight:600; margin:0 0 8px; letter-spacing:-.01em; }
+  h2 { font-size:20px; font-weight:600; margin:52px 0 6px; }
+  p { color:var(--dim); margin:0 0 14px; max-width:72ch; }
+  .lead { font-size:18px; color:var(--ink); }
+  a { color:var(--hot); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:16px; margin-top:16px; }
+  .two { grid-template-columns:repeat(auto-fill,minmax(480px,1fr)); }
+  figure { margin:0; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#111116; }
+  figure a { display:block; }
+  figure img { display:block; width:100%; aspect-ratio:16/10; object-fit:cover; background:#000; }
+  figcaption { padding:12px 14px 14px; font-size:14px; color:var(--dim); }
+  figcaption b { display:block; color:var(--ink); font-size:16px; font-weight:600; }
+  figcaption .ms { display:inline-block; margin:6px 0 4px; padding:2px 8px; border:1px solid var(--line); border-radius:999px; color:var(--ink); font-variant-numeric:tabular-nums; }
+  .good { color:var(--good); } .bad { color:var(--bad); }
+  ul { color:var(--dim); max-width:72ch; padding-left:20px; margin:0 0 14px; }
+  li { margin-bottom:6px; }
+  small { color:var(--dim); }
+</style>
+</head>
+<body>
+<main>
+  <p><a href="./">Back to the lab</a></p>
+  <h1>Where the three methods stand</h1>
+  <p class="lead">Eight stills from three demos, captured at 1280 by 800 on 2026-12-26, with what each one cost to draw and what is wrong with it.</p>
+  <p>Times are GPU time for one frame at 1280 by 800, the median of 40 frames from each page's own benchmark, one run. The timer on the test machine reports in steps of about 0.066 ms, so the small figures are coarse. Click a picture for full size.</p>
+
+  <h2>1. One building, drawn three ways</h2>
+  <p>The Sponza atrium (262,267 triangles) is the usual test scene for lighting. Drawn with triangles and direct sunlight it is fast and sharp but flat in the shade. Replacing the triangles with wave packets gives bounced light but breaks the picture. Keeping the triangles and using packets only to carry bounced light gives both.</p>
+  <div class="grid">
+    <figure><a href="paper/figures/gal-hybrid-tri.jpg"><img src="paper/figures/gal-hybrid-tri.jpg" alt="Sponza drawn with triangles and direct sunlight only; shaded areas are flat"></a>
+      <figcaption><b>Triangles, direct light only</b><span class="ms">0.39 ms</span><br>The conventional starting point. Anything the sun does not reach stays close to black.</figcaption></figure>
+    <figure><a href="paper/figures/gal-sponza-packets.jpg"><img src="paper/figures/gal-sponza-packets.jpg" alt="Sponza drawn only with wave packets; large dark discs cover the arches and banners"></a>
+      <figcaption><b>Wave packets only <span class="bad">(fails)</span></b><span class="ms">1.70 ms</span><br>210,000 packets replace the triangles. Coloured light bounces between walls, but packets near the camera show as large discs that cover the arches and banners. Four times slower and visibly worse.</figcaption></figure>
+    <figure><a href="paper/figures/gal-hybrid-tri-gi.jpg"><img src="paper/figures/gal-hybrid-tri-gi.jpg" alt="Sponza drawn with triangles, with bounced light from wave packets lifting the shaded walls and floor a little"></a>
+      <figcaption><b>Triangles, with bounced light from packets <span class="good">(works)</span></b><span class="ms">0.52 ms</span><br>Triangles decide what is visible; 6,533 packets carry the light that bounces between surfaces. About 0.13 ms more than direct light alone, which is two steps of the timer. At this sun angle the gain is modest: the shaded walls and floor lift a little. Two stray bright pixels on the far floor are a known fault.</figcaption></figure>
+    <figure><a href="paper/figures/gal-sponza-bounce-only.jpg"><img src="paper/figures/gal-sponza-bounce-only.jpg" alt="Only the bounced light in Sponza, shown without direct sunlight"></a>
+      <figcaption><b>The bounced light on its own</b><br>What the packets contribute, with direct light removed: colour picked up from banners and stone and passed on. Its accuracy has not been measured against a reference.</figcaption></figure>
+  </div>
+
+  <h2>2. All three together</h2>
+  <p>Known faults not pictured: a faint vertical seam on a brick wall in the shaded colonnade view.</p>
+  <p>Each method does the job it measured well at: triangles for static walls, packets for bounced light, support maps for bodies that move, collide, change shape and reflect.</p>
+  <div class="grid two">
+    <figure><a href="paper/figures/gal-hybrid-full.jpg"><img src="paper/figures/gal-hybrid-full.jpg" alt="Sponza with hundreds of colliding mirror and matte bodies and glowing orbs"></a>
+      <figcaption><b>Sponza with 512 moving bodies</b><span class="ms">3.47 ms</span><br>The bodies collide with each other and the columns, cast soft shadows on the triangle floor, and the mirror ones reflect the building. The glowing ones light the walls through the packets.</figcaption></figure>
+    <figure><a href="paper/figures/gal-hybrid-layers.jpg"><img src="paper/figures/gal-hybrid-layers.jpg" alt="The same view coloured by which method drew each pixel"></a>
+      <figcaption><b>Which method drew which pixel</b><br>The same view, coloured by owner. All three write into one shared depth buffer, so they hide each other correctly.</figcaption></figure>
+  </div>
+
+  <h2>3. No triangles at all</h2>
+  <p>A hall built only from support maps: 59 static solids for the columns, ribs and mirror walls, and 1,024 moving ones. One shape function per body serves drawing, collision, shadows and reflections.</p>
+  <div class="grid two">
+    <figure><a href="wild/atrium.html?preset=hall"><img src="paper/figures/gal-atrium-hall.jpg" alt="A hall of columns and mirrors filled with colliding chrome and coloured bodies"></a>
+      <figcaption><b>Hall of mirrors (opens the live page)</b><span class="ms">5.11 ms</span><br>Mirrors reflect up to three times. Needs a strong GPU and a browser with WebGPU.</figcaption></figure>
+    <figure><a href="wild/atrium.html?preset=mirror"><img src="paper/figures/gal-atrium-mirror.jpg" alt="Close view of chrome bodies around a glass obelisk"></a>
+      <figcaption><b>Close up (opens the live page)</b><br>Shapes are limited to convex solids, so the architecture is blocky, and noise is visible in the obelisk's reflections.</figcaption></figure>
+  </div>
+
+  <h2>What this does and does not show</h2>
+  <ul>
+    <li><b style="color:var(--ink)">Shown:</b> the three methods can share one frame, and packets can add bounced light to a triangle scene for a small measured cost.</li>
+    <li><b style="color:var(--ink)">Not shown:</b> how accurate the bounced light is. There is no reference picture for it yet.</li>
+    <li><b style="color:var(--ink)">Not compared:</b> conventional ways of getting bounced light on triangles (light probes, screen-space methods, ray tracing). The only triangle figure here is direct light.</li>
+    <li><b style="color:var(--ink)">Not new:</b> bounced light from surface points, tiled shadows and grid-traced reflections are all published techniques. What is being tried is using one representation for several jobs.</li>
+    <li>The two Sponza pages need the Sponza model on disk and so do not run from this site; the hall of mirrors does.</li>
+  </ul>
+  <small>Figures and limits are recorded in the <a href="https://github.com/Pryme8/perception-rendering-lab/blob/main/PAPER_NOTES.md">lab notes</a>. Sponza model: Khronos glTF sample assets.</small>
+</main>
+</body>
+</html>
