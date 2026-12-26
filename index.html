@@ -38,6 +38,7 @@
   <div class="row">
     <a class="btn" href="https://youtu.be/aAc3wzRM9cA" style="border-color:var(--hot)">Watch the film (13 min, YouTube)</a>
     <a class="btn" href="https://github.com/Pryme8/perception-rendering-lab">Code on GitHub</a>
+    <a class="btn" href="https://github.com/Pryme8/perception-rendering-lab#reproduce-the-numbers">Reproduce the numbers yourself</a>
     <a class="btn" href="https://github.com/Pryme8/perception-rendering-lab/blob/main/paper/PAPER.md">Technical report (renders with maths on GitHub)</a>
     <a class="btn" href="https://github.com/Pryme8/perception-rendering-lab/blob/main/PAPER_NOTES.md">Lab notes</a>
   </div>
@@ -47,6 +48,7 @@
     <a class="card" href="wild/balls.html"><img src="paper/figures/sm-balls-16k.png" alt="Sixteen thousand lit, colliding bodies"><div><b>The ball scene (newest)</b><span>16,384 bodies and 1,024 glowing lights by default: collisions, soft shadows, bounced colour and reflections redone every frame, some bodies morphing. Add ?n=65536 or ?lights=16384 to push it. Needs a strong GPU.</span></div></a>
     <a class="card" href="resonant/matter.html"><img src="paper/figures/res-matter-fuse.png" alt="Three blobs of packet matter fusing"><div><b>Packet matter (newest)</b><span>Wave packets moved by a fluid simulation: blobs fall, merge and split with no mesh built. First version; artefacts where blobs meet.</span></div></a>
     <a class="card" href="wild/balls.html?n=1024&lights=48"><img src="paper/figures/sm-balls-1k.png" alt="A thousand bodies close up, some mirror-like, some glowing"><div><b>The ball scene, close up</b><span>1,024 bodies and 48 lights: easier on the GPU, and near enough to see reflections and morphing shapes.</span></div></a>
+    <a class="card" href="wild/balls.html?n=1024&lights=48&compare=split"><img src="paper/figures/sm-balls-compare-split.png" alt="The fast picture, the slow reference and their difference side by side"><div><b>Check the picture against a slow reference</b><span>Left: the real-time picture. Middle: 64 rays for every pixel. Right: the difference, 8 times brighter. RGB RMS error 0.041 at 1,024 bodies, 0.023 at 16,384. Takes a few seconds to appear.</span></div></a>
     <a class="card" href="resonant/engine.html"><img src="paper/figures/res-engine-show.png" alt="The tile engine showcase scene"><div><b>Gaze-dependent detail</b><span>In the tile engine, tick "Detail follows the pointer". Scored by vision models only, no viewers.</span></div></a>
     <a class="card" href="resonant/"><img src="paper/figures/res-figure.png" alt="A figure made of wave packets"><div><b>Resonant surfaces</b><span>Wave packets; a surface is where their phases agree. Choose a model, then "Packets draw themselves".</span></div></a>
     <a class="card" href="resonant/"><img src="paper/figures/res-plasma.png" alt="Plasma ball"><div><b>Plasma ball</b><span>In the resonant surfaces demo, model "Plasma ball". Tendrils are bundles of packets that fuse in the wave sum.</span></div></a>
@@ -78,7 +80,7 @@
     <tr><td>One thread</td><td>0.06% at 30,000 samples</td><td>not a renderer</td><td>Packet files of 8.5 bytes a packet in place of 16</td></tr>
     <tr><td>RSI5 packet file</td><td>0.001 to 0.016% surface error on the Stanford bunny and Armadillo</td><td>decodes 4 to 8 times slower than Draco mesh</td><td>First version: files 1.2 to 1.4 times smaller than Draco mesh with stored normals on those scans at equal surface error, and level with Draco when it rebuilds normals. Second version, no normals stored: 1.5 to 3 times smaller than Draco mesh without normals at coarse to medium accuracy, level or larger at fine accuracy. Returns new points, not the original mesh; a member of the normal-mesh family, not a new idea</td></tr>
   </table>
-  <p style="margin-top:14px"><small>Measured on one machine. Settings, references and limits are in the report and in each folder's CONCEPT.md.</small></p>
+  <p style="margin-top:14px"><small>Every figure for the ball scene can be re-run from the browser console; the README lists the exact call for each. If your result disagrees, please open an issue. Measured on one machine. Settings, references and limits are in the report and in each folder's CONCEPT.md.</small></p>
 
   <h2>Who did what</h2>
   <p>Directed and architected by the repository owner. The concepts, mathematics, code, measurements and text were produced by Claude (Anthropic) under that direction; from 2026-12-24 a second AI agent built much of the engine and showcase code and a third reviewed claims. Nothing here has been peer reviewed.</p>
