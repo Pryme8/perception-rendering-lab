@@ -2,7 +2,7 @@
 
 About three and a half minutes. One block of shots per narration section, cut to the narration. Numbers on
 screen must match PAPER_NOTES.md ("Ball scene at scale and packet matter" and its correction, 2026-12-25).
-Nothing is recorded yet. Clips are recorded with `paper/video/record.js` and `recv.mjs`, canvas only, at
+Clips were recorded on 2026-12-25 (table at the end). Clips are recorded with `paper/video/record.js` and `recv.mjs`, canvas only, at
 1280 by 800, in real time. Record with the Browser pane visible and nothing else using the GPU.
 
 All ball clips: `wild/balls.html?hideui=1` plus the options given. Camera through `balls.cam` (yaw, pitch, zoom).
@@ -52,3 +52,30 @@ rounded down; the recording itself may run slower because the recorder shares th
 
 `paper/figures/sm-balls-1k.png`, `sm-balls-16k.png`, `sm-balls-16k-allglow.png`, `sm-balls-262k.png`,
 `res-matter-fuse.png`, `res-matter-splash.png`.
+
+## Recorded clips (2026-12-25, orchestrator)
+
+In `paper/video/footage/` (git-ignored), WebM VP9, 1280 by 800, canvas only, real time, Browser pane visible.
+"Drawn" is the frame rate the page reached while the recorder was running; "in file" is what the recorder kept.
+Each scaling clip starts about 10 units from the pile and pulls back to the whole arena.
+
+| File | Length | Scene | Drawn | In file |
+|---|---:|---|---:|---:|
+| `b1-balls-open.webm` | 14 s | 16,384 bodies, 1,024 lights; close, then pull back with a slow turn | 77 fps | 30 fps |
+| `b2-balls-closeup.webm` | 12 s | 1,024 bodies, 48 lights; held close on mirrors and morphing bodies | 164 fps | 30 fps |
+| `b3-balls-1k.webm` | 6 s | 1,024 bodies, 48 lights | 164 fps | 30 fps |
+| `b4-balls-16k.webm` | 6 s | 16,384 bodies, 1,024 lights | 76 fps | 30 fps |
+| `b5-balls-16k-allglow.webm` | 6 s | 16,384 bodies, all glowing (washed out to pastel, as noted above) | 67 fps | 30 fps |
+| `b6-balls-131k.webm` | 7 s | 131,072 bodies, 1,024 lights | 28 fps | 19 fps |
+| `b7-balls-262k.webm` | 8 s | 262,144 bodies, 1,024 lights | 16 fps | 15 fps |
+| `m1-matter-drop.webm` | 7 s | Matter, "Drop and fuse", 16,384 packets, default viscosity | 165 fps | 60 fps |
+| `m2-matter-split.webm` | 6 s | Matter, "Collide and split" | 165 fps | 60 fps |
+
+Notes for the edit:
+- The drawn rates with the recorder running are a little below the quoted GPU times would give (28 against 31
+  at 131,072; 16 against 20 at 262,144). Put the measured GPU time on the counter cards, and say in the
+  description that recording costs some frame rate.
+- b6 and b7 hold fewer than 30 frames a second in the file; do not speed them up or interpolate them.
+- In m1 the three blobs fuse within the first third of a second and have splashed flat by 0.6 s; slow the
+  first second to quarter speed (15 source frames a second remain) and label it "slowed 4 times".
+- Not recorded: shot 6a (fast against reference), which needs code in `wild/balls.html`; the diagrams and cards.
