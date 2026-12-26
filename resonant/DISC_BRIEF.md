@@ -38,6 +38,13 @@ colour RMSE on the rest, and GPU time. Split overhang by material class if cheap
 Then three one-line probes, each scored: `discMul` at 1; the 0.42 floor lowered to 0.1; background shown where
 `texel.a < 0.42`. That ranks the causes. Everything below reports these numbers before and after.
 
+**1b. Work counters (owner's question, 2026-12-26: are we brute-forcing?).** In the same harness, count per
+pixel and report the mean and 95th percentile per preset: packets in the tile list, packets the seed loop tested,
+packets that passed the distance cut in the sum, and packets that contributed more than 1% of the final weight.
+Also the share of binned packets that are hidden behind a nearer surface for the whole tile. If tested is many
+times contributing, a depth-ordered or depth-bucketed tile list with early exit, cluster culling and
+occlusion culling against last frame's depth are worth building; if not, they are not. Do not build them yet.
+
 **2. Size from the feature, density from the size.** Hint from the triangle's shortest height (2 * area / longest
 edge), capped by distance to the nearest boundary or crease edge once step 3 gives you edges. Lower the floor.
 Make the thinning radius proportional to each candidate's own `st` (variable-radius Poisson disc), and only let a
