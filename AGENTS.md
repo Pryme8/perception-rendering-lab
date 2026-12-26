@@ -117,3 +117,5 @@ Ball scene at scale and packet matter, 2026-12-25 (second agent, hand-offs 16 to
 
 Correction and figures, 2026-12-25 (orchestrator): ball scene accuracy at 16,384 bodies is RGB RMS 0.023 on two clean runs, equal to the second agent`s figure; the 0.032 above was a disturbed run. Six figures of the ball scene and the matter page are in `paper/figures/` (`sm-balls-*`, `res-matter-*`); README and landing page now cover the ball scene, the matter page, the perception experiments and RSI5 V2. A short film on the ball scene is drafted in `paper/video/balls/` (narration and shot list; nothing recorded yet). `paper/video/recv.mjs` also saves PNG stills to `paper/figures/`.
 
+Film material, 2026-12-25 (second agent, hand-off 19; re-run by the orchestrator): `balls.showCompare(mode)` and `?glow=` added to `wild/balls.html`; default-path timing and accuracy unchanged on the orchestrator`s run (13.6 ms, 0.0234). Ten clips for the ball scene film are in the git-ignored `paper/video/footage/`, listed in `paper/video/balls/SHOTS.md`; the README has a "Reproduce the numbers" section. Not recorded: the README-and-console shot, diagrams and cards. The film is not cut.
+

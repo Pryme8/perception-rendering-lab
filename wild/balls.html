@@ -78,7 +78,7 @@ import {
   SHADER_STIR, SHADER_SCALE_INDIRECT, SHADER_SCALE_GRID, SHADER_SCALE_SHADOW_BIN,
   SHADER_EMIT_GRID, SHADER_BODY_RAD, SHADER_BALLS_GEOM, SHADER_BALLS_DIRECT,
   SHADER_BALLS_EMITTED, SHADER_BALLS_BOUNCE, SHADER_BALLS_REFLECT, SHADER_BALLS_COMPOSITE,
-  SHADER_BALLS_SLOW_REF, SHADER_PLAIN_TRI,
+  SHADER_BALLS_SLOW_REF, SHADER_PLAIN_TRI, SHADER_COMPARE_BLIT,
 } from './balls-shaders.js';
 
 const $ = id => document.getElementById(id);
@@ -266,6 +266,7 @@ async function start() {
   const compMod = device.createShaderModule({ code: SHADER_BALLS_COMPOSITE });
   const slowRefMod = device.createShaderModule({ code: SHADER_BALLS_SLOW_REF(S, filterable) });
   const triMod = device.createShaderModule({ code: SHADER_PLAIN_TRI });
+  const cmpBlitMod = device.createShaderModule({ code: SHADER_COMPARE_BLIT });
 
   const pbuf = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }];
   const [
@@ -276,7 +277,7 @@ async function start() {
     emitCountPipe, emitScanBlkPipe, emitScanTopPipe, emitScanAddPipe, emitFillPipe, coarseBuildPipe,
     bodyRadPipe, slowRefPipe,
     geomOutPipe, geomInPipe, directPipe, emitPipe, bouncePipe, reflPipe, compPipe, compRgbaPipe,
-    triShPipe, triDrawPipe, triFloorPipe,
+    triShPipe, triDrawPipe, triFloorPipe, cmpBlitPipe,
   ] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_STIR }), entryPoint: 'csStir' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_PREP(S) }), entryPoint: 'csPrep' } }),
@@ -315,6 +316,7 @@ async function start() {
     device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [bglTriSh] }), vertex: { module: triMod, entryPoint: 'vsShadow' }, primitive: { cullMode: 'back' }, depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true } }),
     device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [bglTriDraw] }), vertex: { module: triMod, entryPoint: 'vsMain' }, fragment: { module: triMod, entryPoint: 'fsMain', targets: [{ format }] }, primitive: { cullMode: 'back' }, depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true } }),
     device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [bglTriDraw] }), vertex: { module: triMod, entryPoint: 'vsFloor' }, fragment: { module: triMod, entryPoint: 'fsFloor', targets: [{ format }] }, primitive: { cullMode: 'none' }, depthStencil: { format: 'depth32float', depthCompare: 'always', depthWriteEnabled: false } }),
+    device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: cmpBlitMod, entryPoint: 'vsBlit' }, fragment: { module: cmpBlitMod, entryPoint: 'fsBlit', targets: [{ format }] }, primitive: { cullMode: 'none' } }),
   ]);
 
   // ---- Static GPU resources (independent of N / lights / G) ----
@@ -569,7 +571,7 @@ async function start() {
   }
 
   // ---- Scene state & reset ----
-  let nBodies = 16384, nEmit = 1024, HALF = 26.4, simTime = 0, shapeGroups = [], nMorph = 0;
+  let nBodies = 16384, nEmit = 1024, HALF = 26.4, simTime = 0, shapeGroups = [], nMorph = 0, glowScale = 1;
   const SUN_DIR = norm([0.48, 0.82, 0.34]);
   const SOFT_AMP = 0.055;
   const EMIT_SCALE = 1.65, BOUNCE_SCALE = 1.35;
@@ -587,6 +589,7 @@ async function start() {
     const reqGrid = opts?.grid !== undefined ? parseGrid(opts.grid, nBodies) : parseGrid($('gridRes').value, nBodies);
     const mixMode = opts?.mix ?? $('shapeMix').value;
     const morphMode = opts?.morph ?? $('morphMode').value;
+    const curGlow = opts?.glow !== undefined ? Math.max(0, +opts.glow) : glowScale;
 
     allocateFor(nBodies, Math.max(1, reqLights), reqGrid);
     if (lastMatTypes.length < nBodies) lastMatTypes = new Int8Array(nBodies);
@@ -669,6 +672,9 @@ async function start() {
         lastMatTypes[i] = 0;
       }
 
+      if (curGlow !== 1 && (allGlow || isEmitter)) {
+        emitCol = [emitCol[0] * curGlow, emitCol[1] * curGlow, emitCol[2] * curGlow];
+      }
       bodiesData.set([
         px, py, pz, r0, q[0], q[1], q[2], q[3], vx, vy, vz, im, 0, 0, 0, iI,
         layer, layerB, isMorph ? 4 : 0, phase, wa0, wb0, isMorph ? bounds[layer] : rMax, isMorph ? bounds[layerB] : 0, alb[0], alb[1], alb[2], 0,
@@ -1217,6 +1223,12 @@ async function start() {
     const mkBuckets = () => ({ all: { se: 0, n: 0 }, matte: { se: 0, n: 0 }, mirror: { se: 0, n: 0 }, emitter: { se: 0, n: 0 }, floor: { se: 0, n: 0 }, sky: { se: 0, n: 0 } });
     const buckets = mkBuckets(), splitBuckets = mkBuckets();
     const errs = new Float32Array(nPix);
+    const rtFull = new Uint8Array(w * h * 4);
+    for (let fy = 0; fy < h; fy++) {
+      rtFull.set(rtU8.subarray(fy * bpr, fy * bpr + w * 4), fy * w * 4);
+    }
+    const refGrid = new Uint8Array(rw * rh * 4);
+    const diff8Grid = new Uint8Array(rw * rh * 4);
     const gbStrideF = gbBpr / 4;
     const { aspect, tan, back, right, up } = cameraBasis(w, h);
 
@@ -1232,6 +1244,14 @@ async function start() {
         const gRef = tonemap(dirF32[p4+1] + ebG + rfF32[p4+1]);
         const bRef = tonemap(dirF32[p4+2] + ebB + rfF32[p4+2]);
         const dr = rRT - rRef, dg = gRT - gRef, db = bRT - bRef;
+        refGrid[p4]   = Math.max(0, Math.min(255, Math.round(rRef * 255)));
+        refGrid[p4+1] = Math.max(0, Math.min(255, Math.round(gRef * 255)));
+        refGrid[p4+2] = Math.max(0, Math.min(255, Math.round(bRef * 255)));
+        refGrid[p4+3] = 255;
+        diff8Grid[p4]   = Math.max(0, Math.min(255, Math.round(Math.abs(dr) * 8 * 255)));
+        diff8Grid[p4+1] = Math.max(0, Math.min(255, Math.round(Math.abs(dg) * 8 * 255)));
+        diff8Grid[p4+2] = Math.max(0, Math.min(255, Math.round(Math.abs(db) * 8 * 255)));
+        diff8Grid[p4+3] = 255;
         const mse = (dr*dr + dg*dg + db*db) / 3;
         errs[pix] = Math.sqrt(mse);
 
@@ -1265,6 +1285,7 @@ async function start() {
       const r = rms01[k], n = refNoiseFloor64Rms[k];
       return [k, +Math.sqrt(Math.max(0, r * r - n * n)).toFixed(4)];
     }));
+    lastCompare = { w, h, rw, rh, stride, rtFull, refGrid, diff8Grid };
     return {
       bodies: cnt, lights: nEmit, gridG: curGridG, morphing: nMorph, shapeMix: modeOpts.mix, morphMode: modeOpts.morph,
       fullW: w, fullH: h, stride, evalW: rw, evalH: rh, samples,
@@ -1273,6 +1294,83 @@ async function start() {
       p99Err: +sorted[Math.floor(nPix * 0.99)].toFixed(4),
       maxErr: +sorted[nPix - 1].toFixed(4),
     };
+  }
+
+  // ---- On-canvas accuracy comparison viewer: showCompare('fast' | 'ref' | 'diff' | 'split' | 'off') ----
+  let lastCompare = null, compareMode = 'off', cmpTex = null, cmpBg = null;
+  function sampleGridBilinear(grid, rw, rh, stride, fx, fy, dst, off) {
+    if (stride === 1) {
+      const s = (fy * rw + fx) * 4;
+      dst[off] = grid[s]; dst[off+1] = grid[s+1]; dst[off+2] = grid[s+2]; dst[off+3] = 255;
+      return;
+    }
+    const u = fx / stride, v = fy / stride;
+    const x0 = Math.min(rw - 1, Math.floor(u)), x1 = Math.min(rw - 1, x0 + 1);
+    const y0 = Math.min(rh - 1, Math.floor(v)), y1 = Math.min(rh - 1, y0 + 1);
+    const tx = u - x0, ty = v - y0;
+    const i00 = (y0 * rw + x0) * 4, i10 = (y0 * rw + x1) * 4, i01 = (y1 * rw + x0) * 4, i11 = (y1 * rw + x1) * 4;
+    for (let c = 0; c < 3; c++) {
+      const a = grid[i00 + c] * (1 - tx) + grid[i10 + c] * tx;
+      const b = grid[i01 + c] * (1 - tx) + grid[i11 + c] * tx;
+      dst[off + c] = Math.round(a * (1 - ty) + b * ty);
+    }
+    dst[off + 3] = 255;
+  }
+  function renderCompareBlit() {
+    if (!cmpBg) return;
+    const w = lastCompare.w, h = lastCompare.h;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const enc = device.createCommandEncoder();
+    const p = enc.beginRenderPass({
+      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+    });
+    p.setPipeline(cmpBlitPipe); p.setBindGroup(0, cmpBg); p.draw(3);
+    p.end();
+    device.queue.submit([enc.finish()]);
+  }
+  function showCompare(mode = 'split') {
+    if (!mode || mode === 'off') {
+      compareMode = 'off';
+      return { mode: 'off' };
+    }
+    if (!lastCompare) throw new Error('Run balls.accuracy(...) before balls.showCompare(mode).');
+    if (!['fast', 'ref', 'diff', 'split'].includes(mode)) throw new Error('mode must be fast | ref | diff | split | off');
+    const { w, h, rw, rh, stride, rtFull, refGrid, diff8Grid } = lastCompare;
+    const img = new Uint8Array(w * h * 4);
+    const c1 = Math.floor(w / 3), c2 = Math.floor((w * 2) / 3);
+    if (mode === 'fast') {
+      img.set(rtFull);
+    } else if (mode === 'ref' || mode === 'diff') {
+      const src = mode === 'ref' ? refGrid : diff8Grid;
+      for (let fy = 0; fy < h; fy++) for (let fx = 0; fx < w; fx++) {
+        sampleGridBilinear(src, rw, rh, stride, fx, fy, img, (fy * w + fx) * 4);
+      }
+    } else {
+      for (let fy = 0; fy < h; fy++) {
+        const rowOff = fy * w * 4;
+        for (let fx = 0; fx < w; fx++) {
+          const o = rowOff + fx * 4;
+          if (Math.abs(fx - c1) <= 1 || Math.abs(fx - c2) <= 1) {
+            img[o] = 240; img[o+1] = 240; img[o+2] = 240; img[o+3] = 255;
+          } else if (fx < c1) {
+            img[o] = rtFull[o]; img[o+1] = rtFull[o+1]; img[o+2] = rtFull[o+2]; img[o+3] = 255;
+          } else if (fx < c2) {
+            sampleGridBilinear(refGrid, rw, rh, stride, fx, fy, img, o);
+          } else {
+            sampleGridBilinear(diff8Grid, rw, rh, stride, fx, fy, img, o);
+          }
+        }
+      }
+    }
+    if (!cmpTex || cmpTex.width !== w || cmpTex.height !== h) {
+      cmpTex?.destroy();
+      cmpTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      cmpBg = mkBg(cmpBlitPipe, [[0, cmpTex.createView()], [1, smp]]);
+    }
+    device.queue.writeTexture({ texture: cmpTex }, img, { bytesPerRow: w * 4, rowsPerImage: h }, [w, h]);
+    compareMode = mode;
+    renderCompareBlit();
+    return { mode, w, h, evalW: rw, evalH: rh, stride, upsample: stride > 1 ? 'bilinear' : 'none' };
   }
 
   // ---- 600-frame stability test at arbitrary scale ----
@@ -1483,6 +1581,7 @@ async function start() {
   if (q.has('yaw')) cam.yaw = +q.get('yaw');
   if (q.has('pitch')) cam.pitch = +q.get('pitch');
   if (q.has('zoom')) cam.zoom = +q.get('zoom');
+  if (q.has('glow')) { const gv = +q.get('glow'); if (Number.isFinite(gv) && gv >= 0) glowScale = gv; }
 
   resetScene(+(q.get('n') || $('bodyCount').value), 42);
   if (q.has('warm')) {
@@ -1499,6 +1598,7 @@ async function start() {
     requestAnimationFrame(loop);
     const dt = Math.min(ms - last, 50); last = ms; avg += (dt - avg) * 0.05;
     if (busy) return;
+    if (compareMode !== 'off') { renderCompareBlit(); return; }
     renderLive($('run').checked);
     if (ms > statAt) {
       statAt = ms + 400;
@@ -1506,12 +1606,14 @@ async function start() {
     }
   }
   const quiet = fn => async (...a) => { busy = true; try { return await fn(...a); } finally { busy = false; } };
+  const setGlow = v => { const g = +v; if (Number.isFinite(g) && g >= 0) { glowScale = g; resetScene(); } return glowScale; };
   window.balls = {
     benchOne: quiet(benchOne),
     scaleBench: quiet(scaleBench),
     accuracy: quiet(accuracy),
     stability: quiet(stability),
     readDiagnostics: quiet(readDiagnostics),
+    showCompare, setGlow,
     resetScene, renderLive, cam, devLimits, gpuErrors,
   };
   requestAnimationFrame(loop);
@@ -1531,6 +1633,34 @@ async function start() {
         console.error(err);
       }
     }, 200);
+  } else if (q.has('compare')) {
+    const mode = q.get('compare') || 'split';
+    const wantBench = q.get('bench16k') === '1';
+    const cmpStride = q.has('stride') ? +q.get('stride') : undefined;
+    setTimeout(async () => {
+      try {
+        $('run').checked = false;
+        const out = {};
+        if (wantBench) {
+          out.bench16k = await window.balls.benchOne(16384, 1024, 48, [[1280, 800]], 40, null, { mix: 'balls', morph: 'some' });
+        }
+        out.accuracy = await window.balls.accuracy(nBodies, 1280, 800, 64, null, {
+          mix: $('shapeMix').value, morph: $('morphMode').value, lights: $('lightCount').value, grid: $('gridRes').value,
+          ...(cmpStride ? { stride: cmpStride } : {}),
+        });
+        out.compare = window.balls.showCompare(mode);
+        document.body.dataset.compareDone = '1';
+        if (wantBench) {
+          const pre = document.createElement('pre'); pre.id = 'ballsOut';
+          pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:55vw;max-height:80vh;overflow:auto;background:#111d;color:#9f9;padding:8px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
+          pre.textContent = JSON.stringify(out, null, 2);
+          pre.dataset.done = '1';
+          document.body.appendChild(pre);
+        }
+      } catch (err) {
+        console.error(err); fail('Compare error: ' + (err?.stack || err));
+      }
+    }, 150);
   }
 }
 

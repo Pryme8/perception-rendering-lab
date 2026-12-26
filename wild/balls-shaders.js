@@ -1953,3 +1953,17 @@ struct VOut { @builtin(position) clip: vec4f, @location(0) wp: vec3f, @location(
   return vec4f(pow(clamp(col / (1. + .25 * col), vec3f(0.), vec3f(1.)), vec3f(1. / 2.2)), 1.);
 }
 `;
+
+// Minimal fullscreen blit for balls.showCompare(mode) (fast / ref / |diff|*8 / 3-way split on the visible WebGPU canvas)
+export const SHADER_COMPARE_BLIT = /* wgsl */`
+@group(0) @binding(0) var cmpTex: texture_2d<f32>;
+@group(0) @binding(1) var cmpSmp: sampler;
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vsBlit(@builtin(vertex_index) i: u32) -> V {
+  let p = vec2f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1.);
+  var o: V; o.pos = vec4f(p, 0., 1.); o.uv = vec2f(p.x * .5 + .5, .5 - p.y * .5); return o;
+}
+@fragment fn fsBlit(v: V) -> @location(0) vec4f {
+  return textureSample(cmpTex, cmpSmp, v.uv);
+}
+`;

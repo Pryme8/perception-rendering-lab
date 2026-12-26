@@ -80,3 +80,22 @@ Notes for the edit:
 - In m1 the three blobs fuse within the first third of a second and have splashed flat by 0.6 s; slow the
   first second to quarter speed (15 source frames a second remain) and label it "slowed 4 times".
 - Not recorded: shot 6a (fast against reference), which needs code in `wild/balls.html`; the diagrams and cards.
+
+## Added after the second agent's hand-off 19 (2026-12-25)
+
+- **Shot 6a is now possible.** `balls.showCompare('split' | 'fast' | 'ref' | 'diff' | 'off')` after
+  `balls.accuracy(...)` puts the fast picture, the slow reference and their difference times 8 on the canvas.
+  Stills captured at 1,024 bodies, 48 lights, every pixel evaluated (no upsampling):
+  `paper/figures/sm-balls-compare-fast.png`, `-ref.png`, `-diff.png`, `-split.png`. In the split view each panel
+  is a different third of the picture, not the same region three times; for a like-for-like shot, cut between
+  the full `fast`, `ref` and `diff` stills.
+- **The card for 6a must quote the figure for what is shown:** at 1,024 bodies the error is 0.041 (matte 0.054,
+  mirror 0.045, reference noise 0.013). The 0.023 in the narration is the 16,384-body figure, where the
+  reference is evaluated at every fourth pixel and the on-canvas view is upsampled. Show both numbers on the card.
+  The difference picture shows the error sits mostly where glowing bodies light their neighbours.
+- **All-glowing clip re-recorded with lower glow:** `b5b-balls-16k-allglow-glow012.webm`, 6 s,
+  `?n=16384&lights=all&glow=0.12`, drawn at 94 fps while recording. Shapes, shadows and mirrors read. Label it
+  "glow lowered to 0.12 for visibility"; the 15.7 ms on the counter card was measured at glow 1, and the timing
+  at glow 0.12 has not been measured. Still: `paper/figures/sm-balls-16k-allglow-dim.png`.
+- **Shot 9a** (README and console on screen) is not recorded: the recorder captures the canvas only. Record it
+  as an ordinary screen capture, or use a card.
