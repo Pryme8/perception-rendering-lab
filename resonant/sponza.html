@@ -39,6 +39,9 @@
     <option value="5">Plain Triangles · Direct Only (Ref)</option>
     <option value="6">Buffer · Outlined Packet Discs (stored st)</option>
     <option value="7">Split · Triangles Direct | Wave Packets GI</option>
+    <option value="8">Traditional Triangles · BVH GI + DP Lantern Shadows</option>
+    <option value="9">Traditional Triangles · BVH GI + BVH Lantern Shadows</option>
+    <option value="10">Hybrid · Triangles Primary + Wave-Packet Surfel GI</option>
   </select></label>
   <label>Camera<select id="preset">
     <option value="courtyard" selected>Courtyard Nave (Classic)</option>
@@ -87,6 +90,11 @@ import {
   SHADER_SPONZA_RESOLVE_COMPACT, SHADER_SPONZA_RESOLVE_COMPACT8,
   SHADER_SPONZA_RESOLVE_COMPACT_CMP, SHADER_SPONZA_RESOLVE_COMPACT8_CMP,
 } from './sponza-shaders.js';
+import {
+  buildTriangleSahBvh, SHADER_SPONZA_DP_SH, SHADER_SPONZA_GI_PROBE_BAKE,
+  SHADER_SPONZA_GI_BVH, SHADER_SPONZA_TRI_DP_GI, SHADER_SPONZA_TRI_BVH_GI,
+  SHADER_SPONZA_TRI_HYBRID_GI,
+} from './sponza-tri-parity.js';
 
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; console.error(m); };
@@ -110,7 +118,7 @@ function applyPreset(name) {
   cam.pos = [...p.pos]; cam.yaw = p.yaw; cam.pitch = p.pitch;
   $('preset').value = name;
 }
-const SPONZA_VIEWS = { main: '0', multi: '0', onebounce: '1', direct: '2', gi: '3', heatmap: '4', tri: '5', discs: '6', split: '7' };
+const SPONZA_VIEWS = { main: '0', multi: '0', onebounce: '1', direct: '2', gi: '3', heatmap: '4', tri: '5', discs: '6', split: '7', tridp: '8', tribvh: '9', trihybrid: '10' };
 if (qs.get('preset')) applyPreset(qs.get('preset'));
 if (qs.get('view') !== null) { const r = qs.get('view').toLowerCase(); $('viewMode').value = SPONZA_VIEWS[r] ?? r; }
 if (qs.get('lanterns') === '0') $('lanterns').checked = false;
@@ -1644,12 +1652,145 @@ async function start() {
   function hasAllPipelines(names) { return names.every(k => !!P[k]); }
   let pendingPipeKick = null;
   function kickActivePipelines(viewMode) {
+    if (viewMode >= 8 && !triParity) {
+      if (!triParityPromise) {
+        setStatus('Building 8-bin SAH Triangle BVH (262k tris) + Parity pipelines…');
+        triParityPromise = ensureTriParity().finally(() => { triParityPromise = null; });
+      }
+      return false;
+    }
     const need = getNeededPipeNames(viewMode);
     if (hasAllPipelines(need)) return true;
     if (!pendingPipeKick) {
       pendingPipeKick = ensurePipelines(need).finally(() => { pendingPipeKick = null; });
     }
     return false;
+  }
+
+  // Lazy Apples-to-Apples Traditional Triangle Parity Subsystem (0 ms / 0 B unless viewMode >= 8 or ?triParity=1)
+  let triParity = null, triParityPromise = null, bvhTwoBounce = false, bvhPing = 0;
+  async function ensureTriParity() {
+    if (triParity) return triParity;
+    await ensurePipelines(['pTriSh', 'pGiDir', 'pGiBnc']);
+    const sampleTriAlbedo = (layer, u, v, tr, tg, tb, out) => {
+      if (layer >= 0 && soup.texs[layer]) {
+        const tc = sampleTexel(soup.texs[layer], u, v);
+        out[0] = Math.pow(tc[0], 2.2) * tr;
+        out[1] = Math.pow(tc[1], 2.2) * tg;
+        out[2] = Math.pow(tc[2], 2.2) * tb;
+      } else {
+        out[0] = 0.72 * tr; out[1] = 0.72 * tg; out[2] = 0.72 * tb;
+      }
+    };
+    const bvh = buildTriangleSahBvh(soup, sampleTriAlbedo);
+    const bvhNodesBuf = mkBuf(bvh.nodeData.byteLength, ST);
+    device.queue.writeBuffer(bvhNodesBuf, 0, bvh.nodeData);
+    const bvhTrisBuf = mkBuf(bvh.triData.byteLength, ST);
+    device.queue.writeBuffer(bvhTrisBuf, 0, bvh.triData);
+
+    const nCells = GX * GY * GZ;
+    const probeGridBuf = mkBuf(nCells * 6 * 16, ST);
+    const bvhIrradA = mkBuf(NK * 16, ST);
+    const bvhIrradB = mkBuf(NK * 16, ST);
+    const triParityUbo = mkBuf(352, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const dpUbos = Array.from({ length: 6 }, () => mkBuf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST));
+    const dpShadowTex = device.createTexture({
+      size: [512, 512, 6], format: 'depth32float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const dpShadowViews = Array.from({ length: 6 }, (_, i) => dpShadowTex.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 }));
+    const dpShadowArrayView = dpShadowTex.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: 6 });
+
+    const mDp = device.createShaderModule({ code: SHADER_SPONZA_DP_SH });
+    const mPb = device.createShaderModule({ code: SHADER_SPONZA_GI_PROBE_BAKE });
+    const mBvhGi = device.createShaderModule({ code: SHADER_SPONZA_GI_BVH });
+    const mTriDp = device.createShaderModule({ code: SHADER_SPONZA_TRI_DP_GI });
+    const mTriBvh = device.createShaderModule({ code: SHADER_SPONZA_TRI_BVH_GI });
+    const mTriHyb = device.createShaderModule({ code: SHADER_SPONZA_TRI_HYBRID_GI });
+
+    const [pDpSh, pGiProbeBake, pGiBncBvh, pTriDpGi, pTriBvhGi, pTriHybridGi] = await Promise.all([
+      device.createRenderPipelineAsync({
+        layout: 'auto', vertex: { module: mDp, entryPoint: 'vsDpSh', buffers: triVbufLayout },
+        fragment: { module: mDp, entryPoint: 'fsDpSh', targets: [] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      }),
+      device.createComputePipelineAsync({ layout: 'auto', compute: { module: mPb, entryPoint: 'csGiProbeBake' } }),
+      device.createComputePipelineAsync({ layout: 'auto', compute: { module: mBvhGi, entryPoint: 'csGiBounceBvh' } }),
+      device.createRenderPipelineAsync({
+        layout: 'auto', vertex: { module: mTriDp, entryPoint: 'vsTriP', buffers: triVbufLayout },
+        fragment: { module: mTriDp, entryPoint: 'fsTriDpGi', targets: [{ format: fmt }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      }),
+      device.createRenderPipelineAsync({
+        layout: 'auto', vertex: { module: mTriBvh, entryPoint: 'vsTriP', buffers: triVbufLayout },
+        fragment: { module: mTriBvh, entryPoint: 'fsTriBvhGi', targets: [{ format: fmt }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      }),
+      device.createRenderPipelineAsync({
+        layout: 'auto', vertex: { module: mTriHyb, entryPoint: 'vsTriP', buffers: triVbufLayout },
+        fragment: { module: mTriHyb, entryPoint: 'fsTriHybrid', targets: [{ format: fmt }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      }),
+    ]);
+
+    const bgDp = dpUbos.map(buf => device.createBindGroup({ layout: pDpSh.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: buf } }] }));
+    const mkProbeBg = irradBuf => device.createBindGroup({ layout: pGiProbeBake.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: surfelBuf } },
+      { binding: 2, resource: { buffer: giCellBuf } }, { binding: 3, resource: { buffer: giCellIdxBuf } },
+      { binding: 4, resource: { buffer: irradBuf } }, { binding: 5, resource: { buffer: probeGridBuf } },
+    ] });
+    const bgProbeFromBvhA = mkProbeBg(bvhIrradA);
+    const bgProbeFromBvhB = mkProbeBg(bvhIrradB);
+    const bgProbeFromSurf = mkProbeBg(giIrradA);
+    const mkBvhGiBg = (prevBuf, outBuf) => device.createBindGroup({ layout: pGiBncBvh.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: surfelBuf } },
+      { binding: 2, resource: { buffer: bvhNodesBuf } }, { binding: 3, resource: { buffer: bvhTrisBuf } },
+      { binding: 4, resource: shadowView }, { binding: 5, resource: shadowSmp },
+      { binding: 6, resource: { buffer: probeGridBuf } }, { binding: 7, resource: { buffer: prevBuf } },
+      { binding: 8, resource: { buffer: outBuf } },
+    ] });
+    const bgBvhGiAB = mkBvhGiBg(bvhIrradA, bvhIrradB);
+    const bgBvhGiBA = mkBvhGiBg(bvhIrradB, bvhIrradA);
+    const bgTriDpGi = device.createBindGroup({ layout: pTriDpGi.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: triParityUbo } }, { binding: 1, resource: atlasView },
+      { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView },
+      { binding: 4, resource: shadowSmp }, { binding: 5, resource: dpShadowArrayView },
+      { binding: 6, resource: { buffer: probeGridBuf } },
+    ] });
+    const bgTriBvhGi = device.createBindGroup({ layout: pTriBvhGi.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: triParityUbo } }, { binding: 1, resource: atlasView },
+      { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView },
+      { binding: 4, resource: shadowSmp }, { binding: 5, resource: { buffer: probeGridBuf } },
+      { binding: 6, resource: { buffer: bvhNodesBuf } }, { binding: 7, resource: { buffer: bvhTrisBuf } },
+    ] });
+    const bgTriHybridGi = device.createBindGroup({ layout: pTriHybridGi.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: triParityUbo } }, { binding: 1, resource: atlasView },
+      { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView },
+      { binding: 4, resource: shadowSmp }, { binding: 5, resource: { buffer: probeGridBuf } },
+      { binding: 6, resource: { buffer: surfelBuf } }, { binding: 7, resource: { buffer: giCellBuf } },
+      { binding: 8, resource: { buffer: giCellIdxBuf } },
+    ] });
+
+    triParity = {
+      bvhMeta: { nodeCount: bvh.nodeCount, leafCount: bvh.leafCount, maxDepth: bvh.maxDepth, buildMs: bvh.buildMs, bvhMB: +(bvh.bytes / 1e6).toFixed(2) },
+      vramMB: {
+        triVbo: +(soup.triVboData.byteLength / 1e6).toFixed(2),
+        bvh: +(bvh.bytes / 1e6).toFixed(2),
+        dpShadows: +((512 * 512 * 6 * 4) / 1e6).toFixed(2),
+        probeGrid: +((nCells * 6 * 16 + NK * 32) / 1e6).toFixed(2),
+        surfelGrid: +((NK * (48 + 64) + nCells * 8 + giCellIdxBuf.size) / 1e6).toFixed(2),
+        wavePkts: +((nPkts * (112 + 32 + 16)) / 1e6).toFixed(2),
+      },
+      nCells, triParityUbo, dpUbos, dpShadowViews,
+      pDpSh, pGiProbeBake, pGiBncBvh, pTriDpGi, pTriBvhGi, pTriHybridGi,
+      bgDp, bgProbeFromBvhA, bgProbeFromBvhB, bgProbeFromSurf, bgBvhGiAB, bgBvhGiBA,
+      bgTriDpGi, bgTriBvhGi, bgTriHybridGi,
+    };
+    return triParity;
   }
 
   // Bind-group slots (rebuilt cleanly whenever packets, screen, or newly lazy-compiled pipelines appear)
@@ -2076,7 +2217,7 @@ async function start() {
     device.queue.writeBuffer(camUbo, 0, camArr);
 
     const camMode = viewMode === 7 ? 0 : viewMode;
-    const isMulti = (viewMode === 0 || viewMode === 3 || viewMode === 6 || viewMode === 7) ? 1 : 0;
+    const isMulti = (viewMode === 0 || viewMode === 3 || viewMode === 6 || viewMode === 7 || viewMode >= 8) ? 1 : 0;
     const blendAlpha = resetGi ? 1.0 : ($('animLan').checked || $('animSun').checked ? 0.30 : 0.14);
     const giArr = new Float32Array([
       NK, nPkts, giDiscR * giDiscR, frameIdx,
@@ -2119,6 +2260,21 @@ async function start() {
     triArr.set(L.lan2Pos, 60); triArr.set(L.lan2Col, 64);
     triArr.set([shadowOn, expo, uvOn, 0], 68);
     device.queue.writeBuffer(triUbo, 0, triArr);
+    if (triParity) {
+      const tpArr = new Float32Array(84);
+      tpArr.set(triArr.subarray(0, 68), 0);
+      tpArr.set([shadowOn, expo, uvOn, giStr], 68);
+      tpArr.set([gMin[0], gMin[1], gMin[2], giDiscR * giDiscR], 72);
+      tpArr.set([gInv[0], gInv[1], gInv[2], 14.0], 76);
+      tpArr.set([GX, GY, GZ, 0], 80);
+      device.queue.writeBuffer(triParity.triParityUbo, 0, tpArr);
+      const lans = [L.lan0Pos, L.lan1Pos, L.lan2Pos];
+      for (let li = 0; li < 3; li++) {
+        const lp = lans[li];
+        device.queue.writeBuffer(triParity.dpUbos[li * 2],     0, new Float32Array([lp[0], lp[1], lp[2],  1.0, 14.0, 0, 0, 0]));
+        device.queue.writeBuffer(triParity.dpUbos[li * 2 + 1], 0, new Float32Array([lp[0], lp[1], lp[2], -1.0, 14.0, 0, 0, 0]));
+      }
+    }
     return { tx, ty, viewMode };
   }
 
@@ -2273,7 +2429,8 @@ async function start() {
   let shadowDirty = true, lastShadowMode = -1;
   function encodeFrame(enc, w, h, L, timed = false, forceDynamic = false) {
     const viewMode = +$('viewMode').value;
-    const isTri = viewMode === 5;
+    const isParity = viewMode === 8 || viewMode === 9 || viewMode === 10;
+    const isTri = viewMode === 5 || isParity;
     const sunMoved = L.sunKey !== prevSunKey;
     if (sunMoved) { prevSunKey = L.sunKey; shadowDirty = true; }
     if (lastShadowMode !== (isTri ? 1 : 0)) { shadowDirty = true; lastShadowMode = isTri ? 1 : 0; }
@@ -2301,7 +2458,68 @@ async function start() {
       const cp = enc.beginComputePass({ timestampWrites: ts(0) }); cp.end();
     }
 
-    if (isTri) {
+    if (isParity && triParity) {
+      const tp = triParity;
+      // Pass 1 (ts 1): Multi-Bounce GI + O(1) Ambient-Cube Probe Bake
+      const giCp = enc.beginComputePass({ timestampWrites: ts(1) });
+      if (viewMode === 10) {
+        // Hybrid: Wave-Packet Surfel Multi-Bounce GI (2 bounces, zero BVH) + Ambient-Cube Probe Bake
+        giCp.setPipeline(P.pGiDir); giCp.setBindGroup(0, bgGiDir); giCp.dispatchWorkgroups(Math.ceil(NK / 64));
+        giCp.setPipeline(P.pGiBnc);
+        giCp.setBindGroup(0, bgGiBncAB); giCp.dispatchWorkgroups(NK);
+        giCp.setBindGroup(0, bgGiBncBA); giCp.dispatchWorkgroups(NK);
+        giCp.setPipeline(tp.pGiProbeBake); giCp.setBindGroup(0, tp.bgProbeFromSurf); giCp.dispatchWorkgroups(Math.ceil(tp.nCells / 64));
+      } else {
+        // Traditional Stack A/B: SAH Triangle BVH Multi-Bounce GI (1x or 2x 7,340*32 rays) + Ambient-Cube Probe Bake
+        const bPasses = bvhTwoBounce ? 2 : 1;
+        for (let bp = 0; bp < bPasses; bp++) {
+          giCp.setPipeline(tp.pGiBncBvh);
+          giCp.setBindGroup(0, bvhPing === 0 ? tp.bgBvhGiAB : tp.bgBvhGiBA);
+          giCp.dispatchWorkgroups(NK);
+          giCp.setPipeline(tp.pGiProbeBake);
+          giCp.setBindGroup(0, bvhPing === 0 ? tp.bgProbeFromBvhB : tp.bgProbeFromBvhA);
+          giCp.dispatchWorkgroups(Math.ceil(tp.nCells / 64));
+          bvhPing = 1 - bvhPing;
+        }
+      }
+      giCp.end();
+
+      // Pass 2 (ts 2): 6 x 512^2 Dual-Paraboloid Lantern Shadow Maps (Stack A only)
+      if (viewMode === 8 && $('lanterns').checked) {
+        for (let i = 0; i < 6; i++) {
+          const tw = (timed && hasTs && (i === 0 || i === 5)) ? {
+            querySet: tsSet,
+            ...(i === 0 ? { beginningOfPassWriteIndex: 2 * 2 } : {}),
+            ...(i === 5 ? { endOfPassWriteIndex: 2 * 2 + 1 } : {}),
+          } : undefined;
+          const dp = enc.beginRenderPass({
+            colorAttachments: [],
+            depthStencilAttachment: { view: tp.dpShadowViews[i], depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+            timestampWrites: tw,
+          });
+          dp.setPipeline(tp.pDpSh); dp.setBindGroup(0, tp.bgDp[i]); dp.setVertexBuffer(0, triVbo); dp.draw(triVerts);
+          dp.end();
+        }
+      } else if (timed && hasTs) {
+        const cp = enc.beginComputePass({ timestampWrites: ts(2) }); cp.end();
+      }
+
+      // Pass 3 (ts 3): Hardware Triangle Raster + Full Shading (Sun + 3 Shadowed Lanterns + O(1) GI + Textures)
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0.25, g: 0.45, b: 0.78, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+        depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        timestampWrites: ts(3),
+      });
+      if (viewMode === 8)      { rp.setPipeline(tp.pTriDpGi);     rp.setBindGroup(0, tp.bgTriDpGi); }
+      else if (viewMode === 9) { rp.setPipeline(tp.pTriBvhGi);    rp.setBindGroup(0, tp.bgTriBvhGi); }
+      else                     { rp.setPipeline(tp.pTriHybridGi); rp.setBindGroup(0, tp.bgTriHybridGi); }
+      rp.setVertexBuffer(0, triVbo); rp.draw(triVerts);
+      rp.end();
+
+      if (timed && hasTs) {
+        for (let k = 4; k <= 7; k++) { const cp = enc.beginComputePass({ timestampWrites: ts(k) }); cp.end(); }
+      }
+    } else if (viewMode === 5) {
       // Plain Textured Triangles (Direct-only reference, no GI)
       const rp = enc.beginRenderPass({
         colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0.25, g: 0.45, b: 0.78, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
@@ -3762,7 +3980,85 @@ async function start() {
     }
   }
 
-  if (qs.get('ab') === '1') {
+  if (qs.get('triParity') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Building 8-bin SAH Triangle BVH (262k tris) + running 3-round interleaved Apples-to-Apples Feature-Parity benchmark...';
+    await window.sponza.stepFrames(4, 1280, 800);
+    const prevPaused = pausedLoop; pausedLoop = true;
+    const baseCfg = { adaptive: true, aniso: false, clipSeed: true, dsFix: true, discMul: 1.24, depthBuckets: true, hiz: false, tile8: false, mls: false, fallthrough: false, alphaSky: false, hashedAlpha: false, compact: false, split: false, thiz: false, curved: false };
+    try {
+      const tp = await ensureTriParity();
+      window.sponza.setFix(baseCfg);
+      const stacks = [
+        ['0_triDirectOnly_NO_GI',      5, false],
+        ['1a_triBvhGi1_dpLantern',     8, false],
+        ['1b_triBvhGi2_dpLantern',     8, true],
+        ['2_triBvhGi1_bvhLantern',     9, false],
+        ['3_hybrid_triPlusSurfelGi',  10, false],
+        ['4_pureWavePackets_multiGI',  0, false],
+      ];
+      const runCamera = async (presetName) => {
+        applyPreset(presetName);
+        const rounds = { '800p': {}, '1080p': {} };
+        for (const [k] of stacks) { rounds['800p'][k] = []; rounds['1080p'][k] = []; }
+        for (let r = 0; r < 3; r++) {
+          for (const [k, vm, twoB] of stacks) {
+            $('viewMode').value = String(vm);
+            bvhTwoBounce = twoB;
+            giResetCount = 3; shadowDirty = true;
+            const b8 = await bench(1280, 800, 30);
+            const b10 = await bench(1920, 1080, 30);
+            const pack = b => vm === 5
+              ? { sunSh: b.shadowMs, gi: 0, lanSh: 0, primary: b.giMs, tot: b.totalMs }
+              : (vm >= 8
+                ? { sunSh: b.shadowMs, gi: b.giMs, lanSh: b.binMs, primary: b.solveMs, tot: b.totalMs }
+                : { sunSh: b.shadowMs, gi: b.giMs, lanSh: 0, bin: b.binMs, primary: b.resolveMs, tot: b.totalMs });
+            rounds['800p'][k].push(pack(b8));
+            rounds['1080p'][k].push(pack(b10));
+          }
+        }
+        const med = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+        const sum = { '800p': {}, '1080p': {} };
+        for (const resKey of ['800p', '1080p']) {
+          for (const [k] of stacks) {
+            const arr = rounds[resKey][k];
+            const tots = arr.map(x => x.tot);
+            sum[resKey][k] = {
+              medTot: med(tots), spreadTot: +(Math.max(...tots) - Math.min(...tots)).toFixed(3), tots,
+              sunSh: med(arr.map(x => x.sunSh)),
+              gi: med(arr.map(x => x.gi)),
+              lanSh: med(arr.map(x => x.lanSh)),
+              primary: med(arr.map(x => x.primary)),
+            };
+          }
+        }
+        return sum;
+      };
+      const courtyard = await runCamera('courtyard');
+      const colonnade = await runCamera('colonnade');
+      const outParity = {
+        nTris: soup.nT, nPkts, NK,
+        pktBuildMs: buildBreakdownMs.total,
+        bvhMeta: tp.bvhMeta,
+        vramMB: {
+          ...tp.vramMB,
+          stackA_triBvhDp_total: +(tp.vramMB.triVbo + tp.vramMB.bvh + tp.vramMB.dpShadows + tp.vramMB.probeGrid).toFixed(2),
+          stackB_triBvhRay_total: +(tp.vramMB.triVbo + tp.vramMB.bvh + tp.vramMB.probeGrid).toFixed(2),
+          stackC_hybrid_total: +(tp.vramMB.triVbo + tp.vramMB.surfelGrid + tp.vramMB.probeGrid).toFixed(2),
+          stackD_purePkts_total: +(tp.vramMB.wavePkts + tp.vramMB.surfelGrid).toFixed(2),
+        },
+        courtyard,
+        colonnade,
+      };
+      $('benchOut').textContent = JSON.stringify(outParity, null, 2);
+      console.log('SPONZA_TRI_PARITY:', JSON.stringify(outParity));
+    } finally {
+      bvhTwoBounce = false;
+      $('viewMode').value = '0'; applyPreset('courtyard');
+      window.sponza.setFix(baseCfg);
+      pausedLoop = prevPaused;
+    }
+  } else if (qs.get('ab') === '1') {
     $('benchOut').style.display = 'block';
     $('benchOut').textContent = 'Running 3-round interleaved A/B timing + surface-split diagnostic...';
     await window.sponza.stepFrames(4, 1280, 800);

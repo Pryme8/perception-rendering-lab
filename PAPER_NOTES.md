@@ -1216,3 +1216,43 @@ Owner's point, accepted: totals for the full lighting must be compared with a tr
 same jobs. The second agent is building those baselines. Conditions set for them (in `.comms/to-neon.md`): the
 conventional method for each job, not only the slowest correct one; the same accuracy score against the same
 reference; physics counted on both sides; no hardware ray tracing exists in WebGPU, and that must be said.
+
+## Sponza at equal features, 2026-12-26 (second agent's hand-off 39; `resonant/sponza.html?triParity=1` re-run once by the orchestrator, medians of three interleaved rounds of 30 frames; timer step 0.066 ms)
+
+Every stack but row 0: 2,048^2 sun shadow, three moving shadowed lanterns, multi-bounce diffuse light redone each frame.
+
+| Stack | Courtyard 800p / 1080p | Colonnade 800p / 1080p | Bounce step | Second agent's figure (courtyard) |
+|---|---:|---:|---:|---:|
+| 0 Triangles, direct only | 0.131 / 0.197 | 0.131 / 0.131 | 0 | 0.197 / 0.197 |
+| 1a Triangles + BVH GI, 235k rays + 6 x 512^2 dual-paraboloid lantern maps | 1.311 / 1.507 | 1.180 / 1.311 | 0.786 | 1.245 / 1.442 |
+| 1b same, 470k rays | 1.966 / 2.163 | 1.901 / 1.966 | 1.442 | 1.901 / 2.097 |
+| 2 Triangles + BVH GI 235k + BVH any-hit lantern shadows per pixel | 4.850 / 7.340 | 2.949 / 4.129 | 0.786 | 4.719 / 7.209 |
+| 3 Triangles + packet surfel GI and lantern shadows | 0.786 / 1.180 | 0.590 / 0.721 | 0.197 | 0.721 / 1.114 |
+| 4 Packets alone | 2.097 / 2.687 | 1.704 / 2.097 | 0.524 | 2.032 / 2.621 |
+
+Reproduced within one timer step. BVH: 158,253 nodes, 21.85 MB, built in 489 ms on this run. No console or GPU errors.
+
+Ratios: packets / 1a = 1.44 to 1.78; packets / 1b = 0.90 to 1.24; 1a / hybrid = 1.28 to 2.0; 1b / hybrid = 1.83 to 3.2;
+bounce step 0.197 against 0.786 (4.0 times) and 1.442 (7.3 times), each within about one timer step of error on the small figure.
+
+Read from the code: the triangle GI uses the same 7,340 surfels and the same 32 x 16 x 24 ambient-cube grid as ours, with rays
+through a binned-SAH BVH2 (stack traversal, near child first, Moller-Trumbore) over all 262,267 triangles; hit shading uses
+a per-triangle albedo, the sun shadow map, unshadowed lanterns and the previous frame's probe grid for further bounces.
+1a and 1b have the same features; 1b runs the bounce pass twice. Ours runs a direct pass and two bounce passes of 32 rays a surfel.
+
+Picture check (orchestrator; lanterns frozen, canvas 777 x 949 down-sampled to 320 x 200, display RGB 0..1):
+
+| Pair | Courtyard RMS (pixels off by > 0.1) | Colonnade |
+|---|---:|---:|
+| Same view twice (noise): 1a / hybrid / packets | 0.004 / 0.005 / 0.006 | 0.002 / 0.008 / 0.005 |
+| 1a against 2 (lantern shadow method only) | 0.037 (2.8%) | 0.015 (1.1%) |
+| 1a against hybrid (bounce and lantern method only) | 0.095 (15.4%), mean 0.305 against 0.280 | 0.066 (9.2%), mean 0.295 against 0.337 |
+| 1a against packets alone | 0.163 (43%), mean 0.305 against 0.237 | 0.109 (22%), mean 0.295 against 0.301 |
+
+So the stacks do not draw the same picture; no path-traced reference exists to say which lighting is closer.
+
+Limits: one machine, one run each by two parties; software BVH only (WebGPU has no hardware ray tracing); the triangle GI
+traces the full mesh, not a simplified proxy; it is our surfel design with triangle rays, not DDGI or a production method;
+row 2 is not a method an engine would choose. Claim allowed: "with the same dynamic lighting on both sides, in WebGPU,
+packets alone cost 0.9 to 1.8 times a triangle renderer with software-traced bounce light; triangle visibility with
+packet-carried bounce light is the fastest stack measured". Not allowed: equal picture quality, or anything about native engines.

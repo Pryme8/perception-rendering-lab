@@ -26,8 +26,13 @@ perception links are analogies, not tested claims.
   with triangles (direct light and a sun shadow), triangles are 2.7 times faster at 16,384 bodies, the two
   cross near 100,000 bodies, and support maps are 1.7 times faster at 262,144. For the rest of the lighting
   (shadowed light from a thousand glowing bodies, bounced colour, reflections) no triangle version exists yet,
-  so the totals cannot be compared; one is being built. On Sponza with direct light on both sides, packets
-  are about 12 times slower than triangles.
+  so the totals cannot be compared; one is being built.
+- **On Sponza with the same lighting on both sides, packets cost 0.9 to 1.8 times a triangle renderer, not
+  12 times.** Both sides do a sun shadow, three moving shadowed lanterns and bounced light redone every frame.
+  The triangle side traces its bounce rays through a software BVH (browsers have no hardware ray tracing).
+  Triangles for visibility with packet-carried bounced light are the fastest of the stacks measured. The
+  lighting pictures of the stacks do not match each other and there is no ground truth yet.
+  [Details below](#packets-on-a-real-building).
 - **Packets now draw a real building with clean outlines** ([`resonant/sponza.html`](resonant/sponza.html)).
   On Sponza, packet that covers pixels it should not fell from 25% to 41% of the frame to 4% to 7%, and 88% to
   95% of pixels now agree in depth with the triangle view on four camera positions of five. It costs 2.1 ms at
@@ -35,7 +40,7 @@ perception links are analogies, not tested claims.
 - **Packets that store how the surface bends need 4 to 8 times fewer packets** for the same accuracy on smooth
   test shapes with exact answers, and about half the GPU time. On scenes built from coarse meshes they give no
   accuracy gain. Storing curvature per point is a published idea; this is a measurement of it in this renderer.
-- **On ordinary static scenes these methods are slower than triangles.** On Sponza, packets are about 12
+- **With direct light only, these methods are slower than triangles.** On Sponza, packets are about 12
   times slower with direct light on both sides (the 2.1 ms figure above includes bounced light that the 0.13 ms
   triangle figure does not). On a real town (Hill Valley), support maps with shadows are about 3 to 12 times slower than the
   triangles with a shadow map (11 to 56 times before the shadow tiles were rebuilt on 2026-12-26), and packets
@@ -136,9 +141,38 @@ run; stills in the [gallery](gallery.html).
 
 **Like for like.** With direct light on both sides, packets cost about 12 times the triangles (1.57 against
 0.13 ms). The 2.10 ms figure also carries multi-bounce light, which the triangle figure does not, so dividing
-those two overstates the gap. With bounced light on both sides the nearest comparison is the hybrid page:
-triangles for visibility with the same packet-carried bounced light cost 0.52 ms, about a quarter of packets
-alone. A triangle renderer with its own conventional bounced light has not been built or measured.
+those two overstates the gap.
+
+**The same lighting on both sides** (`resonant/sponza.html?triParity=1`, built by the second agent, re-run by
+the orchestrator; three interleaved rounds of 30 frames, medians; the timer steps by 0.066 ms). Every row but
+the first does a 2,048 by 2,048 sun shadow, three moving shadowed lanterns and bounced light redone each frame:
+
+| Stack | Courtyard, 1280 by 800 / 1080p | Colonnade |
+|---|---:|---:|
+| Triangles, direct light only (the earlier comparison) | 0.13 / 0.20 ms | 0.13 / 0.13 ms |
+| Triangles, bounce rays through a BVH (235,000 rays a frame), lantern shadow maps | 1.31 / 1.51 ms | 1.18 / 1.31 ms |
+| The same with 470,000 rays a frame (the packet ray count) | 1.97 / 2.16 ms | 1.90 / 1.97 ms |
+| Triangles, BVH bounce rays, lantern shadows ray traced per pixel | 4.85 / 7.34 ms | 2.95 / 4.13 ms |
+| Triangles for visibility, packets for bounce and lantern shadows | 0.79 / 1.18 ms | 0.59 / 0.72 ms |
+| Packets alone | 2.10 / 2.69 ms | 1.70 / 2.10 ms |
+
+- Packets alone cost 1.4 to 1.8 times the triangle stack with 235,000 rays and 0.9 to 1.2 times the one with
+  470,000. Both triangle rows have the same features; the second spends twice the rays to match our count.
+- Triangles with packet-carried light are 1.3 to 2.0 times faster than the first triangle stack and 1.8 to
+  3.2 times faster than the second. The bounce step itself is 0.20 ms against 0.79 and 1.44 ms.
+- **What the triangle side is:** a binned-SAH BVH over all 262,267 triangles (22 MB, about 0.5 s to build),
+  six 512 by 512 dual-paraboloid lantern shadow maps, and a 32 by 16 by 24 probe grid for the bounce lookup.
+  Its bounce rays start from the same 7,340 surface points as ours. It is our lighting design with triangle
+  rays, not a published engine's method.
+- **What favours us:** the triangle bounce rays hit the full-detail mesh, where an engine would trace a
+  simplified stand-in; our rays hit 7,340 coarse discs. A native engine with hardware ray tracing would trace
+  far faster than any BVH written in a shader. The per-pixel ray-traced shadow row is not something an engine
+  would do when shadow maps are available.
+- **The pictures differ.** On the same triangle geometry, packet-carried light against BVH-traced light:
+  RGB RMS difference 0.095 (courtyard) and 0.066 (colonnade) on a 0 to 1 scale, 15% and 9% of pixels off by
+  more than 0.1, mean brightness 8% lower and 14% higher (frame-to-frame noise is 0.004 to 0.008). Packets
+  alone against the triangle stack: 0.16 and 0.11, which includes the remaining holes and overhang. Neither
+  lighting has been compared with a path-traced reference, so which is closer to correct is not known.
 
 What changed: packet size and density follow the size of the feature; edges get cuts taken from the source
 triangles; each screen tile keeps its packets in depth order so a pixel stops at the first surface (the
