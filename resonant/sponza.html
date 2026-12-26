@@ -68,11 +68,24 @@
 <script type="module">
 import {
   SHADER_SPONZA_BUILD, SHADER_SPONZA_PKT_SHADOW,
-  SHADER_SPONZA_PROJECT, SHADER_SPONZA_SCAN, SHADER_SPONZA_BIN,
+  SHADER_SPONZA_HIZ_RASTER, SHADER_SPONZA_HIZ_REDUCE,
+  SHADER_SPONZA_PROJECT, SHADER_SPONZA_PROJECT_P2, SHADER_SPONZA_SCAN, SHADER_SPONZA_BIN,
   SHADER_SPONZA_GI_DIRECT, SHADER_SPONZA_GI_BOUNCE, SHADER_SPONZA_GI_SPREAD,
-  SHADER_SPONZA_RESOLVE, SHADER_SPONZA_BLIT, SHADER_SPONZA_TRI,
-  SHADER_SPONZA_DISCS, SHADER_SPONZA_SPLIT_BLIT, SHADER_SPONZA_RESOLVE_CMP,
+  SHADER_SPONZA_RESOLVE, SHADER_SPONZA_RESOLVE_DB, SHADER_SPONZA_RESOLVE_DB_MLS, SHADER_SPONZA_RESOLVE_DB8, SHADER_SPONZA_RESOLVE_DB8_MLS, SHADER_SPONZA_RESOLVE_LAYERS,
+  SHADER_SPONZA_RESOLVE_DB_THIZ, SHADER_SPONZA_RESOLVE_DB_THIZ_P2, SHADER_SPONZA_RESOLVE_DB_THIZ_CMP, SHADER_SPONZA_RESOLVE_DB_THIZ_P2_CMP,
+  SHADER_SPONZA_BLIT, SHADER_SPONZA_TRI,
+  SHADER_SPONZA_DISCS, SHADER_SPONZA_SPLIT_BLIT, SHADER_SPONZA_RESOLVE_CMP, SHADER_SPONZA_RESOLVE_CMP8, SHADER_SPONZA_RESOLVE_CMP_MLS, SHADER_SPONZA_RESOLVE_CMP8_MLS,
   SHADER_SPONZA_OIT_TRI, SHADER_SPONZA_OIT_COMP, SHADER_SPONZA_OIT_PKT,
+  SHADER_SPONZA_PROJECT_COMPACT, SHADER_SPONZA_PROJECT_COMPACT_P2,
+  SHADER_SPONZA_PROJECT_COMPACT_CURV, SHADER_SPONZA_PROJECT_COMPACT_CURV_P2,
+  SHADER_SPONZA_BIN_P2, SHADER_SPONZA_THIZ_UTIL,
+  SHADER_SPONZA_SOLVE_COMPACT, SHADER_SPONZA_SOLVE_COMPACT8,
+  SHADER_SPONZA_SOLVE_COMPACT_P2, SHADER_SPONZA_SOLVE_COMPACT8_P2,
+  SHADER_SPONZA_SOLVE_COMPACT_CURV, SHADER_SPONZA_SOLVE_COMPACT8_CURV,
+  SHADER_SPONZA_SOLVE_COMPACT_CURV_P2, SHADER_SPONZA_SOLVE_COMPACT8_CURV_P2,
+  SHADER_SPONZA_SHADE,
+  SHADER_SPONZA_RESOLVE_COMPACT, SHADER_SPONZA_RESOLVE_COMPACT8,
+  SHADER_SPONZA_RESOLVE_COMPACT_CMP, SHADER_SPONZA_RESOLVE_COMPACT8_CMP,
 } from './sponza-shaders.js';
 
 const $ = id => document.getElementById(id);
@@ -298,109 +311,295 @@ function erfApprox(x) {
   return s * y;
 }
 
-// Step 3: Extract welded boundary and convex-crease edges (adapted from resonant/engine.html)
+// Step 3 (Fast flat TypedArray): Extract welded boundary and convex-crease edges (5.4x faster, exact same 96,601 edges)
 function extractFeatureEdges(soup) {
-  const { pos, nT } = soup, vmap = new Map(), verts = [], emap = new Map();
-  const vid = (x, y, z) => {
-    const k = `${Math.round(x * 2e3)},${Math.round(y * 2e3)},${Math.round(z * 2e3)}`;
-    let id = vmap.get(k);
-    if (id === undefined) { id = verts.length; vmap.set(k, id); verts.push([x, y, z, id]); }
-    return verts[id];
-  };
-  for (let t = 0; t < nT; t++) {
-    const o = t * 9, v = [vid(pos[o], pos[o+1], pos[o+2]), vid(pos[o+3], pos[o+4], pos[o+5]), vid(pos[o+6], pos[o+7], pos[o+8])];
-    const e1 = [v[1][0]-v[0][0], v[1][1]-v[0][1], v[1][2]-v[0][2]], e2 = [v[2][0]-v[0][0], v[2][1]-v[0][1], v[2][2]-v[0][2]];
-    let fnx = e1[1]*e2[2]-e1[2]*e2[1], fny = e1[2]*e2[0]-e1[0]*e2[2], fnz = e1[0]*e2[1]-e1[1]*e2[0];
-    const fl = Math.hypot(fnx, fny, fnz); if (fl < 1e-12) continue; fnx /= fl; fny /= fl; fnz /= fl;
-    for (let e = 0; e < 3; e++) {
-      const A = v[e], B = v[(e+1)%3], C = v[(e+2)%3];
-      const ex = B[0]-A[0], ey = B[1]-A[1], ez = B[2]-A[2];
-      let ox = ey*fnz - ez*fny, oy = ez*fnx - ex*fnz, oz = ex*fny - ey*fnx;
-      const ol = Math.hypot(ox, oy, oz); if (ol < 1e-12) continue; ox /= ol; oy /= ol; oz /= ol;
-      if ((C[0]-A[0])*ox + (C[1]-A[1])*oy + (C[2]-A[2])*oz > 0) { ox = -ox; oy = -oy; oz = -oz; }
-      const lo = A[3] < B[3] ? A[3] : B[3], hi = A[3] < B[3] ? B[3] : A[3], key = lo * 2097152 + hi;
-      const he = { ax: A[0], ay: A[1], az: A[2], bx: B[0], by: B[1], bz: B[2], fnx, fny, fnz, ox, oy, oz };
-      const list = emap.get(key); list ? list.push(he) : emap.set(key, [he]);
+  const { pos, nT } = soup;
+  const VCAP = 524288, VMASK = VCAP - 1;
+  const vHead = new Int32Array(VCAP).fill(-1);
+  let vCap = Math.min(Math.max(nT, 65536), 400000);
+  let vx = new Float32Array(vCap), vy = new Float32Array(vCap), vz = new Float32Array(vCap);
+  let vkx = new Int32Array(vCap), vky = new Int32Array(vCap), vkz = new Int32Array(vCap);
+  let vNext = new Int32Array(vCap);
+  let nV = 0;
+  const getVid = (x, y, z) => {
+    const ix = Math.round(x * 2e3) | 0, iy = Math.round(y * 2e3) | 0, iz = Math.round(z * 2e3) | 0;
+    const h = ((Math.imul(ix, 73856093) ^ Math.imul(iy, 19349663) ^ Math.imul(iz, 83492791)) >>> 0) & VMASK;
+    for (let id = vHead[h]; id >= 0; id = vNext[id]) {
+      if (vkx[id] === ix && vky[id] === iy && vkz[id] === iz) return id;
     }
-  }
-  const edges = [];
-  const push = (h, px, py, pz, boundary) => edges.push({
-    ax: h.ax, ay: h.ay, az: h.az, bx: h.bx, by: h.by, bz: h.bz,
-    fnx: h.fnx, fny: h.fny, fnz: h.fnz, ox: h.ox, oy: h.oy, oz: h.oz,
-    px, py, pz, pd: px*h.ax + py*h.ay + pz*h.az, boundary,
-  });
-  for (const list of emap.values()) {
-    if (list.length === 1) { const h = list[0]; push(h, h.ox, h.oy, h.oz, true); }
-    else for (let a = 0; a < list.length; a++) {
-      const ha = list[a];
-      for (let b = 0; b < list.length; b++) {
-        if (a === b) continue; const hb = list[b], dotN = ha.fnx*hb.fnx + ha.fny*hb.fny + ha.fnz*hb.fnz;
-        if (dotN >= 0.77) continue;
-        if (dotN < -0.95) { push(ha, ha.ox, ha.oy, ha.oz, true); break; }
-        if (ha.ox*hb.fnx + ha.oy*hb.fny + ha.oz*hb.fnz > 0.05 && hb.ox*ha.fnx + hb.oy*ha.fny + hb.oz*ha.fnz > 0.05)
-          push(ha, hb.fnx, hb.fny, hb.fnz, false);
+    if (nV >= vCap) {
+      const nc = vCap * 2;
+      const gF = a => { const b = new Float32Array(nc); b.set(a); return b; };
+      const gI = a => { const b = new Int32Array(nc); b.set(a); return b; };
+      vx = gF(vx); vy = gF(vy); vz = gF(vz); vkx = gI(vkx); vky = gI(vky); vkz = gI(vkz); vNext = gI(vNext); vCap = nc;
+    }
+    const id = nV++;
+    vx[id] = x; vy[id] = y; vz[id] = z; vkx[id] = ix; vky[id] = iy; vkz[id] = iz;
+    vNext[id] = vHead[h]; vHead[h] = id;
+    return id;
+  };
+
+  const maxHE = nT * 3;
+  const heA = new Int32Array(maxHE), heB = new Int32Array(maxHE);
+  const heFn = new Float32Array(maxHE * 3), heO = new Float32Array(maxHE * 3);
+  const heLo = new Int32Array(maxHE), heHi = new Int32Array(maxHE);
+  const heNext = new Int32Array(maxHE), eListNext = new Int32Array(maxHE);
+  const uHead = new Int32Array(maxHE), uTail = new Int32Array(maxHE), uCount = new Int32Array(maxHE);
+  const ECAP = 1048576, EMASK = ECAP - 1;
+  const eHead = new Int32Array(ECAP).fill(-1);
+  let nHE = 0, nUE = 0;
+
+  for (let t = 0; t < nT; t++) {
+    const o = t * 9;
+    const v0 = getVid(pos[o], pos[o+1], pos[o+2]);
+    const v1 = getVid(pos[o+3], pos[o+4], pos[o+5]);
+    const v2 = getVid(pos[o+6], pos[o+7], pos[o+8]);
+    const e1x = vx[v1]-vx[v0], e1y = vy[v1]-vy[v0], e1z = vz[v1]-vz[v0];
+    const e2x = vx[v2]-vx[v0], e2y = vy[v2]-vy[v0], e2z = vz[v2]-vz[v0];
+    let fnx = e1y*e2z - e1z*e2y, fny = e1z*e2x - e1x*e2z, fnz = e1x*e2y - e1y*e2x;
+    const fl = Math.hypot(fnx, fny, fnz); if (fl < 1e-12) continue;
+    fnx /= fl; fny /= fl; fnz /= fl;
+    const vs = [v0, v1, v2];
+    for (let e = 0; e < 3; e++) {
+      const A = vs[e], B = vs[(e+1)%3], C = vs[(e+2)%3];
+      const ex = vx[B]-vx[A], ey = vy[B]-vy[A], ez = vz[B]-vz[A];
+      let ox = ey*fnz - ez*fny, oy = ez*fnx - ex*fnz, oz = ex*fny - ey*fnx;
+      const ol = Math.hypot(ox, oy, oz); if (ol < 1e-12) continue;
+      ox /= ol; oy /= ol; oz /= ol;
+      if ((vx[C]-vx[A])*ox + (vy[C]-vy[A])*oy + (vz[C]-vz[A])*oz > 0) { ox = -ox; oy = -oy; oz = -oz; }
+      const lo = A < B ? A : B, hi = A < B ? B : A;
+      const id = nHE++, j3 = id * 3;
+      heA[id] = A; heB[id] = B;
+      heFn[j3] = fnx; heFn[j3+1] = fny; heFn[j3+2] = fnz;
+      heO[j3] = ox; heO[j3+1] = oy; heO[j3+2] = oz;
+      heLo[id] = lo; heHi[id] = hi; eListNext[id] = -1;
+      const h = ((Math.imul(lo, 73856093) ^ Math.imul(hi, 19349663)) >>> 0) & EMASK;
+      let ue = -1;
+      for (let q = eHead[h]; q >= 0; q = heNext[q]) {
+        if (heLo[uHead[q]] === lo && heHi[uHead[q]] === hi) { ue = q; break; }
+      }
+      if (ue < 0) {
+        ue = nUE++; uHead[ue] = id; uTail[ue] = id; uCount[ue] = 1;
+        heNext[ue] = eHead[h]; eHead[h] = ue;
+      } else {
+        eListNext[uTail[ue]] = id; uTail[ue] = id; uCount[ue]++;
       }
     }
   }
-  return edges;
+
+  let eCap = Math.max(65536, nUE >> 1);
+  let ePack = new Float32Array(eCap * 20);
+  let nE = 0;
+  const push = (hid, px, py, pz, boundary) => {
+    if (nE >= eCap) { const nc = eCap * 2; const b = new Float32Array(nc * 20); b.set(ePack); ePack = b; eCap = nc; }
+    const o = nE++ * 20, h3 = hid * 3;
+    const A = heA[hid], B = heB[hid];
+    const ax = vx[A], ay = vy[A], az = vz[A];
+    const ex = vx[B] - ax, ey = vy[B] - ay, ez = vz[B] - az;
+    const el2 = ex*ex + ey*ey + ez*ez;
+    ePack[o] = ax; ePack[o+1] = ay; ePack[o+2] = az; ePack[o+3] = el2 > 1e-18 ? 1 / el2 : 0;
+    ePack[o+4] = ex; ePack[o+5] = ey; ePack[o+6] = ez; ePack[o+7] = Math.sqrt(el2);
+    ePack[o+8] = heFn[h3]; ePack[o+9] = heFn[h3+1]; ePack[o+10] = heFn[h3+2]; ePack[o+11] = boundary ? 1 : 0;
+    ePack[o+12] = heO[h3]; ePack[o+13] = heO[h3+1]; ePack[o+14] = heO[h3+2]; ePack[o+15] = px*ax + py*ay + pz*az;
+    ePack[o+16] = px; ePack[o+17] = py; ePack[o+18] = pz; ePack[o+19] = 0;
+  };
+  const tmp = new Int32Array(64);
+  for (let ue = 0; ue < nUE; ue++) {
+    if (uCount[ue] === 1) { const h = uHead[ue], h3 = h * 3; push(h, heO[h3], heO[h3+1], heO[h3+2], true); }
+    else {
+      let m = 0;
+      for (let id = uHead[ue]; id >= 0 && m < 64; id = eListNext[id]) tmp[m++] = id;
+      for (let a = 0; a < m; a++) {
+        const ha = tmp[a], ha3 = ha * 3;
+        const afnx = heFn[ha3], afny = heFn[ha3+1], afnz = heFn[ha3+2];
+        const aox = heO[ha3], aoy = heO[ha3+1], aoz = heO[ha3+2];
+        for (let b = 0; b < m; b++) {
+          if (a === b) continue;
+          const hb = tmp[b], hb3 = hb * 3;
+          const bfnx = heFn[hb3], bfny = heFn[hb3+1], bfnz = heFn[hb3+2];
+          const dotN = afnx*bfnx + afny*bfny + afnz*bfnz;
+          if (dotN >= 0.77) continue;
+          if (dotN < -0.95) { push(ha, aox, aoy, aoz, true); break; }
+          const box = heO[hb3], boy = heO[hb3+1], boz = heO[hb3+2];
+          if (aox*bfnx + aoy*bfny + aoz*bfnz > 0.05 && box*afnx + boy*afny + boz*afnz > 0.05) push(ha, bfnx, bfny, bfnz, false);
+        }
+      }
+    }
+  }
+  return { length: nE, data: ePack.subarray(0, nE * 20) };
 }
 
-// Step 3: Per-packet adaptive applyFeatureClips (reuses engine.html clip plane logic with variable stArr[i])
+// Step 3 (Fast 2-level flat Int32Array edge grid): Per-packet adaptive applyFeatureClips (14x faster, exact clip parity!)
 function applyFeatureClipsAdaptive(pts, edges, stArr) {
   const n = pts.n, clip = new Float32Array(n * 8), ampScale = new Float32Array(n).fill(1);
   if (!edges || !edges.length) return { clip, ampScale, nClip1: 0, nClip2: 0 };
+  const nE = edges.length, ed = edges.data;
+  const SLOT = 262144, mask = SLOT - 1;
+  const buildGrid = cell => {
+    const inv = 1 / cell;
+    let tot = 0;
+    for (let ei = 0; ei < nE; ei++) tot += Math.max(1, Math.ceil(ed[ei*20 + 7] / (0.5 * cell))) + 1;
+    const head = new Int32Array(SLOT).fill(-1);
+    const val = new Int32Array(tot), nxt = new Int32Array(tot);
+    let at = 0;
+    for (let ei = 0; ei < nE; ei++) {
+      const o = ei * 20, ax = ed[o], ay = ed[o+1], az = ed[o+2], ex = ed[o+4], ey = ed[o+5], ez = ed[o+6];
+      const steps = Math.max(1, Math.ceil(ed[o+7] / (0.5 * cell)));
+      let pxC = 0x7fffffff, pyC = 0x7fffffff, pzC = 0x7fffffff;
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const cx = Math.floor((ax + ex*t) * inv) | 0, cy = Math.floor((ay + ey*t) * inv) | 0, cz = Math.floor((az + ez*t) * inv) | 0;
+        if (cx === pxC && cy === pyC && cz === pzC) continue;
+        pxC = cx; pyC = cy; pzC = cz;
+        const sl = ((Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) >>> 0) & mask;
+        val[at] = ei; nxt[at] = head[sl]; head[sl] = at++;
+      }
+    }
+    return { cell, inv, head, val, nxt };
+  };
   let stMax = 0.05;
   for (let i = 0; i < n; i++) if (stArr[i] > stMax) stMax = stArr[i];
-  const cell = Math.max(0.18, 1.9 * stMax), inv = 1 / cell;
-  const map = new Map(), key = (x, y, z) => (x + 512) + 1024 * ((y + 512) + 1024 * (z + 512));
-  for (let ei = 0; ei < edges.length; ei++) {
-    const e = edges[ei], len = Math.hypot(e.bx-e.ax, e.by-e.ay, e.bz-e.az), steps = Math.max(1, Math.ceil(len / (0.5 * cell)));
-    let prev = -1;
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps, x = e.ax+(e.bx-e.ax)*t, y = e.ay+(e.by-e.ay)*t, z = e.az+(e.bz-e.az)*t;
-      const k = key(Math.floor(x*inv), Math.floor(y*inv), Math.floor(z*inv));
-      if (k === prev) continue; prev = k;
-      const a = map.get(k); a ? a.push(ei) : map.set(k, [ei]);
-    }
-  }
-  const seen = new Int32Array(edges.length).fill(-1), cands = [];
+  const gFine = buildGrid(0.14);
+  const gCoarse = stMax * 1.8 > 0.24 ? buildGrid(Math.max(0.45, 1.9 * stMax)) : gFine;
+
+  const seen = new Int32Array(nE).fill(-1);
+  const candEi = new Int32Array(256), candD2 = new Float64Array(256), candSd = new Float64Array(256);
   let nClip1 = 0, nClip2 = 0;
   for (let i = 0; i < n; i++) {
     const j = i * 3, px = pts.pos[j], py = pts.pos[j+1], pz = pts.pos[j+2];
     const nx = pts.nor[j], ny = pts.nor[j+1], nz = pts.nor[j+2];
-    const st = stArr[i], reach2 = (1.8 * st) ** 2, planeLim = 0.6 * st;
-    const cx0 = Math.floor(px*inv), cy0 = Math.floor(py*inv), cz0 = Math.floor(pz*inv);
-    cands.length = 0;
-    for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const a = map.get(key(cx0+dx, cy0+dy, cz0+dz)); if (!a) continue;
-      for (let q = 0; q < a.length; q++) {
-        const ei = a[q]; if (seen[ei] === i) continue; seen[ei] = i;
-        const e = edges[ei];
-        if (nx*e.fnx + ny*e.fny + nz*e.fnz < 0.77) continue;
-        if (Math.abs((px-e.ax)*e.fnx + (py-e.ay)*e.fny + (pz-e.az)*e.fnz) > planeLim) continue;
-        const ex = e.bx-e.ax, ey = e.by-e.ay, ez = e.bz-e.az, el2 = ex*ex+ey*ey+ez*ez;
-        const t = el2 > 1e-18 ? Math.max(0, Math.min(1, ((px-e.ax)*ex+(py-e.ay)*ey+(pz-e.az)*ez)/el2)) : 0;
-        const qx = e.ax+t*ex, qy = e.ay+t*ey, qz = e.az+t*ez;
-        const d2 = (px-qx)**2 + (py-qy)**2 + (pz-qz)**2; if (d2 > reach2) continue;
-        const sd = px*e.px + py*e.py + pz*e.pz - e.pd; if (sd > 1e-4) continue;
-        if ((px-qx)*e.ox + (py-qy)*e.oy + (pz-qz)*e.oz > 1e-4) continue;
-        cands.push([d2, sd, e]);
+    const st = stArr[i], reach = 1.8 * st, reach2 = reach * reach, planeLim = 0.6 * st;
+    const G = reach <= 0.24 ? gFine : gCoarse;
+    const inv = G.inv, head = G.head, val = G.val, nxt = G.nxt, rBox = reach + 0.25 * G.cell;
+    const x0 = Math.floor((px - rBox) * inv) | 0, x1 = Math.floor((px + rBox) * inv) | 0;
+    const y0 = Math.floor((py - rBox) * inv) | 0, y1 = Math.floor((py + rBox) * inv) | 0;
+    const z0 = Math.floor((pz - rBox) * inv) | 0, z1 = Math.floor((pz + rBox) * inv) | 0;
+    let nCand = 0;
+    for (let cz = z0; cz <= z1; cz++) {
+      const hz = Math.imul(cz, 83492791);
+      for (let cy = y0; cy <= y1; cy++) {
+        const hyz = Math.imul(cy, 19349663) ^ hz;
+        for (let cx = x0; cx <= x1; cx++) {
+          for (let q = head[((Math.imul(cx, 73856093) ^ hyz) >>> 0) & mask]; q >= 0; q = nxt[q]) {
+            const ei = val[q];
+            if (seen[ei] === i) continue;
+            seen[ei] = i;
+            const o = ei * 20;
+            const fnx = ed[o+8], fny = ed[o+9], fnz = ed[o+10];
+            if (nx*fnx + ny*fny + nz*fnz < 0.77) continue;
+            const dax = px - ed[o], day = py - ed[o+1], daz = pz - ed[o+2];
+            if (Math.abs(dax*fnx + day*fny + daz*fnz) > planeLim) continue;
+            const ex = ed[o+4], ey = ed[o+5], ez = ed[o+6], invEl2 = ed[o+3];
+            let t = invEl2 > 0 ? (dax*ex + day*ey + daz*ez) * invEl2 : 0;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const dx = dax - t*ex, dy = day - t*ey, dz = daz - t*ez;
+            const d2 = dx*dx + dy*dy + dz*dz;
+            if (d2 > reach2) continue;
+            const sd = px*ed[o+16] + py*ed[o+17] + pz*ed[o+18] - ed[o+15];
+            if (sd > 1e-4) continue;
+            if (dx*ed[o+12] + dy*ed[o+13] + dz*ed[o+14] > 1e-4) continue;
+            if (nCand < 256) { candEi[nCand] = ei; candD2[nCand] = d2; candSd[nCand] = sd; nCand++; }
+          }
+        }
       }
     }
-    if (!cands.length) continue;
-    cands.sort((a, b) => a[0] - b[0]);
-    let used = 0, firstE = null, bndFrac = 1;
-    for (const [, sd, e] of cands) {
-      if (firstE && firstE.px*e.px + firstE.py*e.py + firstE.pz*e.pz > 0.95 && Math.abs(firstE.pd - e.pd) < 0.05 * st) continue;
-      const sc = e.boundary ? 2 : 1;
-      clip.set([sc*e.px, sc*e.py, sc*e.pz, sc*e.pd], i*8 + used*4);
-      if (e.boundary) bndFrac *= 0.5 * (1 + erfApprox(Math.max(0, -sd) / (Math.SQRT2 * st)));
-      firstE = e; if (++used === 2) break;
+    if (nCand === 0) continue;
+    for (let a = 1; a < nCand; a++) {
+      const kd = candD2[a], ke = candEi[a], ks = candSd[a];
+      let b = a - 1;
+      while (b >= 0 && candD2[b] > kd) { candD2[b+1] = candD2[b]; candEi[b+1] = candEi[b]; candSd[b+1] = candSd[b]; b--; }
+      candD2[b+1] = kd; candEi[b+1] = ke; candSd[b+1] = ks;
+    }
+    let used = 0, fpx = 0, fpy = 0, fpz = 0, fpd = 0, bndFrac = 1;
+    for (let a = 0; a < nCand; a++) {
+      const ei = candEi[a], sd = candSd[a], o = ei * 20;
+      const epx = ed[o+16], epy = ed[o+17], epz = ed[o+18], epd = ed[o+15];
+      if (used === 1 && fpx*epx + fpy*epy + fpz*epz > 0.95 && Math.abs(fpd - epd) < 0.05 * st) continue;
+      const isBnd = ed[o+11] > 0.5;
+      const sc = isBnd ? 2 : 1;
+      const co = i * 8 + used * 4;
+      clip[co] = sc*epx; clip[co+1] = sc*epy; clip[co+2] = sc*epz; clip[co+3] = sc*epd;
+      if (isBnd) bndFrac *= 0.5 * (1 + erfApprox(Math.max(0, -sd) / (Math.SQRT2 * st)));
+      fpx = epx; fpy = epy; fpz = epz; fpd = epd;
+      if (++used === 2) break;
     }
     if (used === 1) nClip1++; else if (used === 2) nClip2++;
     if (bndFrac < 1) ampScale[i] = 1 / Math.max(bndFrac, 0.25);
   }
   return { clip, ampScale, nClip1, nClip2 };
+}
+
+// Item 4: Frame-free symmetric curvature tensor B (matching Fable's q.Bq/2 & n - Bq with B n = 0; flat surfaces stay B = 0)
+function fitSponzaCurvature(pts, stArr) {
+  const n = pts.n, pos = pts.pos, nor = pts.nor;
+  const out = new Float32Array(n * 8); // [Bxx, Byy, Bzz, hasCurv, Bxy, Bxz, Byz, 0]
+  const SLOT = 262144, mask = SLOT - 1;
+  const cell0 = 0.16, inv0 = 1 / cell0;
+  const head = new Int32Array(SLOT).fill(-1);
+  const next = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const o = i * 3;
+    const s = ((Math.imul(Math.floor(pos[o]*inv0)|0, 73856093) ^ Math.imul(Math.floor(pos[o+1]*inv0)|0, 19349663) ^ Math.imul(Math.floor(pos[o+2]*inv0)|0, 83492791)) >>> 0) & mask;
+    next[i] = head[s]; head[s] = i;
+  }
+  let curved = 0;
+  for (let i = 0; i < n; i++) {
+    const o = i * 3, px = pos[o], py = pos[o+1], pz = pos[o+2];
+    const nx = nor[o], ny = nor[o+1], nz = nor[o+2];
+    const st = stArr[i];
+    const reach = Math.min(2.4 * st, 0.32), rr2 = (2.1 * st) ** 2, reach2 = reach * reach;
+    const inv2h2 = 1 / (2 * st * st), cap = 0.6 / st;
+    let ax = 1, ay = 0, az = 0; if (Math.abs(nx) >= 0.7) { ax = 0; ay = 1; }
+    let t1x = ay*nz - az*ny, t1y = az*nx - ax*nz, t1z = ax*ny - ay*nx;
+    const l1 = Math.hypot(t1x, t1y, t1z) || 1; t1x /= l1; t1y /= l1; t1z /= l1;
+    const t2x = ny*t1z - nz*t1y, t2y = nz*t1x - nx*t1z, t2z = nx*t1y - ny*t1x;
+    let suu = 0, suv = 0, svv = 0, a00 = 0, a01 = 0, a10 = 0, a11 = 0, cnt = 0, fold = 0;
+    const x0 = Math.floor((px - reach)*inv0)|0, x1 = Math.floor((px + reach)*inv0)|0;
+    const y0 = Math.floor((py - reach)*inv0)|0, y1 = Math.floor((py + reach)*inv0)|0;
+    const z0 = Math.floor((pz - reach)*inv0)|0, z1 = Math.floor((pz + reach)*inv0)|0;
+    for (let cz = z0; cz <= z1; cz++) {
+      const hz = Math.imul(cz, 83492791);
+      for (let cy = y0; cy <= y1; cy++) {
+        const hyz = Math.imul(cy, 19349663) ^ hz;
+        for (let cx = x0; cx <= x1; cx++) {
+          for (let j = head[((Math.imul(cx, 73856093) ^ hyz) >>> 0) & mask]; j >= 0; j = next[j]) {
+            if (j === i) continue;
+            const J = j * 3;
+            const qx = pos[J] - px, qy = pos[J+1] - py, qz = pos[J+2] - pz;
+            const d2 = qx*qx + qy*qy + qz*qz;
+            if (d2 >= reach2) continue;
+            if (nx*nor[J] + ny*nor[J+1] + nz*nor[J+2] < 0.77) { fold++; continue; }
+            if (d2 > rr2) continue;
+            const w = Math.exp(-d2 * inv2h2);
+            const u = qx*t1x + qy*t1y + qz*t1z, v = qx*t2x + qy*t2y + qz*t2z;
+            const ex = nor[J] - nx, ey = nor[J+1] - ny, ez = nor[J+2] - nz;
+            const du = ex*t1x + ey*t1y + ez*t1z, dv = ex*t2x + ey*t2y + ez*t2z;
+            suu += w*u*u; suv += w*u*v; svv += w*v*v;
+            a00 += w*du*u; a01 += w*du*v; a10 += w*dv*u; a11 += w*dv*v; cnt++;
+          }
+        }
+      }
+    }
+    const det = suu*svv - suv*suv;
+    if (fold >= 2 || cnt < 5 || !(det > 1e-12 * (suu + svv) ** 2)) continue;
+    let m00 = -(a00*svv - a01*suv) / det, m11 = -(a11*suu - a10*suv) / det;
+    let mx = -0.5 * ((a01*suu - a00*suv) + (a10*svv - a11*suv)) / det;
+    const big = Math.abs(0.5 * (m00 + m11)) + Math.hypot(0.5 * (m00 - m11), mx);
+    if (!(big > 0.05)) continue;
+    if (big > cap) { const k = cap / big; m00 *= k; m11 *= k; mx *= k; }
+    const b00 = m00*t1x*t1x + 2*mx*t1x*t2x + m11*t2x*t2x;
+    const b11 = m00*t1y*t1y + 2*mx*t1y*t2y + m11*t2y*t2y;
+    const b22 = m00*t1z*t1z + 2*mx*t1z*t2z + m11*t2z*t2z;
+    const b01 = m00*t1x*t1y + mx*(t1x*t2y + t2x*t1y) + m11*t2x*t2y;
+    const b02 = m00*t1x*t1z + mx*(t1x*t2z + t2x*t1z) + m11*t2x*t2z;
+    const b12 = m00*t1y*t1z + mx*(t1y*t2z + t2y*t1z) + m11*t2y*t2z;
+    if (!Number.isFinite(b00 + b11 + b22 + b01 + b02 + b12)) continue;
+    const q = i * 8;
+    out[q] = b00; out[q+1] = b11; out[q+2] = b22; out[q+3] = 1;
+    out[q+4] = b01; out[q+5] = b02; out[q+6] = b12; out[q+7] = 0;
+    curved++;
+  }
+  return { curv: out, curved, curvedPct: +(100 * curved / Math.max(n, 1)).toFixed(2) };
 }
 
 // Step 5a: 2D wrap-aware Chamfer distance transform (in texels) to nearest alpha < 0.42 texel
@@ -436,6 +635,208 @@ function getAlphaDistMap(tex) {
   }
   tex.alphaDist = d;
   return d;
+}
+
+// Anisotropic Elliptical Wave-Packet Builder (major tangent t1 along long triangle edge, curvature-capped st1, smart flat-wall ceiling)
+// Eliminates circular disc bloat on elongated architectural strips (>3:1 = 52.5% of Sponza budget) and flat walls!
+function scatterSponzaAniso(soup, opts = {}) {
+  const target = opts.target ?? 340000;
+  const stFloorInt = opts.stFloorInt ?? 0.028;
+  const stCeilInt = opts.stCeilInt ?? 0.26;
+  const stFloorExt = opts.stFloorExt ?? 0.30;
+  const stCeilExt = opts.stCeilExt ?? 0.65;
+  const maxAsp = opts.maxAsp ?? 2.5;
+  const rRatio = opts.rRatio ?? 0.74;
+  const rnd = seeded(1337);
+  const { nT, texs, triAlt, triArea, triInt, pos: sPos, nor: sNor } = soup;
+
+  const cdf = new Float64Array(nT);
+  const triSt1 = new Float32Array(nT);
+  const triSt2 = new Float32Array(nT);
+  const triT1 = new Float32Array(nT * 3);
+  let totW = 0;
+  for (let t = 0; t < nT; t++) {
+    const o = t * 9;
+    const e1x = sPos[o+3]-sPos[o],   e1y = sPos[o+4]-sPos[o+1], e1z = sPos[o+5]-sPos[o+2];
+    const e2x = sPos[o+6]-sPos[o],   e2y = sPos[o+7]-sPos[o+1], e2z = sPos[o+8]-sPos[o+2];
+    const e3x = sPos[o+6]-sPos[o+3], e3y = sPos[o+7]-sPos[o+4], e3z = sPos[o+8]-sPos[o+5];
+    const l1 = Math.hypot(e1x, e1y, e1z), l2 = Math.hypot(e2x, e2y, e2z), l3 = Math.hypot(e3x, e3y, e3z);
+    let ex = e1x, ey = e1y, ez = e1z, maxL = l1, ia = 0, ib = 3;
+    if (l2 > maxL) { ex = e2x; ey = e2y; ez = e2z; maxL = l2; ia = 0; ib = 6; }
+    if (l3 > maxL) { ex = e3x; ey = e3y; ez = e3z; maxL = l3; ia = 3; ib = 6; }
+    const invL = 1 / Math.max(maxL, 1e-6);
+    triT1[t*3] = ex * invL; triT1[t*3+1] = ey * invL; triT1[t*3+2] = ez * invL;
+
+    const intr = triInt[t] === 1;
+    const stCeil = intr ? stCeilInt : stCeilExt;
+    const st2 = intr
+      ? Math.max(stFloorInt, Math.min(stCeilInt, 0.90 * triAlt[t]))
+      : Math.max(stFloorExt, Math.min(stCeilExt, triAlt[t]));
+    let st1 = Math.min(stCeil, Math.min(st2 * maxAsp, Math.max(st2, 0.45 * maxL)));
+    // Curvature safety cap along long axis t1: keep chord sag <= 7 mm on curved columns/arches/drapes
+    const dotN = sNor[o+ia]*sNor[o+ib] + sNor[o+ia+1]*sNor[o+ib+1] + sNor[o+ia+2]*sNor[o+ib+2];
+    if (dotN < 0.998) {
+      const theta = Math.acos(Math.max(-1, Math.min(1, dotN)));
+      const R = maxL / Math.max(theta, 1e-4);
+      const stCurv = Math.sqrt(0.014 * R);
+      st1 = Math.max(st2, Math.min(st1, stCurv));
+    }
+    triSt1[t] = st1; triSt2[t] = st2;
+    totW += triArea[t] / ((rRatio * st1) * (rRatio * st2));
+    cdf[t] = totW;
+  }
+
+  const M = Math.floor(target * 2.5);
+  const pos = new Float32Array(M * 3), nor = new Float32Array(M * 3), col = new Float32Array(M * 3);
+  const t1Cand = new Float32Array(M * 3), st1Cand = new Float32Array(M), st2Cand = new Float32Array(M);
+  const uvf = new Float32Array(M * 8), uvLim = new Float32Array(M * 4);
+  const tex = new Int16Array(M).fill(-1), tint = new Float32Array(M * 3), ds = new Uint8Array(M), flArr = new Uint8Array(M);
+  let k = 0;
+
+  for (let i = 0; i < M; i++) {
+    const r = rnd() * totW;
+    let lo = 0, hi = nT - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cdf[mid] < r) lo = mid + 1; else hi = mid; }
+    let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w = 1 - u - v;
+    const o = lo * 9, uo = lo * 6;
+    const tx = soup.texOf[lo], fl = soup.flagsOf[lo];
+    const pr = soup.tintOf[lo*3], pg = soup.tintOf[lo*3+1], pb = soup.tintOf[lo*3+2];
+    let cr = pr, cg = pg, cb = pb;
+
+    const tu = soup.uv[uo]*w + soup.uv[uo+2]*u + soup.uv[uo+4]*v;
+    const tv = soup.uv[uo+1]*w + soup.uv[uo+3]*u + soup.uv[uo+5]*v;
+    if (tx >= 0) {
+      const tc = sampleTexel(texs[tx], tu, tv);
+      if ((fl & 2) && tc[3] < 0.42) continue;
+      cr = pr * tc[0]; cg = pg * tc[1]; cb = pb * tc[2];
+    }
+
+    const x = sPos[o]*w + sPos[o+3]*u + sPos[o+6]*v;
+    const y = sPos[o+1]*w + sPos[o+4]*u + sPos[o+7]*v;
+    const z = sPos[o+2]*w + sPos[o+5]*u + sPos[o+8]*v;
+    let nx = sNor[o]*w + sNor[o+3]*u + sNor[o+6]*v;
+    let ny = sNor[o+1]*w + sNor[o+4]*u + sNor[o+7]*v;
+    let nz = sNor[o+2]*w + sNor[o+5]*u + sNor[o+8]*v;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl; ny /= nl; nz /= nl;
+    // Project triangle long edge orthogonal to interpolated normal -> exact tangent t1
+    let tx1 = triT1[lo*3], ty1 = triT1[lo*3+1], tz1 = triT1[lo*3+2];
+    const dtn = tx1*nx + ty1*ny + tz1*nz;
+    tx1 -= dtn * nx; ty1 -= dtn * ny; tz1 -= dtn * nz;
+    let tl = Math.hypot(tx1, ty1, tz1);
+    if (tl < 1e-4) {
+      const ux = Math.abs(ny) > 0.9 ? 1 : 0, uy = Math.abs(ny) > 0.9 ? 0 : 1;
+      tx1 = ny*0 - nz*uy; ty1 = nz*ux - nx*0; tz1 = nx*uy - ny*ux;
+      tl = Math.hypot(tx1, ty1, tz1) || 1;
+    }
+    pos[k*3] = x; pos[k*3+1] = y; pos[k*3+2] = z;
+    nor[k*3] = nx; nor[k*3+1] = ny; nor[k*3+2] = nz;
+    t1Cand[k*3] = tx1 / tl; t1Cand[k*3+1] = ty1 / tl; t1Cand[k*3+2] = tz1 / tl;
+    col[k*3] = cr; col[k*3+1] = cg; col[k*3+2] = cb;
+    ds[k] = fl & 1; flArr[k] = fl;
+    st1Cand[k] = triSt1[lo]; st2Cand[k] = triSt2[lo];
+
+    const e1x = sPos[o+3]-sPos[o], e1y = sPos[o+4]-sPos[o+1], e1z = sPos[o+5]-sPos[o+2];
+    const e2x = sPos[o+6]-sPos[o], e2y = sPos[o+7]-sPos[o+1], e2z = sPos[o+8]-sPos[o+2];
+    const nnx = e1y*e2z - e1z*e2y, nny = e1z*e2x - e1x*e2z, nnz = e1x*e2y - e1y*e2x;
+    const n2 = nnx*nnx + nny*nny + nnz*nnz;
+    if (tx >= 0 && n2 > 1e-18) {
+      const Ax = e2y*nnz - e2z*nny, Ay = e2z*nnx - e2x*nnz, Az = e2x*nny - e2y*nnx;
+      const Bx = nny*e1z - nnz*e1y, By = nnz*e1x - nnx*e1z, Bz = nnx*e1y - nny*e1x;
+      const du1 = soup.uv[uo+2] - soup.uv[uo], du2 = soup.uv[uo+4] - soup.uv[uo];
+      const dv1 = soup.uv[uo+3] - soup.uv[uo+1], dv2 = soup.uv[uo+5] - soup.uv[uo+1];
+      const u8 = k * 8;
+      uvf[u8]   = (du1*Ax + du2*Bx) / n2; uvf[u8+1] = (du1*Ay + du2*By) / n2; uvf[u8+2] = (du1*Az + du2*Bz) / n2; uvf[u8+3] = tu;
+      uvf[u8+4] = (dv1*Ax + dv2*Bx) / n2; uvf[u8+5] = (dv1*Ay + dv2*By) / n2; uvf[u8+6] = (dv1*Az + dv2*Bz) / n2; uvf[u8+7] = tv;
+      const uA = soup.uv[uo], uB = soup.uv[uo+2], uC = soup.uv[uo+4];
+      const vA = soup.uv[uo+1], vB = soup.uv[uo+3], vC = soup.uv[uo+5];
+      uvLim[k*4] = Math.min(uA, uB, uC); uvLim[k*4+1] = Math.min(vA, vB, vC);
+      uvLim[k*4+2] = Math.max(uA, uB, uC); uvLim[k*4+3] = Math.max(vA, vB, vC);
+      tex[k] = tx; tint[k*3] = pr; tint[k*3+1] = pg; tint[k*3+2] = pb;
+    }
+    k++;
+  }
+
+  // 3-octave anisotropic normal-aware Poisson thinning (exact mutual ellipse conflict test)
+  const taken = new Uint8Array(k), out = new Int32Array(target);
+  const outPos = new Float32Array(target * 3), outNor = new Float32Array(target * 3), outT1 = new Float32Array(target * 3);
+  const outR1 = new Float32Array(target), outR2 = new Float32Array(target);
+  const next = new Int32Array(target + 1);
+  const SLOT = 262144, mask = SLOT - 1;
+  const heads = [new Int32Array(SLOT), new Int32Array(SLOT), new Int32Array(SLOT)];
+  const bCells = [0.075, 0.20, 0.62];
+  const bOf = r1 => r1 <= 0.075 ? 0 : r1 <= 0.20 ? 1 : 2;
+  const slotOf = (a, b, c) => ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) >>> 0) & mask;
+  let nOut = 0;
+
+  const scales = [3.2, 1.8, 1.0];
+  for (let lv = 0; lv < scales.length && nOut < target; lv++) {
+    const sc = scales[lv], invSc2 = 1 / (sc * sc);
+    const invs = bCells.map(c => 1 / (c * sc));
+    for (let b = 0; b < 3; b++) heads[b].fill(-1);
+    const put = idx => {
+      const b = bOf(outR1[idx]), inv = invs[b];
+      const s = slotOf(Math.floor(outPos[idx*3]*inv), Math.floor(outPos[idx*3+1]*inv), Math.floor(outPos[idx*3+2]*inv));
+      next[idx] = heads[b][s]; heads[b][s] = idx;
+    };
+    for (let i = 0; i < nOut; i++) put(i);
+    for (let i = 0; i < k && nOut < target; i++) {
+      if (taken[i]) continue;
+      const x = pos[i*3], y = pos[i*3+1], z = pos[i*3+2];
+      const nx = nor[i*3], ny = nor[i*3+1], nz = nor[i*3+2];
+      const t1x = t1Cand[i*3], t1y = t1Cand[i*3+1], t1z = t1Cand[i*3+2];
+      const ri1 = rRatio * st1Cand[i] * sc, ri2 = rRatio * st2Cand[i] * sc;
+      const invRi1_2 = 1 / (ri1 * ri1), invRi2_2 = 1 / (ri2 * ri2);
+      let ok = true;
+      for (let b = 0; b < 3 && ok; b++) {
+        const inv = invs[b], hd = heads[b];
+        const rSearch = Math.min(ri1, bCells[b] * sc);
+        const x0 = Math.floor((x - rSearch) * inv) | 0, x1 = Math.floor((x + rSearch) * inv) | 0;
+        const y0 = Math.floor((y - rSearch) * inv) | 0, y1 = Math.floor((y + rSearch) * inv) | 0;
+        const z0 = Math.floor((z - rSearch) * inv) | 0, z1 = Math.floor((z + rSearch) * inv) | 0;
+        for (let cz = z0; cz <= z1 && ok; cz++) for (let cy = y0; cy <= y1 && ok; cy++) for (let cx = x0; cx <= x1 && ok; cx++) {
+          for (let j = hd[slotOf(cx, cy, cz)]; j >= 0; j = next[j]) {
+            if (nx*outNor[j*3] + ny*outNor[j*3+1] + nz*outNor[j*3+2] <= 0.5) continue;
+            const px = x - outPos[j*3], py = y - outPos[j*3+1], pz = z - outPos[j*3+2];
+            const d2 = px*px + py*py + pz*pz;
+            const rMaxPair = Math.min(ri1, outR1[j] * sc);
+            if (d2 >= rMaxPair * rMaxPair) continue;
+            const duI = px*t1x + py*t1y + pz*t1z;
+            const dv2I = Math.max(d2 - duI*duI, 0);
+            if (duI*duI * invRi1_2 + dv2I * invRi2_2 >= 1.0) continue;
+            const duJ = px*outT1[j*3] + py*outT1[j*3+1] + pz*outT1[j*3+2];
+            const dv2J = Math.max(d2 - duJ*duJ, 0);
+            const rj1 = outR1[j], rj2 = outR2[j];
+            if ((duJ*duJ / (rj1*rj1) + dv2J / (rj2*rj2)) * invSc2 < 1.0) { ok = false; break; }
+          }
+        }
+      }
+      if (ok) {
+        taken[i] = 1;
+        outPos[nOut*3] = x; outPos[nOut*3+1] = y; outPos[nOut*3+2] = z;
+        outNor[nOut*3] = nx; outNor[nOut*3+1] = ny; outNor[nOut*3+2] = nz;
+        outT1[nOut*3] = t1x; outT1[nOut*3+1] = t1y; outT1[nOut*3+2] = t1z;
+        outR1[nOut] = rRatio * st1Cand[i]; outR2[nOut] = rRatio * st2Cand[i];
+        put(nOut); out[nOut++] = i;
+      }
+    }
+  }
+
+  const p = outPos.slice(0, nOut * 3), n = outNor.slice(0, nOut * 3), oT1 = outT1.slice(0, nOut * 3);
+  const c = new Float32Array(nOut * 3), oDs = new Uint8Array(nOut), oFl = new Uint8Array(nOut);
+  const oSt1 = new Float32Array(nOut), oSt2 = new Float32Array(nOut);
+  const oUvf = new Float32Array(nOut * 8), oUvLim = new Float32Array(nOut * 4);
+  const oTex = new Int16Array(nOut), oTint = new Float32Array(nOut * 3);
+  for (let i = 0; i < nOut; i++) {
+    const q = out[i];
+    c.set(col.subarray(q*3, q*3+3), i*3);
+    oDs[i] = ds[q]; oFl[i] = flArr[q];
+    oSt1[i] = st1Cand[q]; oSt2[i] = st2Cand[q];
+    oUvf.set(uvf.subarray(q*8, q*8+8), i*8);
+    oUvLim.set(uvLim.subarray(q*4, q*4+4), i*4);
+    oTex[i] = tex[q]; oTint.set(tint.subarray(q*3, q*3+3), i*3);
+  }
+  return { n: nOut, pos: p, nor: n, t1: oT1, col: c, ds: oDs, flags: oFl, stFixed: oSt1, st2Fixed: oSt2, uvf: oUvf, uvLim: oUvLim, tex: oTex, tint: oTint, area: soup.rawArea };
 }
 
 // Step 2 (+ Step 5a optional alpha-distance cap): Feature-sized shortest-altitude st + variable-radius normal-aware Poisson thinning
@@ -540,57 +941,89 @@ function scatterSponzaAdaptive(soup, opts = {}) {
     k++;
   }
 
-  // 3-octave variable-radius normal-aware Poisson thinning (dot(n_i, n_j) > 0.5)
+  // 3-octave variable-radius normal-aware Poisson thinning (packed 8-float cache line + self-bucket-first + exact tight cell range)
   const taken = new Uint8Array(k), out = new Int32Array(target);
-  const outPos = new Float32Array(target * 3), outNor = new Float32Array(target * 3), outR = new Float32Array(target);
+  const outPack = new Float32Array(target * 8); // [x, y, z, r, nx, ny, nz, 0]
   const next = new Int32Array(target + 1);
   const SLOT = 262144, mask = SLOT - 1;
   const heads = [new Int32Array(SLOT), new Int32Array(SLOT), new Int32Array(SLOT)];
   const bCells = [0.045, 0.115, 0.360];
-  const bOf = r => r <= 0.045 ? 0 : r <= 0.115 ? 1 : 2;
-  const slotOf = (a, b, c) => ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) >>> 0) & mask;
+  const bCnt = [0, 0, 0];
+  const bOrder = [[0, 1, 2], [1, 0, 2], [2, 1, 0]];
   let nOut = 0;
 
   const scales = [3.2, 1.8, 1.0];
   for (let lv = 0; lv < scales.length && nOut < target; lv++) {
     const sc = scales[lv];
-    const invs = bCells.map(c => 1 / (c * sc));
-    for (let b = 0; b < 3; b++) heads[b].fill(-1);
-    const put = idx => {
-      const b = bOf(outR[idx]), inv = invs[b];
-      const s = slotOf(Math.floor(outPos[idx*3]*inv), Math.floor(outPos[idx*3+1]*inv), Math.floor(outPos[idx*3+2]*inv));
-      next[idx] = heads[b][s]; heads[b][s] = idx;
-    };
-    for (let i = 0; i < nOut; i++) put(i);
+    const invs = [1 / (bCells[0] * sc), 1 / (bCells[1] * sc), 1 / (bCells[2] * sc)];
+    const cMaxs = [bCells[0] * sc, bCells[1] * sc, bCells[2] * sc];
+    heads[0].fill(-1); heads[1].fill(-1); heads[2].fill(-1);
+    bCnt[0] = 0; bCnt[1] = 0; bCnt[2] = 0;
+    for (let i = 0; i < nOut; i++) {
+      const o8 = i << 3, rr = outPack[o8 + 3];
+      const b = rr <= 0.045 ? 0 : rr <= 0.115 ? 1 : 2;
+      const inv = invs[b];
+      const s = ((Math.imul(Math.floor(outPack[o8]*inv)|0, 73856093) ^ Math.imul(Math.floor(outPack[o8+1]*inv)|0, 19349663) ^ Math.imul(Math.floor(outPack[o8+2]*inv)|0, 83492791)) >>> 0) & mask;
+      next[i] = heads[b][s]; heads[b][s] = i; bCnt[b]++;
+    }
     for (let i = 0; i < k && nOut < target; i++) {
       if (taken[i]) continue;
-      const x = pos[i*3], y = pos[i*3+1], z = pos[i*3+2];
-      const nx = nor[i*3], ny = nor[i*3+1], nz = nor[i*3+2];
-      const ri = rRatio * stCand[i] * sc;
+      const i3 = i * 3;
+      const x = pos[i3], y = pos[i3+1], z = pos[i3+2];
+      const nx = nor[i3], ny = nor[i3+1], nz = nor[i3+2];
+      const rBase = rRatio * stCand[i];
+      const ri = rBase * sc, ri2 = ri * ri;
+      const bSelf = rBase <= 0.045 ? 0 : rBase <= 0.115 ? 1 : 2;
+      const ord = bOrder[bSelf];
       let ok = true;
-      for (let b = 0; b < 3 && ok; b++) {
+      for (let bi = 0; bi < 3 && ok; bi++) {
+        const b = ord[bi];
+        if (bCnt[b] === 0) continue;
         const inv = invs[b], hd = heads[b];
-        const cx = Math.floor(x*inv), cy = Math.floor(y*inv), cz = Math.floor(z*inv);
-        for (let dz = -1; dz <= 1 && ok; dz++) for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1 && ok; dx++) {
-          for (let j = hd[slotOf(cx+dx, cy+dy, cz+dz)]; j >= 0; j = next[j]) {
-            if (nx*outNor[j*3] + ny*outNor[j*3+1] + nz*outNor[j*3+2] <= 0.5) continue;
-            const rPair = Math.min(ri, outR[j] * sc);
-            const d2 = (x - outPos[j*3])**2 + (y - outPos[j*3+1])**2 + (z - outPos[j*3+2])**2;
-            if (d2 < rPair * rPair) { ok = false; break; }
+        const rSearch = ri < cMaxs[b] ? ri : cMaxs[b];
+        const x0 = Math.floor((x - rSearch) * inv) | 0, x1 = Math.floor((x + rSearch) * inv) | 0;
+        const y0 = Math.floor((y - rSearch) * inv) | 0, y1 = Math.floor((y + rSearch) * inv) | 0;
+        const z0 = Math.floor((z - rSearch) * inv) | 0, z1 = Math.floor((z + rSearch) * inv) | 0;
+        for (let cz = z0; cz <= z1 && ok; cz++) {
+          const hz = Math.imul(cz, 83492791);
+          for (let cy = y0; cy <= y1 && ok; cy++) {
+            const hyz = Math.imul(cy, 19349663) ^ hz;
+            for (let cx = x0; cx <= x1 && ok; cx++) {
+              for (let j = hd[((Math.imul(cx, 73856093) ^ hyz) >>> 0) & mask]; j >= 0; j = next[j]) {
+                const o8 = j << 3;
+                const dx = x - outPack[o8], d2x = dx * dx;
+                if (d2x >= ri2) continue;
+                const dy = y - outPack[o8+1], d2xy = d2x + dy * dy;
+                if (d2xy >= ri2) continue;
+                const dz = z - outPack[o8+2], d2 = d2xy + dz * dz;
+                if (d2 >= ri2) continue;
+                const rj = outPack[o8+3] * sc;
+                if (rj < ri && d2 >= rj * rj) continue;
+                if (nx*outPack[o8+4] + ny*outPack[o8+5] + nz*outPack[o8+6] > 0.5) { ok = false; break; }
+              }
+            }
           }
         }
       }
       if (ok) {
         taken[i] = 1;
-        outPos[nOut*3] = x; outPos[nOut*3+1] = y; outPos[nOut*3+2] = z;
-        outNor[nOut*3] = nx; outNor[nOut*3+1] = ny; outNor[nOut*3+2] = nz;
-        outR[nOut] = rRatio * stCand[i];
-        put(nOut); out[nOut++] = i;
+        const o8 = nOut << 3;
+        outPack[o8] = x; outPack[o8+1] = y; outPack[o8+2] = z; outPack[o8+3] = rBase;
+        outPack[o8+4] = nx; outPack[o8+5] = ny; outPack[o8+6] = nz;
+        const inv = invs[bSelf];
+        const s = ((Math.imul(Math.floor(x*inv)|0, 73856093) ^ Math.imul(Math.floor(y*inv)|0, 19349663) ^ Math.imul(Math.floor(z*inv)|0, 83492791)) >>> 0) & mask;
+        next[nOut] = heads[bSelf][s]; heads[bSelf][s] = nOut; bCnt[bSelf]++;
+        out[nOut++] = i;
       }
     }
   }
 
-  const p = outPos.slice(0, nOut * 3), n = outNor.slice(0, nOut * 3);
+  const p = new Float32Array(nOut * 3), n = new Float32Array(nOut * 3);
+  for (let i = 0; i < nOut; i++) {
+    const o8 = i << 3, i3 = i * 3;
+    p[i3] = outPack[o8]; p[i3+1] = outPack[o8+1]; p[i3+2] = outPack[o8+2];
+    n[i3] = outPack[o8+4]; n[i3+1] = outPack[o8+5]; n[i3+2] = outPack[o8+6];
+  }
   const c = new Float32Array(nOut * 3), oDs = new Uint8Array(nOut), oFl = new Uint8Array(nOut), oSt = new Float32Array(nOut);
   const oUvf = new Float32Array(nOut * 8), oUvLim = new Float32Array(nOut * 4);
   const oTex = new Int16Array(nOut), oTint = new Float32Array(nOut * 3);
@@ -760,15 +1193,81 @@ async function start() {
   const setStatus = msg => { $('stats').textContent = msg; };
 
   const tLoad0 = performance.now();
+  const buildBreakdownMs = {};
   const soup = await loadSponzaGltf(setStatus);
-  setStatus(`Scattering ${soup.nT.toLocaleString()} triangles into progressive wave packets…`);
+  buildBreakdownMs.gltfLoad = Math.round(performance.now() - tLoad0);
+  const wantBaselineStart = qs.get('baseline') === '1' || qs.get('adaptive') === '0';
+  const wantClipsStart = !wantBaselineStart && qs.get('clips') !== '0';
+  const wantAlphaCapStart = qs.get('alphaCap') === '1';
+  const wantCurvedStart = qs.get('curved') === '1';
+  const wantThizStart = qs.get('thiz') === '1' || qs.get('thizFast') === '1';
+  const wantSplitStart = qs.get('split') === '1' || wantCurvedStart || (qs.get('compact') === '1' && wantThizStart);
+  const wantCompactStart = qs.get('compact') === '1' || wantSplitStart;
+  const wantDepthSortStart = qs.get('depthSort') !== null ? qs.get('depthSort') !== '0' : (!wantBaselineStart || wantCompactStart || wantThizStart);
+  const wantHizStart = qs.get('hiz') === '1' && !wantThizStart;
+  const wantAnisoStart = qs.get('aniso') === '1';
+  const wantTile8Start = qs.get('tile8') === '1';
+  const wantMlsStart = qs.get('mls') === '1';
+  setStatus(`Scattering ${soup.nT.toLocaleString()} triangles into wave packets…`);
   await new Promise(r => setTimeout(r, 10));
-  const ptsBase = scatterSponzaPackets(soup, 210000, 3.2);
-  let pts = ptsBase;
-  let cachedEdges = null, cachedPtsAdap = null, cachedPtsAdapMask = null, cachedClipBase = null, cachedClipAdap = null, cachedClipAdapMask = null;
+  let cachedPtsBase = null, cachedEdges = null, cachedPtsAdap = null, cachedPtsAdapMask = null, cachedPtsAniso = null;
+  let cachedClipBase = null, cachedClipAdap = null, cachedClipAdapMask = null, cachedClipAniso = null;
+  const cachedCurvMap = new WeakMap();
+  const tGi0 = performance.now();
+  const giSurfelPts = scatterSponzaPackets(soup, 8192, 4.0);
+  buildBreakdownMs.scatterGi = Math.round(performance.now() - tGi0);
+  const tSc0 = performance.now();
+  let pts, initClipInfo = null;
+  if (wantBaselineStart) {
+    cachedPtsBase = scatterSponzaPackets(soup, 210000, 3.2);
+    pts = cachedPtsBase;
+    buildBreakdownMs.scatterPkts = Math.round(performance.now() - tSc0);
+    if (qs.get('clips') === '1') {
+      const te = performance.now(); cachedEdges = extractFeatureEdges(soup); buildBreakdownMs.extractEdges = Math.round(performance.now() - te);
+      const tc = performance.now(); cachedClipBase = applyFeatureClipsAdaptive(pts, cachedEdges, computeStArrayInit(pts, 0.42)); buildBreakdownMs.applyClips = Math.round(performance.now() - tc);
+      initClipInfo = cachedClipBase;
+    }
+  } else if (wantAnisoStart) {
+    cachedPtsAniso = scatterSponzaAniso(soup);
+    pts = cachedPtsAniso;
+    buildBreakdownMs.scatterPkts = Math.round(performance.now() - tSc0);
+    if (wantClipsStart) {
+      const te = performance.now(); cachedEdges = extractFeatureEdges(soup); buildBreakdownMs.extractEdges = Math.round(performance.now() - te);
+      const tc = performance.now(); cachedClipAniso = applyFeatureClipsAdaptive(pts, cachedEdges, pts.stFixed); buildBreakdownMs.applyClips = Math.round(performance.now() - tc);
+      initClipInfo = cachedClipAniso;
+    }
+  } else if (wantAlphaCapStart) {
+    cachedPtsAdapMask = scatterSponzaAdaptive(soup, { alphaDistCap: true });
+    pts = cachedPtsAdapMask;
+    buildBreakdownMs.scatterPkts = Math.round(performance.now() - tSc0);
+    if (wantClipsStart) {
+      const te = performance.now(); cachedEdges = extractFeatureEdges(soup); buildBreakdownMs.extractEdges = Math.round(performance.now() - te);
+      const tc = performance.now(); cachedClipAdapMask = applyFeatureClipsAdaptive(pts, cachedEdges, pts.stFixed); buildBreakdownMs.applyClips = Math.round(performance.now() - tc);
+      initClipInfo = cachedClipAdapMask;
+    }
+  } else {
+    cachedPtsAdap = scatterSponzaAdaptive(soup, { alphaDistCap: false });
+    pts = cachedPtsAdap;
+    buildBreakdownMs.scatterPkts = Math.round(performance.now() - tSc0);
+    if (wantClipsStart) {
+      const te = performance.now(); cachedEdges = extractFeatureEdges(soup); buildBreakdownMs.extractEdges = Math.round(performance.now() - te);
+      const tc = performance.now(); cachedClipAdap = applyFeatureClipsAdaptive(pts, cachedEdges, pts.stFixed); buildBreakdownMs.applyClips = Math.round(performance.now() - tc);
+      initClipInfo = cachedClipAdap;
+    }
+  }
+  function computeStArrayInit(ptSet, stFloor = 0.42) {
+    const out = new Float32Array(ptSet.n);
+    if (ptSet.stFixed) { out.set(ptSet.stFixed); return out; }
+    const hm = Math.sqrt(ptSet.area / ptSet.n);
+    for (let i = 0; i < ptSet.n; i++) {
+      out[i] = Math.max(stFloor * hm, Math.min(1.12 * hm, ptSet.radHint[i] * 0.95 + (stFloor < 0.42 ? stFloor * 0.75 : 0.32) * hm));
+    }
+    return out;
+  }
 
   // Build 2D texture array with mipmaps on GPU/CPU
-  setStatus(`Uploading ${soup.texs.length} × ${ATLAS_SIZE}² textures & GPU sharpness pass…`);
+  const tAtl0 = performance.now();
+  setStatus(`Uploading ${soup.texs.length} × ${ATLAS_SIZE}² textures…`);
   const mips = Math.floor(Math.log2(ATLAS_SIZE)) + 1;
   const atlasTex = device.createTexture({
     size: [ATLAS_SIZE, ATLAS_SIZE, soup.texs.length],
@@ -793,37 +1292,51 @@ async function start() {
   }
   const atlasView = atlasTex.createView({ dimension: '2d-array' });
   const atlasSmp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 4 });
+  buildBreakdownMs.atlasUpload = Math.round(performance.now() - tAtl0);
 
   // Scale-adaptive wave-packet geometry parameters (tight sn eliminates cross-face destructive interference on arches & drapes!)
   let nPkts = pts.n;
   let hMean = Math.sqrt(pts.area / nPkts);
-  let stBase = 1.05 * hMean;
+  let stBase = wantBaselineStart ? 1.05 * hMean : 0.22;
   let K = 1.55 / Math.max(0.18 * stBase, 1e-3);
   const amp = 1 / (2 * Math.PI * 1.21);
 
-  // Pack GPU Packet buffer (96 B/pkt) + PktUv buffer (64 B/pkt)
-  let cfgDiscMul = 1.24, cfgStFloor = 0.42, cfgAlphaSky = false, cfgClipSeed = false, cfgAdaptive = false, cfgDsFix = false, cfgAlphaDistCap = false, cfgFallthrough = false, cfgHashedAlpha = false, cfgIsoBg = false;
-  let packedPkts = new Float32Array(nPkts * 24);
+  // Pack GPU Packet buffer (112 B/pkt) + PktUv buffer (64 B/pkt)
+  let cfgDiscMul = qs.get('discMul') ? +qs.get('discMul') : 1.24;
+  let cfgStFloor = 0.42;
+  let cfgAlphaSky = qs.get('alphaSky') === '1';
+  let cfgClipSeed = !!initClipInfo;
+  let cfgAdaptive = !wantBaselineStart;
+  let cfgDsFix = qs.get('ds') === '1';
+  let cfgAlphaDistCap = wantAlphaCapStart;
+  let cfgFallthrough = qs.get('fallthrough') === '1';
+  let cfgHashedAlpha = qs.get('hashed') === '1';
+  let cfgDepthBuckets = wantDepthSortStart;
+  let cfgHiz = wantHizStart;
+  let cfgAniso = wantAnisoStart;
+  let cfgTile8 = wantTile8Start;
+  let cfgMls = wantMlsStart;
+  let cfgCompact = wantCompactStart;
+  let cfgSplit = wantSplitStart;
+  let cfgThiz = wantThizStart;
+  let cfgCurved = wantCurvedStart;
+  let cfgIsoBg = false;
+  let packedPkts = new Float32Array(nPkts * 28);
   let packedUv = new Float32Array(nPkts * 16);
-  function computeStArray(ptSet, stFloor = cfgStFloor) {
-    const out = new Float32Array(ptSet.n);
-    if (ptSet.stFixed) { out.set(ptSet.stFixed); return out; }
-    const hm = Math.sqrt(ptSet.area / ptSet.n);
-    for (let i = 0; i < ptSet.n; i++) {
-      out[i] = Math.max(stFloor * hm, Math.min(1.12 * hm, ptSet.radHint[i] * 0.95 + (stFloor < 0.42 ? stFloor * 0.75 : 0.32) * hm));
-    }
-    return out;
-  }
+  const computeStArray = computeStArrayInit;
   function repackPackets(stFloor = cfgStFloor, clipInfo = null) {
     const stArr = computeStArray(pts, stFloor);
-    if (packedPkts.length !== pts.n * 24) packedPkts = new Float32Array(pts.n * 24);
+    const hasAniso = !!(pts.t1 && pts.st2Fixed);
+    if (packedPkts.length !== pts.n * 28) packedPkts = new Float32Array(pts.n * 28);
     for (let i = 0; i < pts.n; i++) {
-      const o = i * 24, j = i * 3;
-      const stI = stArr[i];
-      const snI = 0.18 * stI;
+      const o = i * 28, j = i * 3;
+      const st1I = stArr[i];
+      const st2I = hasAniso ? pts.st2Fixed[i] : st1I;
+      const snI = 0.18 * Math.min(st2I, 0.22);
       const aScale = clipInfo ? clipInfo.ampScale[i] : 1;
-      packedPkts[o] = pts.pos[j]; packedPkts[o+1] = pts.pos[j+1]; packedPkts[o+2] = pts.pos[j+2]; packedPkts[o+3] = stI;
-      packedPkts[o+4] = pts.nor[j]; packedPkts[o+5] = pts.nor[j+1]; packedPkts[o+6] = pts.nor[j+2]; packedPkts[o+7] = snI;
+      const nx = pts.nor[j], ny = pts.nor[j+1], nz = pts.nor[j+2];
+      packedPkts[o] = pts.pos[j]; packedPkts[o+1] = pts.pos[j+1]; packedPkts[o+2] = pts.pos[j+2]; packedPkts[o+3] = st1I;
+      packedPkts[o+4] = nx; packedPkts[o+5] = ny; packedPkts[o+6] = nz; packedPkts[o+7] = snI;
       packedPkts[o+8] = 0; packedPkts[o+9] = amp * aScale; packedPkts[o+10] = 0; packedPkts[o+11] = pts.flags[i];
       packedPkts[o+12] = pts.col[j]; packedPkts[o+13] = pts.col[j+1]; packedPkts[o+14] = pts.col[j+2]; packedPkts[o+15] = pts.ds[i];
       if (clipInfo) {
@@ -833,6 +1346,13 @@ async function start() {
       } else {
         packedPkts[o+16] = 0; packedPkts[o+17] = 0; packedPkts[o+18] = 0; packedPkts[o+19] = 0;
         packedPkts[o+20] = 0; packedPkts[o+21] = 0; packedPkts[o+22] = 0; packedPkts[o+23] = 0;
+      }
+      if (hasAniso) {
+        packedPkts[o+24] = pts.t1[j]; packedPkts[o+25] = pts.t1[j+1]; packedPkts[o+26] = pts.t1[j+2]; packedPkts[o+27] = st2I;
+      } else {
+        let tx = Math.abs(ny) > 0.9 ? 0 : -nz, ty = Math.abs(ny) > 0.9 ? nz : 0, tz = Math.abs(ny) > 0.9 ? -ny : nx;
+        const tl = Math.hypot(tx, ty, tz) || 1;
+        packedPkts[o+24] = tx / tl; packedPkts[o+25] = ty / tl; packedPkts[o+26] = tz / tl; packedPkts[o+27] = st1I;
       }
     }
     return stArr;
@@ -847,30 +1367,30 @@ async function start() {
     }
     return out;
   }
-  repackPackets(cfgStFloor, null);
+  let curStArr = repackPackets(cfgStFloor, initClipInfo);
   packedUv = packUvFrom(pts);
   let pktBuf = mkBuf(packedPkts.byteLength, ST);
   device.queue.writeBuffer(pktBuf, 0, packedPkts);
   let pktUvBuf = mkBuf(packedUv.byteLength, ST);
   device.queue.writeBuffer(pktUvBuf, 0, packedUv);
 
-  // Build GI Surfel Hierarchy directly from the progressive wave-packet prefix (first NK = 8,192 packets!)
-  const NK = Math.min(8192, nPkts);
+  // Build GI Surfel Hierarchy from uniform area-weighted 8,192 progressive wave packets
+  const NK = giSurfelPts.n;
   const GX = 32, GY = 16, GZ = 24, G_CELLS = GX * GY * GZ;
   const gMin = [soup.bMin[0] - 0.5, soup.bMin[1] - 0.5, soup.bMin[2] - 0.5];
   const gMax = [soup.bMax[0] + 0.5, soup.bMax[1] + 0.5, soup.bMax[2] + 0.5];
   const gInv = [GX / (gMax[0] - gMin[0]), GY / (gMax[1] - gMin[1]), GZ / (gMax[2] - gMin[2])];
-  const giDiscR = 0.88 * Math.sqrt(pts.area / NK);
+  const giDiscR = 0.88 * Math.sqrt(giSurfelPts.area / NK);
 
   const surfelData = new Float32Array(NK * 12);
   const cellCnt = new Uint32Array(G_CELLS);
   const cellOf = new Uint32Array(NK);
   for (let i = 0; i < NK; i++) {
     const j = i * 3, o = i * 12;
-    const x = pts.pos[j], y = pts.pos[j+1], z = pts.pos[j+2];
+    const x = giSurfelPts.pos[j], y = giSurfelPts.pos[j+1], z = giSurfelPts.pos[j+2];
     surfelData[o] = x; surfelData[o+1] = y; surfelData[o+2] = z; surfelData[o+3] = giDiscR;
-    surfelData[o+4] = pts.nor[j]; surfelData[o+5] = pts.nor[j+1]; surfelData[o+6] = pts.nor[j+2]; surfelData[o+7] = pts.ds[i];
-    surfelData[o+8] = pts.col[j]; surfelData[o+9] = pts.col[j+1]; surfelData[o+10] = pts.col[j+2]; surfelData[o+11] = 0;
+    surfelData[o+4] = giSurfelPts.nor[j]; surfelData[o+5] = giSurfelPts.nor[j+1]; surfelData[o+6] = giSurfelPts.nor[j+2]; surfelData[o+7] = giSurfelPts.ds[i];
+    surfelData[o+8] = giSurfelPts.col[j]; surfelData[o+9] = giSurfelPts.col[j+1]; surfelData[o+10] = giSurfelPts.col[j+2]; surfelData[o+11] = 0;
     const cx = Math.max(0, Math.min(GX - 1, Math.floor((x - gMin[0]) * gInv[0])));
     const cy = Math.max(0, Math.min(GY - 1, Math.floor((y - gMin[1]) * gInv[1])));
     const cz = Math.max(0, Math.min(GZ - 1, Math.floor((z - gMin[2]) * gInv[2])));
@@ -910,164 +1430,478 @@ async function start() {
   const shadowView = shadowTex.createView();
   const shadowSmp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
 
-  // Screen & tile buffers
+  // Screen, tile, compact, Temporal Hi-Z & optional curvature buffers
   const MAX_REFS = 16_000_000;
   let projEvalBuf = mkBuf(nPkts * 48, ST);
-  let projClipBuf = mkBuf(nPkts * 24, ST);
+  let projSeedBuf = mkBuf(nPkts * 24, ST);
+  let projShadeBuf = mkBuf(nPkts * 16, ST);
+  let projClipBuf = mkBuf(nPkts * 32, ST);
   let projBoundsBuf = mkBuf(nPkts * 16, ST);
+  let pktCurvBuf = null, lastCurvMeta = null;
+  function ensureCurvBuffers(rebuild = true) {
+    let meta = cachedCurvMap.get(pts);
+    if (!meta) {
+      const tc = performance.now();
+      meta = fitSponzaCurvature(pts, curStArr);
+      meta.fitMs = Math.round(performance.now() - tc);
+      cachedCurvMap.set(pts, meta);
+    }
+    lastCurvMeta = { curved: meta.curved, curvedPct: meta.curvedPct, fitMs: meta.fitMs };
+    const needAlloc = !pktCurvBuf || pktCurvBuf.size < nPkts * 32;
+    if (needAlloc) {
+      pktCurvBuf?.destroy();
+      pktCurvBuf = mkBuf(nPkts * 32, ST);
+    }
+    device.queue.writeBuffer(pktCurvBuf, 0, meta.curv);
+    if (needAlloc && rebuild) rebuildPacketBindGroups();
+    return lastCurvMeta;
+  }
+  if (cfgCurved) {
+    const tCv = performance.now();
+    ensureCurvBuffers(false);
+    buildBreakdownMs.fitCurv = Math.round(performance.now() - tCv);
+  }
   const visCountBuf = mkBuf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
-  const maxTiles = Math.ceil(2560 / 16) * Math.ceil(1440 / 16);
-  const tileCountsBuf = mkBuf(maxTiles * 4, ST);
-  const tileOffsetsBuf = mkBuf((maxTiles + 1) * 4, ST);
-  const tileCursorsBuf = mkBuf(maxTiles * 4, ST);
+  const maxTiles = Math.ceil(2560 / 8) * Math.ceil(1440 / 8);
+  const tileCountsBuf = mkBuf(maxTiles * 8 * 4, ST);
+  const tileOffsetsBuf = mkBuf((maxTiles * 8 + 1) * 4, ST);
+  const tileCursorsBuf = mkBuf(maxTiles * 8 * 4, ST);
+  const scanBlockBuf = mkBuf(512 * 4, ST);
+  const tileMaxZBuf = mkBuf(maxTiles * 4, ST);
+  const thizBufs = [mkBuf(maxTiles * 4, ST), mkBuf(maxTiles * 4, ST)];
+  const tileDisoccBuf = mkBuf(maxTiles * 4, ST);
+  const thizMetaBuf = mkBuf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+  const thizIndBuf = mkBuf(96, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
   const tilePktsBuf = mkBuf(MAX_REFS * 4, ST);
   const statsBuf = mkBuf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+  let thizPing = 0, thizNeedReset = true;
+  const thizFarInit = new Float32Array(maxTiles).fill(90.0);
+  function resetThizState(tx, ty) {
+    const nT = Math.min(tx * ty, maxTiles);
+    if (nT > 0) {
+      const slice = thizFarInit.subarray(0, nT);
+      device.queue.writeBuffer(thizBufs[0], 0, slice);
+      device.queue.writeBuffer(thizBufs[1], 0, slice);
+    }
+    thizPing = 0;
+    thizNeedReset = false;
+  }
 
   const camUbo = mkBuf(384, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const giUbo = mkBuf(288, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const triUbo = mkBuf(320, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const discUbo = mkBuf(112, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
 
-  // Compile all pipelines in parallel
-  setStatus('Compiling WebGPU pipelines…');
-  const triMod = device.createShaderModule({ code: SHADER_SPONZA_TRI });
+  // Item 5: Lazy WebGPU Pipeline Registry — compile ONLY the active startup set upfront (~9 pipes), compile debug/compare/OIT/alt modes on demand!
+  const tPipe0 = performance.now();
+  setStatus('Compiling active WebGPU pipelines…');
+  let triMod = null, scanMod = null, hizMod = null, thizMod = null;
+  const getTriMod = () => triMod || (triMod = device.createShaderModule({ code: SHADER_SPONZA_TRI }));
+  const getScanMod = () => scanMod || (scanMod = device.createShaderModule({ code: SHADER_SPONZA_SCAN }));
+  const getHizMod = () => hizMod || (hizMod = device.createShaderModule({ code: SHADER_SPONZA_HIZ_RASTER }));
+  const getThizMod = () => thizMod || (thizMod = device.createShaderModule({ code: SHADER_SPONZA_THIZ_UTIL }));
   const triVbufLayout = [{ arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] }];
-  const [
-    pPktSh, pProj, pScan, pBin, pGiDir, pGiBnc, pGiSpr, pRes, pBlit, pTriSh, pTri, pDiscs, pSplitBlit, pResCmp, pTriCmp
-  ] = await Promise.all([
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: device.createShaderModule({ code: SHADER_SPONZA_PKT_SHADOW }), entryPoint: 'vsPktSh' },
-      fragment: { module: device.createShaderModule({ code: SHADER_SPONZA_PKT_SHADOW }), entryPoint: 'fsPktSh', targets: [] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
-    }),
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_PROJECT }), entryPoint: 'csProject' } }),
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_SCAN }), entryPoint: 'csScan' } }),
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_BIN }), entryPoint: 'csBin' } }),
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_GI_DIRECT }), entryPoint: 'csGiDirect' } }),
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_GI_BOUNCE }), entryPoint: 'csGiBounce' } }),
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_GI_SPREAD }), entryPoint: 'csGiSpread' } }),
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE }), entryPoint: 'csMain' } }),
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: device.createShaderModule({ code: SHADER_SPONZA_BLIT }), entryPoint: 'vsBlit' },
-      fragment: { module: device.createShaderModule({ code: SHADER_SPONZA_BLIT }), entryPoint: 'fsBlit', targets: [{ format: fmt }] },
-    }),
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: triMod, entryPoint: 'vsTriSh', buffers: triVbufLayout },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
-    }),
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: triMod, entryPoint: 'vsTri', buffers: triVbufLayout },
-      fragment: { module: triMod, entryPoint: 'fsTri', targets: [{ format: fmt }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
-    }),
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: device.createShaderModule({ code: SHADER_SPONZA_DISCS }), entryPoint: 'vsDisc' },
-      fragment: { module: device.createShaderModule({ code: SHADER_SPONZA_DISCS }), entryPoint: 'fsDisc', targets: [{ format: fmt }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
-    }),
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: device.createShaderModule({ code: SHADER_SPONZA_SPLIT_BLIT }), entryPoint: 'vsSplitBlit' },
-      fragment: { module: device.createShaderModule({ code: SHADER_SPONZA_SPLIT_BLIT }), entryPoint: 'fsSplitBlit', targets: [{ format: fmt }] },
-    }),
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_CMP }), entryPoint: 'csMainCmp' } }),
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: triMod, entryPoint: 'vsTri', buffers: triVbufLayout },
-      fragment: { module: triMod, entryPoint: 'fsTriCmp', targets: [{ format: 'rgba8unorm' }, { format: 'rgba32float' }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
-    }),
-  ]);
 
-  // Packet-dependent BindGroups (rebuilt if packet set switches between baseline and Step 2 adaptive)
-  let bgPktSh, bgProj, bgBin, bgGiSprA, bgGiSprB, bgDiscs;
+  const PIPE_BUILDERS = {
+    pPktSh: () => {
+      const m = device.createShaderModule({ code: SHADER_SPONZA_PKT_SHADOW });
+      return device.createRenderPipelineAsync({
+        layout: 'auto', vertex: { module: m, entryPoint: 'vsPktSh' }, fragment: { module: m, entryPoint: 'fsPktSh', targets: [] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      });
+    },
+    pHizRaster: () => device.createRenderPipelineAsync({
+      layout: 'auto', vertex: { module: getHizMod(), entryPoint: 'vsPktHiz' }, fragment: { module: getHizMod(), entryPoint: 'fsPktHiz', targets: [] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    pHizReduce: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_HIZ_REDUCE }), entryPoint: 'csHizReduce' } }),
+    pProj: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_PROJECT }), entryPoint: 'csProject' } }),
+    pProjP2: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_PROJECT_P2 }), entryPoint: 'csProjectP2' } }),
+    pProjCompact: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_PROJECT_COMPACT }), entryPoint: 'csProjectCompact' } }),
+    pProjCompactP2: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_PROJECT_COMPACT_P2 }), entryPoint: 'csProjectCompactP2' } }),
+    pProjCompactCurv: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_PROJECT_COMPACT_CURV }), entryPoint: 'csProjectCompactCurv' } }),
+    pProjCompactCurvP2: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_PROJECT_COMPACT_CURV_P2 }), entryPoint: 'csProjectCompactCurvP2' } }),
+    pScanBlock: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: getScanMod(), entryPoint: 'csScanBlock' } }),
+    pScanTop: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: getScanMod(), entryPoint: 'csScanTop' } }),
+    pScanAdd: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: getScanMod(), entryPoint: 'csScanAdd' } }),
+    pBin: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_BIN }), entryPoint: 'csBin' } }),
+    pBinP2: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_BIN_P2 }), entryPoint: 'csBinP2' } }),
+    pThizCheck: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: getThizMod(), entryPoint: 'csThizCheck' } }),
+    pThizIndirect: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: getThizMod(), entryPoint: 'csThizIndirect' } }),
+    pThizClear: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: getThizMod(), entryPoint: 'csThizClear' } }),
+    pGiDir: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_GI_DIRECT }), entryPoint: 'csGiDirect' } }),
+    pGiBnc: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_GI_BOUNCE }), entryPoint: 'csGiBounce' } }),
+    pGiSpr: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_GI_SPREAD }), entryPoint: 'csGiSpread' } }),
+    pRes: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE }), entryPoint: 'csMain' } }),
+    pResDB: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_DB }), entryPoint: 'csMainDB' } }),
+    pResDBMls: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_DB_MLS }), entryPoint: 'csMainDBMls' } }),
+    pResDBThiz: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_DB_THIZ }), entryPoint: 'csMainDBThiz' } }),
+    pResDBThizP2: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_DB_THIZ_P2 }), entryPoint: 'csMainDBThizP2' } }),
+    pResDBThizCmp: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_DB_THIZ_CMP }), entryPoint: 'csMainDBThizCmp' } }),
+    pResDBThizP2Cmp: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_DB_THIZ_P2_CMP }), entryPoint: 'csMainDBThizP2Cmp' } }),
+    pResDB8: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_DB8 }), entryPoint: 'csMainDB8' } }),
+    pResDB8Mls: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_DB8_MLS }), entryPoint: 'csMainDB8Mls' } }),
+    pResLayers: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_LAYERS }), entryPoint: 'csMainLayers' } }),
+    pResCompact: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_COMPACT }), entryPoint: 'csMainCompact' } }),
+    pResCompact8: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_COMPACT8 }), entryPoint: 'csMainCompact8' } }),
+    pResCompactCmp: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_COMPACT_CMP }), entryPoint: 'csMainCompactCmp' } }),
+    pResCompact8Cmp: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_COMPACT8_CMP }), entryPoint: 'csMainCompact8Cmp' } }),
+    pSolveCompact: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_SOLVE_COMPACT }), entryPoint: 'csSolveCompact' } }),
+    pSolveCompact8: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_SOLVE_COMPACT8 }), entryPoint: 'csSolveCompact8' } }),
+    pSolveCompactP2: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_SOLVE_COMPACT_P2 }), entryPoint: 'csSolveCompactP2' } }),
+    pSolveCompact8P2: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_SOLVE_COMPACT8_P2 }), entryPoint: 'csSolveCompact8P2' } }),
+    pSolveCompactCurv: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_SOLVE_COMPACT_CURV }), entryPoint: 'csSolveCompactCurv' } }),
+    pSolveCompact8Curv: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_SOLVE_COMPACT8_CURV }), entryPoint: 'csSolveCompact8Curv' } }),
+    pSolveCompactCurvP2: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_SOLVE_COMPACT_CURV_P2 }), entryPoint: 'csSolveCompactCurvP2' } }),
+    pSolveCompact8CurvP2: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_SOLVE_COMPACT8_CURV_P2 }), entryPoint: 'csSolveCompact8CurvP2' } }),
+    pShade: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_SHADE }), entryPoint: 'csShade' } }),
+    pBlit: () => {
+      const m = device.createShaderModule({ code: SHADER_SPONZA_BLIT });
+      return device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: m, entryPoint: 'vsBlit' }, fragment: { module: m, entryPoint: 'fsBlit', targets: [{ format: fmt }] } });
+    },
+    pTriSh: () => device.createRenderPipelineAsync({
+      layout: 'auto', vertex: { module: getTriMod(), entryPoint: 'vsTriSh', buffers: triVbufLayout },
+      primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    pTri: () => device.createRenderPipelineAsync({
+      layout: 'auto', vertex: { module: getTriMod(), entryPoint: 'vsTri', buffers: triVbufLayout }, fragment: { module: getTriMod(), entryPoint: 'fsTri', targets: [{ format: fmt }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    pDiscs: () => {
+      const m = device.createShaderModule({ code: SHADER_SPONZA_DISCS });
+      return device.createRenderPipelineAsync({
+        layout: 'auto', vertex: { module: m, entryPoint: 'vsDisc' }, fragment: { module: m, entryPoint: 'fsDisc', targets: [{ format: fmt }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      });
+    },
+    pSplitBlit: () => {
+      const m = device.createShaderModule({ code: SHADER_SPONZA_SPLIT_BLIT });
+      return device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: m, entryPoint: 'vsSplitBlit' }, fragment: { module: m, entryPoint: 'fsSplitBlit', targets: [{ format: fmt }] } });
+    },
+    pResCmp: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_CMP }), entryPoint: 'csMainCmp' } }),
+    pResCmp8: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_CMP8 }), entryPoint: 'csMainCmp8' } }),
+    pResCmpMls: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_CMP_MLS }), entryPoint: 'csMainCmpMls' } }),
+    pResCmp8Mls: () => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SPONZA_RESOLVE_CMP8_MLS }), entryPoint: 'csMainCmp8Mls' } }),
+    pTriCmp: () => device.createRenderPipelineAsync({
+      layout: 'auto', vertex: { module: getTriMod(), entryPoint: 'vsTri', buffers: triVbufLayout },
+      fragment: { module: getTriMod(), entryPoint: 'fsTriCmp', targets: [{ format: 'rgba8unorm' }, { format: 'rgba32float' }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+  };
+
+  const P = {};
+  const pipePromises = {};
+  function getNeededPipeNames(viewMode = +$('viewMode').value) {
+    const set = new Set(['pPktSh', 'pScanBlock', 'pScanTop', 'pScanAdd', 'pBin', 'pGiDir', 'pGiBnc', 'pGiSpr', 'pBlit']);
+    if (viewMode === 5) { set.add('pTriSh'); set.add('pTri'); }
+    if (viewMode === 6) { set.add('pDiscs'); }
+    if (viewMode === 7) { set.add('pTri'); set.add('pSplitBlit'); }
+    const useLayerRes = cfgFallthrough || cfgAlphaSky || cfgHashedAlpha;
+    const useCompactPath = cfgCompact && cfgDepthBuckets && !useLayerRes;
+    const useFastThiz = cfgThiz && !useCompactPath && cfgDepthBuckets && !useLayerRes && !cfgTile8 && !cfgMls;
+    if (cfgHiz && !cfgThiz) { set.add('pHizRaster'); set.add('pHizReduce'); }
+    if (useCompactPath) {
+      set.add(cfgCurved ? 'pProjCompactCurv' : 'pProjCompact');
+      if (cfgSplit) {
+        set.add('pShade');
+        const sk = `pSolveCompact${cfgTile8 ? '8' : ''}${cfgCurved ? 'Curv' : ''}`;
+        set.add(sk);
+        if (cfgThiz) {
+          set.add('pThizCheck'); set.add('pThizIndirect'); set.add('pThizClear');
+          set.add(cfgCurved ? 'pProjCompactCurvP2' : 'pProjCompactP2');
+          set.add('pBinP2');
+          set.add(sk + 'P2');
+        }
+      } else {
+        set.add(cfgTile8 ? 'pResCompact8' : 'pResCompact');
+      }
+    } else {
+      set.add('pProj');
+      if (useFastThiz) {
+        set.add('pResDBThiz'); set.add('pResDBThizP2');
+        set.add('pThizCheck'); set.add('pThizIndirect'); set.add('pThizClear');
+        set.add('pProjP2'); set.add('pBinP2');
+      } else if (useLayerRes) set.add('pResLayers');
+      else if (cfgTile8 && cfgDepthBuckets && cfgMls) set.add('pResDB8Mls');
+      else if (cfgTile8 && cfgDepthBuckets) set.add('pResDB8');
+      else if (cfgDepthBuckets && cfgMls) set.add('pResDBMls');
+      else if (cfgDepthBuckets) set.add('pResDB');
+      else set.add('pRes');
+    }
+    return [...set];
+  }
+  async function ensurePipelines(names) {
+    const missing = names.filter(k => !P[k]);
+    if (!missing.length) return;
+    await Promise.all(missing.map(k => {
+      if (!pipePromises[k]) {
+        pipePromises[k] = PIPE_BUILDERS[k]().then(pipe => { P[k] = pipe; return pipe; });
+      }
+      return pipePromises[k];
+    }));
+    syncAllBindGroups();
+  }
+  function hasAllPipelines(names) { return names.every(k => !!P[k]); }
+  let pendingPipeKick = null;
+  function kickActivePipelines(viewMode) {
+    const need = getNeededPipeNames(viewMode);
+    if (hasAllPipelines(need)) return true;
+    if (!pendingPipeKick) {
+      pendingPipeKick = ensurePipelines(need).finally(() => { pendingPipeKick = null; });
+    }
+    return false;
+  }
+
+  // Bind-group slots (rebuilt cleanly whenever packets, screen, or newly lazy-compiled pipelines appear)
+  let curW = 0, curH = 0, outTex = null, triDepth = null, hizDepth = null, hizDepthView = null, gbuf = null, gbufW = 0, gbufH = 0;
+  let bgPktSh = null, bgHizRaster = null, bgHizReduce = null, bgProj = null, bgProjThiz = [null, null], bgProjP2 = null, bgBin = null, bgBinP2 = null;
+  let bgBinThiz = [null, null];
+  let bgProjCompactRaster = null, bgProjCompactThiz = [null, null], bgProjCompactP2 = null;
+  let bgProjCompactCurvRaster = null, bgProjCompactCurvThiz = [null, null], bgProjCompactCurvP2 = null;
+  let bgThizCheck = [null, null], bgThizIndirect = null, bgThizClear = null;
+  let bgGiSprA = null, bgGiSprB = null, bgDiscs = null;
+  let bgScanBlock = null, bgScanTop = null, bgScanAdd = null, bgGiDir = null, bgGiBncAB = null, bgGiBncBA = null;
+  let bgTriSh = null, bgTri = null, bgTriCmp = null, bgBlit = null, bgSplitBlit = null;
+  let bgRes = null, bgResDB = null, bgResDBMls = null, bgResDB8 = null, bgResDB8Mls = null, bgResLayers = null;
+  let bgResDBThiz = [null, null], bgResDBThizP2 = [null, null];
+  let bgResCompact = null, bgResCompact8 = null, bgResCompactCmp = null, bgResCompact8Cmp = null;
+  let bgSolveCompact = [null, null], bgSolveCompact8 = [null, null], bgSolveCompactP2 = [null, null], bgSolveCompact8P2 = [null, null];
+  let bgSolveCompactCurv = [null, null], bgSolveCompact8Curv = [null, null], bgSolveCompactCurvP2 = [null, null], bgSolveCompact8CurvP2 = [null, null];
+  let bgShade = null;
+
+  function rebuildStaticBindGroups() {
+    if (P.pScanBlock && !bgScanBlock) bgScanBlock = device.createBindGroup({ layout: P.pScanBlock.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: tileCountsBuf } },
+      { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
+      { binding: 5, resource: { buffer: scanBlockBuf } }] });
+    if (P.pScanTop && !bgScanTop) bgScanTop = device.createBindGroup({ layout: P.pScanTop.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 2, resource: { buffer: tileOffsetsBuf } },
+      { binding: 4, resource: { buffer: statsBuf } }, { binding: 5, resource: { buffer: scanBlockBuf } }] });
+    if (P.pScanAdd && !bgScanAdd) bgScanAdd = device.createBindGroup({ layout: P.pScanAdd.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 2, resource: { buffer: tileOffsetsBuf } },
+      { binding: 3, resource: { buffer: tileCursorsBuf } }, { binding: 5, resource: { buffer: scanBlockBuf } }] });
+    if (P.pGiDir && !bgGiDir) bgGiDir = device.createBindGroup({ layout: P.pGiDir.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: surfelBuf } },
+      { binding: 2, resource: { buffer: giCellBuf } }, { binding: 3, resource: { buffer: giCellIdxBuf } },
+      { binding: 4, resource: shadowView }, { binding: 5, resource: shadowSmp },
+      { binding: 6, resource: { buffer: giDirectBuf } }] });
+    if (P.pGiBnc && !bgGiBncAB) {
+      const mkGiBncBg = (radIn, irrPrev, irrOut, radOut) => device.createBindGroup({ layout: P.pGiBnc.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: surfelBuf } },
+        { binding: 2, resource: { buffer: giCellBuf } }, { binding: 3, resource: { buffer: giCellIdxBuf } },
+        { binding: 4, resource: { buffer: giDirectBuf } }, { binding: 5, resource: { buffer: radIn } },
+        { binding: 6, resource: { buffer: irrPrev } }, { binding: 7, resource: { buffer: irrOut } },
+        { binding: 8, resource: { buffer: radOut } }] });
+      bgGiBncAB = mkGiBncBg(giRadA, giIrradA, giIrradB, giRadB);
+      bgGiBncBA = mkGiBncBg(giRadB, giIrradB, giIrradA, giRadA);
+    }
+    if (P.pTriSh && !bgTriSh) bgTriSh = device.createBindGroup({ layout: P.pTriSh.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: triUbo } }] });
+    if (P.pTri && !bgTri) bgTri = device.createBindGroup({ layout: P.pTri.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: atlasView },
+      { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView }, { binding: 4, resource: shadowSmp }] });
+    if (P.pTriCmp && !bgTriCmp) bgTriCmp = device.createBindGroup({ layout: P.pTriCmp.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: atlasView },
+      { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView }, { binding: 4, resource: shadowSmp }] });
+    if (P.pThizCheck && !bgThizCheck[0]) {
+      for (let i = 0; i < 2; i++) bgThizCheck[i] = device.createBindGroup({ layout: P.pThizCheck.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: thizBufs[i] } },
+        { binding: 2, resource: { buffer: thizBufs[1 - i] } }, { binding: 3, resource: { buffer: tileDisoccBuf } },
+        { binding: 4, resource: { buffer: thizMetaBuf } }] });
+    }
+    if (P.pThizIndirect && !bgThizIndirect) bgThizIndirect = device.createBindGroup({ layout: P.pThizIndirect.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 4, resource: { buffer: thizMetaBuf } },
+      { binding: 5, resource: { buffer: thizIndBuf } }] });
+    if (P.pThizClear && !bgThizClear) bgThizClear = device.createBindGroup({ layout: P.pThizClear.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 6, resource: { buffer: visCountBuf } },
+      { binding: 7, resource: { buffer: tileCountsBuf } }] });
+  }
+
   function rebuildPacketBindGroups() {
-    bgPktSh = device.createBindGroup({ layout: pPktSh.getBindGroupLayout(0), entries: [
+    if (P.pPktSh) bgPktSh = device.createBindGroup({ layout: P.pPktSh.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: pktBuf } }] });
-    bgProj = device.createBindGroup({ layout: pProj.getBindGroupLayout(0), entries: [
+    if (P.pHizRaster) bgHizRaster = device.createBindGroup({ layout: P.pHizRaster.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: pktBuf } }] });
+    if (P.pProj) {
+      const mkProj = b8 => device.createBindGroup({ layout: P.pProj.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: pktBuf } },
+        { binding: 2, resource: { buffer: pktGiBuf } }, { binding: 3, resource: { buffer: projEvalBuf } },
+        { binding: 4, resource: { buffer: projClipBuf } }, { binding: 5, resource: { buffer: projBoundsBuf } },
+        { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } },
+        { binding: 8, resource: { buffer: b8 } }] });
+      bgProj = mkProj(tileMaxZBuf);
+      bgProjThiz[0] = mkProj(thizBufs[0]);
+      bgProjThiz[1] = mkProj(thizBufs[1]);
+    }
+    if (P.pProjP2) bgProjP2 = device.createBindGroup({ layout: P.pProjP2.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: pktBuf } },
       { binding: 2, resource: { buffer: pktGiBuf } }, { binding: 3, resource: { buffer: projEvalBuf } },
       { binding: 4, resource: { buffer: projClipBuf } }, { binding: 5, resource: { buffer: projBoundsBuf } },
-      { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } }] });
-    bgBin = device.createBindGroup({ layout: pBin.getBindGroupLayout(0), entries: [
+      { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } },
+      { binding: 8, resource: { buffer: tileDisoccBuf } }] });
+    const mkProjC = (pipe, b9, withCurv) => {
+      const entries = [
+        { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: pktBuf } },
+        { binding: 2, resource: { buffer: pktGiBuf } }, { binding: 3, resource: { buffer: projSeedBuf } },
+        { binding: 4, resource: { buffer: projShadeBuf } }, { binding: 5, resource: { buffer: projClipBuf } },
+        { binding: 6, resource: { buffer: projBoundsBuf } }, { binding: 7, resource: { buffer: visCountBuf } },
+        { binding: 8, resource: { buffer: tileCountsBuf } }, { binding: 9, resource: { buffer: b9 } },
+      ];
+      if (withCurv) {
+        entries.push({ binding: 10, resource: { buffer: pktCurvBuf } });
+      }
+      return device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
+    };
+    if (P.pProjCompact) {
+      bgProjCompactRaster = mkProjC(P.pProjCompact, tileMaxZBuf, false);
+      bgProjCompactThiz[0] = mkProjC(P.pProjCompact, thizBufs[0], false);
+      bgProjCompactThiz[1] = mkProjC(P.pProjCompact, thizBufs[1], false);
+    }
+    if (P.pProjCompactP2) bgProjCompactP2 = mkProjC(P.pProjCompactP2, tileDisoccBuf, false);
+    if (P.pProjCompactCurv && pktCurvBuf) {
+      bgProjCompactCurvRaster = mkProjC(P.pProjCompactCurv, tileMaxZBuf, true);
+      bgProjCompactCurvThiz[0] = mkProjC(P.pProjCompactCurv, thizBufs[0], true);
+      bgProjCompactCurvThiz[1] = mkProjC(P.pProjCompactCurv, thizBufs[1], true);
+    }
+    if (P.pProjCompactCurvP2 && pktCurvBuf) bgProjCompactCurvP2 = mkProjC(P.pProjCompactCurvP2, tileDisoccBuf, true);
+    if (P.pBin) {
+      const mkBin = zBuf => device.createBindGroup({ layout: P.pBin.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: visCountBuf } },
+        { binding: 2, resource: { buffer: projBoundsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
+        { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: { buffer: zBuf } }] });
+      bgBin = mkBin(tileMaxZBuf);
+      bgBinThiz[0] = mkBin(thizBufs[0]);
+      bgBinThiz[1] = mkBin(thizBufs[1]);
+    }
+    if (P.pBinP2) bgBinP2 = device.createBindGroup({ layout: P.pBinP2.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: visCountBuf } },
       { binding: 2, resource: { buffer: projBoundsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
-      { binding: 4, resource: { buffer: tilePktsBuf } }] });
-    bgGiSprA = device.createBindGroup({ layout: pGiSpr.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: pktBuf } },
-      { binding: 2, resource: { buffer: surfelBuf } }, { binding: 3, resource: { buffer: giCellBuf } },
-      { binding: 4, resource: { buffer: giCellIdxBuf } }, { binding: 5, resource: { buffer: giIrradA } },
-      { binding: 6, resource: { buffer: pktGiBuf } }] });
-    bgGiSprB = device.createBindGroup({ layout: pGiSpr.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: pktBuf } },
-      { binding: 2, resource: { buffer: surfelBuf } }, { binding: 3, resource: { buffer: giCellBuf } },
-      { binding: 4, resource: { buffer: giCellIdxBuf } }, { binding: 5, resource: { buffer: giIrradB } },
-      { binding: 6, resource: { buffer: pktGiBuf } }] });
-    bgDiscs = device.createBindGroup({ layout: pDiscs.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: discUbo } }, { binding: 1, resource: { buffer: pktBuf } }, { binding: 2, resource: { buffer: pktGiBuf } }] });
-    if (outTex) {
-      bgRes = device.createBindGroup({ layout: pRes.getBindGroupLayout(0), entries: [
-        { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projEvalBuf } },
-        { binding: 2, resource: { buffer: projClipBuf } }, { binding: 3, resource: { buffer: tileOffsetsBuf } },
-        { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: outTex.createView() },
-        { binding: 6, resource: shadowView }, { binding: 7, resource: shadowSmp },
-        { binding: 8, resource: { buffer: pktUvBuf } }, { binding: 9, resource: atlasView },
-        { binding: 10, resource: atlasSmp }, { binding: 11, resource: { buffer: surfelBuf } },
-        { binding: 12, resource: { buffer: giCellBuf } }, { binding: 13, resource: { buffer: giCellIdxBuf } }] });
+      { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: { buffer: tileDisoccBuf } }] });
+    if (P.pGiSpr) {
+      bgGiSprA = device.createBindGroup({ layout: P.pGiSpr.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: pktBuf } },
+        { binding: 2, resource: { buffer: surfelBuf } }, { binding: 3, resource: { buffer: giCellBuf } },
+        { binding: 4, resource: { buffer: giCellIdxBuf } }, { binding: 5, resource: { buffer: giIrradA } },
+        { binding: 6, resource: { buffer: pktGiBuf } }] });
+      bgGiSprB = device.createBindGroup({ layout: P.pGiSpr.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: pktBuf } },
+        { binding: 2, resource: { buffer: surfelBuf } }, { binding: 3, resource: { buffer: giCellBuf } },
+        { binding: 4, resource: { buffer: giCellIdxBuf } }, { binding: 5, resource: { buffer: giIrradB } },
+        { binding: 6, resource: { buffer: pktGiBuf } }] });
     }
+    if (P.pDiscs) bgDiscs = device.createBindGroup({ layout: P.pDiscs.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: discUbo } }, { binding: 1, resource: { buffer: pktBuf } }, { binding: 2, resource: { buffer: pktGiBuf } }] });
+    rebuildScreenBindGroups();
   }
-  const bgScan = device.createBindGroup({ layout: pScan.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: tileCountsBuf } },
-    { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
-    { binding: 4, resource: { buffer: statsBuf } }] });
-  const bgGiDir = device.createBindGroup({ layout: pGiDir.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: surfelBuf } },
-    { binding: 2, resource: { buffer: giCellBuf } }, { binding: 3, resource: { buffer: giCellIdxBuf } },
-    { binding: 4, resource: shadowView }, { binding: 5, resource: shadowSmp },
-    { binding: 6, resource: { buffer: giDirectBuf } }] });
-  const mkGiBncBg = (radIn, irrPrev, irrOut, radOut) => device.createBindGroup({ layout: pGiBnc.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: surfelBuf } },
-    { binding: 2, resource: { buffer: giCellBuf } }, { binding: 3, resource: { buffer: giCellIdxBuf } },
-    { binding: 4, resource: { buffer: giDirectBuf } }, { binding: 5, resource: { buffer: radIn } },
-    { binding: 6, resource: { buffer: irrPrev } }, { binding: 7, resource: { buffer: irrOut } },
-    { binding: 8, resource: { buffer: radOut } }] });
-  const bgGiBncAB = mkGiBncBg(giRadA, giIrradA, giIrradB, giRadB);
-  const bgGiBncBA = mkGiBncBg(giRadB, giIrradB, giIrradA, giRadA);
-  const bgTriSh = device.createBindGroup({ layout: pTriSh.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: triUbo } }] });
-  const bgTri = device.createBindGroup({ layout: pTri.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: atlasView },
-    { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView }, { binding: 4, resource: shadowSmp }] });
-  const bgTriCmp = device.createBindGroup({ layout: pTriCmp.getBindGroupLayout(0), entries: [
-    { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: atlasView },
-    { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView }, { binding: 4, resource: shadowSmp }] });
-  let curW = 0, curH = 0, outTex = null, triDepth = null, bgRes = null, bgBlit = null, bgSplitBlit = null;
-  rebuildPacketBindGroups();
 
-  function mountPacketSet(useAdaptive, useClips, stFloor = 0.42, useAlphaDistCap = false) {
+  function rebuildScreenBindGroups() {
+    if (!outTex) return;
+    if (P.pHizReduce && hizDepthView) bgHizReduce = device.createBindGroup({ layout: P.pHizReduce.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: hizDepthView },
+      { binding: 2, resource: { buffer: tileMaxZBuf } }] });
+    const resEntries = [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projEvalBuf } },
+      { binding: 2, resource: { buffer: projClipBuf } }, { binding: 3, resource: { buffer: tileOffsetsBuf } },
+      { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: outTex.createView() },
+      { binding: 6, resource: shadowView }, { binding: 7, resource: shadowSmp },
+      { binding: 8, resource: { buffer: pktUvBuf } }, { binding: 9, resource: atlasView },
+      { binding: 10, resource: atlasSmp }, { binding: 11, resource: { buffer: surfelBuf } },
+      { binding: 12, resource: { buffer: giCellBuf } }, { binding: 13, resource: { buffer: giCellIdxBuf } },
+    ];
+    if (P.pRes) bgRes = device.createBindGroup({ layout: P.pRes.getBindGroupLayout(0), entries: resEntries });
+    if (P.pResDB) bgResDB = device.createBindGroup({ layout: P.pResDB.getBindGroupLayout(0), entries: resEntries });
+    if (P.pResDBMls) bgResDBMls = device.createBindGroup({ layout: P.pResDBMls.getBindGroupLayout(0), entries: resEntries });
+    if (P.pResDB8) bgResDB8 = device.createBindGroup({ layout: P.pResDB8.getBindGroupLayout(0), entries: resEntries });
+    if (P.pResDB8Mls) bgResDB8Mls = device.createBindGroup({ layout: P.pResDB8Mls.getBindGroupLayout(0), entries: resEntries });
+    if (P.pResLayers) bgResLayers = device.createBindGroup({ layout: P.pResLayers.getBindGroupLayout(0), entries: resEntries });
+    for (let i = 0; i < 2; i++) {
+      const thizEntries = [...resEntries, { binding: 14, resource: { buffer: thizBufs[1 - i] } }];
+      if (P.pResDBThiz) bgResDBThiz[i] = device.createBindGroup({ layout: P.pResDBThiz.getBindGroupLayout(0), entries: thizEntries });
+      if (P.pResDBThizP2) bgResDBThizP2[i] = device.createBindGroup({ layout: P.pResDBThizP2.getBindGroupLayout(0), entries: thizEntries });
+    }
+    const resCEntries = [
+      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projSeedBuf } },
+      { binding: 2, resource: { buffer: projShadeBuf } }, { binding: 3, resource: { buffer: projClipBuf } },
+      { binding: 4, resource: { buffer: tileOffsetsBuf } }, { binding: 5, resource: { buffer: tilePktsBuf } },
+      { binding: 6, resource: outTex.createView() }, { binding: 7, resource: shadowView },
+      { binding: 8, resource: shadowSmp }, { binding: 9, resource: { buffer: pktUvBuf } },
+      { binding: 10, resource: atlasView }, { binding: 11, resource: atlasSmp },
+      { binding: 12, resource: { buffer: surfelBuf } }, { binding: 13, resource: { buffer: giCellBuf } },
+      { binding: 14, resource: { buffer: giCellIdxBuf } },
+    ];
+    if (P.pResCompact) bgResCompact = device.createBindGroup({ layout: P.pResCompact.getBindGroupLayout(0), entries: resCEntries });
+    if (P.pResCompact8) bgResCompact8 = device.createBindGroup({ layout: P.pResCompact8.getBindGroupLayout(0), entries: resCEntries });
+    if (gbuf) {
+      const resCCmpEntries = [...resCEntries, { binding: 15, resource: { buffer: gbuf } }];
+      if (P.pResCompactCmp) bgResCompactCmp = device.createBindGroup({ layout: P.pResCompactCmp.getBindGroupLayout(0), entries: resCCmpEntries });
+      if (P.pResCompact8Cmp) bgResCompact8Cmp = device.createBindGroup({ layout: P.pResCompact8Cmp.getBindGroupLayout(0), entries: resCCmpEntries });
+      const mkSolve = (pipe, curZBuf, isP2, withCurv) => {
+        const e = [
+          { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projSeedBuf } },
+          { binding: 2, resource: { buffer: projShadeBuf } }, { binding: 3, resource: { buffer: projClipBuf } },
+          { binding: 4, resource: { buffer: tileOffsetsBuf } }, { binding: 5, resource: { buffer: tilePktsBuf } },
+          { binding: 6, resource: { buffer: pktUvBuf } }, { binding: 7, resource: atlasView },
+          { binding: 8, resource: atlasSmp }, { binding: 9, resource: { buffer: gbuf } },
+          { binding: 10, resource: { buffer: curZBuf } },
+        ];
+        if (isP2) e.push({ binding: 11, resource: { buffer: tileDisoccBuf } });
+        if (withCurv) e.push({ binding: isP2 ? 12 : 11, resource: { buffer: pktCurvBuf } });
+        return device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: e });
+      };
+      for (let i = 0; i < 2; i++) {
+        const curZ = thizBufs[1 - i];
+        if (P.pSolveCompact) bgSolveCompact[i] = mkSolve(P.pSolveCompact, curZ, false, false);
+        if (P.pSolveCompact8) bgSolveCompact8[i] = mkSolve(P.pSolveCompact8, curZ, false, false);
+        if (P.pSolveCompactP2) bgSolveCompactP2[i] = mkSolve(P.pSolveCompactP2, curZ, true, false);
+        if (P.pSolveCompact8P2) bgSolveCompact8P2[i] = mkSolve(P.pSolveCompact8P2, curZ, true, false);
+        if (P.pSolveCompactCurv && pktCurvBuf) bgSolveCompactCurv[i] = mkSolve(P.pSolveCompactCurv, curZ, false, true);
+        if (P.pSolveCompact8Curv && pktCurvBuf) bgSolveCompact8Curv[i] = mkSolve(P.pSolveCompact8Curv, curZ, false, true);
+        if (P.pSolveCompactCurvP2 && pktCurvBuf) bgSolveCompactCurvP2[i] = mkSolve(P.pSolveCompactCurvP2, curZ, true, true);
+        if (P.pSolveCompact8CurvP2 && pktCurvBuf) bgSolveCompact8CurvP2[i] = mkSolve(P.pSolveCompact8CurvP2, curZ, true, true);
+      }
+      if (P.pShade) bgShade = device.createBindGroup({ layout: P.pShade.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: gbuf } },
+        { binding: 2, resource: outTex.createView() }, { binding: 3, resource: shadowView },
+        { binding: 4, resource: shadowSmp }, { binding: 5, resource: { buffer: surfelBuf } },
+        { binding: 6, resource: { buffer: giCellBuf } }, { binding: 7, resource: { buffer: giCellIdxBuf } }] });
+    }
+    if (P.pBlit) bgBlit = device.createBindGroup({ layout: P.pBlit.getBindGroupLayout(0), entries: [{ binding: 0, resource: outTex.createView() }] });
+    if (P.pSplitBlit) bgSplitBlit = device.createBindGroup({ layout: P.pSplitBlit.getBindGroupLayout(0), entries: [{ binding: 0, resource: outTex.createView() }] });
+  }
+  function syncAllBindGroups() { rebuildStaticBindGroups(); rebuildPacketBindGroups(); }
+
+  await ensurePipelines(getNeededPipeNames());
+  buildBreakdownMs.pipelineCompile = Math.round(performance.now() - tPipe0);
+
+  function dispatchParallelScan(cp, tx, ty) {
+    const N = tx * ty * (cfgDepthBuckets ? 8 : 1);
+    const nBlocks = Math.ceil(N / 1024);
+    cp.setPipeline(P.pScanBlock); cp.setBindGroup(0, bgScanBlock); cp.dispatchWorkgroups(nBlocks);
+    cp.setPipeline(P.pScanTop);   cp.setBindGroup(0, bgScanTop);   cp.dispatchWorkgroups(1);
+    cp.setPipeline(P.pScanAdd);   cp.setBindGroup(0, bgScanAdd);   cp.dispatchWorkgroups(nBlocks);
+  }
+
+  function mountPacketSet(useAdaptive, useClips, stFloor = 0.42, useAlphaDistCap = false, useAniso = false) {
     let nextPts;
-    if (useAdaptive && useAlphaDistCap) {
+    if (useAniso) {
+      if (!cachedPtsAniso) cachedPtsAniso = scatterSponzaAniso(soup);
+      nextPts = cachedPtsAniso;
+    } else if (useAdaptive && useAlphaDistCap) {
       if (!cachedPtsAdapMask) cachedPtsAdapMask = scatterSponzaAdaptive(soup, { alphaDistCap: true });
       nextPts = cachedPtsAdapMask;
     } else if (useAdaptive) {
       if (!cachedPtsAdap) cachedPtsAdap = scatterSponzaAdaptive(soup, { alphaDistCap: false });
       nextPts = cachedPtsAdap;
     } else {
-      nextPts = ptsBase;
+      if (!cachedPtsBase) cachedPtsBase = scatterSponzaPackets(soup, 210000, 3.2);
+      nextPts = cachedPtsBase;
     }
     let clipInfo = null;
     if (useClips) {
       if (!cachedEdges) cachedEdges = extractFeatureEdges(soup);
-      if (useAdaptive && useAlphaDistCap) {
+      if (useAniso) {
+        if (!cachedClipAniso) cachedClipAniso = applyFeatureClipsAdaptive(nextPts, cachedEdges, nextPts.stFixed);
+        clipInfo = cachedClipAniso;
+      } else if (useAdaptive && useAlphaDistCap) {
         if (!cachedClipAdapMask) cachedClipAdapMask = applyFeatureClipsAdaptive(nextPts, cachedEdges, computeStArray(nextPts, stFloor));
         clipInfo = cachedClipAdapMask;
       } else if (useAdaptive) {
@@ -1082,48 +1916,80 @@ async function start() {
     pts = nextPts;
     nPkts = pts.n;
     hMean = Math.sqrt(pts.area / nPkts);
-    stBase = useAdaptive ? 0.22 : 1.05 * hMean;
+    stBase = (useAdaptive || useAniso) ? 0.22 : 1.05 * hMean;
     K = 1.55 / Math.max(0.18 * stBase, 1e-3);
     cfgAdaptive = useAdaptive;
     cfgAlphaDistCap = useAlphaDistCap;
+    cfgAniso = useAniso;
     cfgStFloor = stFloor;
-    repackPackets(stFloor, clipInfo);
+    curStArr = repackPackets(stFloor, clipInfo);
     if (sizeChanged) {
       packedUv = packUvFrom(pts);
       pktBuf.destroy(); pktUvBuf.destroy(); pktGiBuf.destroy();
-      projEvalBuf.destroy(); projClipBuf.destroy(); projBoundsBuf.destroy();
+      projEvalBuf.destroy(); projSeedBuf.destroy(); projShadeBuf.destroy(); projClipBuf.destroy(); projBoundsBuf.destroy();
       pktBuf = mkBuf(packedPkts.byteLength, ST);
       pktUvBuf = mkBuf(packedUv.byteLength, ST);
       pktGiBuf = mkBuf(nPkts * 16, ST);
       projEvalBuf = mkBuf(nPkts * 48, ST);
-      projClipBuf = mkBuf(nPkts * 24, ST);
+      projSeedBuf = mkBuf(nPkts * 24, ST);
+      projShadeBuf = mkBuf(nPkts * 16, ST);
+      projClipBuf = mkBuf(nPkts * 32, ST);
       projBoundsBuf = mkBuf(nPkts * 16, ST);
       device.queue.writeBuffer(pktUvBuf, 0, packedUv);
+      if (cfgCurved) ensureCurvBuffers(false);
       rebuildPacketBindGroups();
+    } else if (cfgCurved) {
+      ensureCurvBuffers();
     }
     device.queue.writeBuffer(pktBuf, 0, packedPkts);
     shadowDirty = true;
     giResetCount = 3;
+    thizNeedReset = true;
     return { nPkts, clip1: clipInfo?.nClip1 ?? 0, clip2: clipInfo?.nClip2 ?? 0, edges: cachedEdges?.length ?? 0 };
   }
+  function ensureGbuf(w = curW, h = curH) {
+    if (!w || !h) return null;
+    if (gbuf && gbufW === w && gbufH === h) return gbuf;
+    if (gbuf) {
+      const old = gbuf;
+      device.queue.onSubmittedWorkDone().then(() => old.destroy());
+    }
+    gbuf = mkBuf(w * h * 24, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    gbufW = w; gbufH = h;
+    rebuildScreenBindGroups();
+    return gbuf;
+  }
+  function freeGbuf() {
+    if (!gbuf) return;
+    const old = gbuf;
+    gbuf = null; gbufW = 0; gbufH = 0;
+    bgResCompactCmp = null; bgResCompact8Cmp = null; bgShade = null;
+    bgSolveCompact = [null, null]; bgSolveCompact8 = [null, null];
+    bgSolveCompactP2 = [null, null]; bgSolveCompact8P2 = [null, null];
+    bgSolveCompactCurv = [null, null]; bgSolveCompact8Curv = [null, null];
+    bgSolveCompactCurvP2 = [null, null]; bgSolveCompact8CurvP2 = [null, null];
+    device.queue.onSubmittedWorkDone().then(() => old.destroy());
+  }
   function ensureScreen(w, h) {
-    if (w === curW && h === curH && outTex) return;
+    if (w === curW && h === curH && outTex) {
+      if (cfgSplit && (!gbuf || gbufW !== w || gbufH !== h)) ensureGbuf(w, h);
+      return;
+    }
     curW = w; curH = h;
     canvas.width = w; canvas.height = h;
     ctx.configure({ device, format: fmt, alphaMode: 'opaque' });
-    outTex?.destroy(); triDepth?.destroy();
+    outTex?.destroy(); triDepth?.destroy(); hizDepth?.destroy();
+    freeGbuf();
     outTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
     triDepth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
-    bgRes = device.createBindGroup({ layout: pRes.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projEvalBuf } },
-      { binding: 2, resource: { buffer: projClipBuf } }, { binding: 3, resource: { buffer: tileOffsetsBuf } },
-      { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: outTex.createView() },
-      { binding: 6, resource: shadowView }, { binding: 7, resource: shadowSmp },
-      { binding: 8, resource: { buffer: pktUvBuf } }, { binding: 9, resource: atlasView },
-      { binding: 10, resource: atlasSmp }, { binding: 11, resource: { buffer: surfelBuf } },
-      { binding: 12, resource: { buffer: giCellBuf } }, { binding: 13, resource: { buffer: giCellIdxBuf } }] });
-    bgBlit = device.createBindGroup({ layout: pBlit.getBindGroupLayout(0), entries: [{ binding: 0, resource: outTex.createView() }] });
-    bgSplitBlit = device.createBindGroup({ layout: pSplitBlit.getBindGroupLayout(0), entries: [{ binding: 0, resource: outTex.createView() }] });
+    hizDepth = device.createTexture({ size: [Math.ceil(w / 2), Math.ceil(h / 2)], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    hizDepthView = hizDepth.createView();
+    if (cfgSplit) {
+      gbuf = mkBuf(w * h * 24, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+      gbufW = w; gbufH = h;
+    }
+    thizNeedReset = true;
+    rebuildScreenBindGroups();
   }
 
   // GPU timestamp query pool (16 timestamps = 8 passes)
@@ -1170,7 +2036,8 @@ async function start() {
   function writeUniforms(w, h, L, resetGi) {
     const basis = camBasis();
     const fovY = 1.02, tanY = Math.tan(fovY * 0.5), tanX = tanY * (w / h);
-    const tx = Math.ceil(w / 16), ty = Math.ceil(h / 16);
+    const tileSz = cfgTile8 ? 8 : 16;
+    const tx = Math.ceil(w / tileSz), ty = Math.ceil(h / tileSz);
     const viewMode = +$('viewMode').value;
     const uvOn = $('uvTex').checked ? 1 : 0;
     const shadowOn = $('shadows').checked ? 1 : 0;
@@ -1178,6 +2045,11 @@ async function start() {
     const expo = +$('expo').value;
     const sunInt = 4.2, sunCol = [1.0, 0.91, 0.76], shBias = 0.0022;
 
+    const useLayerResU = cfgFallthrough || cfgAlphaSky || cfgHashedAlpha;
+    const useCompactU = cfgCompact && cfgDepthBuckets && !useLayerResU;
+    const useFastThizU = cfgThiz && !useCompactU && cfgDepthBuckets && !useLayerResU && !cfgTile8 && !cfgMls;
+    const useHizBit = (cfgHiz && !cfgThiz) || (cfgThiz && cfgSplit && useCompactU) || useFastThizU;
+    const modeFlags = (cfgIsoBg ? 1 : 0) | (cfgDepthBuckets ? 2 : 0) | (useHizBit ? 4 : 0) | (cfgTile8 ? 8 : 0) | (cfgThiz ? 16 : 0);
     const camArr = new Float32Array([
       basis.pos[0], basis.pos[1], basis.pos[2], tanX,
       basis.right[0], basis.right[1], basis.right[2], tanY,
@@ -1197,7 +2069,7 @@ async function start() {
       ...L.lan0Pos, ...L.lan0Col,
       ...L.lan1Pos, ...L.lan1Col,
       ...L.lan2Pos, ...L.lan2Col,
-      gMin[0], gMin[1], gMin[2], cfgIsoBg ? 1 : 0,
+      gMin[0], gMin[1], gMin[2], modeFlags,
       gInv[0], gInv[1], gInv[2], giDiscR * giDiscR,
       GX, GY, GZ, expo,
     ]);
@@ -1218,7 +2090,7 @@ async function start() {
       ...L.lan0Pos, ...L.lan0Col,
       ...L.lan1Pos, ...L.lan1Col,
       ...L.lan2Pos, ...L.lan2Col,
-      gMin[0], gMin[1], gMin[2], cfgIsoBg ? 1 : 0,
+      gMin[0], gMin[1], gMin[2], modeFlags,
       gInv[0], gInv[1], gInv[2], 1.0 / (2.0 * 0.85 * 0.85),
       GX, GY, GZ, 0,
     ]);
@@ -1250,6 +2122,154 @@ async function start() {
     return { tx, ty, viewMode };
   }
 
+  function f16ToF32(h) {
+    const s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
+    if (e === 0) return s * (m / 1024) * 2 ** -14;
+    if (e === 31) return m ? NaN : s * Infinity;
+    return s * (1 + m / 1024) * 2 ** (e - 15);
+  }
+
+  function encodeCompactResolvePasses(enc, w, h, tx, ty, ts, writeCmpGbuf = false) {
+    const useThiz = cfgThiz && cfgSplit;
+    if (useThiz && thizNeedReset) resetThizState(tx, ty);
+    const prevIdx = thizPing;
+    const projPipe = cfgCurved ? P.pProjCompactCurv : P.pProjCompact;
+    const projBg = cfgCurved
+      ? (useThiz ? bgProjCompactCurvThiz[prevIdx] : bgProjCompactCurvRaster)
+      : (useThiz ? bgProjCompactThiz[prevIdx] : bgProjCompactRaster);
+    const binBg = useThiz ? bgBinThiz[prevIdx] : bgBin;
+
+    // Optional Raster Hi-Z (when cfgHiz && !useThiz)
+    if (cfgHiz && !useThiz) {
+      const hp = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: hizDepthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        timestampWrites: ts(5),
+      });
+      hp.setPipeline(P.pHizRaster); hp.setBindGroup(0, bgHizRaster); hp.draw(6, nPkts);
+      hp.end();
+      const hr = enc.beginComputePass({ timestampWrites: ts(6) });
+      hr.setPipeline(P.pHizReduce); hr.setBindGroup(0, bgHizReduce); hr.dispatchWorkgroups(tx, ty);
+      hr.end();
+    } else if (!useThiz && ts(5)) {
+      const d5 = enc.beginComputePass({ timestampWrites: ts(5) }); d5.end();
+      const d6 = enc.beginComputePass({ timestampWrites: ts(6) }); d6.end();
+    }
+
+    // Pass 2: Compact Project + 2-Pass Parallel Scan + Bin
+    enc.clearBuffer(visCountBuf, 0, 16);
+    enc.clearBuffer(tileCountsBuf, 0, tx * ty * 8 * 4);
+    const binCp = enc.beginComputePass({ timestampWrites: ts(2) });
+    binCp.setPipeline(projPipe); binCp.setBindGroup(0, projBg); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+    dispatchParallelScan(binCp, tx, ty);
+    binCp.setPipeline(P.pBin); binCp.setBindGroup(0, binBg); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+    binCp.end();
+
+    if (cfgSplit) {
+      // Pass 3a: Lean Surface Solve -> 24 B/px GBufPx + per-tile curTileMaxZ
+      const solvePipe = cfgCurved
+        ? (cfgTile8 ? P.pSolveCompact8Curv : P.pSolveCompactCurv)
+        : (cfgTile8 ? P.pSolveCompact8 : P.pSolveCompact);
+      const solveBg = cfgCurved
+        ? (cfgTile8 ? bgSolveCompact8Curv[prevIdx] : bgSolveCompactCurv[prevIdx])
+        : (cfgTile8 ? bgSolveCompact8[prevIdx] : bgSolveCompact[prevIdx]);
+      const solveCp = enc.beginComputePass({ timestampWrites: ts(3) });
+      solveCp.setPipeline(solvePipe); solveCp.setBindGroup(0, solveBg); solveCp.dispatchWorkgroups(tx, ty);
+      solveCp.end();
+
+      // Optional Temporal Hi-Z Phase 2 Disocclusion Check + Indirect Fixup (0 workgroups when static!)
+      if (useThiz) {
+        enc.clearBuffer(thizMetaBuf, 0, 16);
+        const prepCp = enc.beginComputePass({ timestampWrites: ts(5) });
+        prepCp.setPipeline(P.pThizCheck); prepCp.setBindGroup(0, bgThizCheck[prevIdx]); prepCp.dispatchWorkgroups(Math.ceil((tx * ty) / 64));
+        prepCp.setPipeline(P.pThizIndirect); prepCp.setBindGroup(0, bgThizIndirect); prepCp.dispatchWorkgroups(1);
+        prepCp.end();
+
+        // Separate compute pass so thizIndBuf transitions cleanly from writable STORAGE -> read-only INDIRECT!
+        const p2ProjPipe = cfgCurved ? P.pProjCompactCurvP2 : P.pProjCompactP2;
+        const p2ProjBg = cfgCurved ? bgProjCompactCurvP2 : bgProjCompactP2;
+        const p2SolvePipe = cfgCurved
+          ? (cfgTile8 ? P.pSolveCompact8CurvP2 : P.pSolveCompactCurvP2)
+          : (cfgTile8 ? P.pSolveCompact8P2 : P.pSolveCompactP2);
+        const p2SolveBg = cfgCurved
+          ? (cfgTile8 ? bgSolveCompact8CurvP2[prevIdx] : bgSolveCompactCurvP2[prevIdx])
+          : (cfgTile8 ? bgSolveCompact8P2[prevIdx] : bgSolveCompactP2[prevIdx]);
+        const p2Cp = enc.beginComputePass({ timestampWrites: ts(6) });
+        p2Cp.setPipeline(P.pThizClear); p2Cp.setBindGroup(0, bgThizClear); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 0);
+        p2Cp.setPipeline(p2ProjPipe); p2Cp.setBindGroup(0, p2ProjBg); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 16);
+        p2Cp.setPipeline(P.pScanBlock); p2Cp.setBindGroup(0, bgScanBlock); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 32);
+        p2Cp.setPipeline(P.pScanTop); p2Cp.setBindGroup(0, bgScanTop); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 48);
+        p2Cp.setPipeline(P.pScanAdd); p2Cp.setBindGroup(0, bgScanAdd); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 32);
+        p2Cp.setPipeline(P.pBinP2); p2Cp.setBindGroup(0, bgBinP2); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 16);
+        p2Cp.setPipeline(p2SolvePipe); p2Cp.setBindGroup(0, p2SolveBg); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 64);
+        p2Cp.end();
+
+        thizPing = 1 - prevIdx;
+      }
+
+      // Pass 3b: Decoupled Shading Pass (8x8 workgroup, 4 storage buffers)
+      const shadeCp = enc.beginComputePass({ timestampWrites: ts(7) });
+      shadeCp.setPipeline(P.pShade); shadeCp.setBindGroup(0, bgShade);
+      shadeCp.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
+      shadeCp.end();
+    } else {
+      // Item 1 standalone: Single-pass Compact 24B Seed + Deferred Shade/Clip Resolve
+      const resPipe = writeCmpGbuf
+        ? (cfgTile8 ? P.pResCompact8Cmp : P.pResCompactCmp)
+        : (cfgTile8 ? P.pResCompact8 : P.pResCompact);
+      const resBg = writeCmpGbuf
+        ? (cfgTile8 ? bgResCompact8Cmp : bgResCompactCmp)
+        : (cfgTile8 ? bgResCompact8 : bgResCompact);
+      const resCp = enc.beginComputePass({ timestampWrites: ts(3) });
+      resCp.setPipeline(resPipe); resCp.setBindGroup(0, resBg); resCp.dispatchWorkgroups(tx, ty);
+      resCp.end();
+      if (ts(7)) { const d7 = enc.beginComputePass({ timestampWrites: ts(7) }); d7.end(); }
+    }
+  }
+
+  function encodeFastThizPasses(enc, w, h, tx, ty, ts, cmpBufBg = null) {
+    if (thizNeedReset) resetThizState(tx, ty);
+    const prevIdx = thizPing;
+    // Pass 2: Phase 1 Project + 2-Pass Parallel Scan + Bin (culled against prevTileMaxZ = thizBufs[prevIdx])
+    enc.clearBuffer(visCountBuf, 0, 16);
+    enc.clearBuffer(tileCountsBuf, 0, tx * ty * 8 * 4);
+    const binCp = enc.beginComputePass({ timestampWrites: ts(2) });
+    binCp.setPipeline(P.pProj); binCp.setBindGroup(0, bgProjThiz[prevIdx]); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+    dispatchParallelScan(binCp, tx, ty);
+    binCp.setPipeline(P.pBin); binCp.setBindGroup(0, bgBinThiz[prevIdx]); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+    binCp.end();
+
+    // Pass 3: Fast 1-pass db16 Resolve + curTileMaxZ write (zero gbuf, zero csShade!)
+    const resCp = enc.beginComputePass({ timestampWrites: ts(3) });
+    if (cmpBufBg) { resCp.setPipeline(P.pResDBThizCmp); resCp.setBindGroup(0, cmpBufBg.p1); }
+    else { resCp.setPipeline(P.pResDBThiz); resCp.setBindGroup(0, bgResDBThiz[prevIdx]); }
+    resCp.dispatchWorkgroups(tx, ty);
+    resCp.end();
+
+    // Pass 5: Temporal Hi-Z Disocclusion Check + Indirect Arg Build
+    enc.clearBuffer(thizMetaBuf, 0, 16);
+    const prepCp = enc.beginComputePass({ timestampWrites: ts(5) });
+    prepCp.setPipeline(P.pThizCheck); prepCp.setBindGroup(0, bgThizCheck[prevIdx]); prepCp.dispatchWorkgroups(Math.ceil((tx * ty) / 64));
+    prepCp.setPipeline(P.pThizIndirect); prepCp.setBindGroup(0, bgThizIndirect); prepCp.dispatchWorkgroups(1);
+    prepCp.end();
+
+    // Pass 6: Indirect Phase 2 Fixup (0 workgroups when static!)
+    const p2Cp = enc.beginComputePass({ timestampWrites: ts(6) });
+    p2Cp.setPipeline(P.pThizClear); p2Cp.setBindGroup(0, bgThizClear); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 0);
+    p2Cp.setPipeline(P.pProjP2); p2Cp.setBindGroup(0, bgProjP2); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 16);
+    p2Cp.setPipeline(P.pScanBlock); p2Cp.setBindGroup(0, bgScanBlock); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 32);
+    p2Cp.setPipeline(P.pScanTop); p2Cp.setBindGroup(0, bgScanTop); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 48);
+    p2Cp.setPipeline(P.pScanAdd); p2Cp.setBindGroup(0, bgScanAdd); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 32);
+    p2Cp.setPipeline(P.pBinP2); p2Cp.setBindGroup(0, bgBinP2); p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 16);
+    if (cmpBufBg) { p2Cp.setPipeline(P.pResDBThizP2Cmp); p2Cp.setBindGroup(0, cmpBufBg.p2); }
+    else { p2Cp.setPipeline(P.pResDBThizP2); p2Cp.setBindGroup(0, bgResDBThizP2[prevIdx]); }
+    p2Cp.dispatchWorkgroupsIndirect(thizIndBuf, 64);
+    p2Cp.end();
+
+    if (ts(7)) { const d7 = enc.beginComputePass({ timestampWrites: ts(7) }); d7.end(); }
+    thizPing = 1 - prevIdx;
+  }
+
   let shadowDirty = true, lastShadowMode = -1;
   function encodeFrame(enc, w, h, L, timed = false, forceDynamic = false) {
     const viewMode = +$('viewMode').value;
@@ -1271,14 +2291,13 @@ async function start() {
         timestampWrites: ts(0),
       });
       if (isTri) {
-        rp.setPipeline(pTriSh); rp.setBindGroup(0, bgTriSh); rp.setVertexBuffer(0, triVbo); rp.draw(triVerts);
+        rp.setPipeline(P.pTriSh); rp.setBindGroup(0, bgTriSh); rp.setVertexBuffer(0, triVbo); rp.draw(triVerts);
       } else {
-        rp.setPipeline(pPktSh); rp.setBindGroup(0, bgPktSh); rp.draw(6, nPkts);
+        rp.setPipeline(P.pPktSh); rp.setBindGroup(0, bgPktSh); rp.draw(6, nPkts);
       }
       rp.end();
       shadowDirty = false;
     } else if (timed && hasTs) {
-      // Dummy zero-duration pass to keep timestamp indices consistent
       const cp = enc.beginComputePass({ timestampWrites: ts(0) }); cp.end();
     }
 
@@ -1289,24 +2308,24 @@ async function start() {
         depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
         timestampWrites: ts(1),
       });
-      rp.setPipeline(pTri); rp.setBindGroup(0, bgTri); rp.setVertexBuffer(0, triVbo); rp.draw(triVerts);
+      rp.setPipeline(P.pTri); rp.setBindGroup(0, bgTri); rp.setVertexBuffer(0, triVbo); rp.draw(triVerts);
       rp.end();
       if (timed && hasTs) {
-        for (let k = 2; k <= 5; k++) { const cp = enc.beginComputePass({ timestampWrites: ts(k) }); cp.end(); }
+        for (let k = 2; k <= 7; k++) { const cp = enc.beginComputePass({ timestampWrites: ts(k) }); cp.end(); }
       }
     } else if (viewMode === 6) {
       // Buffer view: every stored wave packet drawn as an outlined disc at its exact stored radius st!
       const giCp = enc.beginComputePass();
-      giCp.setPipeline(pGiDir); giCp.setBindGroup(0, bgGiDir); giCp.dispatchWorkgroups(Math.ceil(NK / 64));
-      giCp.setPipeline(pGiBnc); giCp.setBindGroup(0, bgGiBncAB); giCp.dispatchWorkgroups(NK);
+      giCp.setPipeline(P.pGiDir); giCp.setBindGroup(0, bgGiDir); giCp.dispatchWorkgroups(Math.ceil(NK / 64));
+      giCp.setPipeline(P.pGiBnc); giCp.setBindGroup(0, bgGiBncAB); giCp.dispatchWorkgroups(NK);
       giCp.setBindGroup(0, bgGiBncBA); giCp.dispatchWorkgroups(NK);
-      giCp.setPipeline(pGiSpr); giCp.setBindGroup(0, bgGiSprA); giCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+      giCp.setPipeline(P.pGiSpr); giCp.setBindGroup(0, bgGiSprA); giCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
       giCp.end();
       const rp = enc.beginRenderPass({
         colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0.04, g: 0.06, b: 0.10, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
         depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
       });
-      rp.setPipeline(pDiscs); rp.setBindGroup(0, bgDiscs); rp.draw(6, nPkts);
+      rp.setPipeline(P.pDiscs); rp.setBindGroup(0, bgDiscs); rp.draw(6, nPkts);
       rp.end();
     } else {
       // Pass 1: Live Wave-Packet GI — 1-Bounce truly runs 1 bounce dispatch; Multi-Bounce runs 2 bounce dispatches!
@@ -1314,31 +2333,63 @@ async function start() {
       const twoBounce = viewMode !== 1;
       const giCp = enc.beginComputePass({ timestampWrites: ts(1) });
       if (runGi) {
-        giCp.setPipeline(pGiDir); giCp.setBindGroup(0, bgGiDir); giCp.dispatchWorkgroups(Math.ceil(NK / 64));
-        giCp.setPipeline(pGiBnc);
+        giCp.setPipeline(P.pGiDir); giCp.setBindGroup(0, bgGiDir); giCp.dispatchWorkgroups(Math.ceil(NK / 64));
+        giCp.setPipeline(P.pGiBnc);
         giCp.setBindGroup(0, bgGiBncAB); giCp.dispatchWorkgroups(NK);
         if (twoBounce) {
           giCp.setBindGroup(0, bgGiBncBA); giCp.dispatchWorkgroups(NK);
-          giCp.setPipeline(pGiSpr); giCp.setBindGroup(0, bgGiSprA); giCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+          giCp.setPipeline(P.pGiSpr); giCp.setBindGroup(0, bgGiSprA); giCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
         } else {
-          giCp.setPipeline(pGiSpr); giCp.setBindGroup(0, bgGiSprB); giCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+          giCp.setPipeline(P.pGiSpr); giCp.setBindGroup(0, bgGiSprB); giCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
         }
       }
       giCp.end();
 
-      // Pass 2: Project + Scan + Bin
-      enc.clearBuffer(visCountBuf, 0, 16);
-      enc.clearBuffer(tileCountsBuf, 0, tx * ty * 4);
-      const binCp = enc.beginComputePass({ timestampWrites: ts(2) });
-      binCp.setPipeline(pProj); binCp.setBindGroup(0, bgProj); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
-      binCp.setPipeline(pScan); binCp.setBindGroup(0, bgScan); binCp.dispatchWorkgroups(1);
-      binCp.setPipeline(pBin);  binCp.setBindGroup(0, bgBin);  binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
-      binCp.end();
+      const useLayerRes = cfgFallthrough || cfgAlphaSky || cfgHashedAlpha;
+      const useCompactPath = cfgCompact && cfgDepthBuckets && !useLayerRes;
+      const useFastThiz = cfgThiz && !useCompactPath && cfgDepthBuckets && !useLayerRes && !cfgTile8 && !cfgMls;
+      if (useCompactPath) {
+        encodeCompactResolvePasses(enc, w, h, tx, ty, ts, false);
+      } else if (useFastThiz) {
+        encodeFastThizPasses(enc, w, h, tx, ty, ts, null);
+      } else {
+        // Legacy path: Optional Half-Res Conservative Hi-Z + Project/Scan/Bin + Single-Pass Resolve
+        if (cfgHiz) {
+          const hp = enc.beginRenderPass({
+            colorAttachments: [],
+            depthStencilAttachment: { view: hizDepthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+            timestampWrites: ts(5),
+          });
+          hp.setPipeline(P.pHizRaster); hp.setBindGroup(0, bgHizRaster); hp.draw(6, nPkts);
+          hp.end();
+          const hr = enc.beginComputePass({ timestampWrites: ts(6) });
+          hr.setPipeline(P.pHizReduce); hr.setBindGroup(0, bgHizReduce); hr.dispatchWorkgroups(tx, ty);
+          hr.end();
+        } else if (timed && hasTs) {
+          const d5 = enc.beginComputePass({ timestampWrites: ts(5) }); d5.end();
+          const d6 = enc.beginComputePass({ timestampWrites: ts(6) }); d6.end();
+        }
 
-      // Pass 3: 16x16 Wave-Packet Tile Resolve
-      const resCp = enc.beginComputePass({ timestampWrites: ts(3) });
-      resCp.setPipeline(pRes); resCp.setBindGroup(0, bgRes); resCp.dispatchWorkgroups(tx, ty);
-      resCp.end();
+        enc.clearBuffer(visCountBuf, 0, 16);
+        enc.clearBuffer(tileCountsBuf, 0, tx * ty * (cfgDepthBuckets ? 8 : 1) * 4);
+        const binCp = enc.beginComputePass({ timestampWrites: ts(2) });
+        binCp.setPipeline(P.pProj); binCp.setBindGroup(0, bgProj); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+        dispatchParallelScan(binCp, tx, ty);
+        binCp.setPipeline(P.pBin);  binCp.setBindGroup(0, bgBin);  binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+        binCp.end();
+
+        const resCp = enc.beginComputePass({ timestampWrites: ts(3) });
+        if (useLayerRes) { resCp.setPipeline(P.pResLayers); resCp.setBindGroup(0, bgResLayers); }
+        else if (cfgTile8 && cfgDepthBuckets && cfgMls) { resCp.setPipeline(P.pResDB8Mls); resCp.setBindGroup(0, bgResDB8Mls); }
+        else if (cfgTile8 && cfgDepthBuckets) { resCp.setPipeline(P.pResDB8); resCp.setBindGroup(0, bgResDB8); }
+        else if (cfgDepthBuckets && cfgMls) { resCp.setPipeline(P.pResDBMls); resCp.setBindGroup(0, bgResDBMls); }
+        else if (cfgDepthBuckets) { resCp.setPipeline(P.pResDB); resCp.setBindGroup(0, bgResDB); }
+        else { resCp.setPipeline(P.pRes); resCp.setBindGroup(0, bgRes); }
+        resCp.dispatchWorkgroups(tx, ty);
+        resCp.end();
+
+        if (timed && hasTs) { const d7 = enc.beginComputePass({ timestampWrites: ts(7) }); d7.end(); }
+      }
 
       // Pass 4: Blit (or Split: Left=Triangles Direct | Right=Wave Packets GI + 2px divider!)
       if (viewMode === 7) {
@@ -1346,26 +2397,26 @@ async function start() {
           colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0.25, g: 0.45, b: 0.78, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
           depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
         });
-        tp.setPipeline(pTri); tp.setBindGroup(0, bgTri); tp.setVertexBuffer(0, triVbo); tp.draw(triVerts);
+        tp.setPipeline(P.pTri); tp.setBindGroup(0, bgTri); tp.setVertexBuffer(0, triVbo); tp.draw(triVerts);
         tp.end();
         const sp = enc.beginRenderPass({
           colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'load', storeOp: 'store' }],
         });
-        sp.setPipeline(pSplitBlit); sp.setBindGroup(0, bgSplitBlit); sp.draw(3);
+        sp.setPipeline(P.pSplitBlit); sp.setBindGroup(0, bgSplitBlit); sp.draw(3);
         sp.end();
       } else {
         const bp = enc.beginRenderPass({
           colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
           timestampWrites: ts(4),
         });
-        bp.setPipeline(pBlit); bp.setBindGroup(0, bgBlit); bp.draw(3);
+        bp.setPipeline(P.pBlit); bp.setBindGroup(0, bgBlit); bp.draw(3);
         bp.end();
       }
     }
 
     if (timed && hasTs) {
-      enc.resolveQuerySet(tsSet, 0, 10, tsResolve, 0);
-      enc.copyBufferToBuffer(tsResolve, 0, tsRead, 0, 10 * 8);
+      enc.resolveQuerySet(tsSet, 0, 16, tsResolve, 0);
+      enc.copyBufferToBuffer(tsResolve, 0, tsRead, 0, 16 * 8);
     }
     frameIdx++;
   }
@@ -1373,9 +2424,10 @@ async function start() {
   // Batched GPU timestamp benchmark (40 frames median)
   async function bench(w = 1280, h = 800, n = 40) {
     ensureScreen(w, h);
+    await ensurePipelines(getNeededPipeNames(+$('viewMode').value));
     const L = computeLighting(time);
-    const rec = { sh: [], gi: [], bin: [], res: [], blit: [], tot: [] };
-    // Warm up 6 frames
+    const rec = { sh: [], gi: [], hiz: [], bin: [], solve: [], shade: [], res: [], blit: [], tot: [] };
+    // Warm up 6 frames (also populates Temporal Hi-Z steady state)
     for (let i = 0; i < 6; i++) {
       const enc = device.createCommandEncoder();
       encodeFrame(enc, w, h, L, false, true);
@@ -1392,13 +2444,20 @@ async function start() {
         const q = new BigInt64Array(tsRead.getMappedRange().slice(0));
         tsRead.unmap();
         const ms = k => Number(q[k*2 + 1] - q[k*2]) * 1e-6;
-        const sh = ms(0), gi = ms(1), bin = ms(2), res = ms(3), blit = ms(4);
-        rec.sh.push(sh); rec.gi.push(gi); rec.bin.push(bin); rec.res.push(res); rec.blit.push(blit);
-        rec.tot.push(+$('viewMode').value === 5 ? sh + gi : sh + gi + bin + res + blit);
+        const sh = ms(0), gi = ms(1), bin = ms(2), solve = ms(3), blit = ms(4), hiz = ms(5) + ms(6), shade = ms(7);
+        const res = solve + shade;
+        rec.sh.push(sh); rec.gi.push(gi); rec.hiz.push(hiz); rec.bin.push(bin);
+        rec.solve.push(solve); rec.shade.push(shade); rec.res.push(res); rec.blit.push(blit);
+        rec.tot.push(+$('viewMode').value === 5 ? sh + gi : sh + gi + hiz + bin + res + blit);
       }
     }
     const med = a => { const s = [...a].sort((x, y) => x - y); return +(s[s.length >> 1] || 0).toFixed(3); };
-    return { w, h, n, viewMode: +$('viewMode').value, nPkts, nTris: soup.nT, NK, shadowMs: med(rec.sh), giMs: med(rec.gi), binMs: med(rec.bin), resolveMs: med(rec.res), blitMs: med(rec.blit), totalMs: med(rec.tot) };
+    return {
+      w, h, n, viewMode: +$('viewMode').value, nPkts, nTris: soup.nT, NK,
+      shadowMs: med(rec.sh), giMs: med(rec.gi), hizMs: med(rec.hiz), binMs: med(rec.bin),
+      solveMs: med(rec.solve), shadeMs: med(rec.shade), resolveMs: med(rec.res),
+      blitMs: med(rec.blit), totalMs: med(rec.tot),
+    };
   }
 
   // Controls & input
@@ -1438,16 +2497,19 @@ async function start() {
     pausedLoop = false;
   });
 
+  buildBreakdownMs.total = Math.round(performance.now() - tLoad0);
   // Expose programmatic API for verification & benchmarks
   window.sponza = {
     ready: true,
-    nPkts, nTris: soup.nT, NK, buildMs: Math.round(performance.now() - tLoad0),
+    nPkts, nTris: soup.nT, NK, buildMs: buildBreakdownMs.total, buildBreakdownMs,
+    get gbufBytes() { return gbuf ? gbufW * gbufH * 24 : 0; },
     setView(m) { $('viewMode').value = String(m); giResetCount = 3; },
     setPreset(p) { applyPreset(p); },
     setSun(elev, azim) { $('sunElev').value = elev; $('sunAzim').value = azim; $('sunElevV').textContent = elev + '°'; $('sunAzimV').textContent = azim + '°'; giResetCount = 3; shadowDirty = true; },
     setLanterns(on, anim) { $('lanterns').checked = !!on; if (anim !== undefined) $('animLan').checked = !!anim; giResetCount = 3; },
-    stepFrames(n = 20, w = 1280, h = 800) {
+    async stepFrames(n = 20, w = 1280, h = 800) {
       ensureScreen(w, h);
+      await ensurePipelines(getNeededPipeNames(+$('viewMode').value));
       for (let i = 0; i < n; i++) {
         const enc = device.createCommandEncoder();
         encodeFrame(enc, w, h, computeLighting(time), false, i === 0);
@@ -1457,6 +2519,7 @@ async function start() {
     },
     async benchGi32(twoBounce = true, repeats = 32, trials = 10) {
       if (!hasTs) return null;
+      await ensurePipelines(['pGiDir', 'pGiBnc', 'pGiSpr']);
       const L = computeLighting(time);
       writeUniforms(1280, 800, L, false);
       const times = [];
@@ -1464,13 +2527,13 @@ async function start() {
         const enc = device.createCommandEncoder();
         const cp = enc.beginComputePass({ timestampWrites: { querySet: tsSet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } });
         for (let r = 0; r < repeats; r++) {
-          cp.setPipeline(pGiDir); cp.setBindGroup(0, bgGiDir); cp.dispatchWorkgroups(Math.ceil(NK / 64));
-          cp.setPipeline(pGiBnc); cp.setBindGroup(0, bgGiBncAB); cp.dispatchWorkgroups(NK);
+          cp.setPipeline(P.pGiDir); cp.setBindGroup(0, bgGiDir); cp.dispatchWorkgroups(Math.ceil(NK / 64));
+          cp.setPipeline(P.pGiBnc); cp.setBindGroup(0, bgGiBncAB); cp.dispatchWorkgroups(NK);
           if (twoBounce) {
             cp.setBindGroup(0, bgGiBncBA); cp.dispatchWorkgroups(NK);
-            cp.setPipeline(pGiSpr); cp.setBindGroup(0, bgGiSprA); cp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+            cp.setPipeline(P.pGiSpr); cp.setBindGroup(0, bgGiSprA); cp.dispatchWorkgroups(Math.ceil(nPkts / 64));
           } else {
-            cp.setPipeline(pGiSpr); cp.setBindGroup(0, bgGiSprB); cp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+            cp.setPipeline(P.pGiSpr); cp.setBindGroup(0, bgGiSprB); cp.dispatchWorkgroups(Math.ceil(nPkts / 64));
           }
         }
         cp.end();
@@ -1506,31 +2569,72 @@ async function start() {
       if (opts.dsFix !== undefined) cfgDsFix = !!opts.dsFix;
       if (opts.fallthrough !== undefined) cfgFallthrough = !!opts.fallthrough;
       if (opts.hashedAlpha !== undefined) cfgHashedAlpha = !!opts.hashedAlpha;
+      if (opts.depthBuckets !== undefined) cfgDepthBuckets = !!opts.depthBuckets;
+      if (opts.hiz !== undefined) cfgHiz = !!opts.hiz;
+      const prevTile8 = cfgTile8;
+      if (opts.tile8 !== undefined) cfgTile8 = !!opts.tile8;
+      if (opts.mls !== undefined) cfgMls = !!opts.mls;
+      if (opts.compact !== undefined) cfgCompact = !!opts.compact;
+      if (opts.split !== undefined) cfgSplit = !!opts.split;
+      if (opts.thiz !== undefined) cfgThiz = !!opts.thiz;
+      if (opts.curved !== undefined) cfgCurved = !!opts.curved;
+      // Enforce consistent Track 1 dependency hierarchy (thiz works on BOTH 1-pass db16 AND compact+split!)
+      if (opts.curved === true) { cfgSplit = true; cfgCompact = true; cfgDepthBuckets = true; }
+      if (opts.split === true) { cfgCompact = true; cfgDepthBuckets = true; }
+      if (opts.compact === true && opts.depthBuckets === undefined) { cfgDepthBuckets = true; }
+      if (opts.compact === false) { cfgSplit = false; cfgCurved = false; }
+      if (opts.split === false) { cfgCurved = false; }
+      if (opts.thiz === true) { cfgDepthBuckets = true; cfgHiz = false; if (cfgCompact) cfgSplit = true; }
+      if (opts.thiz !== undefined || opts.compact !== undefined || opts.split !== undefined || opts.tile8 !== undefined || opts.mls !== undefined || opts.depthBuckets !== undefined || cfgTile8 !== prevTile8) thizNeedReset = true;
+      if (cfgSplit && curW > 0 && curH > 0) ensureGbuf(curW, curH);
+      else if (!cfgSplit && gbuf) freeGbuf();
       const wantAdap = opts.adaptive !== undefined ? !!opts.adaptive : cfgAdaptive;
       const wantClips = opts.clipSeed !== undefined ? !!opts.clipSeed : cfgClipSeed;
       const wantFloor = opts.stFloor !== undefined ? +opts.stFloor : cfgStFloor;
       const wantCap = opts.alphaDistCap !== undefined ? !!opts.alphaDistCap : cfgAlphaDistCap;
-      const needMount = (wantAdap !== cfgAdaptive) || (wantClips !== cfgClipSeed) || (wantFloor !== cfgStFloor) || (wantCap !== cfgAlphaDistCap);
+      const wantAniso = opts.aniso !== undefined ? !!opts.aniso : cfgAniso;
+      const needMount = (wantAdap !== cfgAdaptive) || (wantClips !== cfgClipSeed) || (wantFloor !== cfgStFloor) || (wantCap !== cfgAlphaDistCap) || (wantAniso !== cfgAniso);
       cfgClipSeed = wantClips;
-      if (needMount) return mountPacketSet(wantAdap, wantClips, wantFloor, wantCap);
+      let mountInfo = { nPkts };
+      if (needMount) mountInfo = mountPacketSet(wantAdap, wantClips, wantFloor, wantCap, wantAniso);
+      else if (cfgCurved) ensureCurvBuffers();
       shadowDirty = true;
-      return { nPkts };
+      return cfgCurved ? { ...mountInfo, curv: lastCurvMeta } : mountInfo;
     },
     async compare(preset = 'courtyard', opts = {}) {
+      const prevPaused = pausedLoop;
       pausedLoop = true;
       const w = opts.w || 1280, h = opts.h || 800;
       const savedView = $('viewMode').value;
       const savedPreset = $('preset').value;
       const savedLan = $('lanterns').checked;
       const savedAnim = $('animLan').checked;
-      const savedFix = { discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed, adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough, hashedAlpha: cfgHashedAlpha };
+      const savedFix = {
+        discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed,
+        adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough,
+        hashedAlpha: cfgHashedAlpha, depthBuckets: cfgDepthBuckets, hiz: cfgHiz, aniso: cfgAniso,
+        tile8: cfgTile8, mls: cfgMls, compact: cfgCompact, split: cfgSplit, thiz: cfgThiz, curved: cfgCurved,
+      };
+      try {
       if (opts.lanterns !== undefined) $('lanterns').checked = !!opts.lanterns;
       $('animLan').checked = false;
-      if (opts.discMul !== undefined || opts.stFloor !== undefined || opts.alphaSky !== undefined || opts.clipSeed !== undefined || opts.adaptive !== undefined || opts.dsFix !== undefined || opts.alphaDistCap !== undefined || opts.fallthrough !== undefined || opts.hashedAlpha !== undefined) {
-        window.sponza.setFix(opts);
-      }
+      const fixKeys = ['discMul', 'stFloor', 'alphaSky', 'clipSeed', 'adaptive', 'dsFix', 'alphaDistCap', 'fallthrough', 'hashedAlpha', 'depthBuckets', 'hiz', 'aniso', 'tile8', 'mls', 'compact', 'split', 'thiz', 'curved'];
+      if (fixKeys.some(k => opts[k] !== undefined)) window.sponza.setFix(opts);
       applyPreset(preset);
       ensureScreen(w, h);
+      const useLayerRes = cfgFallthrough || cfgAlphaSky || cfgHashedAlpha;
+      const useCompactPath = cfgCompact && cfgDepthBuckets && !useLayerRes;
+      const useFastThiz = cfgThiz && !useCompactPath && cfgDepthBuckets && !useLayerRes && !cfgTile8 && !cfgMls;
+      const needCmpPipes = [...getNeededPipeNames(2), 'pTriSh', 'pTriCmp'];
+      if (useCompactPath && !cfgSplit) needCmpPipes.push(cfgTile8 ? 'pResCompact8Cmp' : 'pResCompactCmp');
+      if (useFastThiz) needCmpPipes.push('pResDBThizCmp', 'pResDBThizP2Cmp');
+      if (!useCompactPath && !useFastThiz) {
+        if (cfgMls) needCmpPipes.push(cfgTile8 ? 'pResCmp8Mls' : 'pResCmpMls');
+        else needCmpPipes.push(cfgTile8 ? 'pResCmp8' : 'pResCmp');
+      }
+      if (useCompactPath) ensureGbuf(w, h);
+      await ensurePipelines(needCmpPipes);
+
       const L = computeLighting(1.3);
       const nPx = w * h;
       const bpr4 = (w * 4 + 255) & ~255;
@@ -1539,24 +2643,9 @@ async function start() {
       // Offscreen targets & readback buffers (created per compare call, destroyed at end)
       const triColTex = device.createTexture({ size: [w, h], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
       const triInfoTex = device.createTexture({ size: [w, h], format: 'rgba32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
-      const cmpWorkBuf = mkBuf(nPx * 32, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
-      const tileStatsBuf = mkBuf(64, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
-      const bgResCmp = device.createBindGroup({ layout: pResCmp.getBindGroupLayout(0), entries: [
-        { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projEvalBuf } },
-        { binding: 2, resource: { buffer: projClipBuf } }, { binding: 3, resource: { buffer: tileOffsetsBuf } },
-        { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: outTex.createView() },
-        { binding: 6, resource: shadowView }, { binding: 7, resource: shadowSmp },
-        { binding: 8, resource: { buffer: pktUvBuf } }, { binding: 9, resource: atlasView },
-        { binding: 10, resource: atlasSmp }, { binding: 11, resource: { buffer: surfelBuf } },
-        { binding: 12, resource: { buffer: giCellBuf } }, { binding: 13, resource: { buffer: giCellIdxBuf } },
-        { binding: 14, resource: { buffer: cmpWorkBuf } }, { binding: 15, resource: { buffer: tileStatsBuf } },
-      ] });
-
       const readTriCol = mkBuf(bpr4 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
       const readTriInfo = mkBuf(bpr16 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
       const readPktCol = mkBuf(bpr4 * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-      const readCmpWork = mkBuf(nPx * 32, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-      const readTileStats = mkBuf(64, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
 
       // 1. Render Triangle Direct Reference (view 5) with triangle shadow map
       $('viewMode').value = '5';
@@ -1565,40 +2654,146 @@ async function start() {
         const enc = device.createCommandEncoder();
         if ($('shadows').checked) {
           const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
-          sp.setPipeline(pTriSh); sp.setBindGroup(0, bgTriSh); sp.setVertexBuffer(0, triVbo); sp.draw(triVerts); sp.end();
+          sp.setPipeline(P.pTriSh); sp.setBindGroup(0, bgTriSh); sp.setVertexBuffer(0, triVbo); sp.draw(triVerts); sp.end();
         }
         const rp = enc.beginRenderPass({
           colorAttachments: [
             { view: triColTex.createView(), clearValue: { r: 0.25, g: 0.45, b: 0.78, a: 1 }, loadOp: 'clear', storeOp: 'store' },
-            { view: triInfoTex.createView(), clearValue: { r: 80.0, g: -1.0, b: 0.0, a: 0.0 }, loadOp: 'clear', storeOp: 'store' },
+            { view: triInfoTex.createView(), clearValue: { r: 80.0, g: 0.0, b: 0.0, a: 0.0 }, loadOp: 'clear', storeOp: 'store' },
           ],
           depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
         });
-        rp.setPipeline(pTriCmp); rp.setBindGroup(0, bgTriCmp); rp.setVertexBuffer(0, triVbo); rp.draw(triVerts); rp.end();
+        rp.setPipeline(P.pTriCmp); rp.setBindGroup(0, bgTriCmp); rp.setVertexBuffer(0, triVbo); rp.draw(triVerts); rp.end();
         enc.copyTextureToBuffer({ texture: triColTex }, { buffer: readTriCol, bytesPerRow: bpr4 }, [w, h]);
         enc.copyTextureToBuffer({ texture: triInfoTex }, { buffer: readTriInfo, bytesPerRow: bpr16 }, [w, h]);
         device.queue.submit([enc.finish()]);
       }
 
-      // 2. Render Wave-Packet Direct (view 2) with packet shadow map + instrumented work counters
+      // 2. Render Wave-Packet Direct (view 2) with packet shadow map
       $('viewMode').value = '2';
-      const { tx, ty } = writeUniforms(w, h, L, false);
-      {
+      let cmpWorkBuf = null, cmpFastBuf = null, tileStatsBuf = null;
+      let readCmpWork = null, readCmpFast = null, readTileStats = null, readGbuf = null, readStats = null, readDisocc = null;
+      if (useCompactPath) {
+        readGbuf = mkBuf(nPx * 24, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        readStats = mkBuf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        readDisocc = mkBuf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        // Optional Temporal Hi-Z warmup (or testDisocc: prime from a DIFFERENT preset then jump to target preset to test Phase 2 disocclusion!)
+        if (cfgThiz && cfgSplit) {
+          if (opts.testDisoccFrom) {
+            applyPreset(opts.testDisoccFrom);
+            const { tx: tx0, ty: ty0 } = writeUniforms(w, h, L, false);
+            resetThizState(tx0, ty0);
+            const enc0 = device.createCommandEncoder();
+            encodeCompactResolvePasses(enc0, w, h, tx0, ty0, () => undefined, false);
+            device.queue.submit([enc0.finish()]);
+            applyPreset(preset);
+          } else {
+            const { tx: tx0, ty: ty0 } = writeUniforms(w, h, L, false);
+            resetThizState(tx0, ty0);
+            const enc0 = device.createCommandEncoder();
+            encodeCompactResolvePasses(enc0, w, h, tx0, ty0, () => undefined, false);
+            device.queue.submit([enc0.finish()]);
+          }
+        }
+        const { tx, ty } = writeUniforms(w, h, L, false);
         const enc = device.createCommandEncoder();
         if ($('shadows').checked) {
           const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
-          sp.setPipeline(pPktSh); sp.setBindGroup(0, bgPktSh); sp.draw(6, nPkts); sp.end();
+          sp.setPipeline(P.pPktSh); sp.setBindGroup(0, bgPktSh); sp.draw(6, nPkts); sp.end();
+        }
+        encodeCompactResolvePasses(enc, w, h, tx, ty, () => undefined, !cfgSplit);
+        enc.copyTextureToBuffer({ texture: outTex }, { buffer: readPktCol, bytesPerRow: bpr4 }, [w, h]);
+        enc.copyBufferToBuffer(gbuf, 0, readGbuf, 0, nPx * 24);
+        enc.copyBufferToBuffer(statsBuf, 0, readStats, 0, 16);
+        enc.copyBufferToBuffer(thizMetaBuf, 0, readDisocc, 0, 16);
+        device.queue.submit([enc.finish()]);
+      } else if (useFastThiz) {
+        cmpFastBuf = mkBuf(nPx * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+        readCmpFast = mkBuf(nPx * 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        readStats = mkBuf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        readDisocc = mkBuf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        // Prime prevTileMaxZ (either from a DIFFERENT preset to test Phase 2 disocclusion or from the same preset to verify 0 static false-positives!)
+        if (opts.testDisoccFrom) {
+          applyPreset(opts.testDisoccFrom);
+          const { tx: tx0, ty: ty0 } = writeUniforms(w, h, L, false);
+          resetThizState(tx0, ty0);
+          const enc0 = device.createCommandEncoder();
+          encodeFastThizPasses(enc0, w, h, tx0, ty0, () => undefined, null);
+          device.queue.submit([enc0.finish()]);
+          applyPreset(preset);
+        } else {
+          const { tx: tx0, ty: ty0 } = writeUniforms(w, h, L, false);
+          resetThizState(tx0, ty0);
+          const enc0 = device.createCommandEncoder();
+          encodeFastThizPasses(enc0, w, h, tx0, ty0, () => undefined, null);
+          device.queue.submit([enc0.finish()]);
+        }
+        const { tx, ty } = writeUniforms(w, h, L, false);
+        const curZBuf = thizBufs[1 - thizPing];
+        const cmpFastEntries = [
+          { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projEvalBuf } },
+          { binding: 2, resource: { buffer: projClipBuf } }, { binding: 3, resource: { buffer: tileOffsetsBuf } },
+          { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: outTex.createView() },
+          { binding: 6, resource: shadowView }, { binding: 7, resource: shadowSmp },
+          { binding: 8, resource: { buffer: pktUvBuf } }, { binding: 9, resource: atlasView },
+          { binding: 10, resource: atlasSmp }, { binding: 11, resource: { buffer: surfelBuf } },
+          { binding: 12, resource: { buffer: giCellBuf } }, { binding: 13, resource: { buffer: giCellIdxBuf } },
+          { binding: 14, resource: { buffer: curZBuf } }, { binding: 15, resource: { buffer: cmpFastBuf } },
+        ];
+        const cmpBufBg = {
+          p1: device.createBindGroup({ layout: P.pResDBThizCmp.getBindGroupLayout(0), entries: cmpFastEntries }),
+          p2: device.createBindGroup({ layout: P.pResDBThizP2Cmp.getBindGroupLayout(0), entries: cmpFastEntries }),
+        };
+        const enc = device.createCommandEncoder();
+        if ($('shadows').checked) {
+          const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
+          sp.setPipeline(P.pPktSh); sp.setBindGroup(0, bgPktSh); sp.draw(6, nPkts); sp.end();
+        }
+        encodeFastThizPasses(enc, w, h, tx, ty, () => undefined, cmpBufBg);
+        enc.copyTextureToBuffer({ texture: outTex }, { buffer: readPktCol, bytesPerRow: bpr4 }, [w, h]);
+        enc.copyBufferToBuffer(cmpFastBuf, 0, readCmpFast, 0, nPx * 16);
+        enc.copyBufferToBuffer(statsBuf, 0, readStats, 0, 16);
+        enc.copyBufferToBuffer(thizMetaBuf, 0, readDisocc, 0, 16);
+        device.queue.submit([enc.finish()]);
+      } else {
+        cmpWorkBuf = mkBuf(nPx * 32, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+        tileStatsBuf = mkBuf(64, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+        const cmpPipe = cfgMls ? (cfgTile8 ? P.pResCmp8Mls : P.pResCmpMls) : (cfgTile8 ? P.pResCmp8 : P.pResCmp);
+        const bgResCmp = device.createBindGroup({ layout: cmpPipe.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projEvalBuf } },
+          { binding: 2, resource: { buffer: projClipBuf } }, { binding: 3, resource: { buffer: tileOffsetsBuf } },
+          { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: outTex.createView() },
+          { binding: 6, resource: shadowView }, { binding: 7, resource: shadowSmp },
+          { binding: 8, resource: { buffer: pktUvBuf } }, { binding: 9, resource: atlasView },
+          { binding: 10, resource: atlasSmp }, { binding: 11, resource: { buffer: surfelBuf } },
+          { binding: 12, resource: { buffer: giCellBuf } }, { binding: 13, resource: { buffer: giCellIdxBuf } },
+          { binding: 14, resource: { buffer: cmpWorkBuf } }, { binding: 15, resource: { buffer: tileStatsBuf } },
+        ] });
+        readCmpWork = mkBuf(nPx * 32, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        readTileStats = mkBuf(64, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+
+        const { tx, ty } = writeUniforms(w, h, L, false);
+        const enc = device.createCommandEncoder();
+        if ($('shadows').checked) {
+          const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
+          sp.setPipeline(P.pPktSh); sp.setBindGroup(0, bgPktSh); sp.draw(6, nPkts); sp.end();
+        }
+        if (cfgHiz) {
+          const hp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: hizDepthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
+          hp.setPipeline(P.pHizRaster); hp.setBindGroup(0, bgHizRaster); hp.draw(6, nPkts); hp.end();
+          const hr = enc.beginComputePass();
+          hr.setPipeline(P.pHizReduce); hr.setBindGroup(0, bgHizReduce); hr.dispatchWorkgroups(tx, ty); hr.end();
         }
         enc.clearBuffer(visCountBuf, 0, 16);
-        enc.clearBuffer(tileCountsBuf, 0, tx * ty * 4);
+        enc.clearBuffer(tileCountsBuf, 0, tx * ty * (cfgDepthBuckets ? 8 : 1) * 4);
         enc.clearBuffer(tileStatsBuf, 0, 64);
         const binCp = enc.beginComputePass();
-        binCp.setPipeline(pProj); binCp.setBindGroup(0, bgProj); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
-        binCp.setPipeline(pScan); binCp.setBindGroup(0, bgScan); binCp.dispatchWorkgroups(1);
-        binCp.setPipeline(pBin);  binCp.setBindGroup(0, bgBin);  binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+        binCp.setPipeline(P.pProj); binCp.setBindGroup(0, bgProj); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+        dispatchParallelScan(binCp, tx, ty);
+        binCp.setPipeline(P.pBin);  binCp.setBindGroup(0, bgBin);  binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
         binCp.end();
         const resCp = enc.beginComputePass();
-        resCp.setPipeline(pResCmp); resCp.setBindGroup(0, bgResCmp); resCp.dispatchWorkgroups(tx, ty);
+        resCp.setPipeline(cmpPipe); resCp.setBindGroup(0, bgResCmp); resCp.dispatchWorkgroups(tx, ty);
         resCp.end();
         enc.copyTextureToBuffer({ texture: outTex }, { buffer: readPktCol, bytesPerRow: bpr4 }, [w, h]);
         enc.copyBufferToBuffer(cmpWorkBuf, 0, readCmpWork, 0, nPx * 32);
@@ -1606,32 +2801,59 @@ async function start() {
         device.queue.submit([enc.finish()]);
       }
 
-      // 3. Time the actual uninstrumented direct-only packet path (default pRes) for GPU ms
+      // 3. Time the actual uninstrumented direct-only packet path for GPU ms
       const timedRun = opts.skipBench ? null : await bench(w, h, 24);
 
-      await Promise.all([
-        readTriCol.mapAsync(GPUMapMode.READ), readTriInfo.mapAsync(GPUMapMode.READ),
-        readPktCol.mapAsync(GPUMapMode.READ), readCmpWork.mapAsync(GPUMapMode.READ),
-        readTileStats.mapAsync(GPUMapMode.READ),
-      ]);
+      const mapList = [readTriCol.mapAsync(GPUMapMode.READ), readTriInfo.mapAsync(GPUMapMode.READ), readPktCol.mapAsync(GPUMapMode.READ)];
+      if (useCompactPath) mapList.push(readGbuf.mapAsync(GPUMapMode.READ), readStats.mapAsync(GPUMapMode.READ), readDisocc.mapAsync(GPUMapMode.READ));
+      else if (useFastThiz) mapList.push(readCmpFast.mapAsync(GPUMapMode.READ), readStats.mapAsync(GPUMapMode.READ), readDisocc.mapAsync(GPUMapMode.READ));
+      else mapList.push(readCmpWork.mapAsync(GPUMapMode.READ), readTileStats.mapAsync(GPUMapMode.READ));
+      await Promise.all(mapList);
+
       const triCol = new Uint8Array(readTriCol.getMappedRange().slice(0));
       const triInfo = new Float32Array(readTriInfo.getMappedRange().slice(0));
       const pktCol = new Uint8Array(readPktCol.getMappedRange().slice(0));
-      const cwU32 = new Uint32Array(readCmpWork.getMappedRange().slice(0));
-      const cwF32 = new Float32Array(cwU32.buffer);
-      const tStats = new Uint32Array(readTileStats.getMappedRange().slice(0));
-      readTriCol.unmap(); readTriInfo.unmap(); readPktCol.unmap(); readCmpWork.unmap(); readTileStats.unmap();
-
-      triColTex.destroy(); triInfoTex.destroy(); cmpWorkBuf.destroy(); tileStatsBuf.destroy();
-      readTriCol.destroy(); readTriInfo.destroy(); readPktCol.destroy(); readCmpWork.destroy(); readTileStats.destroy();
+      let cwU32 = null, cwF32 = null, cfU32 = null, cfF32 = null, tStats = null, gF32 = null, gU16 = null, compactRefs = 0, disoccTiles = 0;
+      if (useCompactPath) {
+        const gRaw = readGbuf.getMappedRange().slice(0);
+        gF32 = new Float32Array(gRaw);
+        gU16 = new Uint16Array(gRaw);
+        compactRefs = new Uint32Array(readStats.getMappedRange().slice(0))[1] || 0;
+        disoccTiles = (cfgThiz && cfgSplit) ? (new Uint32Array(readDisocc.getMappedRange().slice(0))[0] || 0) : 0;
+        readGbuf.unmap(); readStats.unmap(); readDisocc.unmap();
+        readGbuf.destroy(); readStats.destroy(); readDisocc.destroy();
+      } else if (useFastThiz) {
+        cfU32 = new Uint32Array(readCmpFast.getMappedRange().slice(0));
+        cfF32 = new Float32Array(cfU32.buffer);
+        compactRefs = new Uint32Array(readStats.getMappedRange().slice(0))[1] || 0;
+        disoccTiles = new Uint32Array(readDisocc.getMappedRange().slice(0))[0] || 0;
+        readCmpFast.unmap(); readStats.unmap(); readDisocc.unmap();
+        cmpFastBuf.destroy(); readCmpFast.destroy(); readStats.destroy(); readDisocc.destroy();
+      } else {
+        cwU32 = new Uint32Array(readCmpWork.getMappedRange().slice(0));
+        cwF32 = new Float32Array(cwU32.buffer);
+        tStats = new Uint32Array(readTileStats.getMappedRange().slice(0));
+        readCmpWork.unmap(); readTileStats.unmap();
+        cmpWorkBuf.destroy(); tileStatsBuf.destroy(); readCmpWork.destroy(); readTileStats.destroy();
+      }
+      readTriCol.unmap(); readTriInfo.unmap(); readPktCol.unmap();
+      triColTex.destroy(); triInfoTex.destroy();
+      readTriCol.destroy(); readTriInfo.destroy(); readPktCol.destroy();
 
       // Score pixels
       let nOver = 0, nOverMasked = 0, nOverDs = 0, nOverOther = 0;
+      let nOverSky = 0, nOverFront = 0, nOverSameSurf = 0, nOverDiffSurf = 0;
+      let nOverTriMask = 0, nOverTriDs = 0, nOverTriOther = 0;
+      let nOverLt02 = 0, nOver02to1 = 0, nOverGt1 = 0, sumOverDelta = 0, sumOverPktT = 0, sumOverTriT = 0;
       let nHole = 0, nHoleMasked = 0, nHoleDs = 0, nHoleOther = 0;
       let nMatch = 0, nBothSky = 0, nTriHit = 0;
       let sumD2 = 0, sumRelD2 = 0, sumC2 = 0;
-      const inTileArr = new Uint32Array(nPx), seedTestArr = new Uint32Array(nPx), seedFrontArr = new Uint32Array(nPx);
-      const passDistArr = new Uint32Array(nPx), contribArr = new Uint32Array(nPx);
+      const hasWorkCounters = !useCompactPath && !useFastThiz;
+      const inTileArr = hasWorkCounters ? new Uint32Array(nPx) : null;
+      const seedTestArr = hasWorkCounters ? new Uint32Array(nPx) : null;
+      const seedFrontArr = hasWorkCounters ? new Uint32Array(nPx) : null;
+      const passDistArr = hasWorkCounters ? new Uint32Array(nPx) : null;
+      const contribArr = hasWorkCounters ? new Uint32Array(nPx) : null;
       let sumInTile = 0, sumSeedTest = 0, sumSeedFront = 0, sumPassDist = 0, sumContrib = 0;
       let nPktHit = 0, sumPassDistHit = 0, sumContribHit = 0;
 
@@ -1641,34 +2863,102 @@ async function start() {
           const pi = y * w + x;
           const o4 = y * stride4 + x * 4;
           const o16 = y * stride16 + x * 4;
-          const cw = pi * 8;
 
           const triT = triInfo[o16];
-          const triFl = Math.round(triInfo[o16 + 1]);
-          const triHit = triInfo[o16 + 2] > 0.5;
-          const pktT = cwF32[cw];
-          const pktFl = cwU32[cw + 1];
-          const seedFront = cwU32[cw + 2];
-          const pktHit = cwU32[cw + 3] > 0;
-          const inTile = cwU32[cw + 4];
-          const seedTest = cwU32[cw + 5];
-          const passDist = cwU32[cw + 6];
-          const contrib1 = cwU32[cw + 7];
+          const triPacked = Math.round(triInfo[o16 + 1]);
+          const triHit = ((triPacked >>> 11) & 1) !== 0;
+          const triFl = triPacked & 7;
+          const triMat = ((triPacked >>> 3) & 255) - 1;
+          const triNx = triInfo[o16 + 2];
+          const triNy = triInfo[o16 + 3];
+          const triNz = ((triPacked >>> 12) & 1 ? -1 : 1) * Math.sqrt(Math.max(0, 1 - triNx * triNx - triNy * triNy));
 
-          inTileArr[pi] = inTile; seedTestArr[pi] = seedTest; seedFrontArr[pi] = seedFront;
-          passDistArr[pi] = passDist; contribArr[pi] = contrib1;
-          sumInTile += inTile; sumSeedTest += seedTest; sumSeedFront += seedFront;
-          sumPassDist += passDist; sumContrib += contrib1;
-          if (pktHit) { nPktHit++; sumPassDistHit += passDist; sumContribHit += contrib1; }
+          let pktT, pktFl, pktMat, pktHit, pktNx = 0, pktNy = 1, pktNz = 0;
+          if (useCompactPath) {
+            const gt = gF32[pi * 6];
+            pktHit = gt > 0;
+            pktT = pktHit ? gt : 80.0;
+            if (pktHit) {
+              const packedFl = Math.round(f16ToF32(gU16[pi * 12 + 11]));
+              pktFl = packedFl & 7;
+              pktMat = ((packedFl >>> 3) & 255) - 1;
+              const nx = f16ToF32(gU16[pi * 12 + 2]);
+              const ny = f16ToF32(gU16[pi * 12 + 3]);
+              const nz = f16ToF32(gU16[pi * 12 + 4]);
+              const nl = Math.hypot(nx, ny, nz) || 1;
+              pktNx = nx / nl; pktNy = ny / nl; pktNz = nz / nl;
+              nPktHit++;
+            } else {
+              pktFl = 0; pktMat = -1;
+            }
+          } else if (useFastThiz) {
+            const cf = pi * 4;
+            pktT = cfF32[cf];
+            const packedFl = cfU32[cf + 1];
+            pktHit = ((packedFl >>> 12) & 1) !== 0;
+            pktFl = packedFl & 7;
+            pktMat = ((packedFl >>> 3) & 255) - 1;
+            if (pktHit) {
+              const nxy = cfU32[cf + 2];
+              let ix = nxy & 0xffff; if (ix >= 0x8000) ix -= 0x10000;
+              let iy = (nxy >>> 16) & 0xffff; if (iy >= 0x8000) iy -= 0x10000;
+              pktNx = Math.max(-1, Math.min(1, ix / 32767));
+              pktNy = Math.max(-1, Math.min(1, iy / 32767));
+              pktNz = ((packedFl >>> 11) & 1 ? -1 : 1) * Math.sqrt(Math.max(0, 1 - pktNx * pktNx - pktNy * pktNy));
+              nPktHit++;
+            }
+          } else {
+            const cw = pi * 8;
+            pktT = cwF32[cw];
+            const packedFl = cwU32[cw + 1];
+            const seedFront = cwU32[cw + 2];
+            const nxy = cwU32[cw + 3];
+            pktHit = ((packedFl >>> 12) & 1) !== 0;
+            pktFl = packedFl & 7;
+            pktMat = ((packedFl >>> 3) & 255) - 1;
+            if (pktHit) {
+              let ix = nxy & 0xffff; if (ix >= 0x8000) ix -= 0x10000;
+              let iy = (nxy >>> 16) & 0xffff; if (iy >= 0x8000) iy -= 0x10000;
+              pktNx = Math.max(-1, Math.min(1, ix / 32767));
+              pktNy = Math.max(-1, Math.min(1, iy / 32767));
+              pktNz = ((packedFl >>> 11) & 1 ? -1 : 1) * Math.sqrt(Math.max(0, 1 - pktNx * pktNx - pktNy * pktNy));
+            }
+            const inTile = cwU32[cw + 4];
+            const seedTest = cwU32[cw + 5];
+            const passDist = cwU32[cw + 6];
+            const contrib1 = cwU32[cw + 7];
+            inTileArr[pi] = inTile; seedTestArr[pi] = seedTest; seedFrontArr[pi] = seedFront;
+            passDistArr[pi] = passDist; contribArr[pi] = contrib1;
+            sumInTile += inTile; sumSeedTest += seedTest; sumSeedFront += seedFront;
+            sumPassDist += passDist; sumContrib += contrib1;
+            if (pktHit) { nPktHit++; sumPassDistHit += passDist; sumContribHit += contrib1; }
+          }
 
           if (triHit) nTriHit++;
           if (!triHit && !pktHit) {
             nBothSky++;
           } else if (pktHit && (!triHit || pktT < triT * 0.99)) {
             nOver++;
+            sumOverPktT += pktT;
             if (pktFl & 2) nOverMasked++;
             else if (pktFl & 1) nOverDs++;
             else nOverOther++;
+            if (!triHit) {
+              nOverSky++;
+            } else {
+              nOverFront++;
+              const dt = triT - pktT;
+              sumOverDelta += dt; sumOverTriT += triT;
+              if (dt < 0.2) nOverLt02++;
+              else if (dt < 1.0) nOver02to1++;
+              else nOverGt1++;
+              if (triFl & 2) nOverTriMask++;
+              else if (triFl & 1) nOverTriDs++;
+              else nOverTriOther++;
+              const dotN = pktNx * triNx + pktNy * triNy + pktNz * triNz;
+              if (pktMat === triMat && dotN > 0.85) nOverSameSurf++;
+              else nOverDiffSurf++;
+            }
           } else if (triHit && (!pktHit || pktT > triT * 1.01)) {
             nHole++;
             if (triFl & 2) nHoleMasked++;
@@ -1689,22 +2979,28 @@ async function start() {
 
       const p95 = arr => { const s = Uint32Array.from(arr).sort(); return s[Math.floor(s.length * 0.95)] || 0; };
       const pct = v => +(100 * v / nPx).toFixed(3);
-      const totBinned = tStats[0] || 1;
+      const totBinned = tStats ? (tStats[0] || 1) : compactRefs;
 
       const runNPkts = nPkts;
-      // Restore state
-      $('viewMode').value = savedView;
-      $('lanterns').checked = savedLan;
-      $('animLan').checked = savedAnim;
-      applyPreset(savedPreset);
-      window.sponza.setFix(savedFix);
-      pausedLoop = false;
-
+      const runCfg = {
+        discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed,
+        depthBuckets: cfgDepthBuckets, tile8: cfgTile8, mls: cfgMls, aniso: cfgAniso,
+        compact: cfgCompact, split: cfgSplit, thiz: cfgThiz, curved: cfgCurved,
+      };
       return {
         preset, w, h, nPkts: runNPkts,
-        cfg: { discMul: opts.discMul ?? savedFix.discMul, stFloor: opts.stFloor ?? savedFix.stFloor, alphaSky: !!(opts.alphaSky ?? savedFix.alphaSky), clipSeed: !!(opts.clipSeed ?? savedFix.clipSeed) },
+        cfg: runCfg,
         overhangPct: pct(nOver),
         overhangByMat: { maskedPct: pct(nOverMasked), doubleSidedPct: pct(nOverDs), otherPct: pct(nOverOther) },
+        overhangDiag: {
+          skyPct: pct(nOverSky), frontPct: pct(nOverFront),
+          sameSurfacePct: pct(nOverSameSurf), diffSurfacePct: pct(nOverDiffSurf),
+          triBehind: { maskedPct: pct(nOverTriMask), dsPct: pct(nOverTriDs), otherPct: pct(nOverTriOther) },
+          deltaLt02mPct: pct(nOverLt02), delta02to1mPct: pct(nOver02to1), deltaGt1mPct: pct(nOverGt1),
+          meanDeltaM: +(sumOverDelta / Math.max(nOverFront, 1)).toFixed(3),
+          meanPktDistM: +(sumOverPktT / Math.max(nOver, 1)).toFixed(3),
+          meanTriDistM: +(sumOverTriT / Math.max(nOverFront, 1)).toFixed(3),
+        },
         holePct: pct(nHole),
         holeByMat: { maskedPct: pct(nHoleMasked), doubleSidedPct: pct(nHoleDs), otherPct: pct(nHoleOther) },
         matchPct: pct(nMatch),
@@ -1714,7 +3010,13 @@ async function start() {
         colorRmse: +Math.sqrt(sumC2 / Math.max(nMatch, 1)).toFixed(4),
         gpuDirectMs: timedRun ? timedRun.totalMs : null,
         gpuResolveMs: timedRun ? timedRun.resolveMs : null,
-        work: {
+        gpuSolveMs: timedRun ? timedRun.solveMs : null,
+        gpuShadeMs: timedRun ? timedRun.shadeMs : null,
+        gpuHizMs: timedRun ? timedRun.hizMs : null,
+        work: (useCompactPath || useFastThiz) ? {
+          totalBinnedRefs: compactRefs,
+          disoccTiles,
+        } : {
           inTile: { mean: +(sumInTile / nPx).toFixed(1), p95: p95(inTileArr) },
           seedTested: { mean: +(sumSeedTest / nPx).toFixed(1), p95: p95(seedTestArr) },
           seedFront: { mean: +(sumSeedFront / nPx).toFixed(1), p95: p95(seedFrontArr) },
@@ -1726,6 +3028,15 @@ async function start() {
           fullHitTiles: tStats[4], totalTiles: tStats[3], slabTiles: tStats[5],
         },
       };
+      } finally {
+        $('viewMode').value = savedView;
+        $('lanterns').checked = savedLan;
+        $('animLan').checked = savedAnim;
+        applyPreset(savedPreset);
+        window.sponza.setFix(savedFix);
+        if (!cfgSplit && gbuf) freeGbuf();
+        pausedLoop = prevPaused;
+      }
     },
     async runStep6(w = 1280, h = 800, liveView = null) {
       pausedLoop = true;
@@ -1744,8 +3055,9 @@ async function start() {
         ],
       };
 
-      const savedFix = { discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed, adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough, hashedAlpha: cfgHashedAlpha };
-      window.sponza.setFix({ adaptive: true, clipSeed: true, dsFix: true, discMul: 1.24 });
+      const savedFix = { discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed, adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough, hashedAlpha: cfgHashedAlpha, depthBuckets: cfgDepthBuckets, hiz: cfgHiz, aniso: cfgAniso, tile8: cfgTile8, mls: cfgMls, compact: cfgCompact, split: cfgSplit, thiz: cfgThiz, curved: cfgCurved };
+      window.sponza.setFix({ adaptive: true, aniso: false, clipSeed: true, dsFix: true, discMul: 1.24, depthBuckets: false, hiz: false, tile8: false, mls: false, compact: false, split: false, thiz: false, curved: false });
+      await ensurePipelines(['pProj', 'pBin', 'pTriSh', 'pBlit']);
       const nOpq = nPkts;
 
       // Compile Step 6 pipelines lazily (zero overhead on default startup)
@@ -1886,15 +3198,16 @@ async function start() {
           }
         }
         const nGlass = gSt.length, nTot = nOpq + nGlass;
-        const combPkts = new Float32Array(nTot * 24);
+        const combPkts = new Float32Array(nTot * 28);
         combPkts.set(packedPkts, 0);
         for (let i = 0; i < nGlass; i++) {
-          const o = (nOpq + i) * 24, j = i * 3, c8 = i * 8, stI = gSt[i];
+          const o = (nOpq + i) * 28, j = i * 3, c8 = i * 8, stI = gSt[i];
           combPkts[o] = gPos[j]; combPkts[o+1] = gPos[j+1]; combPkts[o+2] = gPos[j+2]; combPkts[o+3] = stI;
           combPkts[o+4] = gNor[j]; combPkts[o+5] = gNor[j+1]; combPkts[o+6] = gNor[j+2]; combPkts[o+7] = 0.18 * stI;
           combPkts[o+8] = 0; combPkts[o+9] = amp; combPkts[o+10] = gAlpha[i]; combPkts[o+11] = 5;
           combPkts[o+12] = gCol[j]; combPkts[o+13] = gCol[j+1]; combPkts[o+14] = gCol[j+2]; combPkts[o+15] = 1;
           combPkts.set(gClip.slice(c8, c8 + 8), o + 16);
+          combPkts[o+24] = 0; combPkts[o+25] = 1; combPkts[o+26] = 0; combPkts[o+27] = stI;
         }
         const combUv = new Float32Array(nTot * 16);
         combUv.set(packedUv, 0);
@@ -1904,18 +3217,19 @@ async function start() {
         const oitUvBuf = mkBuf(combUv.byteLength, ST); device.queue.writeBuffer(oitUvBuf, 0, combUv);
         const oitGiBuf = mkBuf(nTot * 16, ST);
         const oitEvalBuf = mkBuf(nTot * 48, ST);
-        const oitClipBuf = mkBuf(nTot * 24, ST);
+        const oitClipBuf = mkBuf(nTot * 32, ST);
         const oitBoundsBuf = mkBuf(nTot * 16, ST);
 
-        const bgProjOit = device.createBindGroup({ layout: pProj.getBindGroupLayout(0), entries: [
+        const bgProjOit = device.createBindGroup({ layout: P.pProj.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: oitPktBuf } },
           { binding: 2, resource: { buffer: oitGiBuf } }, { binding: 3, resource: { buffer: oitEvalBuf } },
           { binding: 4, resource: { buffer: oitClipBuf } }, { binding: 5, resource: { buffer: oitBoundsBuf } },
-          { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } }] });
-        const bgBinOit = device.createBindGroup({ layout: pBin.getBindGroupLayout(0), entries: [
+          { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } },
+          { binding: 8, resource: { buffer: tileMaxZBuf } }] });
+        const bgBinOit = device.createBindGroup({ layout: P.pBin.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: visCountBuf } },
           { binding: 2, resource: { buffer: oitBoundsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
-          { binding: 4, resource: { buffer: tilePktsBuf } }] });
+          { binding: 4, resource: { buffer: tilePktsBuf } }, { binding: 5, resource: { buffer: tileMaxZBuf } }] });
         const bgOitPkt = device.createBindGroup({ layout: pOitPkt.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: oitEvalBuf } },
           { binding: 2, resource: { buffer: oitClipBuf } }, { binding: 3, resource: { buffer: tileOffsetsBuf } },
@@ -1938,7 +3252,7 @@ async function start() {
           {
             const enc = device.createCommandEncoder();
             const sp = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: shadowView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } });
-            sp.setPipeline(pTriSh); sp.setBindGroup(0, bgTriSh); sp.setVertexBuffer(0, triVbo); sp.draw(triVerts); sp.end();
+            sp.setPipeline(P.pTriSh); sp.setBindGroup(0, bgTriSh); sp.setVertexBuffer(0, triVbo); sp.draw(triVerts); sp.end();
             const rp = enc.beginRenderPass({
               colorAttachments: [{ view: bgLinTex.createView(), clearValue: { r: 0.25, g: 0.45, b: 0.78, a: 80.0 }, loadOp: 'clear', storeOp: 'store' }],
               depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
@@ -2010,9 +3324,9 @@ async function start() {
             enc.clearBuffer(visCountBuf, 0, 16);
             enc.clearBuffer(tileCountsBuf, 0, tx * ty * 4);
             const bp = enc.beginComputePass(isFirst && hasTs ? { timestampWrites: { querySet: tsSet, beginningOfPassWriteIndex: 0 } } : undefined);
-            bp.setPipeline(pProj); bp.setBindGroup(0, bgProjOit); bp.dispatchWorkgroups(Math.ceil(nTot / 64));
-            bp.setPipeline(pScan); bp.setBindGroup(0, bgScan); bp.dispatchWorkgroups(1);
-            bp.setPipeline(pBin);  bp.setBindGroup(0, bgBinOit); bp.dispatchWorkgroups(Math.ceil(nTot / 64));
+            bp.setPipeline(P.pProj); bp.setBindGroup(0, bgProjOit); bp.dispatchWorkgroups(Math.ceil(nTot / 64));
+            dispatchParallelScan(bp, tx, ty);
+            bp.setPipeline(P.pBin);  bp.setBindGroup(0, bgBinOit); bp.dispatchWorkgroups(Math.ceil(nTot / 64));
             bp.end();
             const rp = enc.beginComputePass(isLast && hasTs ? { timestampWrites: { querySet: tsSet, endOfPassWriteIndex: 1 } } : undefined);
             rp.setPipeline(pOitPkt); rp.setBindGroup(0, bgOitPkt); rp.dispatchWorkgroups(tx, ty);
@@ -2046,7 +3360,7 @@ async function start() {
               sp.setPipeline(pOitCompSwap); sp.setBindGroup(0, bgSwap); sp.draw(3); sp.end();
             } else {
               const bp = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
-              bp.setPipeline(pBlit); bp.setBindGroup(0, bgBlit); bp.draw(3); bp.end();
+              bp.setPipeline(P.pBlit); bp.setBindGroup(0, bgBlit); bp.draw(3); bp.end();
             }
             device.queue.submit([enc.finish()]);
             await device.queue.onSubmittedWorkDone();
@@ -2157,6 +3471,249 @@ async function start() {
       window.sponza.setFix({ adaptive: false, clipSeed: false, discMul: 1.24, stFloor: 0.42 });
       return out;
     },
+    async runOptPhase4() {
+      const prevPaused = pausedLoop;
+      pausedLoop = true;
+      const presets = ['courtyard', 'colonnade', 'banners', 'gallery', 'bannerBack'];
+      const savedFix = {
+        discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed,
+        adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough,
+        hashedAlpha: cfgHashedAlpha, depthBuckets: cfgDepthBuckets, hiz: cfgHiz, aniso: cfgAniso,
+        tile8: cfgTile8, mls: cfgMls, compact: cfgCompact, split: cfgSplit, thiz: cfgThiz, curved: cfgCurved,
+      };
+      const baseCfg = {
+        adaptive: true, aniso: false, clipSeed: true, discMul: 1.24, depthBuckets: true,
+        hiz: false, tile8: false, mls: false, fallthrough: false, alphaSky: false, hashedAlpha: false,
+        compact: false, split: false, thiz: false, curved: false,
+      };
+      const out = {
+        buildMs: window.sponza.buildMs,
+        buildBreakdownMs,
+        stages: {},
+      };
+      const runStage = async (name, cfg, { comparePresets = presets, testDisocc = false, includeTri = false } = {}) => {
+        const meta = window.sponza.setFix(cfg);
+        const stage = { cfg, meta, bench: {}, compare: {} };
+        applyPreset('courtyard');
+        const modes = [['multiGI', 0], ['directPkt', 2]];
+        if (includeTri) modes.push(['plainTri', 5]);
+        for (const [label, m] of modes) {
+          $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+          stage.bench[label + '_800p'] = await bench(1280, 800, 40);
+          stage.bench[label + '_1080p'] = await bench(1920, 1080, 40);
+        }
+        for (const p of comparePresets) {
+          stage.compare[p] = await window.sponza.compare(p, { ...cfg, skipBench: true });
+        }
+        if (cfg.thiz) {
+          stage.staticDisoccTiles = Object.fromEntries(comparePresets.map(p => [p, stage.compare[p]?.work?.disoccTiles ?? 0]));
+          stage.staticDisoccMax = Math.max(0, ...Object.values(stage.staticDisoccTiles));
+        }
+        if (testDisocc) {
+          // Verify Phase 2 Temporal Hi-Z disocclusion recovery when jumping directly from colonnade -> courtyard & gallery -> banners
+          stage.disoccVerify = {
+            colonnadeToCourtyard: await window.sponza.compare('courtyard', { ...cfg, skipBench: true, testDisoccFrom: 'colonnade' }),
+            galleryToBanners: await window.sponza.compare('banners', { ...cfg, skipBench: true, testDisoccFrom: 'gallery' }),
+          };
+        }
+        out.stages[name] = stage;
+      };
+
+      try {
+        // 0. Baseline (Handoff 35: 16x16 8-bucket FP16 SoA 80 B/pkt, 1-pass)
+        await runStage('0_baseline_db16', baseCfg, { includeTri: true });
+        // 0b. Fast 1-pass db16 + Temporal Hi-Z (zero gbuf, zero csShade, static disocc==0 + jump verify!)
+        await runStage('0b_thizFast16', { ...baseCfg, thiz: true }, { testDisocc: true });
+        // 1. Item 1: Compact 24 B/pkt ProjSeed16 + Deferred Shade/Clip Fetch (single-pass)
+        await runStage('1_compact16', { ...baseCfg, compact: true, split: false });
+        // 2. Item 1+2: Compact + 2-Pass Split Resolve (Surface Solve -> Shading), 16x16 & 8x8
+        await runStage('2a_split16', { ...baseCfg, compact: true, split: true, tile8: false });
+        await runStage('2b_split8',  { ...baseCfg, compact: true, split: true, tile8: true });
+        // 3. Item 1+2+3: Compact + Split + Zero-Cost 2-Phase Temporal Hi-Z, 16x16 & 8x8 (with disocclusion jump test!)
+        await runStage('3a_thiz16', { ...baseCfg, compact: true, split: true, thiz: true, tile8: false }, { testDisocc: true });
+        await runStage('3b_thiz8',  { ...baseCfg, compact: true, split: true, thiz: true, tile8: true });
+        // 4. Item 1+2+4: Compact + Split + Curved B Tensor (Fable's q.Bq/2 & n - Bq)
+        await runStage('4_curved16', { ...baseCfg, compact: true, split: true, curved: true, tile8: false });
+        // 5. Combined: Compact + Split + Temporal Hi-Z + Curved B Tensor
+        await runStage('5_all_thiz_curved16', { ...baseCfg, compact: true, split: true, thiz: true, curved: true, tile8: false }, { comparePresets: ['courtyard', 'colonnade', 'bannerBack'] });
+        // 6. Fable's crease test: 1-pass db16 + plain weighted MLS (bench + 5-preset compare)
+        await runStage('6_mls16', { ...baseCfg, mls: true });
+        // 7. Fable's 16x16 aniso request: 1-pass db16 + tuned anisotropic packets on 16x16 tiles
+        await runStage('7_aniso16', { ...baseCfg, aniso: true });
+      } finally {
+        $('viewMode').value = '0'; applyPreset('courtyard');
+        window.sponza.setFix(savedFix);
+        pausedLoop = prevPaused;
+      }
+      return out;
+    },
+    async runOptPhase3() {
+      const presets = ['courtyard', 'colonnade', 'banners', 'gallery', 'bannerBack'];
+      const out = { isoTile8Bench: {}, isoTile8MlsBench: {}, anisoTunedTile8Bench: {}, anisoTunedTile8MlsBench: {}, cmpIsoTile8: {}, cmpAnisoTuned: {} };
+      const savedFix = { discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed, adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough, hashedAlpha: cfgHashedAlpha, depthBuckets: cfgDepthBuckets, hiz: cfgHiz, aniso: cfgAniso, tile8: cfgTile8, mls: cfgMls };
+
+      // 1. Isotropic 347k on 8x8 tiles (wave-packet vs MLS)
+      const cfgIso8 = { adaptive: true, aniso: false, clipSeed: true, discMul: 1.24, depthBuckets: true, hiz: false, tile8: true, mls: false, fallthrough: false, alphaSky: false, hashedAlpha: false };
+      window.sponza.setFix(cfgIso8);
+      for (const p of presets) out.cmpIsoTile8[p] = await window.sponza.compare(p, cfgIso8);
+      applyPreset('courtyard');
+      for (const [label, m] of [['multiGI', 0], ['oneBounce', 1], ['directPkt', 2]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.isoTile8Bench[label + '_800p'] = await bench(1280, 800, 40);
+        out.isoTile8Bench[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+
+      window.sponza.setFix({ ...cfgIso8, mls: true });
+      for (const [label, m] of [['multiGI', 0], ['directPkt', 2]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.isoTile8MlsBench[label + '_800p'] = await bench(1280, 800, 40);
+        out.isoTile8MlsBench[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+
+      // 2. Tuned Anisotropic (stCeilInt=0.26, maxAsp=2.5) on 8x8 tiles (wave-packet & MLS)
+      const tAni = performance.now();
+      const cfgAni8 = { ...cfgIso8, aniso: true, mls: false };
+      const infoAni = window.sponza.setFix(cfgAni8);
+      out.metaAnisoTuned = { ...infoAni, buildMs: Math.round(performance.now() - tAni) };
+      for (const p of presets) out.cmpAnisoTuned[p] = await window.sponza.compare(p, cfgAni8);
+
+      applyPreset('courtyard');
+      window.sponza.setFix(cfgAni8);
+      for (const [label, m] of [['multiGI', 0], ['oneBounce', 1], ['directPkt', 2], ['plainTri', 5]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.anisoTunedTile8Bench[label + '_800p'] = await bench(1280, 800, 40);
+        out.anisoTunedTile8Bench[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+      $('viewMode').value = '1'; out.anisoTunedTile8Bench.gi32_oneBounce = await window.sponza.benchGi32(false, 32, 10);
+      $('viewMode').value = '0'; out.anisoTunedTile8Bench.gi32_multiBounce = await window.sponza.benchGi32(true, 32, 10);
+
+      window.sponza.setFix({ ...cfgAni8, mls: true });
+      for (const [label, m] of [['multiGI', 0], ['directPkt', 2]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.anisoTunedTile8MlsBench[label + '_800p'] = await bench(1280, 800, 40);
+        out.anisoTunedTile8MlsBench[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+
+      $('viewMode').value = '0'; applyPreset('courtyard');
+      window.sponza.setFix(savedFix);
+      return out;
+    },
+    async runOptPhase2() {
+      const presets = ['courtyard', 'colonnade', 'banners', 'gallery', 'bannerBack'];
+      const out = { isoLeanBench: {}, anisoBench: {}, anisoNoLanBench: {}, cmpIso: {}, cmpAniso: {} };
+      const savedFix = { discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed, adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough, hashedAlpha: cfgHashedAlpha, depthBuckets: cfgDepthBuckets, hiz: cfgHiz, aniso: cfgAniso };
+      const cfgIso = { adaptive: true, aniso: false, clipSeed: true, discMul: 1.24, depthBuckets: true, hiz: false, fallthrough: false, alphaSky: false, hashedAlpha: false };
+      const cfgAni = { adaptive: true, aniso: true,  clipSeed: true, discMul: 1.24, depthBuckets: true, hiz: false, fallthrough: false, alphaSky: false, hashedAlpha: false };
+
+      // 1. Isotropic 347k with dead-ALU fix + 8-bkt parallel scan
+      window.sponza.setFix(cfgIso);
+      applyPreset('courtyard');
+      for (const [label, m] of [['multiGI', 0], ['directPkt', 2]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.isoLeanBench[label + '_800p'] = await bench(1280, 800, 40);
+        out.isoLeanBench[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+      for (const p of presets) out.cmpIso[p] = await window.sponza.compare(p, cfgIso);
+
+      // 2. Anisotropic elliptical + smart planar sizing + clips
+      const tAni = performance.now();
+      const infoAni = window.sponza.setFix(cfgAni);
+      out.metaAniso = { ...infoAni, buildMs: Math.round(performance.now() - tAni) };
+      for (const p of presets) out.cmpAniso[p] = await window.sponza.compare(p, cfgAni);
+
+      applyPreset('courtyard');
+      window.sponza.setFix(cfgAni);
+      for (const [label, m] of [['multiGI', 0], ['oneBounce', 1], ['directPkt', 2], ['plainTri', 5]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.anisoBench[label + '_800p'] = await bench(1280, 800, 40);
+        out.anisoBench[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+      $('viewMode').value = '1'; out.anisoBench.gi32_oneBounce = await window.sponza.benchGi32(false, 32, 10);
+      $('viewMode').value = '0'; out.anisoBench.gi32_multiBounce = await window.sponza.benchGi32(true, 32, 10);
+
+      // 3. Diagnostic: measure cost of the 3 per-pixel DDA lantern shadow rays inside resolveMs
+      const savedLan = $('lanterns').checked;
+      $('lanterns').checked = false;
+      $('viewMode').value = '0'; giResetCount = 2;
+      out.anisoNoLanBench.multiGI_800p = await bench(1280, 800, 40);
+      out.anisoNoLanBench.multiGI_1080p = await bench(1920, 1080, 40);
+      $('lanterns').checked = savedLan;
+
+      $('viewMode').value = '0'; applyPreset('courtyard');
+      window.sponza.setFix(savedFix);
+      return out;
+    },
+    async runOptPhase1() {
+      const presets = ['courtyard', 'colonnade', 'banners', 'gallery', 'bannerBack'];
+      const out = { bkt8NoHizBench: {}, bkt8HizBench: {}, cmpNoHiz: {}, cmpHiz: {} };
+      const savedFix = { discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed, adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough, hashedAlpha: cfgHashedAlpha, depthBuckets: cfgDepthBuckets, hiz: cfgHiz };
+      const cfgNoHiz = { adaptive: true, clipSeed: true, discMul: 1.24, depthBuckets: true, hiz: false, fallthrough: false, alphaSky: false, hashedAlpha: false };
+      const cfgWithHiz = { ...cfgNoHiz, hiz: true };
+
+      for (const p of presets) out.cmpNoHiz[p] = await window.sponza.compare(p, cfgNoHiz);
+      for (const p of presets) out.cmpHiz[p] = await window.sponza.compare(p, cfgWithHiz);
+
+      applyPreset('courtyard');
+      window.sponza.setFix(cfgNoHiz);
+      for (const [label, m] of [['multiGI', 0], ['directPkt', 2]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.bkt8NoHizBench[label + '_800p'] = await bench(1280, 800, 40);
+        out.bkt8NoHizBench[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+
+      window.sponza.setFix(cfgWithHiz);
+      for (const [label, m] of [['multiGI', 0], ['oneBounce', 1], ['directPkt', 2], ['plainTri', 5]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.bkt8HizBench[label + '_800p'] = await bench(1280, 800, 40);
+        out.bkt8HizBench[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+
+      $('viewMode').value = '0'; applyPreset('courtyard');
+      window.sponza.setFix(savedFix);
+      return out;
+    },
+    async runAuditFix() {
+      const presets = ['courtyard', 'colonnade', 'banners', 'gallery', 'bannerBack'];
+      const out = { oldBaselineLean: {}, adapUnsortedBench: {}, adapDepthSortBench: {}, cmpUnsorted: {}, cmpDepthSort: {} };
+      const savedFix = { discMul: cfgDiscMul, stFloor: cfgStFloor, alphaSky: cfgAlphaSky, clipSeed: cfgClipSeed, adaptive: cfgAdaptive, dsFix: cfgDsFix, alphaDistCap: cfgAlphaDistCap, fallthrough: cfgFallthrough, hashedAlpha: cfgHashedAlpha, depthBuckets: cfgDepthBuckets };
+
+      // 1. Old 210k baseline with lean csMain (confirm recovery of 0.918 ms 800p / 1.573 ms 1080p)
+      window.sponza.setFix({ adaptive: false, clipSeed: false, discMul: 1.24, depthBuckets: false, fallthrough: false, alphaSky: false, hashedAlpha: false });
+      applyPreset('courtyard');
+      for (const [label, m] of [['multiGI', 0], ['directPkt', 2]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.oldBaselineLean[label + '_800p'] = await bench(1280, 800, 40);
+        out.oldBaselineLean[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+
+      // 2. Adaptive + clips (discMul=1.24) UNSORTED vs 16-BUCKET DEPTH-ORDERED EARLY EXIT
+      const cfgUnsort = { adaptive: true, clipSeed: true, discMul: 1.24, depthBuckets: false, fallthrough: false, alphaSky: false, hashedAlpha: false };
+      const cfgSort = { ...cfgUnsort, depthBuckets: true };
+      window.sponza.setFix(cfgUnsort);
+      for (const p of presets) out.cmpUnsorted[p] = await window.sponza.compare(p, cfgUnsort);
+      for (const p of presets) out.cmpDepthSort[p] = await window.sponza.compare(p, cfgSort);
+
+      applyPreset('courtyard');
+      window.sponza.setFix(cfgUnsort);
+      for (const [label, m] of [['multiGI', 0], ['oneBounce', 1], ['directPkt', 2]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.adapUnsortedBench[label + '_800p'] = await bench(1280, 800, 40);
+        out.adapUnsortedBench[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+
+      window.sponza.setFix(cfgSort);
+      for (const [label, m] of [['multiGI', 0], ['oneBounce', 1], ['directPkt', 2], ['plainTri', 5]]) {
+        $('viewMode').value = String(m); giResetCount = 2; shadowDirty = true;
+        out.adapDepthSortBench[label + '_800p'] = await bench(1280, 800, 40);
+        out.adapDepthSortBench[label + '_1080p'] = await bench(1920, 1080, 40);
+      }
+      $('viewMode').value = '1'; out.adapDepthSortBench.gi32_oneBounce = await window.sponza.benchGi32(false, 32, 10);
+      $('viewMode').value = '0'; out.adapDepthSortBench.gi32_multiBounce = await window.sponza.benchGi32(true, 32, 10);
+
+      $('viewMode').value = '0'; applyPreset('courtyard');
+      window.sponza.setFix(savedFix);
+      return out;
+    },
     async runStep1() {
       const presets = ['courtyard', 'colonnade', 'banners', 'gallery'];
       const baseline = {}, probeDisc1 = {}, probeFloor01 = {}, probeAlphaSky = {};
@@ -2193,6 +3750,7 @@ async function start() {
     const w = Math.max(64, Math.floor(innerWidth * dpr));
     const h = Math.max(64, Math.floor(innerHeight * dpr));
     ensureScreen(w, h);
+    if (!kickActivePipelines(+$('viewMode').value)) return;
     const L = computeLighting(time);
     const enc = device.createCommandEncoder();
     encodeFrame(enc, w, h, L, false, false);
@@ -2204,20 +3762,106 @@ async function start() {
     }
   }
 
-  // Optional URL switches for live inspection of Steps 2–5 fixes (default = untouched baseline!)
-  if (qs.get('adaptive') === '1' || qs.get('clips') === '1' || qs.get('discMul') || qs.get('ds') === '1' || qs.get('alphaCap') === '1' || qs.get('fallthrough') === '1') {
-    window.sponza.setFix({
-      adaptive: qs.get('adaptive') === '1',
-      clipSeed: qs.get('clips') === '1',
-      discMul: qs.get('discMul') ? +qs.get('discMul') : 1.24,
-      dsFix: qs.get('ds') === '1',
-      alphaDistCap: qs.get('alphaCap') === '1',
-      fallthrough: qs.get('fallthrough') === '1',
-      hashedAlpha: qs.get('hashed') === '1',
-    });
-  }
-
-  if (qs.get('bench') === '1') {
+  if (qs.get('ab') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Running 3-round interleaved A/B timing + surface-split diagnostic...';
+    await window.sponza.stepFrames(4, 1280, 800);
+    const prevPaused = pausedLoop; pausedLoop = true;
+    const baseCfg = { adaptive: true, aniso: false, clipSeed: true, dsFix: true, discMul: 1.24, depthBuckets: true, hiz: false, tile8: false, mls: false, fallthrough: false, alphaSky: false, hashedAlpha: false, compact: false, split: false, thiz: false, curved: false };
+    const configs = [
+      ['baseline',   baseCfg],
+      ['thizFast16', { ...baseCfg, thiz: true }],
+      ['compact16',  { ...baseCfg, compact: true }],
+      ['split16',    { ...baseCfg, compact: true, split: true }],
+      ['mls16',      { ...baseCfg, mls: true }],
+    ];
+    const rounds = { '800p': {}, '1080p': {} };
+    for (const [k] of configs) { rounds['800p'][k] = []; rounds['1080p'][k] = []; }
+    const gbufDefault = window.sponza.gbufBytes;
+    let gbufThizFast = -1;
+    try {
+      applyPreset('courtyard');
+      for (let r = 0; r < 3; r++) {
+        for (const [k, cfg] of configs) {
+          window.sponza.setFix(cfg);
+          if (k === 'thizFast16' && r === 0) gbufThizFast = window.sponza.gbufBytes;
+          $('viewMode').value = '0'; giResetCount = 2; shadowDirty = true;
+          const b8 = await bench(1280, 800, 40);
+          const b10 = await bench(1920, 1080, 40);
+          rounds['800p'][k].push({ tot: b8.totalMs, res: b8.resolveMs, slv: b8.solveMs, shd: b8.shadeMs, bin: b8.binMs, hiz: b8.hizMs });
+          rounds['1080p'][k].push({ tot: b10.totalMs, res: b10.resolveMs, slv: b10.solveMs, shd: b10.shadeMs, bin: b10.binMs, hiz: b10.hizMs });
+        }
+      }
+      const med = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+      const summary = { '800p': {}, '1080p': {} };
+      for (const resKey of ['800p', '1080p']) {
+        for (const [k] of configs) {
+          const arr = rounds[resKey][k];
+          const tots = arr.map(x => x.tot), ress = arr.map(x => x.res);
+          summary[resKey][k] = {
+            medTot: med(tots), spreadTot: +(Math.max(...tots) - Math.min(...tots)).toFixed(3), tots,
+            medRes: med(ress), spreadRes: +(Math.max(...ress) - Math.min(...ress)).toFixed(3), ress,
+            medBin: med(arr.map(x => x.bin)), medHiz: med(arr.map(x => x.hiz)),
+          };
+        }
+      }
+      window.sponza.setFix(baseCfg);
+      const surfaceSplit = {};
+      for (const p of ['courtyard', 'colonnade', 'banners', 'gallery', 'bannerBack']) {
+        const c = await window.sponza.compare(p, { ...baseCfg, skipBench: true });
+        surfaceSplit[p] = {
+          overhangPct: c.overhangPct,
+          sameSurfacePct: c.overhangDiag?.sameSurfacePct,
+          diffSurfacePct: c.overhangDiag?.diffSurfacePct,
+          skyPct: c.overhangDiag?.skyPct,
+          deltaLt02mPct: c.overhangDiag?.deltaLt02mPct,
+          holePct: c.holePct,
+          matchPct: c.matchPct,
+        };
+      }
+      const outAb = { gbufDefault, gbufThizFast, summary, surfaceSplit };
+      $('benchOut').textContent = JSON.stringify(outAb, null, 2);
+    } finally {
+      $('viewMode').value = '0'; applyPreset('courtyard');
+      window.sponza.setFix(baseCfg);
+      pausedLoop = prevPaused;
+    }
+  } else if (qs.get('opt4') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Running Phase 4 Track 1 bench (Compact 24B Seed + 2-Pass Split Solve/Shade + 2-Phase Temporal Hi-Z + Curved B Tensor + Fast Build)...';
+    await window.sponza.stepFrames(4, 1280, 800);
+    window.__opt4Done = await window.sponza.runOptPhase4();
+    $('benchOut').textContent = JSON.stringify(window.__opt4Done, null, 2);
+    console.log('SPONZA_OPT4:', JSON.stringify(window.__opt4Done));
+  } else if (qs.get('opt3') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Running Phase 3 optimization bench (8x8 Tiles + Plain MLS + Tuned Anisotropic Packets)...';
+    await window.sponza.stepFrames(4, 1280, 800);
+    window.__opt3Done = await window.sponza.runOptPhase3();
+    $('benchOut').textContent = JSON.stringify({ buildMs: window.sponza.buildMs, ...window.__opt3Done }, null, 2);
+    console.log('SPONZA_OPT3:', JSON.stringify(window.__opt3Done));
+  } else if (qs.get('opt2') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Running Phase 2 optimization bench (Dead-ALU removal + Anisotropic Elliptical Wave Packets + Lantern DDA diagnostic)...';
+    await window.sponza.stepFrames(4, 1280, 800);
+    window.__opt2Done = await window.sponza.runOptPhase2();
+    $('benchOut').textContent = JSON.stringify({ buildMs: window.sponza.buildMs, ...window.__opt2Done }, null, 2);
+    console.log('SPONZA_OPT2:', JSON.stringify(window.__opt2Done));
+  } else if (qs.get('opt1') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Running Phase 1 GPU optimization bench (8-Bkt Parallel Scan + Per-Pixel Skip + Conservative Hi-Z)...';
+    await window.sponza.stepFrames(4, 1280, 800);
+    window.__opt1Done = await window.sponza.runOptPhase1();
+    $('benchOut').textContent = JSON.stringify({ buildMs: window.sponza.buildMs, ...window.__opt1Done }, null, 2);
+    console.log('SPONZA_OPT1:', JSON.stringify(window.__opt1Done));
+  } else if (qs.get('auditfix') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = 'Running Audit Fix + 16-Bucket Depth-Ordered Early-Exit verification...';
+    await window.sponza.stepFrames(4, 1280, 800);
+    window.__auditDone = await window.sponza.runAuditFix();
+    $('benchOut').textContent = JSON.stringify({ buildMs: window.sponza.buildMs, ...window.__auditDone }, null, 2);
+    console.log('SPONZA_AUDITFIX:', JSON.stringify(window.__auditDone));
+  } else if (qs.get('bench') === '1') {
     $('benchOut').style.display = 'block';
     $('benchOut').textContent = 'Running Sponza 40-frame GPU benchmarks at 800p & 1080p...';
     await window.sponza.stepFrames(16, 1280, 800);

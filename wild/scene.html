@@ -41,7 +41,7 @@
 </script>
 <script type="module">
 import { icosphere, staticMesh, polytope } from './mesh.js';
-import { WGSL, SHADE, PROXY, buildShadowTiles } from './support-shaders.js';
+import { WGSL, SHADE, PROXY } from './support-shaders.js';
 import { SEAL, objectsOf, sealObject } from './seal.js';
 const $ = id => document.getElementById(id), canvas = $('c');
 const status = s => { $('stats').textContent = s; };
@@ -298,13 +298,15 @@ function proxyCode() {
     'let ol = vec3f(dot(P.m0.xyz, q), dot(P.m1.xyz, q), dot(P.m2.xyz, q));\n  let dl = vec3f(dot(P.m0.xyz, dw), dot(P.m1.xyz, dw), dot(P.m2.xyz, dw)); let len = length(dl); let d = dl / len;',
     'let ol = q; let len = 1.; let d = dw;'
   );
-  // Z-sorted 64x64 light-space tiled shadows: entries packed as (zHiQ << 16 | idx) sorted descending by zHi -> early break!
+  // Z-sorted 128x128 light-space tiled shadows with 6-query light-space OBB rejection (P.dims = uCtr, vCtr, uHalf, vHalf).
   c = c.replace(/fn sunlight\([\s\S]*?\n}\n/, `fn sunlight(p: vec3f, l: vec3f, useExact: bool, own: i32) -> f32 {
   if (u.shInfo.w < .5) { return 1.; }
   let amp = u.sun.w;
   let G = i32(u.shInfo.z);
-  let cu = i32(floor((dot(p, u.shU.xyz) - u.shU.w) * u.shInfo.x));
-  let cv = i32(floor((dot(p, u.shV.xyz) - u.shV.w) * u.shInfo.y));
+  let pU = dot(p, u.shU.xyz);
+  let pV = dot(p, u.shV.xyz);
+  let cu = i32(floor((pU - u.shU.w) * u.shInfo.x));
+  let cv = i32(floor((pV - u.shV.w) * u.shInfo.y));
   if (cu < 0 || cu >= G || cv < 0 || cv >= G) { return 1.; }
   let cell = shGrid[u32(cv * G + cu)];
   let zP = dot(p, l) + 1e-3;
@@ -314,6 +316,8 @@ function proxyCode() {
       let zHi = u.shZ.x + f32(entry >> 16u) * u.shZ.y;
       if (zHi <= zP) { break; }
       let i = i32(entry & 0xffffu); if (i == own) { continue; }
+      let d = parts[i].dims;
+      if (abs(pU - d.x) > d.z + 1e-4 || abs(pV - d.y) > d.w + 1e-4) { continue; }
       if (shadowPart(i, p, l, 0., false) <= 0.) { return 0.; }
     }
     return 1.;
@@ -324,6 +328,9 @@ function proxyCode() {
     let zHi = u.shZ.x + f32(entry >> 16u) * u.shZ.y;
     if (zHi <= zP) { break; }
     let i = i32(entry & 0xffffu); if (i == own) { continue; }
+    let d = parts[i].dims;
+    let pad = amp * max(zHi - zP, 0.) * 1.05 + 1e-4;
+    if (abs(pU - d.x) > d.z + pad || abs(pV - d.y) > d.w + pad) { continue; }
     vis = min(vis, shadowPart(i, p, l, amp, false));
     if (vis <= 0.) { return 0.; }
   }
@@ -455,6 +462,10 @@ async function build(model, method) {
   const dirs = new Float32Array(S * S * 4);
   for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const x = i / (S-1) * 2 - 1, y = j / (S-1) * 2 - 1, z = 1 - Math.abs(x) - Math.abs(y);
     dirs.set(norm(z < 0 ? [(1 - Math.abs(y)) * Math.sign(x || 1), (1 - Math.abs(x)) * Math.sign(y || 1), z] : [x, y, z]), (j * S + i) * 4); }
+  const SUN = [.45, .8, .35], sunL = norm(SUN);
+  const shAx = Math.abs(sunL[0]) > 0.7 ? [0, 1, 0] : [1, 0, 0];
+  const shU = norm(cross(sunL, shAx)), shV = cross(sunL, shU);
+  const shObb = new Float32Array(N * 8); // [uCtr, vCtr, uHalf, vHalf, zLo, zHi, yLo, yHi]
   const pdata = new Float32Array(N * 32), centers = new Float32Array(N * 4), pInfo = new Uint32Array(N * 2);
   let totalHullPts = 0; for (let k = 0; k < N; k++) totalHullPts += drawn[k].pts.length;
   const hullPts = new Float32Array(Math.max(1, totalHullPts) * 4);
@@ -463,9 +474,25 @@ async function build(model, method) {
   for (let k = 0; k < N; k++) {
     const p = drawn[k];
     pInfo[k * 2] = hOff; pInfo[k * 2 + 1] = p.pts.length;
-    for (const q of p.pts) { hullPts[hOff * 4] = q[0]; hullPts[hOff * 4 + 1] = q[1]; hullPts[hOff * 4 + 2] = q[2]; hOff++; }
+    // 6-query exact light-space OBB extent along +-shU, +-shV, +-sunL (+ Y height for exact penumbra reach)
+    let uLo = 1e9, uHi = -1e9, vLo = 1e9, vHi = -1e9, zLo = 1e9, zHi = -1e9, yLo = 1e9, yHi = -1e9;
+    for (const q of p.pts) {
+      hullPts[hOff * 4] = q[0]; hullPts[hOff * 4 + 1] = q[1]; hullPts[hOff * 4 + 2] = q[2]; hOff++;
+      const qu = q[0]*shU[0] + q[1]*shU[1] + q[2]*shU[2];
+      const qv = q[0]*shV[0] + q[1]*shV[1] + q[2]*shV[2];
+      const qz = q[0]*sunL[0] + q[1]*sunL[1] + q[2]*sunL[2];
+      if (qu < uLo) uLo = qu; if (qu > uHi) uHi = qu;
+      if (qv < vLo) vLo = qv; if (qv > vHi) vHi = qv;
+      if (qz < zLo) zLo = qz; if (qz > zHi) zHi = qz;
+      if (q[1] < yLo) yLo = q[1]; if (q[1] > yHi) yHi = q[1];
+    }
+    const cU = dot(p.c, shU), cV = dot(p.c, shV), cZ = dot(p.c, sunL);
+    const f16Eps = 1e-3 + p.bound * 1e-3;
+    const uCtr = cU + 0.5 * (uLo + uHi), uHalf = 0.5 * (uHi - uLo) + f16Eps;
+    const vCtr = cV + 0.5 * (vLo + vHi), vHalf = 0.5 * (vHi - vLo) + f16Eps;
+    shObb.set([uCtr, vCtr, uHalf, vHalf, cZ + zLo - 0.05, cZ + zHi + f16Eps, p.c[1] + yLo, p.c[1] + yHi], k * 8);
     const o = k * 32;
-    pdata.set([1, 0, 0, p.c[0], 0, 1, 0, p.c[1], 0, 0, 1, p.c[2], p.bound, k, k, 0, ...p.col, 0, 0, -1, -1, 0], o);
+    pdata.set([1, 0, 0, p.c[0], 0, 1, 0, p.c[1], 0, 0, 1, p.c[2], p.bound, k, k, 0, ...p.col, 0, 0, -1, -1, 0, uCtr, vCtr, uHalf, vHalf], o);
     centers.set([p.c[0], p.c[1], p.c[2], (p.bound * 2 + .24) ** 2], k * 4);
     const m = staticMesh(n => support(p.pts, n), SPHERE, p.bound), mvCount = m.verts.length / 6;
     const iv = new ArrayBuffer(mvCount * 16), ivf = new Float32Array(iv), ivu = new Uint32Array(iv);
@@ -495,33 +522,75 @@ async function build(model, method) {
   device.queue.submit([benc.finish()]); await device.queue.onSubmittedWorkDone();
   [bpBuf, dirsBuf, ptsBuf, infoBuf, atlasBuf].forEach(b => b.destroy());
   const pbo = buffer(pdata, GPUBufferUsage.STORAGE), ivb = buffer(join(inV, Uint32Array), GPUBufferUsage.VERTEX), iib = buffer(join(inI, Uint32Array), GPUBufferUsage.INDEX), pvb = buffer(join(proxyV, Uint32Array), GPUBufferUsage.VERTEX);
-  // Build static 64x64 Z-sorted light-space shadow tiles once per scene (sorted descending by zHi for early break).
-  const SH_G = 64, SUN = [.45, .8, .35], sunL = norm(SUN);
-  const shTiles = buildShadowTiles(drawn, SUN, 0.08, p => p.c, p => p.bound, () => false, SH_G);
-  const zHiArr = new Float32Array(N);
-  let zMin = 1e9, zMax = -1e9;
-  for (let k = 0; k < N; k++) {
-    const zLo = dot(drawn[k].c, sunL) - drawn[k].bound - .05;
-    const zHi = dot(drawn[k].c, sunL) + drawn[k].bound + 1e-3;
-    zHiArr[k] = zHi;
-    if (zLo < zMin) zMin = zLo;
-    if (zHi > zMax) zMax = zHi;
-  }
-  const zStep = Math.max(zMax - zMin, 1e-3) / 65535;
-  const shPacked = new Uint32Array(Math.max(4, shTiles.total));
-  for (let cell = 0; cell < SH_G * SH_G; cell++) {
-    const off = shTiles.grid[cell * 2], cnt = shTiles.grid[cell * 2 + 1];
-    if (!cnt) continue;
-    const sub = Array.from(shTiles.list.subarray(off, off + cnt));
-    sub.sort((a, b) => zHiArr[b] - zHiArr[a]);
-    for (let j = 0; j < cnt; j++) {
-      const idx = sub[j];
-      const qz = Math.max(0, Math.min(65535, Math.ceil((zHiArr[idx] - zMin) / zStep)));
-      shPacked[off + j] = ((qz << 16) | (idx & 0xffff)) >>> 0;
+  // Build static 128x128 Z-sorted light-space OBB shadow tiles (tight projected light-space boxes instead of loose bounding spheres).
+  const SH_G = 128;
+  const sinSun = Math.sqrt(Math.max(0, 1 - sunL[1] * sunL[1]));
+  function packObbShadowTiles(amp, fixedBounds = null) {
+    const aClamped = Math.max(0, Math.min(0.08, amp));
+    const invLySoft = 1 / Math.max(sunL[1] - aClamped * sinSun, 0.05);
+    let uMin = 1e9, uMax = -1e9, vMin = 1e9, vMax = -1e9, yMin = 0, zMin = 1e9, zMax = -1e9;
+    for (let k = 0; k < N; k++) {
+      const o = k * 8;
+      if (shObb[o + 6] < yMin) yMin = shObb[o + 6];
+      if (shObb[o + 4] < zMin) zMin = shObb[o + 4];
+      if (shObb[o + 5] > zMax) zMax = shObb[o + 5];
     }
+    const padArr = new Float32Array(N);
+    for (let k = 0; k < N; k++) {
+      const o = k * 8;
+      const maxT = Math.max(0, (shObb[o + 7] - yMin) * invLySoft) + Math.max(0, shObb[o + 5] - shObb[o + 4]);
+      const pad = aClamped > 0 ? aClamped * maxT * 1.05 + 0.01 : 0.002;
+      padArr[k] = pad;
+      if (!fixedBounds) {
+        const hu = shObb[o + 2] + pad, hv = shObb[o + 3] + pad;
+        if (shObb[o] - hu < uMin) uMin = shObb[o] - hu; if (shObb[o] + hu > uMax) uMax = shObb[o] + hu;
+        if (shObb[o + 1] - hv < vMin) vMin = shObb[o + 1] - hv; if (shObb[o + 1] + hv > vMax) vMax = shObb[o + 1] + hv;
+      }
+    }
+    if (fixedBounds) { [uMin, uMax, vMin, vMax] = fixedBounds; }
+    const nCells = SH_G * SH_G, counts = new Uint32Array(nCells), grid = new Uint32Array(nCells * 2);
+    const invU = SH_G / Math.max(uMax - uMin, 1e-3), invV = SH_G / Math.max(vMax - vMin, 1e-3);
+    for (let k = 0; k < N; k++) {
+      const o = k * 8, hu = shObb[o + 2] + padArr[k], hv = shObb[o + 3] + padArr[k];
+      const x0 = Math.max(0, Math.min(SH_G - 1, Math.floor((shObb[o] - hu - uMin) * invU)));
+      const x1 = Math.max(0, Math.min(SH_G - 1, Math.floor((shObb[o] + hu - uMin) * invU)));
+      const y0 = Math.max(0, Math.min(SH_G - 1, Math.floor((shObb[o + 1] - hv - vMin) * invV)));
+      const y1 = Math.max(0, Math.min(SH_G - 1, Math.floor((shObb[o + 1] + hv - vMin) * invV)));
+      for (let y = y0; y <= y1; y++) { const row = y * SH_G; for (let x = x0; x <= x1; x++) counts[row + x]++; }
+    }
+    let total = 0;
+    for (let t = 0; t < nCells; t++) { grid[t * 2] = total; grid[t * 2 + 1] = counts[t]; total += counts[t]; counts[t] = grid[t * 2]; }
+    const rawList = new Uint32Array(Math.max(4, total));
+    for (let k = 0; k < N; k++) {
+      const o = k * 8, hu = shObb[o + 2] + padArr[k], hv = shObb[o + 3] + padArr[k];
+      const x0 = Math.max(0, Math.min(SH_G - 1, Math.floor((shObb[o] - hu - uMin) * invU)));
+      const x1 = Math.max(0, Math.min(SH_G - 1, Math.floor((shObb[o] + hu - uMin) * invU)));
+      const y0 = Math.max(0, Math.min(SH_G - 1, Math.floor((shObb[o + 1] - hv - vMin) * invV)));
+      const y1 = Math.max(0, Math.min(SH_G - 1, Math.floor((shObb[o + 1] + hv - vMin) * invV)));
+      for (let y = y0; y <= y1; y++) { const row = y * SH_G; for (let x = x0; x <= x1; x++) rawList[counts[row + x]++] = k; }
+    }
+    const zStep = Math.max(zMax - zMin, 1e-3) / 65535;
+    const packed = new Uint32Array(Math.max(4, total));
+    for (let cell = 0; cell < nCells; cell++) {
+      const off = grid[cell * 2], cnt = grid[cell * 2 + 1];
+      if (!cnt) continue;
+      const sub = Array.from(rawList.subarray(off, off + cnt));
+      sub.sort((a, b) => shObb[b * 8 + 5] - shObb[a * 8 + 5]);
+      for (let j = 0; j < cnt; j++) {
+        const idx = sub[j];
+        const qz = Math.max(0, Math.min(65535, Math.ceil((shObb[idx * 8 + 5] - zMin) / zStep)));
+        packed[off + j] = ((qz << 16) | (idx & 0xffff)) >>> 0;
+      }
+    }
+    return { grid, packed, total, bounds: [uMin, uMax, vMin, vMax], uniform: [...shU, uMin, ...shV, vMin, invU, invV, SH_G, 1], zUniform: [zMin, zStep, zMax, 1] };
   }
-  const shGridBuf = buffer(shTiles.grid, GPUBufferUsage.STORAGE), shListBuf = buffer(shPacked, GPUBufferUsage.STORAGE);
-  const shUniform = shTiles.uniform, shZUniform = [zMin, zStep, zMax, 1];
+  const initAmp = Math.max(0, Math.min(0.08, +$('soft').value));
+  const shMax = packObbShadowTiles(0.08);
+  const shCur = initAmp >= 0.079 ? shMax : packObbShadowTiles(initAmp, shMax.bounds);
+  const shGridBuf = buffer(shCur.grid, GPUBufferUsage.STORAGE);
+  const shListBuf = device.createBuffer({ size: Math.max(16, Math.max(shMax.packed.byteLength, shCur.packed.byteLength)), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(shListBuf, 0, shCur.packed);
+  const shUniform = shCur.uniform, shZUniform = shCur.zUniform;
   // conventional path: every source triangle, one draw, coloured by the part it went into
   const tv = [];
   for (const u of model.units) for (const t of u.tris) for (const p of t.p) tv.push(...p, ...t.n, ...parts[t.g].col);
@@ -582,7 +651,18 @@ async function build(model, method) {
   const bytes = atlasBytes;
   return { method, sealed, parts: parts.length, drawn: N, dropped, flat: drawn.filter(p => p.flat).length, splitMs, ntri, bytes,
     bundles: { hide: hb.finish(), shade: sb.finish(), geom: gb.finish() }, drawnParts: drawn, centers, proxy, inside, back, geomIn, defLit, bind, gbind, pvb,
-    tri, tback, triSh, tvb, tbind, tshBind, shUniform, shZUniform, shRefs: shTiles.total, shDirty: true,
+    tri, tback, triSh, tvb, tbind, tshBind, shUniform, shZUniform, shG: SH_G, shRefs: shCur.total, shBuiltAmp: initAmp,
+    refreshShadowTiles(amp) {
+      const a = Math.max(0, Math.min(0.08, amp));
+      const t = packObbShadowTiles(a, shMax.bounds);
+      if (t.packed.byteLength <= shListBuf.size) {
+        device.queue.writeBuffer(shGridBuf, 0, t.grid);
+        device.queue.writeBuffer(shListBuf, 0, t.packed);
+        this.shUniform = t.uniform; this.shZUniform = t.zUniform; this.shRefs = t.total;
+      }
+      this.shBuiltAmp = a;
+    },
+    shDirty: true,
     resources: [tex, pbo, ivb, iib, pvb, tvb, shGridBuf, shListBuf] };
 }
 
@@ -597,7 +677,9 @@ function uniforms(c, mode = 0) {
     1280, 800, built.drawn, 24, mode, shOn, 2.5 / S, 0, .45, .8, .35, amp, 0, 3, 1, 0, ...built.shUniform, ...built.shZUniform]));
 }
 function frame(which = $('renderer').value, timed = false, repeat = 1) {
-  const c = camera(), b = built, shOn = $('shadows').checked; uniforms(c);
+  const c = camera(), b = built, shOn = $('shadows').checked, amp = shOn ? +$('soft').value : 0;
+  if (shOn && Math.abs(amp - b.shBuiltAmp) > 1e-4) b.refreshShadowTiles(amp);
+  uniforms(c);
   const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
   const near = [];          // parts whose proxy may contain the camera need their far side drawn (zero heap allocations)
   if (which === 'proxy') {
@@ -685,7 +767,7 @@ async function measure() {
 }
 const describe = () => (built.sealed ? `${built.sealed.objects.toLocaleString()} objects, ${built.sealed.long} voxels, up to ${built.sealed.maxParts} parts each\n` : '') + `${data.total.toLocaleString()} source triangles (${built.ntri.toLocaleString()} drawn, degenerate ones skipped)\n${built.parts.toLocaleString()} convex parts (${built.flat.toLocaleString()} flat)` +
   (built.dropped ? `, ${built.dropped} NOT drawn (atlas full)` : '') + `\n${data.units.length} meshes, ${(built.bytes / 1e6).toFixed(0)} MB of ${S}² maps, split ${(built.splitMs / 1000).toFixed(1)} s` +
-  `\n64² Z-sorted shadow tiles: ${built.shRefs.toLocaleString()} refs (${(built.shRefs / 4096).toFixed(1)}/tile). Flat colour per part.`;
+  `\n${built.shG}² Z-sorted OBB shadow tiles: ${built.shRefs.toLocaleString()} refs (${(built.shRefs / (built.shG * built.shG)).toFixed(1)}/tile). Flat colour per part.`;
 
 let running = false;
 async function rebuild() {

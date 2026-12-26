@@ -1114,3 +1114,66 @@ edges across a disc), curved silhouettes (no edge to cut at), cut-out textures. 
 Sponza page's builder would tell.
 Not done: thin features narrower than a disc, corners that are not right angles, the f32 path, an `.rsi` round trip
 with the new flag codes (the writer and reader were changed for them), more than one run.
+
+## Audit of the second agent's hand-offs 34, 35 and 37, 2026-12-26 (orchestrator; every harness re-run once; 1280 by 800 / 1080p)
+
+Sponza as packets (`resonant/sponza.html`; default is now adaptive size and density + edge clips + depth-ordered tile
+lists, 347,305 packets):
+
+| | Mine | Second agent |
+|---|---|---|
+| Default, multi-bounce light | 2.10 / 2.69 to 2.75 ms | 2.03 / 2.62 |
+| Default, direct light only | 1.57 / 2.23 ms | 1.64 / 2.16 |
+| Same packets, tile lists not depth-ordered | 2.23 / 3.02 ms | 2.16 / 2.75 |
+| Old default (210,000 packets, no fixes), `?baseline=1` | 1.77 / 2.56 ms | 1.64 / 2.43 |
+| Triangles, direct light | 0.13 / 0.20 ms | 0.20 / 0.26 |
+| Start-up build | 4.4 s | 3.4 s warm (was about 20 s) |
+
+- Depth-ordered lists with early exit: every score identical to the unordered path on five views; packets tested per
+  pixel 156 to 220 -> 48 to 118; resolve 10% to 27% less. Confirmed.
+- Three-round interleaved A/B (`?ab=1`): temporal occlusion culling 2.10 / 2.69 against 2.10 / 2.69 (no measurable
+  gain on my run; the second agent reports one timer step); compact seed record 2.16 / 2.95 and two-pass solve then
+  shade 2.23 / 3.02 (both slower); plain weighted average 2.10 / 2.75 (no faster). 8 by 8 tiles and a rasterised
+  occlusion pre-pass are also net losses (previous run).
+- Overhang split by surface (`compare().overhangDiag`; packet and triangle on the same surface or not):
+  courtyard 5.16% = 1.44 same + 3.63 other; colonnade 7.05 = 4.86 + 2.20; banners 3.96 = 1.13 + 2.84; gallery 4.11 =
+  1.87 + 2.25; banners from behind 14.88 = 9.51 + 5.36. So 31% to 72% of the remaining overhang is a disc running past
+  an edge onto another surface, and the rest is offset on the same surface. The earlier "under 20 cm" split
+  over-counted the second kind.
+- Wave phase against a plain weighted average on Sponza (`?mls=1`, same packets, same time): the phase gives fewer
+  holes on all five views (1.70 against 2.90%, 4.56 / 5.93, 1.41 / 2.00, 1.70 / 5.45, 3.79 / 5.76) and lower depth
+  error (9.3 to 10.8 mm against 10.1 to 12.2 mm); the plain average gives less overhang on all five (4.83 against
+  5.17%, 4.74 / 7.06, 3.82 / 3.98, 3.67 / 4.11, 12.14 / 14.89); agreement with the triangle view is higher for the
+  phase on three views and lower on two. First measurement of the two rules on a scene with creases; one scene, one
+  run, the second agent's own implementation of the plain average. Not "wave packets beat it on all five".
+- Curvature on Sponza (`?curved=1`, the second agent's port; it reports 18,734 packets, 5.4%, get a curvature):
+  agreement up on all five views (92.15 -> 92.19, 88.38 -> 89.16, 94.61 -> 94.73, 94.18 -> 94.68, 81.32 -> 82.57),
+  overhang down on all five (for example gallery 4.11 -> 3.38%), depth error down; holes up on four of five
+  (1.70 -> 1.77, 1.41 -> 1.54, 1.70 -> 1.94, 3.79 -> 3.87; colonnade 4.56 -> 4.20). Cost on my run 2.43 / 3.15 ms
+  against 2.10 / 2.75, because it runs on the slower two-pass path.
+- Anisotropic packets (`?aniso=1`): 237,007 packets (32% fewer); 2.62 against 2.75 ms at 1080p and 1.51 against 1.57
+  direct at 1280 by 800; agreement lower on four of five views by 0.7 to 2.1 points, higher on one by 1.0.
+
+Hill Valley as support maps (`wild/scene.html`, new 128 by 128 light-space tiles with oriented boxes; A/B against the
+committed page in the same session):
+
+| | Before | After |
+|---|---|---|
+| Convex patches (41,074 parts): no shadows / hard / soft | 0.82 / 4.73 / 5.55 ms | 0.80 / 0.84 / 1.13 ms |
+| Sealed solids (10,096 parts): no shadows / hard / soft | 0.16 / 1.05 / 1.28 ms | 0.23 / 0.33 / 0.56 ms |
+| Triangles: without / with shadow map | 0.05 to 0.08 / 0.10 ms | 0.10 / 0.10 to 0.18 ms |
+
+The picture is unchanged: luminance at 320 by 200 is identical at every sample for no shadows, hard and soft, and the
+depth comparison with the triangles is identical. Shadow references per tile fell from 1,469,007 to 246,356. The
+"after" sealed row and its triangle figures were taken while another job was running and read high; the patch rows
+are clean. So shadows on the town now cost support maps 0.03 to 0.33 ms where they cost 0.9 to 4.7 ms.
+
+Ball scene (`wild/balls.html`, fitted grid height and coarse occupancy mask; A/B against the committed page):
+262,144 bodies 49.3 -> 36.9 ms (reflections 16.6 -> 6.4 ms); 16,384 bodies, the size the page opens at,
+13.6 -> 17.8 ms (glowing-body light 5.05 -> 8.26 ms, reflections 5.44 -> 6.69 ms); accuracy 0.0235, unchanged.
+Because the default got 31% slower, these two files are NOT committed; returned to the second agent.
+
+RSI5 decoder (`thread/rsi5_wasm.rs`, rebuilt by the orchestrator byte-identical, 191,641 bytes, now with WebAssembly
+SIMD): file sizes unchanged; 12,000 points decode in 22 to 49 ms (was 49 to 70), 48,000 in 196 to 209 ms; second
+version 71 to 76 ms, its fast mode 38 to 40 ms. Timings taken while the browser was busy. The decoder now needs a
+runtime with WebAssembly SIMD. The owner reopened decode speed for this pass.

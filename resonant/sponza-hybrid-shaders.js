@@ -1447,13 +1447,13 @@ fn hashIdCol(id: u32) -> vec3f {
 
   // 11: Surfels background — faint 32x16x24 GI grid cell edges projected onto Sponza geometry!
   let gp = textureLoad(gbPos, xy, 0);
-  if (gp.w < -0.5 && gp.w > -1.5) { return vec4f(0.02, 0.03, 0.05, 1.); }
+  if (gp.w < -0.5 && gp.w > -1.5) { return vec4f(0.03, 0.04, 0.07, 1.); }
   let n = normalize(textureLoad(gbNorm, xy, 0).xyz);
-  let base = vec3f(0.055, 0.062, 0.075) * (0.4 + 0.6 * max(dot(n, u.sunDir_int.xyz), 0.));
+  let base = vec3f(0.08, 0.09, 0.11) * (0.45 + 0.55 * max(dot(n, u.sunDir_int.xyz), 0.));
   let gc = fract((gp.xyz - u.giMin.xyz) * u.giInv.xyz);
   let dEdge = min(min(min(gc.x, 1.-gc.x), min(gc.y, 1.-gc.y)), min(gc.z, 1.-gc.z));
-  let line = 1.0 - smoothstep(0.0, 0.028, dEdge);
-  return vec4f(mix(base, vec3f(0.22, 0.34, 0.44), line * 0.65), 1.);
+  let line = 1.0 - smoothstep(0.0, 0.032, dEdge);
+  return vec4f(mix(base, vec3f(0.30, 0.46, 0.60), line * 0.72), 1.);
 }
 `;
 
@@ -1475,9 +1475,9 @@ struct SOut {
   let rad = giRad[iid].rgb;
   let corners = array<vec2f, 6>(vec2f(-1.,-1.), vec2f(1.,-1.), vec2f(1.,1.), vec2f(-1.,-1.), vec2f(1.,1.), vec2f(-1.,1.));
   let c = corners[vid];
-  let r = 0.068; // Crisp visible dot radius in world meters
-  // Lift 3cm along normal toward viewer so dots sit cleanly in front of triangle walls in depth32float
-  let wp = s.p_r.xyz + s.n_ds.xyz * 0.035 + (u.camRight_tx.xyz * c.x + u.camUp_ty.xyz * c.y) * r;
+  let r = 0.092; // Crisp visible dot radius in world meters at 1280x800
+  // Lift 4cm along normal toward viewer so dots sit cleanly in front of triangle walls in depth32float
+  let wp = s.p_r.xyz + s.n_ds.xyz * 0.04 + (u.camRight_tx.xyz * c.x + u.camUp_ty.xyz * c.y) * r;
   o.pos = u.vp * vec4f(wp, 1.);
   o.local = c;
   o.col = rad;
@@ -1487,9 +1487,10 @@ struct SOut {
 @fragment fn fsSurfel(in: SOut) -> @location(0) vec4f {
   let d2 = dot(in.local, in.local);
   if (d2 > 1.0) { discard; }
-  let rim = smoothstep(0.68, 0.95, d2);
-  let mapped = aces(max(in.col, vec3f(0.01)) * 1.45);
-  return vec4f(mix(mapped, vec3f(0.06, 0.08, 0.11), rim * 0.7), 1.);
+  let rim = smoothstep(0.68, 0.94, d2);
+  let lifted = max(in.col * 2.8 + vec3f(0.06, 0.075, 0.10), vec3f(0.08, 0.10, 0.13));
+  let mapped = aces(lifted);
+  return vec4f(mix(mapped, vec3f(0.86, 0.91, 0.98), rim * 0.45), 1.);
 }
 `;
 
