@@ -7,7 +7,9 @@
 //   4. Optional compact-support polynomial envelope + range-reduced minimax sincos (fastKernel) A/B switchable against exact Gaussian.
 //   5. Pure-compute multi-bounce GI (1 workgroup/gatherer reduction + exact 8x8x8 spatial-grid spread, zero render targets).
 
-export const SHADER_BUILD = /* wgsl */`
+// withCurv: each packet carries the curvature of its surface (a symmetric tensor B with B n = 0; height over the tangent
+// plane = q.Bq / 2). The phase lock must see the same curved packets the resolve pass draws. Off: the text is unchanged.
+export const SHADER_BUILD_FN = (withCurv = false) => /* wgsl */`
 struct BuildParams { a: vec4f, b: vec4f, c: vec4f }; // a:(n, mask, pass, crease) b:(invR, reach2, R2, amp) c:(K, sharp, it, inn)
 struct BPt { p: vec3f, amp: f32, n: vec3f, pad: f32 };
 @group(0) @binding(0) var<uniform> bp: BuildParams;
@@ -17,7 +19,7 @@ struct BPt { p: vec3f, amp: f32, n: vec3f, pad: f32 };
 @group(0) @binding(4) var<storage, read_write> info: array<vec4f>;
 @group(0) @binding(5) var<storage, read> phIn: array<vec2f>;
 @group(0) @binding(6) var<storage, read_write> phOut: array<vec2f>;
-
+${withCurv ? 'struct CurvB { d: vec4f, o: vec4f };\n@group(0) @binding(7) var<storage, read> curv: array<CurvB>;\n' : ''}
 fn hslot(c: vec3i, mask: u32) -> u32 {
   return ((u32(c.x) * 73856093u) ^ (u32(c.y) * 19349663u) ^ (u32(c.z) * 83492791u)) & mask;
 }
@@ -80,8 +82,11 @@ fn csLock(@builtin(global_invocation_id) id: vec3u) {
         for (var q = a; q < b; q++) {
           let j = order[q]; let o = pts[j]; let dv = me.p - o.p; let d2 = dot(dv, dv);
           if (d2 >= R2) { continue; }
-          let dn = dot(dv, o.n); let e = o.amp * exp(-(d2 - dn * dn) * it - dn * dn * inn);
-          if (e < 1e-5) { continue; }
+${withCurv ? `          let dnF = dot(dv, o.n); let cb = curv[j];
+          let Bq = vec3f(cb.d.x * dv.x + cb.o.x * dv.y + cb.o.y * dv.z, cb.o.x * dv.x + cb.d.y * dv.y + cb.o.z * dv.z, cb.o.y * dv.x + cb.o.z * dv.y + cb.d.z * dv.z);
+          let dn = dnF - .5 * dot(dv, Bq); let e = o.amp * exp(-(d2 - dnF * dnF) * it - dn * dn * inn);
+` : `          let dn = dot(dv, o.n); let e = o.amp * exp(-(d2 - dn * dn) * it - dn * dn * inn);
+`}          if (e < 1e-5) { continue; }
           if (own && dot(me.n, o.n) < .77) { env += e; continue; }
           let sh = info[j].x;
           let w = select(e, e * min(exp(clamp(sharp * sh * dn, -40., 40.)), 4000.), abs(sh) > 1e-4);
@@ -98,6 +103,7 @@ fn csLock(@builtin(global_invocation_id) id: vec3u) {
   phOut[i] = select(vec2f(prev.x - fix, prev.y), vec2f(prev.x, prev.y - fix), own);
 }
 `;
+export const SHADER_BUILD = SHADER_BUILD_FN(false);
 
 const COMMON_STRUCTS = /* wgsl */`
 struct Packet {
@@ -328,7 +334,7 @@ fn csProject(@builtin(global_invocation_id) id: vec3u) {
 //   - ProjEval16 (48 B/pkt): p_ph (f32 xyz+phase), n_invSt (f16 normal + 1/st), attr (f16 1/sn, amp, sharp, alpha), col_m (f16 rgb+mat), gi_obj (f16 gi+objId)
 //   - ProjClip16 (16 B/pkt): clipA + clipB (f16 normal + local plane offset), stored in projGiBuf and ONLY read in Round 0!
 // Eliminates per-packet divisions in evalSumAt and halves workgroup-shared memory footprint (3 KB for BATCH=64).
-export const SHADER_PROJECT_F16 = 'enable f16;\n' + COMMON_STRUCTS + /* wgsl */`
+export const SHADER_PROJECT_F16_FN = (withCurv = false) => 'enable f16;\n' + COMMON_STRUCTS + /* wgsl */`
 struct ProjEval16 {
   p_ph: vec4f,         // 16B: xyz = wp (f32), w = phase (f32)
   n_rc2: vec4<f16>,    //  8B: xyz = wn (f16), w = rCut2 = max(7.5*st^2, 9.5*sn^2) (f16)
@@ -353,7 +359,7 @@ struct ProjClip16 {
 @group(0) @binding(8) var<storage, read> pktGi: array<vec4f>;
 @group(0) @binding(9) var<storage, read_write> projClip16: array<ProjClip16>;
 @group(0) @binding(10) var<storage, read> instVis: array<vec4f>;
-
+${withCurv ? 'struct CurvB { d: vec4f, o: vec4f };\nstruct CurvH { d: vec4<f16>, o: vec4<f16> };\n@group(0) @binding(11) var<storage, read> pktCurv: array<CurvB>;\n@group(0) @binding(12) var<storage, read_write> projCurv: array<CurvH>;\n' : ''}
 @compute @workgroup_size(64)
 fn csProject(@builtin(global_invocation_id) id: vec3u) {
   let gid = id.x;
@@ -430,7 +436,16 @@ fn csProject(@builtin(global_invocation_id) id: vec3u) {
   let relByte = u32(clamp(pk.col.w * 127., 0., 255.) + .5);
   projClip16[vid] = ProjClip16(cA, cB, vec2<f16>(f16(st), f16(inst.tint.w)), (pair.y & 0xffffffu) | (relByte << 24u));
   projBounds[vid] = vec4u(tx0, tx1, ty0, ty1);
-
+${withCurv ? `  {
+    // world tensor = R B R^T / scale, column by column (B is symmetric, so three columns give all six entries)
+    let cb = pktCurv[pair.y]; let qc = vec4f(-inst.quat.xyz, inst.quat.w); let isc = 1. / max(sc, 1e-6);
+    let ex = qrot(qc, vec3f(1., 0., 0.)); let ey = qrot(qc, vec3f(0., 1., 0.)); let ez = qrot(qc, vec3f(0., 0., 1.));
+    let bx = qrot(inst.quat, vec3f(cb.d.x * ex.x + cb.o.x * ex.y + cb.o.y * ex.z, cb.o.x * ex.x + cb.d.y * ex.y + cb.o.z * ex.z, cb.o.y * ex.x + cb.o.z * ex.y + cb.d.z * ex.z)) * isc;
+    let by = qrot(inst.quat, vec3f(cb.d.x * ey.x + cb.o.x * ey.y + cb.o.y * ey.z, cb.o.x * ey.x + cb.d.y * ey.y + cb.o.z * ey.z, cb.o.y * ey.x + cb.o.z * ey.y + cb.d.z * ey.z)) * isc;
+    let bz = qrot(inst.quat, vec3f(cb.d.x * ez.x + cb.o.x * ez.y + cb.o.y * ez.z, cb.o.x * ez.x + cb.d.y * ez.y + cb.o.z * ez.z, cb.o.y * ez.x + cb.o.z * ez.y + cb.d.z * ez.z)) * isc;
+    projCurv[vid] = CurvH(vec4<f16>(f16(bx.x), f16(by.y), f16(bz.z), 0.h), vec4<f16>(f16(bx.y), f16(bx.z), f16(by.z), 0.h));
+  }
+` : ''}
   let tilesX = u32(u.view.z);
   for (var ty = ty0; ty <= ty1; ty++) {
     let row = ty * tilesX;
@@ -440,6 +455,7 @@ fn csProject(@builtin(global_invocation_id) id: vec3u) {
   }
 }
 `;
+export const SHADER_PROJECT_F16 = SHADER_PROJECT_F16_FN(false);
 
 export const SHADER_SCAN = COMMON_STRUCTS + /* wgsl */`
 @group(0) @binding(0) var<uniform> uScan: CamU;
@@ -1324,7 +1340,7 @@ const VRS_ZERO_A: f32 = 127. / 255.;
 
 // shader-f16 split SoA tile resolve (48-byte ProjEval16 + 24-byte ProjClip16 only in Round 0, BATCH=64 in 4.5 KB workgroup memory).
 // Keeps world pos (xyz) and phase (w) in f32; runs inner-loop envelope distance & dot products natively in f16 with zero divisions.
-export const SHADER_RESOLVE_F16 = (kind, withVrs = false) => 'enable f16;\n' + COMMON_STRUCTS + /* wgsl */`
+export const SHADER_RESOLVE_F16 = (kind, withVrs = false, withCurv = false) => 'enable f16;\n' + COMMON_STRUCTS + /* wgsl */`
 struct ProjEval16 {
   p_ph: vec4f,         // 16B: xyz = wp (f32), w = phase (f32)
   n_rc2: vec4<f16>,    //  8B: xyz = wn (f16), w = rCut2 (f16)
@@ -1346,6 +1362,7 @@ ${kind === 'draw' ? '@group(0) @binding(4) var outTex: texture_storage_2d<rgba8u
   : kind === 'shadow' ? '@group(0) @binding(4) var outShadow: texture_storage_2d<r32float, write>;\n@group(0) @binding(6) var<storage, read> rClips: array<ProjClip16>;'
   : '@group(0) @binding(4) var<storage, read_write> probeOut: array<vec4f>;\n@group(0) @binding(6) var<storage, read> rClips: array<ProjClip16>;'}
 
+${withCurv ? 'struct CurvH { d: vec4<f16>, o: vec4<f16> };\n@group(0) @binding(10) var<storage, read> rCurv: array<CurvH>;\nvar<workgroup> shCurv: array<CurvH, 64>;' : ''}
 const BATCH = 64u;
 var<workgroup> shPkts: array<ProjEval16, 64>;
 var<workgroup> shClips: array<ProjClip16, 64>;
@@ -1417,6 +1434,7 @@ fn evalSumAt(
       if (lid < cnt) {
         let vid = select(rTilePkts[min(tStart + base + lid, maxRefs - 1u)], shSlabVid[base + lid], useSlab);
         shPkts[lid] = rPkts[vid];
+        ${withCurv ? 'shCurv[lid] = rCurv[vid];' : ''}
         ${kind === 'draw' ? 'if (uvOn' + (withVrs ? ' || uR.vrs.y > 1.5' : '') + ') { shSrc[lid] = rClips[vid].srcIdx; }' : ''}
       }
       workgroupBarrier();
@@ -1429,13 +1447,26 @@ fn evalSumAt(
         let q = vec3<f16>(qf);
         let d2 = dot(q, q);
         if (d2 > pk.n_rc2.w) { continue; }
-        let wn = pk.n_rc2.xyz;
+${withCurv ? `        let wn0 = pk.n_rc2.xyz;
+        let dnF = dot(q, wn0);
+        // curved packet: the surface it stands for is the paraboloid dn = q.Bq / 2, so measure the offset from that
+        let cv = shCurv[k]; let cd = vec3f(cv.d.xyz); let co = vec3f(cv.o.xyz);
+        let Bq = vec3f(cd.x * qf.x + co.x * qf.y + co.y * qf.z, co.x * qf.x + cd.y * qf.y + co.z * qf.z, co.y * qf.x + co.z * qf.y + cd.z * qf.z);
+        let hgt = .5 * dot(qf, Bq);
+        let wnf = normalize(vec3f(wn0) - Bq);
+        let wn = vec3<f16>(wnf);
+        let dn = dnF - f16(hgt);
+        let invSt = pk.inv_a_s.x;
+        let invSn = pk.inv_a_s.y;
+        let dnS = dn * invSn;
+        let dt2 = max(d2 - dnF * dnF, 0.h);
+` : `        let wn = pk.n_rc2.xyz;
         let dn = dot(q, wn);
         let invSt = pk.inv_a_s.x;
         let invSn = pk.inv_a_s.y;
         let dnS = dn * invSn;
         let dt2 = max(d2 - dn * dn, 0.h);
-        let tS2 = (dt2 * invSt) * invSt;
+`}        let tS2 = (dt2 * invSt) * invSt;
         var a = 0.;
         if (fastK) {
           let u = tS2 * 0.147929h + (dnS * dnS) * 0.111111h;
@@ -1448,10 +1479,10 @@ fn evalSumAt(
           a = f32(pk.inv_a_s.z) * exp(f32(arg));
         }
         if (a < 1e-5) { continue; }
-        if (gateCos > -1.h && dot(wn, n0h) < gateCos) { env += a; continue; }
+        if (gateCos > -1.h && dot(${withCurv ? 'wn0' : 'wn'}, n0h) < gateCos) { env += a; continue; }
         let sh = pk.inv_a_s.w;
         let w = select(a, a * min(exp(clamp(f32(shScale * sh * dn), -40., 40.)), 4000.), abs(sh) > 1e-4h);
-        let ph = K * dot(qf, vec3f(wn)) + pk.p_ph.w;
+        let ph = ${withCurv ? 'K * (dot(qf, vec3f(wn0)) - hgt)' : 'K * dot(qf, vec3f(wn))'} + pk.p_ph.w;
         if (fastK) {
           let sc = fastSinCos(ph);
           re += w * sc.y; im += w * sc.x;
@@ -1673,6 +1704,7 @@ fn csMain(
       let slot = min(tStart + base + lid, maxRefs - 1u);
       let vid = rTilePkts[slot];
       shPkts[lid] = rPkts[vid];
+      ${withCurv ? 'shCurv[lid] = rCurv[vid];' : ''}
       let clL = rClips[vid];
       shClips[lid] = clL;
       ${kind === 'draw' ? 'if (uR.uvTex.x > .5' + (withVrs ? ' || uR.vrs.y > 1.5' : '') + ') { shSrc[lid] = clL.srcIdx; }' : ''}
@@ -1778,6 +1810,7 @@ fn csMain(
         if (lid < slabCnt) {
           let vid = shSlabVid[lid];
           shPkts[lid] = rPkts[vid];
+          ${withCurv ? 'shCurv[lid] = rCurv[vid];' : ''}
           ${kind === 'draw' ? 'if (uR.uvTex.x > .5' + (withVrs ? ' || uR.vrs.y > 1.5' : '') + ') { shSrc[lid] = rClips[vid].srcIdx; }' : ''}
         }
         workgroupBarrier();

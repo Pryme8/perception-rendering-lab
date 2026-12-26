@@ -77,7 +77,7 @@
 <pre id="vrsOut" style="display:none;position:fixed;right:14px;top:14px;max-width:52vw;max-height:calc(100vh - 28px);overflow:auto;margin:0;padding:10px 12px;background:#13151bf0;border:1px solid var(--line);border-radius:8px;color:var(--ink);font:11.5px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap;z-index:5"></pre>
 <div id="error" role="alert"></div>
 <script type="module">
-import { SHADER_BUILD, SHADER_CULL_INST, SHADER_PROJECT, SHADER_PROJECT_F16, SHADER_SCAN, SHADER_BIN, SHADER_GI_GATHER, SHADER_GI_SPREAD, SHADER_RESOLVE, SHADER_RESOLVE_F16, SHADER_BLIT, SHADER_TRI } from './compute-engine.js';
+import { SHADER_BUILD_FN, SHADER_CULL_INST, SHADER_PROJECT, SHADER_PROJECT_F16_FN, SHADER_SCAN, SHADER_BIN, SHADER_GI_GATHER, SHADER_GI_SPREAD, SHADER_RESOLVE, SHADER_RESOLVE_F16, SHADER_BLIT, SHADER_TRI } from './compute-engine.js';
 import { fastWalkIds } from '../thread/fast_thread.mjs';
 import { encodePacketsCARC, decodePacketsCARC, encodePacketsProgressiveCARC, decodePacketsProgressiveCARC, initSubdivWasm, encodePacketsSubdivWasm, decodePacketsSubdivWasm } from '../thread/packet_carc.mjs';
 
@@ -814,6 +814,20 @@ function buildBuildingSoup() {
   addBox(s, 0, .61, 0, .46, .10, .38, 0, () => [.68, .26, .20]);
   return finalizeSoup(s, false);
 }
+function exactScene(fn, segU, segV, vRange, exact) {
+  const s = makeSoup(), colFn = (x, y, z) => hsv((Math.atan2(z, x) / (2 * Math.PI) + 1) % 1, .5, .8);
+  const pt = (iu, iv) => fn(iu / segU * Math.PI * 2, vRange[0] + iv / segV * (vRange[1] - vRange[0]));
+  for (let iv = 0; iv < segV; iv++) for (let iu = 0; iu < segU; iu++) {
+    const a = pt(iu, iv), b = pt(iu + 1, iv), c = pt(iu + 1, iv + 1), d = pt(iu, iv + 1);
+    pushTri(s, a.p, b.p, c.p, a.n, b.n, c.n, colFn); pushTri(s, a.p, c.p, d.p, a.n, c.n, d.n, colFn);
+  }
+  const soup = finalizeSoup(s, false); soup.edges = [];
+  const pts = scatterAndProgressive(soup, +new URLSearchParams(location.search).get('target') || 4000, null, 11, 5);
+  for (let i = 0; i < pts.n; i++) { const q = exact.snap(pts.pos[i*3], pts.pos[i*3+1], pts.pos[i*3+2]); pts.pos.set(q.slice(0, 3), i * 3); pts.nor.set(q.slice(3), i * 3); }
+  return { parts: [{ soup, pts, crease: 0, lambda: .2, fine: false, skipClips: true }], exact,
+    instances: [{ part: 0, pos: [0,0,0], scale: 1, quat: [0,0,0,1], objId: 0, matId: 0, tint: [1,1,1], alpha: 1 }],
+    graze: .08, lambda: .2, fog: 0, gi: 0, cam: { yaw: -.45, pitch: .3, dist: 2.25 }, mats: [[.35, 0, 0], [.3, 0, 0], [.08, 0, 0]] };
+}
 const SCENES = {
   cube() {
     const s = makeSoup();
@@ -891,6 +905,23 @@ const SCENES = {
     };
   },
   arch8() { return makeArchScene(8); },
+  // Test shapes for curved packets, with exact answers: packets are moved onto the exact surface and given its exact
+  // normal, and eng.measureAccuracy() scores the distance of every found point from the exact surface (no triangles).
+  // Packet count: ?target=N.
+  ctSphere() { const R = .664; return exactScene((u, v) => { const d = [Math.sin(v) * Math.cos(u), Math.cos(v), Math.sin(v) * Math.sin(u)]; return { p: d.map(x => x * R), n: d }; }, 256, 128, [0, Math.PI],
+    { dist: (x, y, z) => Math.hypot(x, y, z) - R, snap: (x, y, z) => { const l = Math.hypot(x, y, z); return [x / l * R, y / l * R, z / l * R, x / l, y / l, z / l]; } }); },
+  ctTorus() { const R = .6, r = .25; return exactScene((u, v) => { const c = Math.cos(v), n = [c * Math.cos(u), Math.sin(v), c * Math.sin(u)]; return { p: [(R + r * c) * Math.cos(u), r * Math.sin(v), (R + r * c) * Math.sin(u)], n }; }, 384, 160, [0, 2 * Math.PI],
+    { dist: (x, y, z) => Math.hypot(Math.hypot(x, z) - R, y) - r,
+      snap: (x, y, z) => { const q = Math.hypot(x, z), a = q - R, l = Math.hypot(a, y), nx = a / l * x / q, ny = y / l, nz = a / l * z / q; return [x / q * R + nx * r, ny * r, z / q * R + nz * r, nx, ny, nz]; } }); },
+  ctBumpy() {      // a sphere whose radius varies by +-10%: curvature changes size and sign
+    const R = .6, A = .1, sf = d => Math.sin(4 * d[0]) * Math.sin(4 * d[1]) * Math.sin(4 * d[2]);
+    const gs = d => [4 * Math.cos(4 * d[0]) * Math.sin(4 * d[1]) * Math.sin(4 * d[2]), 4 * Math.sin(4 * d[0]) * Math.cos(4 * d[1]) * Math.sin(4 * d[2]), 4 * Math.sin(4 * d[0]) * Math.sin(4 * d[1]) * Math.cos(4 * d[2])];
+    const grad = (x, y, z) => { const l = Math.hypot(x, y, z), d = [x / l, y / l, z / l], g = gs(d), k = g[0] * d[0] + g[1] * d[1] + g[2] * d[2]; return [0, 1, 2].map(i => d[i] - R * A * (g[i] - k * d[i]) / l); };
+    const F = (x, y, z) => { const l = Math.hypot(x, y, z); return l - R * (1 + A * sf([x / l, y / l, z / l])); };
+    const snap = (x, y, z) => { const l = Math.hypot(x, y, z), d = [x / l, y / l, z / l], rr = R * (1 + A * sf(d)), g = grad(d[0] * rr, d[1] * rr, d[2] * rr), gl = Math.hypot(...g); return [d[0] * rr, d[1] * rr, d[2] * rr, g[0] / gl, g[1] / gl, g[2] / gl]; };
+    return exactScene((u, v) => { const q = snap(Math.sin(v) * Math.cos(u), Math.cos(v), Math.sin(v) * Math.sin(u)); return { p: q.slice(0, 3), n: q.slice(3) }; }, 256, 128, [0, Math.PI],
+      { dist: (x, y, z) => { const g = grad(x, y, z); return F(x, y, z) / Math.hypot(...g); }, snap, lip: 2 });
+  },
   arch64() { return makeArchScene(64); },
   async city() { return loadHillValley(); },
 };
@@ -1084,6 +1115,10 @@ async function start() {
   const stamps = adapter.features.has('timestamp-query');
   const hasF16 = adapter.features.has('shader-f16');
   if (!hasF16) { $('useF16').checked = false; $('useF16').disabled = true; }
+  // ?curved=1: every packet carries its surface curvature (fitted at build time from how its neighbours' normals turn).
+  // Needs the half-float path. Off, the shaders and buffers are the same as before.
+  const curvedOn = hasF16 && new URLSearchParams(location.search).get('curved') === '1';
+  let curvThisScene = false;
   const device = await adapter.requestDevice({
     requiredFeatures: [...(stamps ? ['timestamp-query'] : []), ...(hasF16 ? ['shader-f16'] : [])],
     requiredLimits: { maxStorageBuffersPerShaderStage: Math.min(12, adapter.limits.maxStorageBuffersPerShaderStage) }
@@ -1093,13 +1128,13 @@ async function start() {
   const canvas = $('c'), ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format, alphaMode: 'opaque' });
 
-  const buildMod = device.createShaderModule({ code: SHADER_BUILD });
+  const buildMod = device.createShaderModule({ code: SHADER_BUILD_FN(curvedOn) });
   const pSharp = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: buildMod, entryPoint: 'csSharp' } });
   const pLock = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: buildMod, entryPoint: 'csLock' } });
 
   const pCull = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_CULL_INST }), entryPoint: 'csCullInst' } });
   const pProj = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PROJECT }), entryPoint: 'csProject' } });
-  const pProj16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PROJECT_F16 }), entryPoint: 'csProject' } }) : null;
+  const pProj16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PROJECT_F16_FN(curvedOn) }), entryPoint: 'csProject' } }) : null;
   const pScan = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_SCAN }), entryPoint: 'csScan' } });
   const pBin = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_BIN }), entryPoint: 'csBin' } });
   const pGiGather = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_GI_GATHER }), entryPoint: 'csGiGather' } });
@@ -1108,10 +1143,10 @@ async function start() {
   const pDrawVrs = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('draw', true) }), entryPoint: 'csMain' } });
   const pShadow = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('shadow') }), entryPoint: 'csMain' } });
   const pProbe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE('probe') }), entryPoint: 'csMain' } });
-  const pDraw16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('draw', false) }), entryPoint: 'csMain' } }) : null;
-  const pDraw16Vrs = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('draw', true) }), entryPoint: 'csMain' } }) : null;
-  const pShadow16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('shadow') }), entryPoint: 'csMain' } }) : null;
-  const pProbe16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('probe') }), entryPoint: 'csMain' } }) : null;
+  const pDraw16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('draw', false, curvedOn) }), entryPoint: 'csMain' } }) : null;
+  const pDraw16Vrs = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('draw', true, curvedOn) }), entryPoint: 'csMain' } }) : null;
+  const pShadow16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('shadow', false, curvedOn) }), entryPoint: 'csMain' } }) : null;
+  const pProbe16 = hasF16 ? await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_RESOLVE_F16('probe', false, curvedOn) }), entryPoint: 'csMain' } }) : null;
 
   const blitMod = device.createShaderModule({ code: SHADER_BLIT });
   const pBlit = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: blitMod, entryPoint: 'vs' }, fragment: { module: blitMod, entryPoint: 'fs', targets: [{ format }] } });
@@ -1144,6 +1179,9 @@ async function start() {
   const tileCursorsBuf = mkBuf(MAX_TILES * 4, GPUBufferUsage.STORAGE);
   const tilePktsBuf = mkBuf(MAX_REFS * 4, GPUBufferUsage.STORAGE);
   const statsBuf = mkBuf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+  const projCurvBuf = curvedOn ? mkBuf(MAX_LOGICAL * 16, GPUBufferUsage.STORAGE) : null;
+  const curvEntry = curvedOn ? [{ binding: 10, resource: { buffer: projCurvBuf } }] : [];
+  let curvCanonBuf = null;
 
   const atlasSmp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
   const dummyAtlas = device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -1204,8 +1242,8 @@ async function start() {
     drawBind = device.createBindGroup({ layout: pDraw.getBindGroupLayout(0), entries: drawEntries });
     drawBindVrs = device.createBindGroup({ layout: pDrawVrs.getBindGroupLayout(0), entries: drawEntries });
     if (pDraw16) {
-      drawBind16 = device.createBindGroup({ layout: pDraw16.getBindGroupLayout(0), entries: drawEntries });
-      drawBind16Vrs = device.createBindGroup({ layout: pDraw16Vrs.getBindGroupLayout(0), entries: drawEntries });
+      drawBind16 = device.createBindGroup({ layout: pDraw16.getBindGroupLayout(0), entries: [...drawEntries, ...curvEntry] });
+      drawBind16Vrs = device.createBindGroup({ layout: pDraw16Vrs.getBindGroupLayout(0), entries: [...drawEntries, ...curvEntry] });
     }
     triBind = device.createBindGroup({ layout: pTri.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: triUbo } }, { binding: 1, resource: av }, { binding: 2, resource: atlasSmp }] });
@@ -1220,6 +1258,44 @@ async function start() {
     rebuildDrawBinds();
   }
 
+  // Curvature of the surface at every packet, with no knowledge of the shape: a least-squares fit of how the normals of the
+  // neighbours on the same face turn across the packet's tangent plane, made symmetric. Returned as a tensor B per packet
+  // (xx, yy, zz, 0, xy, xz, yz, 0) with B n = 0, so the surface near the packet is  dn = q.Bq / 2  and its normal  n - Bq.
+  // Packets on a crease (two or more neighbours facing away) and packets with too few neighbours stay flat.
+  function fitCurvature(pts, h, st) {
+    const n = pts.n, pos = pts.pos, nor = pts.nor, out = new Float32Array(n * 8);
+    const reach = 2.6 * h, rr2 = (2.2 * h) ** 2, reach2 = reach * reach, inv = 1 / reach, cap = .6 / st;
+    const cells = new Map(), key = (a, b, c) => (Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) | 0;
+    for (let i = 0; i < n; i++) { const k = key(Math.floor(pos[i*3] * inv), Math.floor(pos[i*3+1] * inv), Math.floor(pos[i*3+2] * inv)); let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(i); }
+    let curved = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * 3, nx = nor[o], ny = nor[o+1], nz = nor[o+2];
+      let ax = 1, ay = 0, az = 0; if (Math.abs(nx) >= .7) { ax = 0; ay = 1; }
+      let t1x = ay * nz - az * ny, t1y = az * nx - ax * nz, t1z = ax * ny - ay * nx; const l1 = Math.hypot(t1x, t1y, t1z); t1x /= l1; t1y /= l1; t1z /= l1;
+      const t2x = ny * t1z - nz * t1y, t2y = nz * t1x - nx * t1z, t2z = nx * t1y - ny * t1x;
+      let suu = 0, suv = 0, svv = 0, a00 = 0, a01 = 0, a10 = 0, a11 = 0, cnt = 0, fold = 0;
+      const cx = Math.floor(pos[o] * inv), cy = Math.floor(pos[o+1] * inv), cz = Math.floor(pos[o+2] * inv);
+      for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const l = cells.get(key(cx + dx, cy + dy, cz + dz)); if (!l) continue;
+        for (const j of l) { if (j === i) continue;
+          const J = j * 3, qx = pos[J] - pos[o], qy = pos[J+1] - pos[o+1], qz = pos[J+2] - pos[o+2], d2 = qx*qx + qy*qy + qz*qz; if (d2 >= reach2) continue;
+          if (nx * nor[J] + ny * nor[J+1] + nz * nor[J+2] < .77) { fold++; continue; }
+          if (d2 > rr2) continue;
+          const w = Math.exp(-d2 / (2 * h * h)), u = qx * t1x + qy * t1y + qz * t1z, v = qx * t2x + qy * t2y + qz * t2z;
+          const ex = nor[J] - nx, ey = nor[J+1] - ny, ez = nor[J+2] - nz, du = ex * t1x + ey * t1y + ez * t1z, dv = ex * t2x + ey * t2y + ez * t2z;
+          suu += w * u * u; suv += w * u * v; svv += w * v * v; a00 += w * du * u; a01 += w * du * v; a10 += w * dv * u; a11 += w * dv * v; cnt++; } }
+      const det = suu * svv - suv * suv;
+      if (fold >= 2 || cnt < 5 || !(det > 1e-12 * (suu + svv) ** 2)) continue;
+      let m00 = -(a00 * svv - a01 * suv) / det, m11 = -(a11 * suu - a10 * suv) / det, mx = -.5 * ((a01 * suu - a00 * suv) + (a10 * svv - a11 * suv)) / det;
+      const big = Math.abs(.5 * (m00 + m11)) + Math.hypot(.5 * (m00 - m11), mx);       // largest principal curvature
+      if (!(big > 1e-6)) continue;
+      if (big > cap) { const k = cap / big; m00 *= k; m11 *= k; mx *= k; }
+      const t1 = [t1x, t1y, t1z], t2 = [t2x, t2y, t2z], B = (r, c) => m00 * t1[r] * t1[c] + mx * (t1[r] * t2[c] + t2[r] * t1[c]) + m11 * t2[r] * t2[c];
+      const q = i * 8; out[q] = B(0, 0); out[q+1] = B(1, 1); out[q+2] = B(2, 2); out[q+4] = B(0, 1); out[q+5] = B(0, 2); out[q+6] = B(1, 2); curved++;
+    }
+    return { curv: out, curved };
+  }
+
   async function gpuBuildPart(pts, soup, def) {
     const n = pts.n, h = Math.sqrt(pts.area / n), st = 1.1 * h;
     const sn = def.fine ? def.lambda / 4 : Math.max(def.lambda / 4, 1.3 * VOX);
@@ -1227,6 +1303,7 @@ async function start() {
     const { clip, ampScale } = def.skipClips ? { clip: new Float32Array(n * 8), ampScale: new Float32Array(n).fill(1) } : applyFeatureClips(pts, soup, st, def.crease);
 
     const R = 4.4 * Math.max(st, sn), inv = Math.fround(1 / R), reach = 2.6 * h;
+    const fitC = curvedOn ? (curvThisScene && def.flat !== true ? fitCurvature(pts, h, st) : { curv: new Float32Array(n * 8), curved: 0 }) : null;
     let M = 1024; while (M < 2 * n && M < (1 << 20)) M *= 2; const mask = M - 1;
     const keys = new Uint32Array(n), start = new Uint32Array(M + 1), order = new Uint32Array(n), pd = new Float32Array(n * 8);
     for (let i = 0; i < n; i++) {
@@ -1250,6 +1327,7 @@ async function start() {
     const u2 = mkBuf(48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     device.queue.writeBuffer(bPts, 0, pd); device.queue.writeBuffer(bStart, 0, start); device.queue.writeBuffer(bOrder, 0, order);
     device.queue.writeBuffer(bPhA, 0, new Float32Array(n * 2));
+    const bCurv = fitC && mkBuf(fitC.curv.byteLength, ST); if (bCurv) device.queue.writeBuffer(bCurv, 0, fitC.curv);
     const writeU = (ub, pass) => device.queue.writeBuffer(ub, 0, new Float32Array([n, mask, pass, def.crease, inv, reach*reach, R*R, amp, K, sharpScale, .5/(st*st), .5/(sn*sn)]));
     writeU(u0, 0); writeU(u1, 1); writeU(u2, 2);
 
@@ -1259,7 +1337,8 @@ async function start() {
     const mkL = (ub, pIn, pOut) => device.createBindGroup({ layout: pLock.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: bPts } },
       { binding: 2, resource: { buffer: bStart } }, { binding: 3, resource: { buffer: bOrder } },
-      { binding: 4, resource: { buffer: bInfo } }, { binding: 5, resource: { buffer: pIn } }, { binding: 6, resource: { buffer: pOut } }] });
+      { binding: 4, resource: { buffer: bInfo } }, { binding: 5, resource: { buffer: pIn } }, { binding: 6, resource: { buffer: pOut } },
+      ...(bCurv ? [{ binding: 7, resource: { buffer: bCurv } }] : [])] });
     const enc = device.createCommandEncoder(), g = Math.ceil(n / 64);
     const c = enc.beginComputePass();
     c.setPipeline(pSharp); c.setBindGroup(0, bgS); c.dispatchWorkgroups(g);
@@ -1279,7 +1358,7 @@ async function start() {
     await Promise.all([rInfo.mapAsync(GPUMapMode.READ), rPh.mapAsync(GPUMapMode.READ)]);
     const info = new Float32Array(rInfo.getMappedRange().slice(0)), ph = new Float32Array(rPh.getMappedRange().slice(0));
     rInfo.unmap(); rPh.unmap();
-    [bPts, bStart, bOrder, bInfo, bPhA, bPhB, rInfo, rPh, u0, u1, u2].forEach(b => b.destroy());
+    [bPts, bStart, bOrder, bInfo, bPhA, bPhB, rInfo, rPh, u0, u1, u2].forEach(b => b.destroy()); bCurv?.destroy();
 
     const packed = new Float32Array(n * 24);
     for (let i = 0; i < n; i++) {
@@ -1303,7 +1382,7 @@ async function start() {
         for (let q = 0; q < 8; q++) packed[o+16+q] = clip[i*8+q];
       }
     }
-    return { n, pts, packed, st, sn };
+    return { n, pts, packed, st, sn, curv: fitC?.curv ?? null, curved: fitC?.curved ?? 0 };
   }
 
   // Pack K <= 1024 evenly-sampled world gatherers across all instances + build 8x8x8 spatial grid (~0.1 ms CPU)
@@ -1396,6 +1475,7 @@ async function start() {
     const t0 = performance.now();
     const builtParts = [];
     let canonOff = 0;
+    curvThisScene = curvedOn && def.instances.every(it => (it.objId ?? 0) <= 2048);   // the half-float path is used only up to 2048 object ids
     for (const p of def.parts) {
       const pts = p.pts ?? scatterAndProgressive(p.soup, p.target, p.inside, 11, p.over ?? 5);
       const b = await gpuBuildPart(pts, p.soup, p);
@@ -1476,6 +1556,11 @@ async function start() {
 
     canonicalBuf?.destroy(); instBuf?.destroy(); instVisBuf?.destroy(); instOfPktBuf?.destroy(); triVbo?.destroy();
     canonicalBuf = mkBuf(allCanon.byteLength, ST); device.queue.writeBuffer(canonicalBuf, 0, allCanon);
+    if (curvedOn) {
+      const allCurv = new Float32Array(canonicalCount * 8);
+      for (const bp of builtParts) if (bp.curv) allCurv.set(bp.curv, bp.start * 8);
+      curvCanonBuf?.destroy(); curvCanonBuf = mkBuf(allCurv.byteLength, ST); device.queue.writeBuffer(curvCanonBuf, 0, allCurv);
+    }
     instBuf = mkBuf(insts.length * 96, ST); device.queue.writeBuffer(instBuf, 0, packInstances(insts));
     instVisBuf = mkBuf(insts.length * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
     instOfPktBuf = mkBuf(instMap.byteLength, ST); device.queue.writeBuffer(instOfPktBuf, 0, instMap);
@@ -1497,7 +1582,8 @@ async function start() {
       { binding: 4, resource: { buffer: projPktsBuf } }, { binding: 5, resource: { buffer: projBoundsBuf } },
       { binding: 6, resource: { buffer: visCountBuf } }, { binding: 7, resource: { buffer: tileCountsBuf } },
       { binding: 8, resource: { buffer: pktGiBuf } }, { binding: 9, resource: { buffer: projGiBuf } },
-      { binding: 10, resource: { buffer: instVisBuf } }] });
+      { binding: 10, resource: { buffer: instVisBuf } },
+      ...(curvedOn ? [{ binding: 11, resource: { buffer: curvCanonBuf } }, { binding: 12, resource: { buffer: projCurvBuf } }] : [])] });
     const mkScan = ub => device.createBindGroup({ layout: pScan.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: tileCountsBuf } },
       { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tileCursorsBuf } },
@@ -1518,7 +1604,7 @@ async function start() {
     if (pShadow16) shResolveBind16 = device.createBindGroup({ layout: pShadow16.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: shUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
       { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
-      { binding: 4, resource: shadowTex.createView() }, { binding: 6, resource: { buffer: projGiBuf } }] });
+      { binding: 4, resource: shadowTex.createView() }, { binding: 6, resource: { buffer: projGiBuf } }, ...curvEntry] });
 
     const mkGiG = (prev, next) => device.createBindGroup({ layout: pGiGather.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: giPtsBuf } },
@@ -2047,7 +2133,7 @@ async function start() {
     const probeBind = device.createBindGroup({ layout: probePipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: camUbo } }, { binding: 1, resource: { buffer: projPktsBuf } },
       { binding: 2, resource: { buffer: tileOffsetsBuf } }, { binding: 3, resource: { buffer: tilePktsBuf } },
-      { binding: 4, resource: { buffer: probeBuf } }, ...(f16 ? [{ binding: 6, resource: { buffer: projGiBuf } }] : [])] });
+      { binding: 4, resource: { buffer: probeBuf } }, ...(f16 ? [{ binding: 6, resource: { buffer: projGiBuf } }, ...curvEntry] : [])] });
     const cb = camBasis(), { tx, ty } = writeCamUniforms(camUbo, cb, w, h, .8, false);
     const enc = device.createCommandEncoder();
     encodeComputeView(enc, camUbo, cullCamBind, f16 ? pProj16 : pProj, f16 ? projCamBind16 : projCamBind, scanCamBind, binCamBind, probePipe, probeBind, tx, ty, -1);
@@ -2058,6 +2144,22 @@ async function start() {
     probeRead.unmap(); probeBuf.destroy(); probeRead.destroy();
     $('anim').checked = keepAnim; $('fastKernel').checked = keepFk;
 
+    if (curScene.def.exact) {      // exact shape: score the distance of each found point from the true surface
+      const { dist, lip = 1 } = curScene.def.exact, tanY = Math.tan(.4), tanX = tanY * (w / h), rnd = seeded(5), errs = [];
+      let both = 0, holes = 0, extra = 0, sq = 0;
+      for (let s = 0; s < rays; s++) {
+        const ix = Math.floor(rnd() * w), iy = Math.floor(rnd() * h), u = ((ix + .5) / w) * 2 - 1, v = 1 - ((iy + .5) / h) * 2;
+        let dx = cb.fwd[0] + u*tanX*cb.right[0] + v*tanY*cb.up[0], dy = cb.fwd[1] + u*tanX*cb.right[1] + v*tanY*cb.up[1], dz = cb.fwd[2] + u*tanX*cb.right[2] + v*tanY*cb.up[2];
+        const dl = Math.hypot(dx, dy, dz); dx /= dl; dy /= dl; dz /= dl;
+        let t = 0, ref = false;
+        for (let k = 0; k < 2000 && t < 12; k++) { const d = dist(cb.pos[0] + dx*t, cb.pos[1] + dy*t, cb.pos[2] + dz*t); if (d < 1e-6) { ref = true; break; } t += d / lip; }
+        const o = 4 * (iy * w + ix), hit = px[o+3] > .5;
+        if (ref && hit) { const e = Math.abs(dist(px[o], px[o+1], px[o+2])); both++; sq += e * e; errs.push(e); } else if (ref) holes++; else if (hit) extra++;
+      }
+      errs.sort((a, b) => a - b); const on = both + holes;
+      return { scene: curName, exact: true, curved: curvedOn, packets: logicalCount, hits: on, holes: +(holes/on*100).toFixed(3), extra: +(extra/Math.max(rays,1)*100).toFixed(3),
+        median: +((errs[errs.length>>1]??0)/FIT*100).toFixed(5), p95: +((errs[Math.floor(errs.length*.95)]??0)/FIT*100).toFixed(5), rms: +(Math.sqrt(sq/Math.max(both,1))/FIT*100).toFixed(5) };
+    }
     const q = buildCurrentTriWorldPos(curScene), tanY = Math.tan(.4), tanX = tanY * (w / h), rnd = seeded(5);
     let both = 0, holes = 0, extra = 0, off = 0, sq = 0, ssq = 0, worst = 0, sworst = 0;
     const errs = [];
@@ -2173,6 +2275,7 @@ async function start() {
   if (q.get('hideui') === '1') $('panel').style.display = 'none';
   if (q.has('anim')) $('anim').checked = q.get('anim') !== '0';
   if (q.has('f16')) $('useF16').checked = q.get('f16') !== '0';
+  if (curvedOn) { $('useF16').checked = true; $('useF16').disabled = true; }
   if (q.has('vrs')) { opts.fov.vrs = +q.get('vrs') ? 1 : 0; $('vrsOn').checked = !!opts.fov.vrs; }
   if (q.has('fill')) { opts.fov.fill = +q.get('fill') | 0; $('vrsFill').value = String(opts.fov.fill); }
   if (q.has('skipr2')) { opts.fov.skipR2Ecc = +q.get('skipr2') || 0; $('skipR2').value = String(opts.fov.skipR2Ecc); }
@@ -2193,7 +2296,7 @@ async function start() {
         `Screen+Sh VRAM: ${((canvas.width*canvas.height*4 + SH_RES*SH_RES*4)/1048576).toFixed(1)} MB (zero MRT stack)`;
     }
   }
-  window.eng = { loadScene, bench, stimuli, fovCompare, flickerPooled, statCompare, vrsCompare, flickerCompare, runVrsSuite, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
+  window.eng = { curved: curvedOn, curvStats: () => curScene.builtParts.map(b => ({ n: b.n, curved: b.curved })), loadScene, bench, stimuli, fovCompare, flickerPooled, statCompare, vrsCompare, flickerCompare, runVrsSuite, measureAccuracy, readVisStats, testRSI, encodeRSI, decodeRSI, cam, opts, hasF16, get scene() { return curScene; }, device };
   requestAnimationFrame(loop);
 }
 start().catch(e => { console.error(e); fail(e.message); });
