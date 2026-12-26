@@ -23,8 +23,17 @@ perception links are analogies, not tested claims.
   bounce light are all published. What is unusual is the combination: one shape function and one grid serving
   physics and lighting together, at this scale, in a browser. No like-for-like triangle scene with the same
   lighting has been built, so there is no "faster than" claim.
-- **On ordinary static scenes these methods are slower than triangles.** On a real town (Hill Valley) they are
-  about 7 to 56 times slower, depending on method and settings.
+- **Packets now draw a real building with clean outlines** ([`resonant/sponza.html`](resonant/sponza.html)).
+  On Sponza, packet that covers pixels it should not fell from 25% to 41% of the frame to 4% to 7%, and 88% to
+  95% of pixels now agree in depth with the triangle view on four camera positions of five. It costs 2.1 ms at
+  1280 by 800 against 0.13 ms for the triangles with direct light. [Details below](#packets-on-a-real-building).
+- **Packets that store how the surface bends need 4 to 8 times fewer packets** for the same accuracy on smooth
+  test shapes with exact answers, and about half the GPU time. On scenes built from coarse meshes they give no
+  accuracy gain. Storing curvature per point is a published idea; this is a measurement of it in this renderer.
+- **On ordinary static scenes these methods are slower than triangles.** On Sponza, packets are about 14 to 16
+  times slower. On a real town (Hill Valley), support maps with shadows are about 3 to 12 times slower than the
+  triangles with a shadow map (11 to 56 times before the shadow tiles were rebuilt on 2026-12-26), and packets
+  with textures about 30 to 50 times.
 - **The file format `RSI5` is a real mesh compressor, of a known family.** With no normals stored, its second
   version is 1.5 to 3 times smaller than Draco mesh without normals at coarse to medium accuracy on two
   standard scans, level or larger at fine accuracy, and cannot reach a mesh's finest accuracy.
@@ -38,8 +47,8 @@ perception links are analogies, not tested claims.
 
 | Method | Folder | Idea | What it gives | Cost today |
 |---|---|---|---|---|
-| Resonant surfaces | `resonant/` | A shape is a list of small oriented wave packets; the surface is where their phases agree. | Depth, normals, shadows, gathered light, glass, mist, a distance query and level of detail from one sum. | Moving showcase scene: 1.0 ms static, 1.7 ms dynamic at 1080p. Hill Valley with textures: 1.4 to 2.8 ms, or 0.5 to 2.1 ms with gaze-dependent detail, against 0.07 ms for triangles. |
-| Support maps | `wild/` | A convex part is stored as an image of its farthest point in every direction. | The same image is drawn, casts soft shadows and is the collider. | 16,384 bodies with collisions, soft shadows, 1,024 glowing lights, bounced colour and reflections in 13.6 ms at 1280 by 800. Hill Valley as sealed solids with shadows: 1.0 to 1.3 ms against 0.1 ms for triangles. |
+| Resonant surfaces | `resonant/` | A shape is a list of small oriented wave packets; the surface is where their phases agree. | Depth, normals, shadows, gathered light, glass, mist, a distance query and level of detail from one sum. | Moving showcase scene: 1.0 ms static, 1.7 ms dynamic at 1080p. Hill Valley with textures: 1.4 to 2.8 ms, or 0.5 to 2.1 ms with gaze-dependent detail, against 0.07 ms for triangles. Sponza: 2.1 ms at 1280 by 800 against 0.13 ms. |
+| Support maps | `wild/` | A convex part is stored as an image of its farthest point in every direction. | The same image is drawn, casts soft shadows and is the collider. | 16,384 bodies with collisions, soft shadows, 1,024 glowing lights, bounced colour and reflections in 13.6 ms at 1280 by 800. Hill Valley as sealed solids with shadows: 0.33 to 0.56 ms against 0.1 ms for triangles. |
 | One thread | `thread/` | One curve wound over the surface so any prefix is the whole shape at lower detail. | Not a renderer. A storage order and a family of packet codecs, ending in `RSI5`. | See below. |
 
 Demos: `wild/balls.html` (the ball scene), `resonant/matter.html` (packets moved by a fluid simulation),
@@ -82,6 +91,52 @@ GPU time for everything, median of 40 frames, one run on one machine (2026-12-25
 particle fluid simulation on the GPU, so blobs fall, merge and split with no mesh built. 1.3 ms a frame at
 16,384 packets at 1280 by 800 and 2.0 ms at 32,768 at 1080p. It has been looked at only briefly; disc-shaped
 artefacts show where blobs meet, and no meshed-fluid comparison was built.
+
+## Packets on a real building
+
+[`resonant/sponza.html`](resonant/sponza.html) draws the Sponza atrium (262,267 triangles) from wave packets
+alone. The first version failed visibly: discs hung over arches and banners. It was then scored pixel by pixel
+against the triangle view from five camera positions and repaired. GPU time at 1280 by 800 / 1920 by 1080, one
+run; stills in the [gallery](gallery.html).
+
+| | Before | After (the page's default) |
+|---|---|---|
+| Packets | 210,000 | 347,305 |
+| Packet where the triangle view has none (overhang), share of the frame | 25% to 41% | 4% to 7% |
+| Holes | 3.8% to 6.3% | 1.4% to 4.6% |
+| Pixels agreeing in depth with the triangle view | 53% to 70% | 88% to 95% on four views, 81% on banners seen from behind |
+| Time with multi-bounce light | 1.77 / 2.56 ms | 2.10 / 2.69 to 2.75 ms |
+| Triangles, direct light only | 0.13 / 0.20 ms | same |
+
+What changed: packet size and density follow the size of the feature; edges get cuts taken from the source
+triangles; each screen tile keeps its packets in depth order so a pixel stops at the first surface (the
+same picture to every score, with 48 to 118 packets tested per pixel in place of 156 to 220). Start-up fell from about 20 s to 4.4 s.
+
+What is left, and what did not work:
+
+- Of the remaining overhang, 31% to 72% is a disc running past an edge onto a different surface. The rest is a
+  small offset on the same surface.
+- Cut-out textures (leaves, chains) and glass work behind switches. Glass by peeling layers keeps the order of
+  four panes where the usual weighted blend does not, at 30 to 50 times the cost of a triangle glass pass.
+- **Wave phase against a plain average.** With the same packets and the same time, the phase rule gives fewer
+  holes (1.4% to 4.6% against 2.0% to 5.9%) and lower depth error (9.3 to 10.8 mm against 10.1 to 12.2 mm) on
+  all five views; the plain weighted average gives less overhang on all five. Agreement is higher for the
+  phase on three views and lower on two. One scene, one run. On smooth test shapes the two rules agree within
+  a few percent.
+- **Curved packets** ([`resonant/engine.html?curved=1`](resonant/engine.html)). On a sphere, a torus and a
+  bumpy sphere with exact answers, curved packets match flat ones with 4 times fewer packets (8 on the sphere)
+  once the shape is resolved: for example 3,867 curved packets at 0.39 ms against 15,498 flat ones at 0.66 ms
+  for the same error. Below about 1,000 packets on the torus there is no gain. On Sponza curvature raises
+  agreement by 0.04 to 1.25 points, adds holes on four views and costs about 0.35 ms.
+- **Slice-shaped edge cuts** (the owner's idea, [`?wedge=1`](resonant/engine.html)): built and tested on three
+  notched shapes with exact answers. No change, to the pixel. Two straight cuts per packet already bring
+  overhang from 5% to 38% of the shape down to 0.03% or less on flat plates.
+- Tried and kept only as switches because they cost more than they save: occlusion culling from the previous
+  frame, a rasterised occlusion pass, 8 by 8 pixel tiles, a compact seed record, solving and shading in two
+  passes. Anisotropic packets cut the count by 32% for 0.7 to 2.1 points less agreement on four views.
+
+Sponza is not in the repository (it sits in the git-ignored `thread/external/sponza/`), so the Sponza pages
+run only where the model has been placed there.
 
 ## Perception experiments
 
@@ -169,6 +224,15 @@ One run each on one machine unless the notes say otherwise; details and settings
 - **Support maps, accuracy:** the drawn shape and the collider agree to about 0.0002 units at the median.
 - **Support maps, soft shadows:** correlation with a 64-ray reference of 0.9987 on the car scene.
 - **Start-up:** `wild/index.html` reaches its first frame in about 3.3 s with a warm shader cache.
+- **Support maps, town shadows** (`wild/scene.html`, Hill Valley, 1280 by 800, compared in one session with
+  the previous version): light-space tiles with oriented boxes make hard and soft shadows 3 to 6 times cheaper
+  with an identical picture. Convex patches 4.73 to 0.84 ms hard and 5.55 to 1.13 ms soft; sealed solids 1.05
+  to 0.33 ms and 1.28 to 0.56 ms; triangles with a shadow map about 0.10 ms.
+- **RSI5 decoder:** with WebAssembly SIMD, 12,000 points decode in 22 to 49 ms (49 to 70 ms before), file
+  sizes unchanged. Draco mesh decodes the same in 7 to 9 ms.
+- **Hybrid Sponza** (`resonant/sponza-hybrid.html`): bounced light carried by 6,533 packets costs 0.092 ms a
+  frame (32-repeat timing) and agrees with a 512-ray reference computed on the same packets (correlation
+  0.995). Not compared with a path-traced picture or with a conventional bounced-light method.
 
 - **Ball scene and perception experiments:** see the sections above.
 
@@ -200,6 +264,12 @@ times; the accuracy and stability figures should match.
 | Ball scene stability, 600 frames | `wild/balls.html` | `await balls.stability(16384, 600, 640, 400, null, {mix:'balls', morph:'some', lights:1024})` |
 | Packet matter timing | `resonant/matter.html` | `await matter.benchSingle(16384, 1280, 800, 0)` |
 | Gaze-dependent detail | `resonant/engine.html` | `await eng.fovCompare(1920, 1080)` and `await eng.statCompare(1920, 1080)` |
+| Sponza packets, timing | `resonant/sponza.html?bench=1` | runs by itself and prints on the page; needs the Sponza model in `thread/external/sponza/` |
+| Sponza packets against the triangle view | `resonant/sponza.html?auditfix=1` | runs by itself: overhang, holes and agreement on five views, depth-ordered and not |
+| Sponza: phase, plain average, curvature | `resonant/sponza.html?opt4=1` | runs by itself |
+| Curved against flat packets | `resonant/engine.html?scene=ctBumpy&target=4000&curved=1` (and without `&curved=1`, `target=16000`) | `await eng.measureAccuracy()` |
+| Edge cuts on a notched plate | `resonant/engine.html?scene=ctCross&target=500` (add `&clips=0` for none, `&wedge=1` for slice cuts) | `await eng.measureAccuracy()` |
+| Town shadows | `wild/scene.html` | load Hill Valley, tick Shadows, then `await sm.bench('proxy')` and `await sm.bench('tri')` |
 | RSI5 against Draco | Node | `node thread/rd_compare.mjs` (the scan rows need the files named in `thread/scan_cases.mjs`) |
 
 Times are GPU timestamp queries, medians of 40 frames, not frame rate. The 262,144-body row needs about

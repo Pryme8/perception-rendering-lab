@@ -1,6 +1,6 @@
-THREE METHODS, ONE FRAME: what we tried, what worked, what failed
-Draft narration, 2026-12-26. About four and a half minutes. Every figure is GPU time at 1280 by 800, one run,
-from the pages' own benchmarks (PAPER_NOTES.md, "Three new showcases"). Nothing here is recorded yet.
+THREE METHODS, ONE FRAME: what we tried, what failed, what we repaired
+Draft narration, second version, 2026-12-26. About five and a half minutes. Every figure is GPU time at 1280 by
+800, one run, from the pages' own benchmarks (PAPER_NOTES.md). Footage is recorded (SHOTS.md); no voice yet.
 
 1. WHAT WE WERE TRYING  (0:00)
 We set out to draw 3D scenes without triangles. Three ideas. Wave packets: a surface is where many small waves
@@ -10,48 +10,68 @@ storage order for points. The hope was that a different description of shape wou
 2. HOW A TRIANGLE RENDERER SEES A FRAME  (0:25)
 First, the conventional picture. Triangles are drawn into a depth buffer: the nearest surface wins each pixel.
 A second pass from the sun gives a shadow map. Then every pixel is lit. Here is the Sponza atrium done that way:
-depth, shadow map, final picture. A third of a millisecond. Sharp, fast, and nearly black wherever the sun does not
-reach, because nothing in this pipeline knows that light bounces.
+depth, shadow map, final picture. Sharp, fast, and nearly black wherever the sun does not reach, because nothing
+in this pipeline knows that light bounces.
 
-3. WAVE PACKETS ALONE: WHERE IT FAILED  (0:55)
-Now replace the triangles with 210,000 wave packets. There is no depth buffer of triangles. The screen is cut
-into tiles, each tile lists the packets that touch it, and every pixel sums their waves. This is the tile map.
-The result: four times slower, and packets near the camera show as large discs that cover arches and banners.
-As a replacement for triangles on a static building, this does not work, and we say so.
+3. WAVE PACKETS ALONE: THE FIRST ATTEMPT FAILED  (0:55)
+Now replace the triangles with 210,000 wave packets. The screen is cut into tiles, each tile lists the packets
+that touch it, and every pixel sums their waves. The result was poor. Here are the packets drawn as plain discs:
+nearly all the same size, with nothing to stop them at an edge. We measured it against the triangle picture,
+pixel by pixel, from five camera positions. Between a quarter and two fifths of the frame was covered by packet
+that should not have been there.
 
-4. WHAT THE PACKETS ARE GOOD FOR  (1:30)
-But the same packets carry something triangles do not. Each one is a small patch of surface with a colour, so
-each can receive light and pass it on. Put the first few thousand in a coarse grid and let them trade light.
-This is that bounced light on its own. Colour from the banners reaches the stone.
+4. THE REPAIR  (1:30)
+Three changes. Packets now shrink where the detail is small and grow on flat walls. Each packet near an edge
+carries a cut taken from the original triangles. And every tile keeps its packets in depth order, so a pixel
+stops at the first surface it finds: the same picture, with a half to a quarter of the packets tested. Overhang
+fell from between 25 and 41 percent of the frame to between 4 and 7. On four views of five, 88 to 95 percent of
+pixels now agree in depth with the triangles. Here is the split: triangles on the left, packets on the right.
+It is still about sixteen times slower than the triangles, thin parts are still missing in places, and most of
+what remains is a disc running past an edge onto another surface.
 
-5. THE HYBRID: WHERE IT WORKED  (1:55)
+5. TWO THINGS WE LEARNED ON SIMPLE SHAPES  (2:20)
+To find out why, we went back to shapes where the exact answer is known. A notched plate, without cuts and with
+them. Two straight cuts per packet remove the overhang almost completely. A more elaborate slice-shaped cut,
+which we expected to help at inside corners, changed nothing at all, to the pixel. That is a negative result and
+we keep it. The second test: let each packet store how the surface bends, not only where it is. These two
+spheres look the same, and they should; both errors are far below a pixel. The one on the right uses a quarter of
+the packets and a little over half the time. That gain holds on smooth shapes with enough packets to resolve
+them. On a building made of flat walls it buys little. Storing curvature at a point is a published idea; what
+we add is the measurement in this renderer.
+
+6. WHAT THE PACKETS ARE GOOD FOR  (3:10)
+The same packets carry something triangles do not. Each one is a small patch of surface with a colour, so each
+can receive light and pass it on. Put a few thousand in a coarse grid and let them trade light. This is that
+bounced light on its own, and these are the packets that carry it.
+
+7. THE HYBRID: WHERE IT WORKED  (3:35)
 So keep the triangles for what is seen, and use packets only for the light that bounces. Same building, same
-sharp edges. The measured extra cost is about an eighth of a millisecond, which is close to the resolution of our
-timer, so treat it as small, not as exact. At this sun angle the difference is modest. We have not yet measured
-how accurate this bounced light is, and we have not compared it with the usual ways of doing the same job.
+sharp edges. The bounced light costs about a tenth of a millisecond, and it agrees closely with a slow reference
+that fires 512 rays from each of the same packets. We have not compared it with a path-traced picture, or with
+the usual ways of doing this job on triangles.
 
-6. SUPPORT MAPS: MOVING BODIES  (2:30)
+8. SUPPORT MAPS: MOVING BODIES  (4:05)
 The third method handles what moves. Each body is one function. The same function is used to draw it, to find
 collisions, to cast a soft shadow and to trace a reflection. Here are the buffers: which body owns each pixel,
 its surface direction, the shadow tiles, the grid that finds neighbours for collisions and for light.
-A triangle engine keeps a mesh for drawing, a second shape for physics, and a separate structure for reflections.
-Here it is one description. Nothing is rebuilt when a body changes shape.
+A triangle engine keeps a mesh for drawing, a second shape for physics, and a separate structure for
+reflections. Here it is one description. Nothing is rebuilt when a body changes shape.
 
-7. ALL THREE IN ONE FRAME  (3:10)
+9. ALL THREE IN ONE FRAME  (4:35)
 Together: triangles for walls, packets for bounced light, support maps for five hundred colliding bodies. They
 share one depth buffer, shown here coloured by which method drew each pixel. Three and a half milliseconds.
-Glowing bodies light the walls through the packets; mirror bodies reflect the building.
 
-8. NO TRIANGLES AT ALL  (3:40)
-And a hall built only from support maps, a thousand moving bodies, mirrors reflecting up to three times.
-Five milliseconds. The limits show: shapes must be convex, so the building is blocky, and reflections are noisy.
+10. NO TRIANGLES AT ALL  (4:55)
+And a hall built only from support maps, a thousand moving bodies, mirrors reflecting up to three times. Five
+milliseconds. The limits show: shapes must be convex, so the building is blocky, and reflections are noisy.
 
-9. WHAT IS TRUE AND WHAT IS NOT  (4:05)
-What failed: packets and support maps as general replacements for triangles. On static scenes they are slower,
-sometimes far slower, and packets alone look worse. What worked: each method doing one job it is suited to,
-inside a frame that triangles still anchor. None of the individual techniques is new. Surface-point bounced
-light, tiled shadows and grid reflections are published. What we tested is one representation serving several
-jobs. Still owed: an accuracy reference for the bounced light, and a comparison with conventional bounced light.
+11. WHAT IS TRUE AND WHAT IS NOT  (5:15)
+What failed: packets and support maps as general replacements for triangles. On static scenes they are slower;
+on this building, packets alone are about sixteen times slower. What improved this round: the packet picture of a real
+building went from broken to close, the shadows on our town scene got three to six times cheaper with an
+identical picture, and we know where the remaining error is. What we tried that did not help is written down
+too. None of the individual techniques is new. What we tested is one representation serving several jobs.
+Still owed: a path-traced reference, and a comparison with conventional bounced light.
 The code and every number are public, and you can re-run them.
 
 CREDIT  Andrew V. Butt Sr., aka Pryme8. Built with AI agents; their contribution is disclosed in the repository.

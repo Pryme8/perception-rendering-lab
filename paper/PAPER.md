@@ -31,6 +31,9 @@ WebGPU demos and measured against references.
    (0.08 to 0.14% along the ray); grid-free GPU cost at 1080p is 0.55 to 1.26 ms on static single shapes
    (1.34 to 2.35 ms dynamic with shadows and gathered light) and 3.6 to 3.9 ms dynamic on the moving
    showcase with shadows, gathered light, glass and mist — several times slower than triangles on static scenes.
+   On a whole building (Sponza, Section 2.10) 88% to 95% of pixels agree in depth with the triangle view on
+   four camera positions of five, at 14 to 16 times the triangles' cost; packets that also store curvature need
+   4 to 8 times fewer packets for the same error on smooth test shapes.
 2. **Support maps.** A convex part is an image of its farthest point in every direction. The image is drawn
    directly and is also the collider, and yields two-sided centered soft shadows directly from the 2D silhouette
    without extra shadow rays. Sums and blends of images are valid shapes. We show that the depth image of a
@@ -453,6 +456,98 @@ neither measure can rank copying against noise.
 storage order. Whether that is new was not searched. Known defects: stepped silhouettes and shadow edges in the periphery, a visible step
 where the block size doubles, grain that moves faster than its own width between 5 and 10 degrees.
 
+### 2.10 A whole building: disc faults, edge cuts, curvature (added 2026-12-26)
+
+Section 2.8 drew a town. This section takes a harder scene, the Sponza atrium (262,267 triangles, thin
+banners, arches, cut-out foliage), scores the packet picture pixel by pixel against the triangle picture of
+the same scene, and reports what repaired it and what did not. Page: `resonant/sponza.html`. Five fixed
+camera positions; GPU time from timestamp queries at 1280 by 800 / 1920 by 1080, medians, one run. The score
+compares depth per pixel: *overhang* is packet where the triangle view has none in front, *holes* the reverse,
+*agreement* the share of pixels whose depths match. The comparison harness was written by the second agent
+and re-run by the orchestrator; the triangle picture is the only reference.
+
+| | First version | Repaired (the page's default) |
+|---|---|---|
+| Packets | 210,000 | 347,305 |
+| Overhang, share of the frame | 25% to 41% | 4% to 7% |
+| Holes | 3.8% to 6.3% | 1.4% to 4.6% |
+| Agreement with the triangle view | 53% to 70% | 88% to 95% on four views, 81% on banners seen from behind |
+| Time, multi-bounce light | 1.77 / 2.56 ms | 2.10 / 2.69 to 2.75 ms |
+| Triangles, direct light | 0.13 / 0.20 ms | same |
+
+![Sponza from packets, first version](figures/gal-sponza-before.jpg)
+![Sponza from packets, repaired](figures/gal-sponza-fixed.jpg)
+
+*Sponza from packets before and after the repairs, same camera.*
+
+**What repaired it.** (a) Packet size and density follow the local feature size; the first version clamped
+every packet to 0.42 to 1.12 times the mean spacing. (b) Edges get clip planes taken from the source
+triangles; the first version built none. (c) Each screen tile keeps its packets in depth order and a pixel
+stops at the first surface: every score is identical to the unordered path, and packets tested per pixel fall
+from 156 to 220 down to 48 to 118. Start-up fell from about 20 s to 4.4 s. Clip lines for splats and
+feature-adapted splat size are published (Zwicker et al. 2004; Botsch et al. 2005; cited from abstracts);
+nothing in (a) to (c) is claimed as new.
+
+**What is left.** Of the remaining overhang, 31% to 72% is a disc running past an edge onto a different
+surface (2.2% to 5.4% of the frame); the rest is an offset on the same surface. Cut-out textures and glass
+run behind switches: a build-time distance cap and a three-layer fall-through bring cut-out overhang from
+about 1% to 1.8% of the frame to 0.1% to 0.2% at the price of more holes and a doubled resolve pass; glass
+by peeling layers from the tile list keeps the order of four panes where weighted blended transparency
+(McGuire and Bavoil 2013) does not, at 30 to 50 times the cost of a triangle glass pass.
+
+**Phase against a plain average.** The zero-phase rule of Section 2.1 was compared with a plain weighted
+average of the same packets (implicit moving least squares in its simplest form), same packets, same time.
+On Sponza the phase gives fewer holes on all five views (1.4% to 4.6% against 2.0% to 5.9%) and lower depth
+error (9.3 to 10.8 mm against 10.1 to 12.2 mm); the plain average gives less overhang on all five (for
+example 4.74% against 7.06%); agreement is higher for the phase on three views and lower on two. In a CPU
+model on smooth shapes (`resonant/curved_packets.mjs`) the two rules agree within a few percent. So the
+phase has a measurable effect only where surfaces crease or pass close to each other, and the effect is a
+trade, not a win. One scene, one run, our own implementation of the plain average.
+
+**Curved packets.** A packet may also store a symmetric curvature tensor $`B`$, fitted at build time from
+neighbouring normals, so that its surface is $`d_n = \tfrac12\, q^{\top} B q`$ and its normal $`n - Bq`$ for
+a tangent offset $`q`$. In the tile engine (`resonant/engine.html?curved=1`, half-float path) on three shapes
+with exact answers, RMS surface error as a percentage of the shape's size, flat against curved:
+
+| Packets | Sphere | Torus | Bumpy sphere |
+|---|---|---|---|
+| about 480 | 0.0877 / 0.0232 | 0.186 / 0.186 | 0.117 / 0.123 |
+| about 1,930 | 0.0270 / 0.0026 | 0.0493 / 0.0205 | (973 packets) 0.0574 / 0.0227 |
+| about 3,860 | | 0.0198 / 0.0048 | 0.0116 / 0.0025 |
+| about 15,470 | 0.0025 / 0.00006 | 0.0048 / 0.0003 | 0.0028 / 0.00021 |
+
+Curved packets reach the accuracy of flat ones with about 4 times fewer packets on the torus and bumpy
+sphere and 8 times fewer on the sphere, once the shape is resolved; below about 1,000 packets on the torus
+there is no gain or a loss. At equal count they cost 10% to 25% more resolve time; at equal accuracy about
+1.7 to 2 times less GPU time (bumpy sphere: 3,867 curved packets 0.39 ms against 15,498 flat 0.66 ms). On
+the existing scenes, scored against their own coarse source meshes, there is no accuracy gain. On Sponza
+curvature raises agreement by 0.04 to 1.25 points, lowers overhang on all five views, adds holes on four and
+costs about 0.35 ms. Per-point curvature is prior work (differential points, Kalaiah and Varshney 2001;
+algebraic point set surfaces, Guennebaud and Gross 2007; both cited from memory, not re-read).
+
+**A negative result: slice-shaped cuts.** To stop discs overhanging inside corners, an "either cut" pair
+(keep what lies inside one cut or the other, with the corner point) was added behind `?wedge=1` and tested on
+three notched shapes with exact answers at 60 to 8,000 packets. The picture did not change by a single
+pixel. The existing two straight cuts per packet already bring overhang from 5% to 38% of the shape's
+pixels down to 0.03% or less on flat plates with no holes, because a cut only decides which disc starts the
+per-pixel search and about eight overlapping discs cover each point. What remains on a notched block (0.1%
+to 1%) sits at outside corners and crease edges.
+
+![A plate without edge cuts](figures/gal-cross-no-cuts.jpg)
+![The same plate with edge cuts](figures/gal-cross-cuts.jpg)
+
+*A plus-shaped plate from 488 packets, without and with edge cuts: overhang 18% and 0.015% of the shape.*
+
+**Tried and not kept.** Occlusion culling from the previous frame (no measurable gain), a rasterised
+occlusion pass, 8 by 8 pixel tiles, a compact seed record and a two-pass solve-then-shade resolve all cost
+more than they save here. Anisotropic packets cut the count by 32% for 0.7 to 2.1 points less agreement on
+four views.
+
+**Where this leaves the method.** Packets alone remain 14 to 16 times slower than the triangles of the same
+building with direct light, with softer edges and missing thin parts. The gains of this section are in
+picture quality and in knowing where the remaining error comes from. Not done: a path-traced reference for
+the lighting, dense scans, the f32 path for curvature, curvature in the packet files.
+
 ## 3. Light gathered by the packets
 
 Direct light and shadows are per pixel. Everything else (sky, bounces, light from glowing objects) is
@@ -781,6 +876,15 @@ external fetch):
   extra, `0.53%` missing, `0.07%` depthOff); `patch` mode (`452` parts, `50,692` refs) runs in `0.102 / 0.253 /
   0.395 ms` (`5.6×` hard / `8.0×` soft).
 
+**Town shadows, rebuilt (added 2026-12-26).** `wild/scene.html` now bins shadow casters into 128 by 128
+light-space tiles with oriented boxes (246,356 references on Hill Valley, 1,469,007 before). Compared with the
+previous version in one session at 1280 by 800, the picture is identical (luminance at 320 by 200 equal at
+every sample in all three modes) and shadows are 3 to 6 times cheaper: convex patches (41,074 parts) 4.73 to
+0.84 ms hard and 5.55 to 1.13 ms soft; sealed solids (10,096 parts) 1.05 to 0.33 ms and 1.28 to 0.56 ms;
+triangles with a shadow map about 0.10 ms. With shadows on, support maps on the town are now about 3 to 12
+times slower than the triangles, where they were 11 to 56 times. The sealed "after" figures were taken while
+another job ran and read high.
+
 ### 4.4 Assessment
 
 A mesh sampled from the same support function also blends and sums vertex by vertex, and a fine enough hull
@@ -952,6 +1056,11 @@ setup and are withdrawn.
 ![One thread at 8%, 35% and 100% of its length](figures/fig-thread.png)
 
 *Figure 5. One thread: the first 8% of the curve, the first 35%, and all of it.*
+
+**Decoder speed (added 2026-12-26).** With WebAssembly SIMD the first-version decoder reads 12,000 points
+in 22 to 49 ms (49 to 70 ms before) and 48,000 in about 200 ms; file sizes are unchanged and the rebuilt
+binary is byte-identical. Draco mesh decodes 12,000 vertices in 7 to 9 ms, so RSI5 remains about 3 to 6
+times slower to decode. Timings were taken while the browser was busy.
 
 ## 6. Related work and what is not new
 
