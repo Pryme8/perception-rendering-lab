@@ -6,6 +6,10 @@ perception links are analogies, not tested claims.
 
 **[Watch the 13-minute film](https://youtu.be/aAc3wzRM9cA)** · **[Try the live demos](https://pryme8.github.io/perception-rendering-lab/)** (needs WebGPU) · **[Read the technical report](paper/PAPER.md)**
 
+![1,024 colliding, lit bodies drawn without triangles](paper/figures/sm-balls-1k.png)
+
+*The ball scene at 1,024 bodies: collisions, soft shadows, glowing bodies, bounced colour and reflections, no triangles.*
+
 ![Six pictures from the three methods](paper/figures/fig-teaser.png)
 
 ## Where things stand
@@ -63,8 +67,8 @@ GPU time for everything, median of 40 frames, one run on one machine (2026-12-25
 
 - **Morphing costs physics nothing.** A morphing body is a weighted blend of two shape functions; no mesh is
   rebuilt. It does cost lighting time, because a morphing body cannot take the fast exact-sphere path.
-- **Accuracy** against a slow 64-ray reference at 16,384 bodies: RGB RMS error 0.032 overall on one run, 0.023
-  on another; the difference is not explained. The reference's own noise is about 0.012.
+- **Accuracy** against a slow 64-ray reference at 16,384 bodies: RGB RMS error 0.023 overall (matte 0.033,
+  mirror 0.029), the same on two runs here and on the second agent's. The reference's own noise is about 0.008.
 - **Stability:** 600 frames at 16,384 bodies with no invalid values and nothing leaving the arena.
 - **What limits it:** reflections are the largest cost from 16,384 bodies up. Past 65,536 the grid is capped
   at 64 cells a side, so cells fill and physics slows faster than the count grows. At 262,144 the buffers

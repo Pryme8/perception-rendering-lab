@@ -6,6 +6,10 @@ http.createServer((q, r) => {
   const o = q.headers.origin; if (/^http:\/\/localhost:812[35]$/.test(o ?? '')) r.setHeader('Access-Control-Allow-Origin', o);
   r.setHeader('Access-Control-Allow-Headers', 'content-type');
   if (q.method === 'OPTIONS') { r.end(); return; }
+  const fig = /^\/fig\/([a-z0-9-]+)\.png$/.exec(q.url || '');   // a still for paper/figures/
+  if (q.method === 'POST' && fig) { const ps = []; let n = 0; q.on('data', c => { n += c.length; if (n < 3e7) ps.push(c); }); q.on('end', () => { const b = Buffer.concat(ps);
+    if (n >= 3e7 || b.length < 8 || b.readUInt32BE(0) !== 0x89504e47) { r.statusCode = 400; r.end('not a PNG'); return; }
+    fs.writeFileSync(path.join(dir, '..', '..', 'figures', fig[1] + '.png'), b); r.end(String(b.length)); }); return; }
   const m = /^\/save\/([a-z0-9-]+)\.webm$/.exec(q.url || '');
   if (q.method !== 'POST' || !m) { r.statusCode = 404; r.end(); return; }
   const parts = []; let size = 0; q.on('data', c => { size += c.length; if (size < 6e8) parts.push(c); }); q.on('end', () => { const b = Buffer.concat(parts);

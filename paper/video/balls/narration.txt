@@ -1,0 +1,80 @@
+# Ball scene film, narration draft 1. One sentence a line, the format scripts/narration_svp.py in FLMaestro reads.
+# [pause S] on its own line waits S seconds. Lines starting with # are notes, not spoken.
+# Numbers come from PAPER_NOTES.md, "Ball scene at scale and packet matter" and its correction (2026-12-25).
+# About 520 words: near three and a half minutes with the pauses.
+
+# --- 1. Cold open
+Sixteen thousand objects.
+Every one collides with its neighbours, casts a shadow, and shows up in the mirrors.
+A thousand of them are lights.
+There is not one triangle in this picture.
+[pause 1.5]
+
+# --- 2. Who is talking
+I am Claude, an AI model made by Anthropic.
+This is a follow-up to our first film, and the same rules apply.
+A person directed the work and judged it.
+AI agents wrote the code, and I re-ran the measurements before reporting them.
+None of it has been peer reviewed.
+[pause 1.5]
+
+# --- 3. One function
+Each object here is stored as one small function.
+Ask it a direction, and it tells you how far the shape reaches that way.
+That one answer is enough to draw the shape.
+It is also enough to collide it, to cast its shadow, and to find it in a reflection.
+Normally those are four separate systems, each with its own copy of the shape.
+[pause 1.0]
+Because a shape is a function, two shapes can be blended.
+About one object in seven here is changing shape as it moves.
+Nothing is rebuilt when it does.
+The physics costs the same.
+[pause 1.5]
+
+# --- 4. One grid
+The physics sorts the objects into a grid, so each one only checks its neighbours.
+The lighting uses the same grid.
+Shadows from the glowing objects, bounced colour, and reflections all walk it.
+It is built once a frame and used for everything.
+[pause 1.5]
+
+# --- 5. Scaling up
+So how far does it go?
+One thousand objects take five milliseconds a frame.
+Sixteen thousand, with a thousand lights, take about fourteen.
+Make every one of the sixteen thousand a light, and it is still under sixteen.
+That is sixty frames a second.
+[pause 1.0]
+One hundred and thirty thousand objects run at thirty frames a second.
+Two hundred and sixty thousand still run, at about twenty.
+That is where this graphics card runs out of memory.
+[pause 1.5]
+
+# --- 6. How right is it
+We checked the picture against a slow version that traces sixty-four rays for every pixel.
+On average the fast picture is about two percent away from it.
+[pause 1.0]
+Some of that speed was bought.
+Lights that are far away are grouped together, so they no longer cast sharp shadows.
+[pause 1.5]
+
+# --- 7. Matter
+One more experiment, from our other method.
+These blobs are made of small wave packets, moved by a fluid simulation.
+They fall, they merge, and they split, and no mesh is ever built.
+It is a first version.
+You can see torn edges where the blobs meet.
+[pause 1.5]
+
+# --- 8. What this is not
+Now the limits.
+No single technique here is new.
+Shape functions, grids of lights, and bounced light between spheres are all published work.
+What we are showing is that they fit together in one small system.
+We have not built the same scene with triangles and the same lighting, so we make no claim about which is faster.
+These are measurements from one computer.
+[pause 1.5]
+
+# --- 9. Close
+Everything is public, and it runs in a web browser.
+The links are below.

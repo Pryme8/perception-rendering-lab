@@ -1,0 +1,54 @@
+# Ball scene film: shot list (draft 1)
+
+About three and a half minutes. One block of shots per narration section, cut to the narration. Numbers on
+screen must match PAPER_NOTES.md ("Ball scene at scale and packet matter" and its correction, 2026-12-25).
+Nothing is recorded yet. Clips are recorded with `paper/video/record.js` and `recv.mjs`, canvas only, at
+1280 by 800, in real time. Record with the Browser pane visible and nothing else using the GPU.
+
+All ball clips: `wild/balls.html?hideui=1` plus the options given. Camera through `balls.cam` (yaw, pitch, zoom).
+
+| # | Narration section | Picture | Source |
+|---|---|---|---|
+| 1 | Cold open | Slow orbit over the default scene, starting close so single bodies and mirrors read, pulling back to the whole arena | Clip b1: default (16,384 bodies, 1,024 lights), zoom from about 2.5 to 0.8, 14 s |
+| 2 | Who is talking | Title card: "A thousand lights, no triangles" / "a follow-up report". Then b1 continues under the voice | Card |
+| 3a | One function: "one small function" | Drawn diagram: one convex shape, an arrow sweeping round it, a dot marking the farthest point in each direction. Four labels light in turn: draw, collide, shadow, reflect | Drawn |
+| 3b | One function: "two shapes can be blended" | Close-up of morphing bodies beside a mirror ball; hold on one body going box to pill and back | Clip b2: `?n=1024&lights=48`, zoom about 3, 12 s |
+| 4 | One grid | Diagram over footage: a grid drawn across the arena; one cell highlighted, first with "physics: neighbours", then "light: nearby lamps", then a ray stepping cell to cell for "reflections" | Drawn over a still from b2 |
+| 5 | Scaling up | Five clips in a row, each 5 to 6 s, same camera move, with a counter card in the corner: bodies, lights, ms a frame, frames a second | Clips b3 to b7, below |
+| 6a | How right is it | Split screen: fast picture, slow reference, and the difference brightened. Caption "RGB RMS error 0.023 at 16,384 bodies; reference noise 0.008" | Needs a small hook to show the reference and difference images from `balls.accuracy`; not built |
+| 6b | "Some of that speed was bought" | Card: "Far lights are grouped: no sharp shadows from them" | Card |
+| 7 | Matter | Three blobs fall, fuse and splash; let the torn edges show | Clip m1: `resonant/matter.html?hideui=1`, reset then record 6 s; then preset `split`, 5 s |
+| 8 | What this is not | Card, three lines: "No single technique is new" / "No triangle scene with the same lighting to compare" / "One computer, one run each" | Card |
+| 9 | Close | Links card: github.com/Pryme8/perception-rendering-lab and the Pages site; credit "Andrew V. Butt Sr., aka Pryme8"; "Built with AI agents; measurements re-run before reporting". b1 behind | Card |
+
+## Scaling clips and their counter cards (section 5)
+
+GPU time is the median of 40 frames at 1280 by 800, orchestrator's run. Frames a second is 1000 divided by it,
+rounded down; the recording itself may run slower because the recorder shares the GPU. Say so in the description.
+
+| Clip | Options | Card |
+|---|---|---|
+| b3 | `?n=1024&lights=48` | 1,024 bodies · 48 lights · 5.0 ms |
+| b4 | default | 16,384 bodies · 1,024 lights · 13.6 ms · 73 fps |
+| b5 | `?n=16384&lights=16384` | 16,384 bodies · 16,384 lights · 15.7 ms · 63 fps |
+| b6 | `?n=131072&lights=1024` | 131,072 bodies · 1,024 lights · 31.5 ms · 31 fps |
+| b7 | `?n=262144&lights=1024` | 262,144 bodies · 1,024 lights · 48.4 ms · 20 fps · 504 MB |
+
+## Known problems to solve while recording
+
+- **Big scenes need a closer camera.** At 262,144 bodies the default view shows the pile as fine grain
+  (`paper/figures/sm-balls-262k.png`). Start each scaling clip close and pull back, so the count is felt.
+- **All lights on washes out.** With every body glowing the picture goes pastel
+  (`paper/figures/sm-balls-16k-allglow.png`). Either show it briefly and say so, or lower the glow for that clip
+  and note it; do not hide it.
+- **The matter splash is over in about a second.** Record at 60 frames a second or raise the viscosity
+  (`?visc=`) so the merge can be seen; if viscosity is changed, the timing figures quoted do not apply to it.
+- **Shot 6a needs code** in `wild/balls.html` (the second agent's file): a way to put the reference and the
+  difference on the canvas. Without it, use a card with the numbers only.
+- **Section 5 says "runs out of memory".** The exact statement is that buffers reach 504 MB against a 512 MB
+  limit requested from the browser on this machine. Keep the card precise even though the voice is plain.
+
+## Still figures already captured (1280 by 800)
+
+`paper/figures/sm-balls-1k.png`, `sm-balls-16k.png`, `sm-balls-16k-allglow.png`, `sm-balls-262k.png`,
+`res-matter-fuse.png`, `res-matter-splash.png`.
