@@ -16,13 +16,18 @@ perception links are analogies, not tested claims.
 
 - **The strongest demonstration is a scene of colliding, lit bodies with no triangles**
   ([`wild/balls.html`](wild/balls.html)). Every body is one small shape function, and that one function is
-  what gets drawn, collided, shadowed and reflected. 16,384 bodies with every one of them a light source run
-  at about 63 frames a second at 1280 by 800; 131,072 bodies at about 30; 262,144 at about 20.
+  what gets drawn, collided, shadowed and reflected. At 1280 by 800 with 1,024 glowing lights, 16,384 bodies
+  take 11.6 ms a frame, 131,072 take 24.4 ms and 262,144 take 35.6 ms, physics included.
   [Figures and limits below](#the-ball-scene).
 - **No single technique in it is new.** Support functions, grid broad phases, clustered lights and form-factor
   bounce light are all published. What is unusual is the combination: one shape function and one grid serving
-  physics and lighting together, at this scale, in a browser. No like-for-like triangle scene with the same
-  lighting has been built, so there is no "faster than" claim.
+  physics and lighting together, at this scale, in a browser.
+- **Compared at equal work, the picture is mixed, not one-sided.** On the one job the ball page also does
+  with triangles (direct light and a sun shadow), triangles are 2.7 times faster at 16,384 bodies, the two
+  cross near 100,000 bodies, and support maps are 1.7 times faster at 262,144. For the rest of the lighting
+  (shadowed light from a thousand glowing bodies, bounced colour, reflections) no triangle version exists yet,
+  so the totals cannot be compared; one is being built. On Sponza with direct light on both sides, packets
+  are about 12 times slower than triangles.
 - **Packets now draw a real building with clean outlines** ([`resonant/sponza.html`](resonant/sponza.html)).
   On Sponza, packet that covers pixels it should not fell from 25% to 41% of the frame to 4% to 7%, and 88% to
   95% of pixels now agree in depth with the triangle view on four camera positions of five. It costs 2.1 ms at
@@ -30,8 +35,9 @@ perception links are analogies, not tested claims.
 - **Packets that store how the surface bends need 4 to 8 times fewer packets** for the same accuracy on smooth
   test shapes with exact answers, and about half the GPU time. On scenes built from coarse meshes they give no
   accuracy gain. Storing curvature per point is a published idea; this is a measurement of it in this renderer.
-- **On ordinary static scenes these methods are slower than triangles.** On Sponza, packets are about 14 to 16
-  times slower. On a real town (Hill Valley), support maps with shadows are about 3 to 12 times slower than the
+- **On ordinary static scenes these methods are slower than triangles.** On Sponza, packets are about 12
+  times slower with direct light on both sides (the 2.1 ms figure above includes bounced light that the 0.13 ms
+  triangle figure does not). On a real town (Hill Valley), support maps with shadows are about 3 to 12 times slower than the
   triangles with a shadow map (11 to 56 times before the shadow tiles were rebuilt on 2026-12-26), and packets
   with textures about 30 to 50 times.
 - **The file format `RSI5` is a real mesh compressor, of a known family.** With no normals stored, its second
@@ -74,6 +80,25 @@ GPU time for everything, median of 40 frames, one run on one machine (2026-12-25
 | 131,072 | 1,024 | 31.5 ms | 44.1 ms |
 | 262,144 | 1,024 | 48.4 ms | 66.1 ms |
 
+After the second agent's grid changes of 2026-12-26 (one run, 1,024 glowing lights, 1280 by 800; accuracy
+0.0237, 600 frames stable at 16,384 bodies; 16,384 bodies at 1080p: 17.0 ms). The last two columns do the same
+job two ways, direct light with a sun shadow and nothing else:
+
+| Bodies | Everything, physics included | Physics alone | Support maps: direct light, soft sun shadow | Triangles: direct light, shadow map |
+|---:|---:|---:|---:|---:|
+| 4,096 | 10.2 ms | 1.3 ms | 0.72 ms | 0.20 ms |
+| 16,384 | 11.6 ms | 1.9 ms | 1.25 ms | 0.46 ms |
+| 65,536 | 19.5 ms | 5.0 ms | 2.29 ms | 1.84 ms |
+| 131,072 | 24.4 ms | 11.5 ms | 3.21 ms | 3.67 ms |
+| 262,144 | 35.6 ms | 18.0 ms | 4.39 ms | 7.41 ms |
+
+The triangle column draws each body as a 320-triangle sphere, instanced, blended per vertex where a body
+morphs, with one 1,024 by 1,024 shadow map filtered over 9 taps. It has no level of detail and no culling, so
+at 262,144 bodies it submits 84 million triangles; a production engine would not. The support-map shadow is
+soft; the triangle one is not. Read the crossover near 100,000 bodies with both of those in mind. Nothing on
+the triangle side does the other jobs (light and shadows from the glowing bodies, bounced colour,
+reflections), so "everything" has no triangle figure beside it yet.
+
 - **Morphing costs physics nothing.** A morphing body is a weighted blend of two shape functions; no mesh is
   rebuilt. It does cost lighting time, because a morphing body cannot take the fast exact-sphere path.
 - **Accuracy** against a slow 64-ray reference at 16,384 bodies: RGB RMS error 0.023 overall (matte 0.033,
@@ -84,7 +109,7 @@ GPU time for everything, median of 40 frames, one run on one machine (2026-12-25
   reach 504 MB against a 512 MB cap.
 - **What was traded away:** far lights are merged into coarse cells and cast no sharp shadows; in dense
   all-glowing piles only the nearest 8 to 12 lights are traced for shadow.
-- **Not measured:** a triangle scene with the same lighting; stability beyond 16,384 bodies on a second run;
+- **Not measured:** a triangle scene with the same lighting (being built); stability beyond 16,384 bodies on a second run;
   whether the drawn shape and the collider agree exactly on morphing bodies.
 
 [`resonant/matter.html`](resonant/matter.html) is a second new page: 4,096 to 32,768 wave packets moved by a
@@ -106,7 +131,14 @@ run; stills in the [gallery](gallery.html).
 | Holes | 3.8% to 6.3% | 1.4% to 4.6% |
 | Pixels agreeing in depth with the triangle view | 53% to 70% | 88% to 95% on four views, 81% on banners seen from behind |
 | Time with multi-bounce light | 1.77 / 2.56 ms | 2.10 / 2.69 to 2.75 ms |
+| Packets, direct light only | | 1.57 / 2.23 ms |
 | Triangles, direct light only | 0.13 / 0.20 ms | same |
+
+**Like for like.** With direct light on both sides, packets cost about 12 times the triangles (1.57 against
+0.13 ms). The 2.10 ms figure also carries multi-bounce light, which the triangle figure does not, so dividing
+those two overstates the gap. With bounced light on both sides the nearest comparison is the hybrid page:
+triangles for visibility with the same packet-carried bounced light cost 0.52 ms, about a quarter of packets
+alone. A triangle renderer with its own conventional bounced light has not been built or measured.
 
 What changed: packet size and density follow the size of the feature; edges get cuts taken from the source
 triangles; each screen tile keeps its packets in depth order so a pixel stops at the first surface (the

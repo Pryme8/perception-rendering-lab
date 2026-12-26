@@ -72,13 +72,14 @@
 <script type="module">
 import { icosphere, polytope } from './mesh.js';
 import {
-  SHADER_PHYS_PREP, SHADER_PHYS_GJK, SHADER_PHYS_EPA, SHADER_PHYS_SOLVE,
+  SHADER_PHYS_GJK, SHADER_PHYS_EPA, SHADER_PHYS_SOLVE,
 } from './gpu-physics.js';
 import {
-  SHADER_STIR, SHADER_SCALE_INDIRECT, SHADER_SCALE_GRID, SHADER_SCALE_SHADOW_BIN,
+  SHADER_STIR, SHADER_BALLS_PREP, SHADER_SCALE_INDIRECT, SHADER_SCALE_GRID, SHADER_SCALE_SHADOW_BIN,
   SHADER_EMIT_GRID, SHADER_BODY_RAD, SHADER_BALLS_GEOM, SHADER_BALLS_DIRECT,
   SHADER_BALLS_EMITTED, SHADER_BALLS_BOUNCE, SHADER_BALLS_REFLECT, SHADER_BALLS_COMPOSITE,
   SHADER_BALLS_SLOW_REF, SHADER_PLAIN_TRI, SHADER_COMPARE_BLIT,
+  SHADER_BALLS_WORK_SUN, SHADER_BALLS_WORK_EMIT, SHADER_BALLS_WORK_REFL,
 } from './balls-shaders.js';
 
 const $ = id => document.getElementById(id);
@@ -280,7 +281,7 @@ async function start() {
     triShPipe, triDrawPipe, triFloorPipe, cmpBlitPipe,
   ] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_STIR }), entryPoint: 'csStir' } }),
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_PHYS_PREP(S) }), entryPoint: 'csPrep' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_BALLS_PREP(S) }), entryPoint: 'csPrep' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: gridMod, entryPoint: 'csGridCount' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: gridMod, entryPoint: 'csScanBlocks' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: gridMod, entryPoint: 'csScanTop' } }),
@@ -320,7 +321,7 @@ async function start() {
   ]);
 
   // ---- Static GPU resources (independent of N / lights / G) ----
-  const ubo = buf(208, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const ubo = buf(736, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const mbo = buf(maps.byteLength, ST); device.queue.writeBuffer(mbo, 0, maps);
   let mtex = null, mtexView = null;
   if (filterable) {
@@ -329,14 +330,15 @@ async function start() {
     mtexView = mtex.createView({ dimension: '2d-array' });
   }
   const smp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const gridMetaBuf = buf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const gridMetaBuf = buf(32, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const coarseOccBuf = buf(512, ST | GPUBufferUsage.COPY_SRC);
   const stirUbo0 = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const stirUbo1 = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const physUbo0 = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const physUbo1 = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const indCfgUbo = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const gridCfgUbo = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const physCnts = buf(16, ST | GPUBufferUsage.COPY_SRC);
+  const physCnts = buf(20, ST | GPUBufferUsage.COPY_SRC);
   const physInd = buf(36, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT);
   const shBinUbo = buf(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
   const shMetaBuf = buf(64, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
@@ -537,7 +539,7 @@ async function start() {
     bgGridCount = mkBg(gridCountPipe, [[0, physUbo0], [1, pbo], [5, physCnts], [6, gridCountsBuf], [12, gridCfgUbo]]);
     bgGridScanBlk = mkBg(gridScanBlkPipe, [[6, gridCountsBuf], [7, gridCellsBuf], [12, gridCfgUbo], [13, gridBlockSumsBuf]]);
     bgGridScanTop = mkBg(gridScanTopPipe, [[12, gridCfgUbo], [13, gridBlockSumsBuf]]);
-    bgGridScanAdd = mkBg(gridScanAddPipe, [[7, gridCellsBuf], [8, gridCursorsBuf], [12, gridCfgUbo], [13, gridBlockSumsBuf]]);
+    bgGridScanAdd = mkBg(gridScanAddPipe, [[7, gridCellsBuf], [8, gridCursorsBuf], [12, gridCfgUbo], [13, gridBlockSumsBuf], [14, coarseOccBuf]]);
     bgGridFill = mkBg(gridFillPipe, [[0, physUbo0], [1, pbo], [5, physCnts], [8, gridCursorsBuf], [9, gridIdxBuf], [11, gridPosRBuf], [12, gridCfgUbo]]);
     bgGridBroad = mkBg(gridBroadPipe, [[0, physUbo0], [1, pbo], ...physMaps(10), [3, physPairs], [4, physContacts], [5, physCnts], [7, gridCellsBuf], [9, gridIdxBuf], [11, gridPosRBuf], [12, gridCfgUbo]]);
     bgPhysInd = mkBg(physIndPipe, [[0, physCnts], [1, physInd], [2, indCfgUbo]]);
@@ -734,6 +736,8 @@ async function start() {
   function writeMainUbo(w, h, flags, shOn, panelShift = 0) {
     const { aspect, tan, back, right, up, pos } = cameraBasis(w, h);
     const csInit = Math.max(Math.max(2 * 0.44 + 0.013, (2 * HALF) / curGridG), 0.5);
+    const csYInit = Math.max(2 * 0.44 + 0.013, 0.5);
+    const coarseSInit = Math.max(Math.ceil(curGridG / 16), 1);
     const nearRad = nEmit > 4096 ? 1 : 2;
     const maxNearSh = nEmit > 4096 ? 8 : 12;
     const emitGain = Math.min(1.0, Math.sqrt(48 / Math.max(nEmit, 48)));
@@ -748,6 +752,7 @@ async function start() {
       -HALF, 0, -HALF, csInit,
       nEmit, flags, EMIT_SCALE, BOUNCE_SCALE,
       curGridG, maxNearSh, nearRad, emitGain,
+      csYInit, csYInit * curGridG, 0.44, coarseSInit,
     ]));
   }
 
@@ -768,18 +773,24 @@ async function start() {
     p.setPipeline(coarseBuildPipe); p.setBindGroup(0, bgCoarseBuild); p.dispatchWorkgroups(1);
   }
 
+  function copyGridMetaToUbo(enc) {
+    enc.copyBufferToBuffer(gridMetaBuf, 0, ubo, 160, 16);
+    enc.copyBufferToBuffer(gridMetaBuf, 16, ubo, 208, 16);
+    enc.copyBufferToBuffer(coarseOccBuf, 0, ubo, 224, 512);
+  }
   function encodeGridSyncOnly(enc) {
     const wgN = Math.ceil(nBodies / 64);
     device.queue.writeBuffer(physUbo0, 0, new Float32Array([DT, simTime, HALF, nBodies, maxPairs, maxContacts, GRAV, MU]));
-    enc.clearBuffer(physCnts, 0, 16);
+    enc.clearBuffer(physCnts, 0, 20);
     enc.clearBuffer(gridCountsBuf, 0, nGridCells * 4);
+    enc.clearBuffer(coarseOccBuf, 0, 512);
     enc.clearBuffer(emitCountsBuf, 0, nGridCells * 4);
     const p = enc.beginComputePass();
     p.setPipeline(physPrepPipe); p.setBindGroup(0, bgPhysPrep[0]); p.dispatchWorkgroups(wgN);
     encodeGridBuildPasses(p, wgN);
     encodeEmitBuildPasses(p);
     p.end();
-    enc.copyBufferToBuffer(gridMetaBuf, 0, ubo, 160, 16);
+    copyGridMetaToUbo(enc);
   }
 
   // Pass 0: Physics (stir + 2 substeps + synced G³ body grid & two-tier emitter grid)
@@ -790,8 +801,9 @@ async function start() {
       const pU = s === 0 ? physUbo0 : physUbo1, sU = s === 0 ? stirUbo0 : stirUbo1;
       device.queue.writeBuffer(sU, 0, new Float32Array([DT, simTime, HALF, nBodies, stirStrength, 0, 0, 0]));
       device.queue.writeBuffer(pU, 0, new Float32Array([DT, simTime, HALF, nBodies, maxPairs, maxContacts, GRAV, MU]));
-      enc.clearBuffer(physCnts, 0, 16);
+      enc.clearBuffer(physCnts, 0, 20);
       enc.clearBuffer(gridCountsBuf, 0, nGridCells * 4);
+      enc.clearBuffer(coarseOccBuf, 0, 512);
       const p1 = enc.beginComputePass(s === 0 ? tsPass(qi0, -1) : {});
       p1.setPipeline(stirPipe); p1.setBindGroup(0, bgStir[s === 0 ? 0 : 1]); p1.dispatchWorkgroups(wgN);
       p1.setPipeline(physPrepPipe); p1.setBindGroup(0, bgPhysPrep[s === 0 ? 0 : 1]); p1.dispatchWorkgroups(wgN);
@@ -817,12 +829,13 @@ async function start() {
     }
     // Re-bin final post-integration positions into G³ grid & two-tier emitter grid
     enc.clearBuffer(gridCountsBuf, 0, nGridCells * 4);
+    enc.clearBuffer(coarseOccBuf, 0, 512);
     enc.clearBuffer(emitCountsBuf, 0, nGridCells * 4);
     const pSync = enc.beginComputePass(tsPass(-1, qi1));
     encodeGridBuildPasses(pSync, wgN);
     encodeEmitBuildPasses(pSync);
     pSync.end();
-    enc.copyBufferToBuffer(gridMetaBuf, 0, ubo, 160, 16);
+    copyGridMetaToUbo(enc);
   }
 
   // Pass 1: 64²/128² GPU shadow tiles + G-buffer + Direct light & soft shadows
@@ -846,7 +859,7 @@ async function start() {
     }
     sb.end();
     enc.copyBufferToBuffer(shMetaBuf, 0, ubo, 96, 64);
-    enc.copyBufferToBuffer(gridMetaBuf, 0, ubo, 160, 16);
+    copyGridMetaToUbo(enc);
 
     const gPass = enc.beginRenderPass({
       colorAttachments: [
@@ -965,36 +978,44 @@ async function start() {
 
   // ---- Telemetry readback for overflow & grid occupancy ----
   async function readDiagnostics() {
-    const cR = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const cR = buf(20, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
     const sR = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
     const mR = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-    const gR = buf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const gR = buf(32, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const oR = buf(512, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
     const cellsBytes = nGridCells * 8;
     const gcR = buf(cellsBytes, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
     {
       const enc = device.createCommandEncoder();
-      enc.copyBufferToBuffer(physCnts, 0, cR, 0, 16);
+      enc.copyBufferToBuffer(physCnts, 0, cR, 0, 20);
       enc.copyBufferToBuffer(shDiagBuf, 0, sR, 0, 16);
       enc.copyBufferToBuffer(coarseBuf, 0, mR, 0, 16);
-      enc.copyBufferToBuffer(gridMetaBuf, 0, gR, 0, 16);
+      enc.copyBufferToBuffer(gridMetaBuf, 0, gR, 0, 32);
+      enc.copyBufferToBuffer(coarseOccBuf, 0, oR, 0, 512);
       enc.copyBufferToBuffer(gridCellsBuf, 0, gcR, 0, cellsBytes);
       device.queue.submit([enc.finish()]);
     }
-    await Promise.all([cR, sR, mR, gR, gcR].map(b => b.mapAsync(GPUMapMode.READ)));
+    await Promise.all([cR, sR, mR, gR, oR, gcR].map(b => b.mapAsync(GPUMapMode.READ)));
     const cnt = new Uint32Array(cR.getMappedRange().slice(0));
     const sh = new Uint32Array(sR.getMappedRange().slice(0));
     const cm = new Uint32Array(mR.getMappedRange().slice(0));
     const gm = new Float32Array(gR.getMappedRange().slice(0));
+    const occW = new Uint32Array(oR.getMappedRange().slice(0));
     const gc = new Uint32Array(gcR.getMappedRange().slice(0));
-    [cR, sR, mR, gR, gcR].forEach(b => { b.unmap(); b.destroy(); });
+    [cR, sR, mR, gR, oR, gcR].forEach(b => { b.unmap(); b.destroy(); });
 
-    let maxOcc = 0, nonEmpty = 0, sumOcc = 0;
+    let maxOcc = 0, nonEmpty = 0, sumOcc = 0, coarseNonEmpty = 0;
     for (let i = 0; i < nGridCells; i++) {
       const c = gc[i * 2 + 1];
       if (c > 0) { nonEmpty++; sumOcc += c; if (c > maxOcc) maxOcc = c; }
     }
+    for (let w = 0; w < occW.length; w++) {
+      let v = occW[w];
+      while (v) { v &= v - 1; coarseNonEmpty++; }
+    }
     return {
-      gridG: curGridG, cellSize: +gm[3].toFixed(3),
+      gridG: curGridG, cellSize: +gm[3].toFixed(3), cellSizeY: +gm[4].toFixed(3), pileMaxY: +gm[5].toFixed(2),
+      coarseOccNonEmpty: coarseNonEmpty,
       pairs: cnt[0], maxPairs, pairOverflow: cnt[0] > maxPairs,
       epa: cnt[1], epaOverflow: cnt[1] > maxPairs,
       contacts: cnt[2], maxContacts, contactOverflow: cnt[2] > maxContacts,
@@ -1607,9 +1628,107 @@ async function start() {
   }
   const quiet = fn => async (...a) => { busy = true; try { return await fn(...a); } finally { busy = false; } };
   const setGlow = v => { const g = +v; if (Number.isFinite(g) && g >= 0) { glowScale = g; resetScene(); } return glowScale; };
+  async function measureWork(counts = [16384, 262144], w = 1280, h = 800) {
+    const pSunW = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_BALLS_WORK_SUN(S, filterable) }), entryPoint: 'csSunWork' } });
+    const pEmitW = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_BALLS_WORK_EMIT(S, filterable) }), entryPoint: 'csEmitWork' } });
+    const pReflW = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SHADER_BALLS_WORK_REFL(S, filterable) }), entryPoint: 'csReflWork' } });
+    const sw = (w + 1) >> 1, sh = (h + 1) >> 1, nSamp = sw * sh;
+    const outS = buf(nSamp * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    const outE = buf(nSamp * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    const outR = buf(nSamp * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    const rdS = buf(nSamp * 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const rdE = buf(nSamp * 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const rdR = buf(nSamp * 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+
+    const summarize = (arr, isSun = false) => {
+      let totRays = 0, totA = 0, totB = 0, totC = 0, nActive = 0;
+      const perRayA = [], perRayB = [];
+      for (let i = 0; i < nSamp; i++) {
+        const o = i * 4, rays = arr[o];
+        if (!rays) continue;
+        nActive++; totRays += rays; totA += arr[o + 1]; totB += arr[o + 2]; totC += arr[o + 3];
+        perRayA.push(arr[o + 1] / rays);
+        perRayB.push(arr[o + 2] / rays);
+      }
+      perRayA.sort((a, b) => a - b); perRayB.sort((a, b) => a - b);
+      const p95 = a => a.length ? +a[Math.floor(a.length * 0.95)].toFixed(2) : 0;
+      const d = Math.max(totRays, 1);
+      if (isSun) {
+        return { activePixels: nActive, rays: totRays, tileListPerRay: { mean: +(totA / d).toFixed(2), p95: p95(perRayA) }, bodiesTestedPerRay: { mean: +(totB / d).toFixed(2), p95: p95(perRayB) }, zSkippedPerRay: +(totC / d).toFixed(2) };
+      }
+      return { activePixels: nActive, rays: totRays, raysPerActivePx: +(totRays / Math.max(nActive, 1)).toFixed(2), cellsPerRay: { mean: +(totA / d).toFixed(2), p95: p95(perRayA) }, bodiesTestedPerRay: { mean: +(totB / d).toFixed(2), p95: p95(perRayB) }, exactHitsPerRay: +(totC / d).toFixed(2) };
+    };
+
+    const results = {};
+    for (const n of counts) {
+      $('bodyCount').value = String(n);
+      $('lightCount').value = '1024';
+      $('gridRes').value = 'auto';
+      resetScene(n, 42);
+      ensureTargets(w, h);
+      for (let f = 0; f < 40; f++) {
+        const enc = device.createCommandEncoder();
+        encodePhysics(enc, 2, 3.8);
+        device.queue.submit([enc.finish()]);
+      }
+      writeMainUbo(w, h, 15, true, 0);
+      const baseRes = getBaseRes();
+      const gbRes = [{ binding: 4, resource: gbPosView }, { binding: 5, resource: gbNormView }];
+      const bgS = device.createBindGroup({ layout: pSunW.getBindGroupLayout(0), entries: [...baseRes, ...gbRes, { binding: 6, resource: { buffer: shGridBuf } }, { binding: 7, resource: { buffer: shListBuf } }, { binding: 8, resource: { buffer: outS } }] });
+      const bgE = device.createBindGroup({ layout: pEmitW.getBindGroupLayout(0), entries: [...baseRes, ...gbRes, { binding: 6, resource: { buffer: emitGridBuf } }, { binding: 7, resource: { buffer: gridCellsBuf } }, { binding: 8, resource: { buffer: gridIdxBuf } }, { binding: 9, resource: { buffer: gridPosRBuf } }, { binding: 10, resource: { buffer: emitCellsBuf } }, { binding: 11, resource: { buffer: outE } }] });
+      const bgR = device.createBindGroup({ layout: pReflW.getBindGroupLayout(0), entries: [...baseRes, ...gbRes, { binding: 6, resource: { buffer: matBuf } }, { binding: 7, resource: { buffer: gridCellsBuf } }, { binding: 8, resource: { buffer: gridIdxBuf } }, { binding: 9, resource: { buffer: gridPosRBuf } }, { binding: 10, resource: { buffer: outR } }] });
+
+      const enc = device.createCommandEncoder();
+      encodeDirect(enc, w, h, true);
+      const cp = enc.beginComputePass();
+      const gx = Math.ceil(sw / 8), gy = Math.ceil(sh / 8);
+      cp.setPipeline(pSunW);  cp.setBindGroup(0, bgS); cp.dispatchWorkgroups(gx, gy);
+      cp.setPipeline(pEmitW); cp.setBindGroup(0, bgE); cp.dispatchWorkgroups(gx, gy);
+      cp.setPipeline(pReflW); cp.setBindGroup(0, bgR); cp.dispatchWorkgroups(gx, gy);
+      cp.end();
+      enc.copyBufferToBuffer(outS, 0, rdS, 0, nSamp * 16);
+      enc.copyBufferToBuffer(outE, 0, rdE, 0, nSamp * 16);
+      enc.copyBufferToBuffer(outR, 0, rdR, 0, nSamp * 16);
+      device.queue.submit([enc.finish()]);
+
+      await Promise.all([rdS.mapAsync(GPUMapMode.READ), rdE.mapAsync(GPUMapMode.READ), rdR.mapAsync(GPUMapMode.READ)]);
+      const aS = new Uint32Array(rdS.getMappedRange().slice(0));
+      const aE = new Uint32Array(rdE.getMappedRange().slice(0));
+      const aR = new Uint32Array(rdR.getMappedRange().slice(0));
+      rdS.unmap(); rdE.unmap(); rdR.unmap();
+
+      const diag = await readDiagnostics();
+      results[String(n)] = {
+        nBodies: n, nEmit, gridG: curGridG, shG: curShG, w, h, stride: 2,
+        grid: { cellSize: diag.cellSize, cellSizeY: diag.cellSizeY, pileMaxY: diag.pileMaxY, coarseOccNonEmpty: diag.coarseOccNonEmpty, nonEmptyCells: diag.nonEmptyCells, maxCellOcc: diag.maxCellOcc, avgNonEmptyOcc: diag.avgNonEmptyOcc },
+        sunShadowTile: summarize(aS, true),
+        emitterShadowRay: summarize(aE, false),
+        reflectionRay: summarize(aR, false),
+      };
+    }
+    outS.destroy(); outE.destroy(); outR.destroy(); rdS.destroy(); rdE.destroy(); rdR.destroy();
+    return results;
+  }
+
+  async function optBench(onProg = null) {
+    if (!stamps) return { error: 'timestamp-query unsupported' };
+    const out = { devLimits, errors: gpuErrors };
+    if (onProg) onProg('[optBench 1/4] bench 16,384 × 1,024L @ 1280×800…');
+    out.bench16k = await benchOne(16384, 1024, 48, [[1280, 800]], 40, onProg, { mix: 'balls', morph: 'some' });
+    if (onProg) onProg('[optBench 2/4] bench 262,144 × 1,024L @ 1280×800…');
+    out.bench262k = await benchOne(262144, 1024, 64, [[1280, 800]], 40, onProg, { mix: 'balls', morph: 'some' });
+    if (onProg) onProg('[optBench 3/4] measureWork (16k & 262k)…');
+    out.work = await measureWork([16384, 262144], 1280, 800);
+    if (onProg) onProg('[optBench 4/4] accuracy 16,384 × 1,024L (64-ray slow ref)…');
+    out.accuracy16k = await accuracy(16384, 1280, 800, 64, onProg, { mix: 'balls', morph: 'some', lights: 1024, grid: 48, stride: 4 });
+    return out;
+  }
+
   window.balls = {
     benchOne: quiet(benchOne),
     scaleBench: quiet(scaleBench),
+    optBench: quiet(optBench),
+    measureWork: quiet(measureWork),
     accuracy: quiet(accuracy),
     stability: quiet(stability),
     readDiagnostics: quiet(readDiagnostics),
@@ -1618,7 +1737,37 @@ async function start() {
   };
   requestAnimationFrame(loop);
 
-  if (q.get('scalebench') === '1') {
+  if (q.get('optBench') === '1') {
+    const pre = document.createElement('pre'); pre.id = 'ballsOut';
+    pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:66vw;max-height:92vh;overflow:auto;background:#111e;color:#9f9;padding:10px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
+    pre.textContent = 'Running ?optBench=1 (16k & 262k timings + measureWork + 16k accuracy)…'; document.body.appendChild(pre);
+    setTimeout(async () => {
+      try {
+        $('run').checked = false;
+        const out = await window.balls.optBench(m => { pre.textContent = m; });
+        pre.textContent = JSON.stringify(out, null, 2);
+        pre.dataset.done = '1';
+      } catch (err) {
+        pre.textContent = 'ERROR: ' + (err?.stack || err);
+        console.error(err);
+      }
+    }, 200);
+  } else if (q.get('workCount') === '1') {
+    const pre = document.createElement('pre'); pre.id = 'ballsOut';
+    pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:66vw;max-height:92vh;overflow:auto;background:#111e;color:#9f9;padding:10px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
+    pre.textContent = 'Running ?workCount=1 (16,384 & 262,144 bodies)…'; document.body.appendChild(pre);
+    setTimeout(async () => {
+      try {
+        $('run').checked = false;
+        const out = await window.balls.measureWork([16384, 262144], 1280, 800);
+        pre.textContent = JSON.stringify(out, null, 2);
+        pre.dataset.done = '1';
+      } catch (err) {
+        pre.textContent = 'ERROR: ' + (err?.stack || err);
+        console.error(err);
+      }
+    }, 200);
+  } else if (q.get('scalebench') === '1') {
     const pre = document.createElement('pre'); pre.id = 'ballsOut';
     pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:62vw;max-height:92vh;overflow:auto;background:#111e;color:#9f9;padding:10px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
     pre.textContent = 'Running ?scalebench=1…'; document.body.appendChild(pre);

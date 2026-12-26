@@ -1177,3 +1177,42 @@ RSI5 decoder (`thread/rsi5_wasm.rs`, rebuilt by the orchestrator byte-identical,
 SIMD): file sizes unchanged; 12,000 points decode in 22 to 49 ms (was 49 to 70), 48,000 in 196 to 209 ms; second
 version 71 to 76 ms, its fast mode 38 to 40 ms. Timings taken while the browser was busy. The decoder now needs a
 runtime with WebAssembly SIMD. The owner reopened decode speed for this pass.
+
+## Ball scene fix and equal-work comparison, 2026-12-26 (second agent's hand-off 38; A/B against the committed page by the orchestrator, one session, 1280 by 800, medians of 40 frames)
+
+| 1,024 lights | Committed before | Hand-off 38 |
+|---|---|---|
+| 16,384 bodies, total | 13.57 to 13.70 ms | 11.60 to 11.67 ms (17.0 at 1080p) |
+|   emitted light / reflections | 4.98 to 5.05 / 5.31 to 5.44 ms | 4.13 / 4.26 to 4.33 ms |
+| 262,144 bodies, total | 48.3 ms | 35.6 ms |
+|   reflections | 16.58 ms | 6.10 ms |
+| Accuracy at 16,384 (RGB RMS against 64 rays) | 0.0235 | 0.0237 |
+
+600 frames at 16,384 bodies: no NaN, nothing out of bounds, no GPU errors. The regression reported in the
+hand-off 37 audit (17.8 ms at 16,384) is gone. Committed.
+
+Equal work. `benchOne` also times `plainTriMs`: the same bodies as instanced 320-triangle spheres (per-vertex
+blend for morphing bodies), one 1,024 by 1,024 shadow map with 9 taps, direct light; no level of detail, no
+culling, no other lighting. Against the support-map direct pass (soft sun shadow):
+
+| Bodies | Support maps, direct | Triangles, direct | Total (everything + physics) | Physics |
+|---:|---:|---:|---:|---:|
+| 4,096 | 0.72 ms | 0.20 ms | 10.2 ms | 1.3 ms |
+| 16,384 | 1.25 | 0.46 | 11.6 | 1.9 |
+| 65,536 | 2.29 | 1.84 | 19.5 | 5.0 |
+| 131,072 | 3.21 | 3.67 | 24.4 | 11.5 |
+| 262,144 | 4.39 | 7.41 | 35.6 | 18.0 |
+
+So at equal work triangles are 2.7 to 3.7 times faster at small counts, the two cross near 100,000 bodies,
+and support maps are 1.7 times faster at 262,144. The triangle side is unoptimised at scale (84 million
+triangles at 262,144, no level of detail). The other 7 to 13 ms of lighting has no triangle counterpart yet.
+
+Sponza at equal work: packets with direct light only 1.57 / 2.23 ms against triangles 0.13 / 0.20 ms, about
+12 times. The "14 to 16 times" quoted on 2026-12-26 divided packets with multi-bounce light by triangles
+without it; the README now gives both. With bounced light on both sides the nearest figure is the hybrid
+(triangles + packet light) at 0.52 ms against packets alone at 2.10 ms.
+
+Owner's point, accepted: totals for the full lighting must be compared with a triangle renderer doing the
+same jobs. The second agent is building those baselines. Conditions set for them (in `.comms/to-neon.md`): the
+conventional method for each job, not only the slowest correct one; the same accuracy score against the same
+reference; physics counted on both sides; no hardware ray tracing exists in WebGPU, and that must be said.

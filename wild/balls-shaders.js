@@ -61,6 +61,67 @@ fn csStir(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
+// Physics prep with workgroup-reduced maxR (cnts[3]) and maxY (cnts[4] = max_i(pos.y + r))
+// so the spatial grid fits Y tightly to the actual pile height each frame.
+export const SHADER_BALLS_PREP = (S) => GPU_PHYS_WGSL(S) + /* wgsl */`
+@group(0) @binding(0) var<uniform> u: PhysU;
+@group(0) @binding(1) var<storage, read_write> bodies: array<Body>;
+@group(0) @binding(2) var<storage, read_write> parts: array<Part>;
+@group(0) @binding(3) var<storage, read_write> cnts: array<atomic<u32>>; // [pairCnt, epaCnt, contactCnt, maxRadBits, maxYBits]
+
+var<workgroup> shMaxR: array<f32, 64>;
+var<workgroup> shMaxY: array<f32, 64>;
+
+@compute @workgroup_size(64)
+fn csPrep(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+  let i = id.x;
+  let tid = lid.x;
+  var locR = 0.;
+  var locY = 0.;
+  if (i < u32(u.nBodies)) {
+    var b = bodies[i];
+    let mm = i32(b.shape.z);
+    if (mm == 0 && b.col_pad.w >= 1.) {
+      locR = max(b.pos_r.w, 0.);
+      locY = max(b.pos_r.y + b.pos_r.w, 0.);
+    } else {
+      b.vel_im.y -= u.gravity * u.dt;
+      var wa = b.w_bnd.x; var wb = b.w_bnd.y;
+      if (mm == 1 || mm == 2) {
+        let phase = fract((u.time * .25 + b.shape.w) * .5) * 2.;
+        let s = ease(abs(phase - 1.));
+        wa = 1. - s; wb = s * select(1., .47, mm == 1);
+      } else if (mm == 3) {
+        let phase = fract((u.time * .3 + b.shape.w) * .5) * 2.;
+        wa = 1.; wb = .03 + .24 * ease(abs(phase - 1.));
+      } else if (mm == 4) {
+        let s = .5 + .5 * sin(u.time * 1.4 + b.shape.w);
+        wa = 1. - s; wb = s;
+      }
+      b.pos_r.w = wa * b.w_bnd.z + wb * b.w_bnd.w;
+      locR = max(b.pos_r.w, 0.);
+      locY = max(b.pos_r.y + max(b.vel_im.y, 0.) * u.dt + b.pos_r.w, 0.);
+      bodies[i] = b;
+      parts[i] = writePartFromBody(b, wa, wb);
+    }
+  }
+  shMaxR[tid] = locR;
+  shMaxY[tid] = locY;
+  workgroupBarrier();
+  for (var s = 32u; s > 0u; s >>= 1u) {
+    if (tid < s) {
+      shMaxR[tid] = max(shMaxR[tid], shMaxR[tid + s]);
+      shMaxY[tid] = max(shMaxY[tid], shMaxY[tid + s]);
+    }
+    workgroupBarrier();
+  }
+  if (tid == 0u) {
+    atomicMax(&cnts[3], bitcast<u32>(shMaxR[0]));
+    atomicMax(&cnts[4], bitcast<u32>(shMaxY[0]));
+  }
+}
+`;
+
 // Clamped indirect dispatch prep: prevents workgroup overflow even when pair/contact counts saturate buffers,
 // while leaving raw unclamped cnts[0..2] intact for exact overflow telemetry.
 export const SHADER_SCALE_INDIRECT = /* wgsl */`
@@ -96,6 +157,7 @@ ${useTex ? '@group(0) @binding(2) var maps: texture_2d_array<f32>;\n@group(0) @b
 @group(0) @binding(11) var<storage, read_write> gridPosR: array<vec4f>;
 @group(0) @binding(12) var<uniform> gcfg: GridCfg;
 @group(0) @binding(13) var<storage, read_write> blockSums: array<u32>;
+@group(0) @binding(14) var<storage, read_write> coarseOcc: array<atomic<u32>, 128>;
 
 fn smapBuf(layer: i32, n: vec3f) -> vec3f {
   ${useTex ? 'let x = octEnc(n) * f32(S - 1); return textureSampleLevel(maps, smp, (x + .5) / f32(S), layer, 0.).xyz;' : `
@@ -113,13 +175,18 @@ fn wsupPart(P: Part, origin: vec3f, d: vec3f) -> vec3f {
   let x = supPart(P, normalize(vec3f(dot(P.m0.xyz, d), dot(P.m1.xyz, d), dot(P.m2.xyz, d))));
   return P.m0.xyz * x.x + P.m1.xyz * x.y + P.m2.xyz * x.z + (vec3f(P.m0.w, P.m1.w, P.m2.w) - origin);
 }
-fn gridCellSize() -> f32 {
+fn gridCellSizeXZ() -> f32 {
   let maxR = bitcast<f32>(atomicLoad(&cnts[3]));
   return max(max(2. * maxR + MARGIN + 1e-3, (2. * u.half) / f32(gcfg.gridG)), 0.5);
 }
-fn bodyCell(p: vec3f, cs: f32) -> vec3i {
+fn gridCellSizeY() -> f32 {
+  let maxR = bitcast<f32>(atomicLoad(&cnts[3]));
+  let maxY = bitcast<f32>(atomicLoad(&cnts[4]));
+  return max(max(2. * maxR + MARGIN + 1e-3, (maxY + 0.5) / f32(gcfg.gridG)), 0.5);
+}
+fn bodyCell(p: vec3f, csXZ: f32, csY: f32) -> vec3i {
   let o = vec3f(-u.half, 0., -u.half);
-  return clamp(vec3i(floor((p - o) / cs)), vec3i(0), vec3i(i32(gcfg.gridG) - 1));
+  return clamp(vec3i(floor((p - o) / vec3f(csXZ, csY, csXZ))), vec3i(0), vec3i(i32(gcfg.gridG) - 1));
 }
 fn cellFlat(c: vec3i) -> u32 {
   let G = i32(gcfg.gridG);
@@ -129,8 +196,8 @@ fn cellFlat(c: vec3i) -> u32 {
 @compute @workgroup_size(64)
 fn csGridCount(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x; if (i >= u32(u.nBodies)) { return; }
-  let P = parts[i]; let cs = gridCellSize();
-  let c = bodyCell(vec3f(P.m0.w, P.m1.w, P.m2.w), cs);
+  let P = parts[i];
+  let c = bodyCell(vec3f(P.m0.w, P.m1.w, P.m2.w), gridCellSizeXZ(), gridCellSizeY());
   atomicAdd(&gridCounts[cellFlat(c)], 1u);
 }
 
@@ -197,14 +264,35 @@ fn csScanAdd(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id) li
   let start = gc.x + base;
   gridCells[idx] = vec2u(start, gc.y);
   atomicStore(&gridCursors[idx], start);
+  // Build conservative +-1 fine-cell dilated 16^3 coarse occupancy bitmask (512 bytes)
+  if (gc.y > 0u) {
+    let G = i32(gcfg.gridG);
+    let coarseS = max((G + 15) / 16, 1);
+    let CG = (G + coarseS - 1) / coarseS;
+    let cx = i32(idx % u32(G));
+    let tmp = idx / u32(G);
+    let cy = i32(tmp % u32(G));
+    let cz = i32(tmp / u32(G));
+    let qx0 = max(cx - 1, 0) / coarseS; let qx1 = min(cx + 1, G - 1) / coarseS;
+    let qy0 = max(cy - 1, 0) / coarseS; let qy1 = min(cy + 1, G - 1) / coarseS;
+    let qz0 = max(cz - 1, 0) / coarseS; let qz1 = min(cz + 1, G - 1) / coarseS;
+    for (var qz = qz0; qz <= qz1; qz++) {
+      for (var qy = qy0; qy <= qy1; qy++) {
+        for (var qx = qx0; qx <= qx1; qx++) {
+          let qIdx = u32((qz * CG + qy) * CG + qx);
+          atomicOr(&coarseOcc[qIdx >> 5u], 1u << (qIdx & 31u));
+        }
+      }
+    }
+  }
 }
 
 @compute @workgroup_size(64)
 fn csGridFill(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x; if (i >= u32(u.nBodies)) { return; }
-  let P = parts[i]; let cs = gridCellSize();
+  let P = parts[i];
   let pi = vec3f(P.m0.w, P.m1.w, P.m2.w);
-  let c = bodyCell(pi, cs);
+  let c = bodyCell(pi, gridCellSizeXZ(), gridCellSizeY());
   let slot = atomicAdd(&gridCursors[cellFlat(c)], 1u);
   gridIdx[slot] = i;
   gridPosR[slot] = vec4f(pi, select(P.a.x, -P.a.x, P.col.w > .5));
@@ -252,8 +340,7 @@ fn csGridBroad(@builtin(global_invocation_id) id: vec3u) {
       }
     }
   }
-  let cs = gridCellSize();
-  let c0 = bodyCell(pi, cs);
+  let c0 = bodyCell(pi, gridCellSizeXZ(), gridCellSizeY());
   let G = i32(gcfg.gridG);
   let maxP = u32(u.maxPairs);
   let x0 = max(c0.x - 1, 0); let x1 = min(c0.x + 1, G - 1);
@@ -502,9 +589,11 @@ struct BallsU {
   shV: vec4f,
   shInfo: vec4f, // invU, invV, G, enabled
   shZ: vec4f,    // zMin, zScale (255/span), zMax, useZ
-  grid: vec4f,   // originX, originY, originZ, cellSize
+  grid: vec4f,   // originX, originY, originZ, cellSizeXZ
   feat: vec4f,   // nEmit, flagsBitmask (1=direct,2=emit,4=bounce,8=refl), emitScale, bounceScale
   scale: vec4f,  // gridG, maxNearSh, nearRad, emitGain
+  gridY: vec4f,  // cellSizeY, pileMaxY, maxR, coarseS
+  coarseOcc: array<vec4u, 32>, // 16^3 dilated occupancy bitmask (512 bytes in uniform constant cache)
 };
 struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, w: vec4f, col: vec4f };
 struct Mat  { emit_mir: vec4f, alb_r: vec4f }; // emit.xyz, w: mirrorness (1=mirror, 0=matte, -1=emitter); alb.xyz, r
@@ -736,12 +825,19 @@ fn camRay(fragXY: vec2f) -> vec3f {
   return normalize(u.fwd.xyz + uv.x * u.right.w * u.right.xyz + uv.y * u.up.w * u.up.xyz);
 }
 fn gridG() -> i32 { return i32(u.scale.x); }
+fn gridCellSz() -> vec3f { return vec3f(u.grid.w, max(u.gridY.x, 0.5), u.grid.w); }
 fn gridCellOf(p: vec3f) -> vec3i {
-  return clamp(vec3i(floor((p - u.grid.xyz) / u.grid.w)), vec3i(0), vec3i(gridG() - 1));
+  return clamp(vec3i(floor((p - u.grid.xyz) / gridCellSz())), vec3i(0), vec3i(gridG() - 1));
 }
 fn gridFlat(c: vec3i) -> u32 {
   let G = gridG();
   return u32((c.z * G + c.y) * G + c.x);
+}
+fn coarseBit(q: vec3i, CG: i32) -> bool {
+  let idx = u32((q.z * CG + q.y) * CG + q.x);
+  let w = idx >> 5u;
+  let v = u.coarseOcc[w >> 2u];
+  return ((v[w & 3u] >> (idx & 31u)) & 1u) != 0u;
 }
 `;
 
@@ -783,13 +879,14 @@ fn sunlightTiled(p: vec3f, l: vec3f, own: i32) -> f32 {
 }
 `;
 
-// Generalized GxGxG grid-DDA occlusion and ray casting (expects gridCells, gridIdx, gridPosR)
+// Generalized GxGxG anisotropic grid-DDA occlusion (fast 3/4-cell neighbor test matching HEAD at 16k + Y-neighbor when flattened at 262k)
 const GRID_TRACE_FN = /* wgsl */`
 fn gridSegmentVis(ro: vec3f, d: vec3f, maxT: f32, emitR: f32, own: i32, emitId: i32, exactShape: bool) -> f32 {
   let G = gridG();
-  let cs = u.grid.w;
+  let cellSz = gridCellSz();
+  let invCellSz = vec3f(1.) / cellSz;
   let gMin = u.grid.xyz;
-  let gMax = gMin + vec3f(f32(G) * cs);
+  let gMax = vec3f(gMin.x + f32(G) * cellSz.x, min(gMin.y + f32(G) * cellSz.y, max(u.gridY.y, cellSz.y)), gMin.z + f32(G) * cellSz.z);
   let invD = vec3f(
     select(1. / d.x, 1e12, abs(d.x) < 1e-8),
     select(1. / d.y, 1e12, abs(d.y) < 1e-8),
@@ -801,17 +898,18 @@ fn gridSegmentVis(ro: vec3f, d: vec3f, maxT: f32, emitR: f32, own: i32, emitId: 
   let tFar  = min(maxT, min(max(t0v.x, t1v.x), min(max(t0v.y, t1v.y), max(t0v.z, t1v.z))));
   if (tNear >= tFar) { return 1.; }
 
-  let pStart = ro + d * (tNear + 1e-4);
-  var cell = clamp(vec3i(floor((pStart - gMin) / cs)), vec3i(0), vec3i(G - 1));
+  let pStart = ro + d * (tNear + min(1e-4, 0.5 * (tFar - tNear)));
+  var cell = clamp(vec3i(floor((pStart - gMin) * invCellSz)), vec3i(0), vec3i(G - 1));
   let step = vec3i(select(-1, 1, d.x >= 0.), select(-1, 1, d.y >= 0.), select(-1, 1, d.z >= 0.));
-  let nextB = gMin + vec3f(cell + max(step, vec3i(0))) * cs;
+  let nextB = gMin + vec3f(cell + max(step, vec3i(0))) * cellSz;
   var tMax = vec3f(
     select((nextB.x - ro.x) * invD.x, 1e12, abs(d.x) < 1e-8),
     select((nextB.y - ro.y) * invD.y, 1e12, abs(d.y) < 1e-8),
     select((nextB.z - ro.z) * invD.z, 1e12, abs(d.z) < 1e-8)
   );
-  let tDelta = abs(vec3f(cs) * invD);
+  let tDelta = abs(cellSz * invD);
   let angR = clamp(emitR / max(maxT, 0.25), 0.015, 0.22);
+  let flatY = cellSz.y < cellSz.x * 0.85;
 
   var vis = 1.;
   for (var it = 0; it < 20; it++) {
@@ -820,37 +918,26 @@ fn gridSegmentVis(ro: vec3f, d: vec3f, maxT: f32, emitR: f32, own: i32, emitId: 
     for (var k = gc.x; k < end; k++) {
       let j = i32(gridIdx[k]);
       if (j == own || j == emitId) { continue; }
-      let pr = gridPosR[k];
-      let rj = abs(pr.w);
-      let oc = ro - pr.xyz;
-      let b = dot(oc, d);
-      let tc = -b;
+      let pr = gridPosR[k]; let rj = abs(pr.w);
+      let oc = ro - pr.xyz; let b = dot(oc, d); let tc = -b;
       if (tc <= 0. || tc >= maxT) { continue; }
-      let perp2 = max(dot(oc, oc) - b * b, 0.);
-      let pen = max(angR * tc, 1e-4);
-      let rTot = rj + pen;
+      let perp2 = max(dot(oc, oc) - b * b, 0.); let pen = max(angR * tc, 1e-4); let rTot = rj + pen;
       if (perp2 >= rTot * rTot) { continue; }
       let P = parts[j];
-      if (isBall(P)) {
-        vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj));
-      } else if (!exactShape) {
-        vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj * 0.78));
-      } else {
-        vis = min(vis, shadowPartVis(j, P, oc, b, perp2, d, angR));
-      }
+      if (isBall(P)) { vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj)); }
+      else if (!exactShape) { vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj * 0.78)); }
+      else { vis = min(vis, shadowPartVis(j, P, oc, b, perp2, d, angR)); }
       if (vis <= 0.01) { return 0.; }
     }
     let pMid = ro + d * min(min(tMax.x, min(tMax.y, tMax.z)), tFar);
-    let fPos = (pMid - gMin) / cs - vec3f(cell);
+    let fPos = (pMid - gMin) * invCellSz - vec3f(cell);
     let ox = select(-1, 1, fPos.x > 0.5);
-    let oy = select(-1, 1, fPos.y > 0.5);
     let oz = select(-1, 1, fPos.z > 0.5);
     let nxCell = clamp(cell + vec3i(ox, 0, 0), vec3i(0), vec3i(G - 1));
     if (nxCell.x != cell.x) {
       let gc2 = gridCells[gridFlat(nxCell)];
       for (var k = gc2.x; k < gc2.x + gc2.y; k++) {
-        let j = i32(gridIdx[k]);
-        if (j == own || j == emitId) { continue; }
+        let j = i32(gridIdx[k]); if (j == own || j == emitId) { continue; }
         let pr = gridPosR[k]; let rj = abs(pr.w);
         let oc = ro - pr.xyz; let b = dot(oc, d); let tc = -b;
         if (tc <= 0. || tc >= maxT) { continue; }
@@ -867,8 +954,7 @@ fn gridSegmentVis(ro: vec3f, d: vec3f, maxT: f32, emitR: f32, own: i32, emitId: 
     if (nzCell.z != cell.z) {
       let gc3 = gridCells[gridFlat(nzCell)];
       for (var k = gc3.x; k < gc3.x + gc3.y; k++) {
-        let j = i32(gridIdx[k]);
-        if (j == own || j == emitId) { continue; }
+        let j = i32(gridIdx[k]); if (j == own || j == emitId) { continue; }
         let pr = gridPosR[k]; let rj = abs(pr.w);
         let oc = ro - pr.xyz; let b = dot(oc, d); let tc = -b;
         if (tc <= 0. || tc >= maxT) { continue; }
@@ -881,22 +967,24 @@ fn gridSegmentVis(ro: vec3f, d: vec3f, maxT: f32, emitR: f32, own: i32, emitId: 
         if (vis <= 0.01) { return 0.; }
       }
     }
-    let nyCell = clamp(cell + vec3i(0, oy, 0), vec3i(0), vec3i(G - 1));
-    if (nyCell.y != cell.y) {
-      let gc4 = gridCells[gridFlat(nyCell)];
-      for (var k = gc4.x; k < gc4.x + gc4.y; k++) {
-        let j = i32(gridIdx[k]);
-        if (j == own || j == emitId) { continue; }
-        let pr = gridPosR[k]; let rj = abs(pr.w);
-        let oc = ro - pr.xyz; let b = dot(oc, d); let tc = -b;
-        if (tc <= 0. || tc >= maxT) { continue; }
-        let perp2 = max(dot(oc, oc) - b * b, 0.); let pen = max(angR * tc, 1e-4); let rTot = rj + pen;
-        if (perp2 >= rTot * rTot) { continue; }
-        let P = parts[j];
-        if (isBall(P)) { vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj)); }
-        else if (!exactShape) { vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj * 0.78)); }
-        else { vis = min(vis, shadowPartVis(j, P, oc, b, perp2, d, angR)); }
-        if (vis <= 0.01) { return 0.; }
+    if (flatY) {
+      let oy = select(-1, 1, fPos.y > 0.5);
+      let nyCell = clamp(cell + vec3i(0, oy, 0), vec3i(0), vec3i(G - 1));
+      if (nyCell.y != cell.y) {
+        let gc4 = gridCells[gridFlat(nyCell)];
+        for (var k = gc4.x; k < gc4.x + gc4.y; k++) {
+          let j = i32(gridIdx[k]); if (j == own || j == emitId) { continue; }
+          let pr = gridPosR[k]; let rj = abs(pr.w);
+          let oc = ro - pr.xyz; let b = dot(oc, d); let tc = -b;
+          if (tc <= 0. || tc >= maxT) { continue; }
+          let perp2 = max(dot(oc, oc) - b * b, 0.); let pen = max(angR * tc, 1e-4); let rTot = rj + pen;
+          if (perp2 >= rTot * rTot) { continue; }
+          let P = parts[j];
+          if (isBall(P)) { vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj)); }
+          else if (!exactShape) { vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj * 0.78)); }
+          else { vis = min(vis, shadowPartVis(j, P, oc, b, perp2, d, angR)); }
+          if (vis <= 0.01) { return 0.; }
+        }
       }
     }
     var tNext = 0.;
@@ -916,9 +1004,10 @@ struct TraceRes { t: f32, n: vec3f, id: i32 };
 
 fn traceGridRay(ro: vec3f, rd: vec3f, own: i32) -> TraceRes {
   let G = gridG();
-  let cs = u.grid.w;
+  let cellSz = gridCellSz();
+  let invCellSz = vec3f(1.) / cellSz;
   let gMin = u.grid.xyz;
-  let gMax = gMin + vec3f(f32(G) * cs);
+  let gMax = vec3f(gMin.x + f32(G) * cellSz.x, min(gMin.y + f32(G) * cellSz.y, max(u.gridY.y, cellSz.y)), gMin.z + f32(G) * cellSz.z);
   let invD = vec3f(
     select(1. / rd.x, 1e12, abs(rd.x) < 1e-8),
     select(1. / rd.y, 1e12, abs(rd.y) < 1e-8),
@@ -931,58 +1020,100 @@ fn traceGridRay(ro: vec3f, rd: vec3f, own: i32) -> TraceRes {
   var best = TraceRes(1e9, vec3f(0., 1., 0.), -1);
   if (tNear >= tFar) { return best; }
 
-  let pStart = ro + rd * (tNear + 1e-4);
-  var cell = clamp(vec3i(floor((pStart - gMin) / cs)), vec3i(0), vec3i(G - 1));
+  let coarseS = max(i32(u.gridY.w + 0.5), 1);
+  let CG = (G + coarseS - 1) / coarseS;
+  let coarseSz = cellSz * f32(coarseS);
+  let invCoarseSz = invCellSz * (1. / f32(coarseS));
   let step = vec3i(select(-1, 1, rd.x >= 0.), select(-1, 1, rd.y >= 0.), select(-1, 1, rd.z >= 0.));
-  let nextB = gMin + vec3f(cell + max(step, vec3i(0))) * cs;
-  var tMax = vec3f(
-    select((nextB.x - ro.x) * invD.x, 1e12, abs(rd.x) < 1e-8),
-    select((nextB.y - ro.y) * invD.y, 1e12, abs(rd.y) < 1e-8),
-    select((nextB.z - ro.z) * invD.z, 1e12, abs(rd.z) < 1e-8)
-  );
-  let tDelta = abs(vec3f(cs) * invD);
+  let posStep = max(step, vec3i(0));
+  let margin = min(vec3f(0.5), vec3f(max(u.gridY.z, 0.44)) * invCellSz + vec3f(1e-3));
 
-  var tPrev = tNear;
-  let maxSteps = min(G * 2 + 16, 128);
-  for (var it = 0; it < maxSteps; it++) {
-    let tCur = min(min(tMax.x, min(tMax.y, tMax.z)), tFar);
-    let f0 = (ro + rd * tPrev - gMin) / cs - 0.5;
-    let f1 = (ro + rd * tCur  - gMin) / cs - 0.5;
-    let lo = clamp(min(vec3i(floor(f0)), vec3i(floor(f1))), vec3i(0), vec3i(G - 1));
-    let hi = clamp(max(vec3i(floor(f0)), vec3i(floor(f1))) + vec3i(1), vec3i(0), vec3i(G - 1));
-    for (var cz = lo.z; cz <= hi.z; cz++) {
-      for (var cy = lo.y; cy <= hi.y; cy++) {
-        for (var cx = lo.x; cx <= hi.x; cx++) {
-          let gc = gridCells[gridFlat(vec3i(cx, cy, cz))];
-          let end = gc.x + gc.y;
-          for (var k = gc.x; k < end; k++) {
-            let j = i32(gridIdx[k]);
-            if (j == own) { continue; }
-            let pr = gridPosR[k]; let rj = abs(pr.w);
-            let oc = ro - pr.xyz;
-            let b = dot(oc, rd);
-            let disc = b * b - (dot(oc, oc) - rj * rj);
-            if (disc < 0.) { continue; }
-            let sq = sqrt(disc);
-            let tEnt = -b - sq;
-            if (tEnt > best.t || -b + sq <= 1e-4) { continue; }
-            let h = partHit(j, ro, rd);
-            if (h.ok && h.t < best.t) { best = TraceRes(h.t, h.n, j); }
+  let pCStart = ro + rd * (tNear + min(1e-4, 0.5 * (tFar - tNear)));
+  var q = clamp(vec3i(floor((pCStart - gMin) * invCoarseSz)), vec3i(0), vec3i(CG - 1));
+  let nextCB = gMin + vec3f(q + posStep) * coarseSz;
+  var tMaxC = vec3f(
+    select((nextCB.x - ro.x) * invD.x, 1e12, abs(rd.x) < 1e-8),
+    select((nextCB.y - ro.y) * invD.y, 1e12, abs(rd.y) < 1e-8),
+    select((nextCB.z - ro.z) * invD.z, 1e12, abs(rd.z) < 1e-8)
+  );
+  let tDeltaC = abs(coarseSz * invD);
+  let tDeltaF = abs(cellSz * invD);
+
+  var tPrevC = tNear;
+  var hasPrev = false;
+  var prevLo = vec3i(0);
+  var prevHi = vec3i(-1);
+  let maxCSteps = CG * 3 + 4;
+  for (var cit = 0; cit < maxCSteps; cit++) {
+    var tNextC = 0.;
+    var nextQ = q;
+    if (tMaxC.x < tMaxC.y) {
+      if (tMaxC.x < tMaxC.z) { tNextC = tMaxC.x; nextQ.x += step.x; tMaxC.x += tDeltaC.x; }
+      else { tNextC = tMaxC.z; nextQ.z += step.z; tMaxC.z += tDeltaC.z; }
+    } else {
+      if (tMaxC.y < tMaxC.z) { tNextC = tMaxC.y; nextQ.y += step.y; tMaxC.y += tDeltaC.y; }
+      else { tNextC = tMaxC.z; nextQ.z += step.z; tMaxC.z += tDeltaC.z; }
+    }
+    let tSegEnd = min(tNextC, tFar);
+
+    if (coarseBit(q, CG) && tSegEnd > tPrevC) {
+      let pFStart = ro + rd * (tPrevC + min(1e-4, 0.5 * (tSegEnd - tPrevC)));
+      var cell = clamp(vec3i(floor((pFStart - gMin) * invCellSz)), vec3i(0), vec3i(G - 1));
+      let nextFB = gMin + vec3f(cell + posStep) * cellSz;
+      var tMaxF = vec3f(
+        select((nextFB.x - ro.x) * invD.x, 1e12, abs(rd.x) < 1e-8),
+        select((nextFB.y - ro.y) * invD.y, 1e12, abs(rd.y) < 1e-8),
+        select((nextFB.z - ro.z) * invD.z, 1e12, abs(rd.z) < 1e-8)
+      );
+      var tPrevF = tPrevC;
+      let maxFSteps = coarseS * 3 + 4;
+      for (var fit = 0; fit < maxFSteps; fit++) {
+        let tCurF = max(tPrevF, min(min(tMaxF.x, min(tMaxF.y, tMaxF.z)), tSegEnd));
+        let p0 = ro + rd * tPrevF;
+        let p1 = ro + rd * tCurF;
+        let lo = clamp(vec3i(floor((min(p0, p1) - gMin) * invCellSz - margin)), vec3i(0), vec3i(G - 1));
+        let hi = clamp(vec3i(floor((max(p0, p1) - gMin) * invCellSz + margin)), vec3i(0), vec3i(G - 1));
+        for (var cz = lo.z; cz <= hi.z; cz++) {
+          for (var cy = lo.y; cy <= hi.y; cy++) {
+            for (var cx = lo.x; cx <= hi.x; cx++) {
+              if (hasPrev && cx >= prevLo.x && cx <= prevHi.x && cy >= prevLo.y && cy <= prevHi.y && cz >= prevLo.z && cz <= prevHi.z) { continue; }
+              let gc = gridCells[gridFlat(vec3i(cx, cy, cz))];
+              let end = gc.x + gc.y;
+              for (var k = gc.x; k < end; k++) {
+                let j = i32(gridIdx[k]);
+                if (j == own) { continue; }
+                let pr = gridPosR[k]; let rj = abs(pr.w);
+                let oc = ro - pr.xyz;
+                let b = dot(oc, rd);
+                let disc = b * b - (dot(oc, oc) - rj * rj);
+                if (disc < 0.) { continue; }
+                let sq = sqrt(disc);
+                let tEnt = -b - sq;
+                if (tEnt > best.t || -b + sq <= 1e-4) { continue; }
+                let h = partHit(j, ro, rd);
+                if (h.ok && h.t < best.t) { best = TraceRes(h.t, h.n, j); }
+              }
+            }
           }
         }
+        hasPrev = true; prevLo = lo; prevHi = hi;
+        var tNextF = 0.;
+        if (tMaxF.x < tMaxF.y) {
+          if (tMaxF.x < tMaxF.z) { tNextF = tMaxF.x; cell.x += step.x; tMaxF.x += tDeltaF.x; }
+          else { tNextF = tMaxF.z; cell.z += step.z; tMaxF.z += tDeltaF.z; }
+        } else {
+          if (tMaxF.y < tMaxF.z) { tNextF = tMaxF.y; cell.y += step.y; tMaxF.y += tDeltaF.y; }
+          else { tNextF = tMaxF.z; cell.z += step.z; tMaxF.z += tDeltaF.z; }
+        }
+        tPrevF = tNextF;
+        if (best.id >= 0 && tCurF >= best.t) { return best; }
+        if (tNextF >= tSegEnd || any(cell < vec3i(0)) || any(cell >= vec3i(G))) { break; }
       }
     }
-    var tNext = 0.;
-    if (tMax.x < tMax.y) {
-      if (tMax.x < tMax.z) { tNext = tMax.x; cell.x += step.x; tMax.x += tDelta.x; }
-      else { tNext = tMax.z; cell.z += step.z; tMax.z += tDelta.z; }
-    } else {
-      if (tMax.y < tMax.z) { tNext = tMax.y; cell.y += step.y; tMax.y += tDelta.y; }
-      else { tNext = tMax.z; cell.z += step.z; tMax.z += tDelta.z; }
-    }
-    tPrev = tNext;
-    if (best.id >= 0 && tNext > best.t + cs) { break; }
-    if (tNext >= tFar || any(cell < vec3i(0)) || any(cell >= vec3i(G))) { break; }
+    q = nextQ;
+    tPrevC = tNextC;
+    if (best.id >= 0 && tSegEnd >= best.t) { break; }
+    if (tNextC >= tFar || any(q < vec3i(0)) || any(q >= vec3i(CG))) { break; }
   }
   return best;
 }
@@ -995,11 +1126,14 @@ fn traceGridRay(ro: vec3f, rd: vec3f, own: i32) -> TraceRes {
 const EMIT_GRID_EVAL_FN = /* wgsl */`
 fn evalEmitIrradGrid(p: vec3f, n: vec3f, own: i32, exactShape: bool, maxSh: u32) -> vec3f {
   let G = gridG();
-  let cs = u.grid.w;
+  let cellSz = gridCellSz();
+  let cellRad = 0.67 * length(cellSz);
   let c0 = gridCellOf(p);
   let nearR = i32(u.scale.z);
+  let nearRY = clamp(i32(ceil(f32(nearR) * cellSz.x / cellSz.y - 0.15)), nearR, 6);
+  let maxCY = clamp(i32(ceil(max(u.gridY.y, cellSz.y) / cellSz.y)) - 1, 0, G - 1);
   let x0 = max(c0.x - nearR, 0); let x1 = min(c0.x + nearR, G - 1);
-  let y0 = max(c0.y - nearR, 0); let y1 = min(c0.y + nearR, G - 1);
+  let y0 = max(c0.y - nearRY, 0); let y1 = min(c0.y + nearRY, maxCY);
   let z0 = max(c0.z - nearR, 0); let z1 = min(c0.z + nearR, G - 1);
   let pOff = p + n * 0.008;
   let gain = u.scale.w;
@@ -1011,8 +1145,8 @@ fn evalEmitIrradGrid(p: vec3f, n: vec3f, own: i32, exactShape: bool, maxSh: u32)
       for (var cx = x0; cx <= x1; cx++) {
         let ec = emitCells[gridFlat(vec3i(cx, cy, cz))];
         if (ec.y == 0u) { continue; }
-        let cellCtr = u.grid.xyz + (vec3f(f32(cx), f32(cy), f32(cz)) + 0.5) * cs;
-        if (dot(cellCtr - p, n) < -cs * 1.15) { continue; }
+        let cellCtr = u.grid.xyz + (vec3f(f32(cx), f32(cy), f32(cz)) + 0.5) * cellSz;
+        if (dot(cellCtr - p, n) < -cellRad) { continue; }
         let end = ec.x + ec.y;
         for (var k = ec.x; k < end; k++) {
           let e = emitGrid[k];
@@ -1079,7 +1213,7 @@ struct GridCfg { gridG: u32, nCells: u32, numBlocks: u32, pad: u32 };
 @group(0) @binding(4) var<storage, read> mats: array<Mat>;
 @group(0) @binding(5) var<storage, read> emitIds: array<u32>;
 @group(0) @binding(6) var<storage, read> physCnts: array<u32>;
-@group(0) @binding(7) var<storage, read_write> gridMetaOut: array<vec4f, 1>;
+@group(0) @binding(7) var<storage, read_write> gridMetaOut: array<vec4f, 2>;
 @group(0) @binding(8) var<storage, read_write> emitCounts: array<atomic<u32>>;
 @group(0) @binding(9) var<storage, read_write> emitCells: array<vec2u>;
 @group(0) @binding(10) var<storage, read_write> emitCursors: array<atomic<u32>>;
@@ -1088,13 +1222,20 @@ struct GridCfg { gridG: u32, nCells: u32, numBlocks: u32, pad: u32 };
 @group(0) @binding(13) var<storage, read_write> emitBlockSums: array<u32>;
 @group(0) @binding(14) var<storage, read_write> coarseOut: CoarseLightsU;
 
-fn curCellSize() -> f32 {
-  let maxR = bitcast<f32>(physCnts[3]);
+fn curMaxR() -> f32 { return bitcast<f32>(physCnts[3]); }
+fn curMaxY() -> f32 { return bitcast<f32>(physCnts[4]); }
+fn curCellSizeXZ() -> f32 {
+  let maxR = curMaxR();
   return max(max(2. * maxR + 0.013, (2. * u.sun.w) / f32(gcfg.gridG)), 0.5);
 }
-fn emitCellOf(p: vec3f, cs: f32) -> vec3i {
+fn curCellSizeY() -> f32 {
+  let maxR = curMaxR();
+  let maxY = curMaxY();
+  return max(max(2. * maxR + 0.013, (maxY + 0.5) / f32(gcfg.gridG)), 0.5);
+}
+fn emitCellOf(p: vec3f, csXZ: f32, csY: f32) -> vec3i {
   let o = vec3f(-u.sun.w, 0., -u.sun.w);
-  return clamp(vec3i(floor((p - o) / cs)), vec3i(0), vec3i(i32(gcfg.gridG) - 1));
+  return clamp(vec3i(floor((p - o) / vec3f(csXZ, csY, csXZ))), vec3i(0), vec3i(i32(gcfg.gridG) - 1));
 }
 fn eFlat(c: vec3i) -> u32 {
   let G = i32(gcfg.gridG);
@@ -1104,15 +1245,21 @@ fn eFlat(c: vec3i) -> u32 {
 @compute @workgroup_size(64)
 fn csEmitCount(@builtin(global_invocation_id) id: vec3u) {
   let k = id.x;
-  let cs = curCellSize();
+  let csXZ = curCellSizeXZ();
+  let csY = curCellSizeY();
   if (k == 0u) {
-    gridMetaOut[0] = vec4f(-u.sun.w, 0., -u.sun.w, cs);
+    let G = i32(gcfg.gridG);
+    let coarseS = max((G + 15) / 16, 1);
+    let maxR = max(curMaxR(), 0.38);
+    let pileMaxY = min(f32(G) * csY, max(curMaxY() + max(0.75, 2. * maxR), csY));
+    gridMetaOut[0] = vec4f(-u.sun.w, 0., -u.sun.w, csXZ);
+    gridMetaOut[1] = vec4f(csY, pileMaxY, maxR, f32(coarseS));
   }
   let ne = u32(u.feat.x);
   if (k >= ne) { return; }
   let bi = emitIds[k];
   let P = parts[bi];
-  let c = emitCellOf(vec3f(P.m0.w, P.m1.w, P.m2.w), cs);
+  let c = emitCellOf(vec3f(P.m0.w, P.m1.w, P.m2.w), csXZ, csY);
   atomicAdd(&emitCounts[eFlat(c)], 1u);
 }
 
@@ -1177,9 +1324,10 @@ fn csEmitFill(@builtin(global_invocation_id) id: vec3u) {
   let bi = emitIds[k];
   let P = parts[bi];
   let M = mats[bi];
-  let cs = curCellSize();
+  let csXZ = curCellSizeXZ();
+  let csY = curCellSizeY();
   let pos = vec3f(P.m0.w, P.m1.w, P.m2.w);
-  let c = emitCellOf(pos, cs);
+  let c = emitCellOf(pos, csXZ, csY);
   let slot = atomicAdd(&emitCursors[eFlat(c)], 1u);
   emitGrid[slot] = Emit(vec4f(pos, P.a.x), vec4f(M.emit_mir.rgb, f32(bi)));
 }
@@ -1193,9 +1341,12 @@ fn csCoarseBuild(@builtin(local_invocation_id) lid: vec3u) {
   workgroupBarrier();
   let G = i32(gcfg.gridG);
   let strideXZ = max((G + 15) / 16, 1);
-  let ySplit = min(4, max(G / 2, 1));
-  let cs = curCellSize();
-  let effR = f32(strideXZ) * cs * 0.65;
+  let csXZ = curCellSizeXZ();
+  let csY = curCellSizeY();
+  let maxR = max(curMaxR(), 0.38);
+  let pileMaxY = min(f32(G) * csY, max(curMaxY() + max(0.75, 2. * maxR), csY));
+  let ySplit = clamp(i32(ceil(pileMaxY / (2. * csY))), 1, max(G - 1, 1));
+  let effR = max(f32(strideXZ) * csXZ, f32(ySplit) * csY) * 0.65;
   for (var pIdx = 0u; pIdx < 2u; pIdx++) {
     let cid = tid + pIdx * 256u;
     let cx = i32(cid & 15u);
@@ -1270,15 +1421,18 @@ fn csBodyRad(@builtin(global_invocation_id) id: vec3u) {
   if (u.view.w > .5) { vis = sunlightTiled(c + L * (r + 0.015), L, i32(i)); }
   var rad = M.alb_r.rgb * (vis * 0.42 * vec3f(0.76, 0.72, 0.66) + vec3f(0.11, 0.14, 0.20));
 
-  // O(1) local emitter boost from 3x3x3 emitCells
+  // O(1) local emitter boost from anisotropic near emitCells
   let G = gridG();
+  let cellSz = gridCellSz();
   let c0 = gridCellOf(c);
+  let dyRad = clamp(i32(ceil(cellSz.x / cellSz.y - 0.15)), 1, 3);
+  let maxCY = clamp(i32(ceil(max(u.gridY.y, cellSz.y) / cellSz.y)) - 1, 0, G - 1);
   var eIrr = vec3f(0.);
   let gain = u.scale.w;
   for (var dz = -1; dz <= 1; dz++) {
     let cz = c0.z + dz; if (cz < 0 || cz >= G) { continue; }
-    for (var dy = -1; dy <= 1; dy++) {
-      let cy = c0.y + dy; if (cy < 0 || cy >= G) { continue; }
+    for (var dy = -dyRad; dy <= dyRad; dy++) {
+      let cy = c0.y + dy; if (cy < 0 || cy > maxCY) { continue; }
       for (var dx = -1; dx <= 1; dx++) {
         let cx = c0.x + dx; if (cx < 0 || cx >= G) { continue; }
         let ec = emitCells[gridFlat(vec3i(cx, cy, cz))];
@@ -1462,21 +1616,24 @@ export const SHADER_BALLS_BOUNCE = (S, useTex) => BALLS_COMMON_WGSL(S, useTex) +
 
   let L = normalize(u.sun.xyz);
   let G = gridG();
+  let cellSz = gridCellSz();
+  let cellRad = 0.67 * length(cellSz);
   let c0 = gridCellOf(p);
-  let cs = u.grid.w;
-  let rCut = cs * 1.9;
+  let rCut = cellSz.x * 1.9;
   let rCut2 = rCut * rCut;
+  let dyRad = clamp(i32(ceil(rCut / cellSz.y)), 1, 3);
+  let maxCY = clamp(i32(ceil(max(u.gridY.y, cellSz.y) / cellSz.y)) - 1, 0, G - 1);
   var bIrr = vec3f(0.);
   var occSum = 0.;
 
   for (var dz = -1; dz <= 1; dz++) {
     let cz = c0.z + dz; if (cz < 0 || cz >= G) { continue; }
-    for (var dy = -1; dy <= 1; dy++) {
-      let cy = c0.y + dy; if (cy < 0 || cy >= G) { continue; }
+    for (var dy = -dyRad; dy <= dyRad; dy++) {
+      let cy = c0.y + dy; if (cy < 0 || cy > maxCY) { continue; }
       for (var dx = -1; dx <= 1; dx++) {
         let cx = c0.x + dx; if (cx < 0 || cx >= G) { continue; }
-        let cellCtr = u.grid.xyz + (vec3f(f32(cx), f32(cy), f32(cz)) + 0.5) * cs;
-        if (dot(cellCtr - p, n) < -cs * 1.15) { continue; }
+        let cellCtr = u.grid.xyz + (vec3f(f32(cx), f32(cy), f32(cz)) + 0.5) * cellSz;
+        if (dot(cellCtr - p, n) < -cellRad) { continue; }
         let gc = gridCells[gridFlat(vec3i(cx, cy, cz))];
         let end = gc.x + gc.y;
         for (var k = gc.x; k < end; k++) {
@@ -1965,5 +2122,365 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 }
 @fragment fn fsBlit(v: V) -> @location(0) vec4f {
   return textureSample(cmpTex, cmpSmp, v.uv);
+}
+`;
+
+// ============================================================ READ-ONLY WORK-COUNTER PROBES (?workCount=1)
+// Dispatched ONLY inside balls.measureWork(); default pipelines & timings stay 100% untouched.
+export const SHADER_BALLS_WORK_SUN = (S, useTex) => BALLS_COMMON_WGSL(S, useTex) + /* wgsl */`
+@group(0) @binding(4) var gbPos: texture_2d<f32>;
+@group(0) @binding(5) var gbNorm: texture_2d<f32>;
+@group(0) @binding(6) var<storage, read> shGrid: array<vec2u>;
+@group(0) @binding(7) var<storage, read> shList: array<u32>;
+@group(0) @binding(8) var<storage, read_write> outWork: array<vec4u>;
+
+@compute @workgroup_size(8, 8)
+fn csSunWork(@builtin(global_invocation_id) id: vec3u) {
+  let W = u32(u.view.x); let H = u32(u.view.y);
+  let sw = (W + 1u) >> 1u; let sh = (H + 1u) >> 1u;
+  if (id.x >= sw || id.y >= sh) { return; }
+  let xy = vec2i(i32(id.x * 2u), i32(id.y * 2u));
+  let idx = id.y * sw + id.x;
+
+  let gn = textureLoad(gbNorm, xy, 0);
+  var p = vec3f(0.); var n = vec3f(0., 1., 0.); var own = -1i; var hit = false;
+  if (gn.w > 0.5) {
+    let gp = textureLoad(gbPos, xy, 0);
+    p = gp.xyz; n = normalize(gn.xyz); own = i32(gp.w + 0.5); hit = true;
+  } else {
+    let rd = camRay(vec2f(xy) + 0.5);
+    if (rd.y < -1e-5) { p = u.pos.xyz - u.pos.y / rd.y * rd; hit = true; }
+  }
+  let L = normalize(u.sun.xyz);
+  if (!hit || dot(n, L) <= 0. || u.shInfo.w <= 0.5) { outWork[idx] = vec4u(0u); return; }
+
+  let pSh = p + n * 6e-3;
+  let amp = u.fwd.w;
+  let G = i32(u.shInfo.z);
+  let tx = i32(floor((dot(pSh, u.shU.xyz) - u.shU.w) * u.shInfo.x));
+  let ty = i32(floor((dot(pSh, u.shV.xyz) - u.shV.w) * u.shInfo.y));
+  if (tx < 0 || ty < 0 || tx >= G || ty >= G) { outWork[idx] = vec4u(1u, 0u, 0u, 0u); return; }
+  let useZ = u.shZ.w > .5;
+  var pZq = 0u;
+  if (useZ) {
+    let pZ = dot(pSh, L);
+    if (pZ > u.shZ.z) { outWork[idx] = vec4u(1u, 0u, 0u, 0u); return; }
+    pZq = u32(clamp(floor((pZ - u.shZ.x) * u.shZ.y), 0., 255.));
+  }
+  let tile = shGrid[u32(ty * G + tx)]; let end = tile.x + tile.y;
+  var vis = 1.;
+  var tested = 0u;
+  var zSkipped = 0u;
+  for (var t = tile.x; t < end; t++) {
+    let ent = shList[t];
+    if (useZ && (ent >> 24u) < pZq) { zSkipped += 1u; continue; }
+    let i = i32(ent & 0xffffffu); if (i == own) { continue; }
+    tested += 1u;
+    vis = min(vis, shadowPart(i, pSh, L, amp));
+    if (vis <= 0.01) { break; }
+  }
+  outWork[idx] = vec4u(1u, tile.y, tested, zSkipped);
+}
+`;
+
+export const SHADER_BALLS_WORK_EMIT = (S, useTex) => BALLS_COMMON_WGSL(S, useTex) + /* wgsl */`
+@group(0) @binding(4) var gbPos: texture_2d<f32>;
+@group(0) @binding(5) var gbNorm: texture_2d<f32>;
+@group(0) @binding(6) var<storage, read> emitGrid: array<Emit>;
+@group(0) @binding(7) var<storage, read> gridCells: array<vec2u>;
+@group(0) @binding(8) var<storage, read> gridIdx: array<u32>;
+@group(0) @binding(9) var<storage, read> gridPosR: array<vec4f>;
+@group(0) @binding(10) var<storage, read> emitCells: array<vec2u>;
+@group(0) @binding(11) var<storage, read_write> outWork: array<vec4u>;
+
+fn countSegVis(ro: vec3f, d: vec3f, maxT: f32, emitR: f32, own: i32, emitId: i32) -> vec3u {
+  let G = gridG();
+  let cellSz = gridCellSz();
+  let invCellSz = vec3f(1.) / cellSz;
+  let gMin = u.grid.xyz;
+  let gMax = vec3f(gMin.x + f32(G) * cellSz.x, min(gMin.y + f32(G) * cellSz.y, max(u.gridY.y, cellSz.y)), gMin.z + f32(G) * cellSz.z);
+  let invD = vec3f(select(1./d.x, 1e12, abs(d.x)<1e-8), select(1./d.y, 1e12, abs(d.y)<1e-8), select(1./d.z, 1e12, abs(d.z)<1e-8));
+  let t0v = (gMin - ro) * invD; let t1v = (gMax - ro) * invD;
+  let tNear = max(0., max(min(t0v.x, t1v.x), max(min(t0v.y, t1v.y), min(t0v.z, t1v.z))));
+  let tFar  = min(maxT, min(max(t0v.x, t1v.x), min(max(t0v.y, t1v.y), max(t0v.z, t1v.z))));
+  if (tNear >= tFar) { return vec3u(0u); }
+  let pStart = ro + d * (tNear + min(1e-4, 0.5 * (tFar - tNear)));
+  var cell = clamp(vec3i(floor((pStart - gMin) * invCellSz)), vec3i(0), vec3i(G - 1));
+  let step = vec3i(select(-1, 1, d.x >= 0.), select(-1, 1, d.y >= 0.), select(-1, 1, d.z >= 0.));
+  let nextB = gMin + vec3f(cell + max(step, vec3i(0))) * cellSz;
+  var tMax = vec3f(select((nextB.x - ro.x)*invD.x, 1e12, abs(d.x)<1e-8), select((nextB.y - ro.y)*invD.y, 1e12, abs(d.y)<1e-8), select((nextB.z - ro.z)*invD.z, 1e12, abs(d.z)<1e-8));
+  let tDelta = abs(cellSz * invD);
+  let angR = clamp(emitR / max(maxT, 0.25), 0.015, 0.22);
+  let flatY = cellSz.y < cellSz.x * 0.85;
+  var vis = 1.; var cells = 0u; var bodies = 0u; var coneHits = 0u;
+  for (var it = 0; it < 20; it++) {
+    cells += 1u;
+    let gc = gridCells[gridFlat(cell)];
+    for (var k = gc.x; k < gc.x + gc.y; k++) {
+      let j = i32(gridIdx[k]); if (j == own || j == emitId) { continue; }
+      bodies += 1u;
+      let pr = gridPosR[k]; let rj = abs(pr.w);
+      let oc = ro - pr.xyz; let b = dot(oc, d); let tc = -b;
+      if (tc <= 0. || tc >= maxT) { continue; }
+      let perp2 = max(dot(oc, oc) - b * b, 0.); let pen = max(angR * tc, 1e-4); let rTot = rj + pen;
+      if (perp2 >= rTot * rTot) { continue; }
+      coneHits += 1u;
+      let P = parts[j];
+      if (isBall(P)) { vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj)); }
+      else { vis = min(vis, shadowPartVis(j, P, oc, b, perp2, d, angR)); }
+      if (vis <= 0.01) { return vec3u(cells, bodies, coneHits); }
+    }
+    let pMid = ro + d * min(min(tMax.x, min(tMax.y, tMax.z)), tFar);
+    let fPos = (pMid - gMin) * invCellSz - vec3f(cell);
+    let ox = select(-1, 1, fPos.x > 0.5); let oz = select(-1, 1, fPos.z > 0.5);
+    let nxCell = clamp(cell + vec3i(ox, 0, 0), vec3i(0), vec3i(G - 1));
+    if (nxCell.x != cell.x) {
+      cells += 1u;
+      let gc2 = gridCells[gridFlat(nxCell)];
+      for (var k = gc2.x; k < gc2.x + gc2.y; k++) {
+        let j = i32(gridIdx[k]); if (j == own || j == emitId) { continue; }
+        bodies += 1u;
+        let pr = gridPosR[k]; let rj = abs(pr.w);
+        let oc = ro - pr.xyz; let b = dot(oc, d); let tc = -b;
+        if (tc <= 0. || tc >= maxT) { continue; }
+        let perp2 = max(dot(oc, oc) - b * b, 0.); let pen = max(angR * tc, 1e-4); let rTot = rj + pen;
+        if (perp2 >= rTot * rTot) { continue; }
+        coneHits += 1u;
+        let P = parts[j];
+        if (isBall(P)) { vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj)); }
+        else { vis = min(vis, shadowPartVis(j, P, oc, b, perp2, d, angR)); }
+        if (vis <= 0.01) { return vec3u(cells, bodies, coneHits); }
+      }
+    }
+    let nzCell = clamp(cell + vec3i(0, 0, oz), vec3i(0), vec3i(G - 1));
+    if (nzCell.z != cell.z) {
+      cells += 1u;
+      let gc3 = gridCells[gridFlat(nzCell)];
+      for (var k = gc3.x; k < gc3.x + gc3.y; k++) {
+        let j = i32(gridIdx[k]); if (j == own || j == emitId) { continue; }
+        bodies += 1u;
+        let pr = gridPosR[k]; let rj = abs(pr.w);
+        let oc = ro - pr.xyz; let b = dot(oc, d); let tc = -b;
+        if (tc <= 0. || tc >= maxT) { continue; }
+        let perp2 = max(dot(oc, oc) - b * b, 0.); let pen = max(angR * tc, 1e-4); let rTot = rj + pen;
+        if (perp2 >= rTot * rTot) { continue; }
+        coneHits += 1u;
+        let P = parts[j];
+        if (isBall(P)) { vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj)); }
+        else { vis = min(vis, shadowPartVis(j, P, oc, b, perp2, d, angR)); }
+        if (vis <= 0.01) { return vec3u(cells, bodies, coneHits); }
+      }
+    }
+    if (flatY) {
+      let oy = select(-1, 1, fPos.y > 0.5);
+      let nyCell = clamp(cell + vec3i(0, oy, 0), vec3i(0), vec3i(G - 1));
+      if (nyCell.y != cell.y) {
+        cells += 1u;
+        let gc4 = gridCells[gridFlat(nyCell)];
+        for (var k = gc4.x; k < gc4.x + gc4.y; k++) {
+          let j = i32(gridIdx[k]); if (j == own || j == emitId) { continue; }
+          bodies += 1u;
+          let pr = gridPosR[k]; let rj = abs(pr.w);
+          let oc = ro - pr.xyz; let b = dot(oc, d); let tc = -b;
+          if (tc <= 0. || tc >= maxT) { continue; }
+          let perp2 = max(dot(oc, oc) - b * b, 0.); let pen = max(angR * tc, 1e-4); let rTot = rj + pen;
+          if (perp2 >= rTot * rTot) { continue; }
+          coneHits += 1u;
+          let P = parts[j];
+          if (isBall(P)) { vis = min(vis, smoothstep(-pen, pen, sqrt(perp2) - rj)); }
+          else { vis = min(vis, shadowPartVis(j, P, oc, b, perp2, d, angR)); }
+          if (vis <= 0.01) { return vec3u(cells, bodies, coneHits); }
+        }
+      }
+    }
+    var tNext = 0.;
+    if (tMax.x < tMax.y) { if (tMax.x < tMax.z) { tNext = tMax.x; cell.x += step.x; tMax.x += tDelta.x; } else { tNext = tMax.z; cell.z += step.z; tMax.z += tDelta.z; } }
+    else { if (tMax.y < tMax.z) { tNext = tMax.y; cell.y += step.y; tMax.y += tDelta.y; } else { tNext = tMax.z; cell.z += step.z; tMax.z += tDelta.z; } }
+    if (tNext >= tFar || any(cell < vec3i(0)) || any(cell >= vec3i(G))) { break; }
+  }
+  return vec3u(cells, bodies, coneHits);
+}
+
+@compute @workgroup_size(8, 8)
+fn csEmitWork(@builtin(global_invocation_id) id: vec3u) {
+  let W = u32(u.view.x); let H = u32(u.view.y);
+  let sw = (W + 1u) >> 1u; let sh = (H + 1u) >> 1u;
+  if (id.x >= sw || id.y >= sh) { return; }
+  let xy = vec2i(i32(id.x * 2u), i32(id.y * 2u));
+  let idx = id.y * sw + id.x;
+
+  let gn = textureLoad(gbNorm, xy, 0);
+  var p = vec3f(0.); var n = vec3f(0., 1., 0.); var own = -1i; var hit = false;
+  if (gn.w > 0.5) {
+    let gp = textureLoad(gbPos, xy, 0);
+    p = gp.xyz; n = normalize(gn.xyz); own = i32(gp.w + 0.5); hit = true;
+  } else {
+    let rd = camRay(vec2f(xy) + 0.5);
+    if (rd.y < -1e-5) { p = u.pos.xyz - u.pos.y / rd.y * rd; if (max(abs(p.x), abs(p.z)) <= u.sun.w + 6.0) { hit = true; } }
+  }
+  if (!hit) { outWork[idx] = vec4u(0u); return; }
+
+  let G = gridG(); let cellSz = gridCellSz(); let cellRad = 0.67 * length(cellSz);
+  let c0 = gridCellOf(p); let nearR = i32(u.scale.z);
+  let nearRY = clamp(i32(ceil(f32(nearR) * cellSz.x / cellSz.y - 0.15)), nearR, 6);
+  let maxCY = clamp(i32(ceil(max(u.gridY.y, cellSz.y) / cellSz.y)) - 1, 0, G - 1);
+  let x0 = max(c0.x - nearR, 0); let x1 = min(c0.x + nearR, G - 1);
+  let y0 = max(c0.y - nearRY, 0); let y1 = min(c0.y + nearRY, maxCY);
+  let z0 = max(c0.z - nearR, 0); let z1 = min(c0.z + nearR, G - 1);
+  let pOff = p + n * 0.008; let gain = u.scale.w; let maxSh = u32(u.scale.y);
+  var rays = 0u; var cells = 0u; var bodies = 0u; var cones = 0u;
+  for (var cz = z0; cz <= z1; cz++) {
+    for (var cy = y0; cy <= y1; cy++) {
+      for (var cx = x0; cx <= x1; cx++) {
+        let ec = emitCells[gridFlat(vec3i(cx, cy, cz))];
+        if (ec.y == 0u) { continue; }
+        let cellCtr = u.grid.xyz + (vec3f(f32(cx), f32(cy), f32(cz)) + 0.5) * cellSz;
+        if (dot(cellCtr - p, n) < -cellRad) { continue; }
+        let end = ec.x + ec.y;
+        for (var k = ec.x; k < end; k++) {
+          let e = emitGrid[k]; let eid = i32(e.col_id.w + .5); if (eid == own) { continue; }
+          let v = e.pos_r.xyz - p; let d2 = dot(v, v); if (d2 >= 180.) { continue; }
+          let d = sqrt(max(d2, 1e-6)); let re = e.pos_r.w; let dir = v / d; let ndl = dot(n, dir);
+          if (ndl * d + re <= 0.) { continue; }
+          let sin2 = min(1., (re * re) / max(d2, re * re));
+          let cosTerm = select(max(ndl, 0.), clamp((ndl * d + re) / (2. * re), 0., 1.) * 0.5, ndl < 0.05);
+          let base = e.col_id.rgb * (gain * sin2 * cosTerm);
+          if (dot(base, vec3f(1.)) < 0.008) { continue; }
+          if (rays < maxSh) {
+            rays += 1u;
+            let w = countSegVis(pOff, dir, max(d - re, 0.01), re, own, eid);
+            cells += w.x; bodies += w.y; cones += w.z;
+          }
+        }
+      }
+    }
+  }
+  outWork[idx] = vec4u(rays, cells, bodies, cones);
+}
+`;
+
+export const SHADER_BALLS_WORK_REFL = (S, useTex) => BALLS_COMMON_WGSL(S, useTex) + /* wgsl */`
+@group(0) @binding(4) var gbPos: texture_2d<f32>;
+@group(0) @binding(5) var gbNorm: texture_2d<f32>;
+@group(0) @binding(6) var<storage, read> mats: array<Mat>;
+@group(0) @binding(7) var<storage, read> gridCells: array<vec2u>;
+@group(0) @binding(8) var<storage, read> gridIdx: array<u32>;
+@group(0) @binding(9) var<storage, read> gridPosR: array<vec4f>;
+@group(0) @binding(10) var<storage, read_write> outWork: array<vec4u>;
+
+struct ReflCnt { t: f32, n: vec3f, id: i32, cells: u32, bodies: u32, hits: u32 };
+fn countGridRay(ro: vec3f, rd: vec3f, own: i32) -> ReflCnt {
+  let G = gridG();
+  let cellSz = gridCellSz();
+  let invCellSz = vec3f(1.) / cellSz;
+  let gMin = u.grid.xyz;
+  let gMax = vec3f(gMin.x + f32(G) * cellSz.x, min(gMin.y + f32(G) * cellSz.y, max(u.gridY.y, cellSz.y)), gMin.z + f32(G) * cellSz.z);
+  let invD = vec3f(select(1./rd.x, 1e12, abs(rd.x)<1e-8), select(1./rd.y, 1e12, abs(rd.y)<1e-8), select(1./rd.z, 1e12, abs(rd.z)<1e-8));
+  let t0v = (gMin - ro) * invD; let t1v = (gMax - ro) * invD;
+  let tNear = max(0., max(min(t0v.x, t1v.x), max(min(t0v.y, t1v.y), min(t0v.z, t1v.z))));
+  let tFar  = min(max(t0v.x, t1v.x), min(max(t0v.y, t1v.y), max(t0v.z, t1v.z)));
+  var best = ReflCnt(1e9, vec3f(0., 1., 0.), -1, 0u, 0u, 0u);
+  if (tNear >= tFar) { return best; }
+  let coarseS = max(i32(u.gridY.w + 0.5), 1);
+  let CG = (G + coarseS - 1) / coarseS;
+  let coarseSz = cellSz * f32(coarseS);
+  let invCoarseSz = invCellSz * (1. / f32(coarseS));
+  let step = vec3i(select(-1, 1, rd.x >= 0.), select(-1, 1, rd.y >= 0.), select(-1, 1, rd.z >= 0.));
+  let posStep = max(step, vec3i(0));
+  let margin = min(vec3f(0.5), vec3f(max(u.gridY.z, 0.44)) * invCellSz + vec3f(1e-3));
+
+  let pCStart = ro + rd * (tNear + min(1e-4, 0.5 * (tFar - tNear)));
+  var q = clamp(vec3i(floor((pCStart - gMin) * invCoarseSz)), vec3i(0), vec3i(CG - 1));
+  let nextCB = gMin + vec3f(q + posStep) * coarseSz;
+  var tMaxC = vec3f(select((nextCB.x - ro.x)*invD.x, 1e12, abs(rd.x)<1e-8), select((nextCB.y - ro.y)*invD.y, 1e12, abs(rd.y)<1e-8), select((nextCB.z - ro.z)*invD.z, 1e12, abs(rd.z)<1e-8));
+  let tDeltaC = abs(coarseSz * invD);
+  let tDeltaF = abs(cellSz * invD);
+
+  var tPrevC = tNear; var hasPrev = false; var prevLo = vec3i(0); var prevHi = vec3i(-1);
+  let maxCSteps = CG * 3 + 4;
+  for (var cit = 0; cit < maxCSteps; cit++) {
+    var tNextC = 0.; var nextQ = q;
+    if (tMaxC.x < tMaxC.y) { if (tMaxC.x < tMaxC.z) { tNextC = tMaxC.x; nextQ.x += step.x; tMaxC.x += tDeltaC.x; } else { tNextC = tMaxC.z; nextQ.z += step.z; tMaxC.z += tDeltaC.z; } }
+    else { if (tMaxC.y < tMaxC.z) { tNextC = tMaxC.y; nextQ.y += step.y; tMaxC.y += tDeltaC.y; } else { tNextC = tMaxC.z; nextQ.z += step.z; tMaxC.z += tDeltaC.z; } }
+    let tSegEnd = min(tNextC, tFar);
+    if (coarseBit(q, CG) && tSegEnd > tPrevC) {
+      let pFStart = ro + rd * (tPrevC + min(1e-4, 0.5 * (tSegEnd - tPrevC)));
+      var cell = clamp(vec3i(floor((pFStart - gMin) * invCellSz)), vec3i(0), vec3i(G - 1));
+      let nextFB = gMin + vec3f(cell + posStep) * cellSz;
+      var tMaxF = vec3f(select((nextFB.x - ro.x)*invD.x, 1e12, abs(rd.x)<1e-8), select((nextFB.y - ro.y)*invD.y, 1e12, abs(rd.y)<1e-8), select((nextFB.z - ro.z)*invD.z, 1e12, abs(rd.z)<1e-8));
+      var tPrevF = tPrevC;
+      let maxFSteps = coarseS * 3 + 4;
+      for (var fit = 0; fit < maxFSteps; fit++) {
+        let tCurF = max(tPrevF, min(min(tMaxF.x, min(tMaxF.y, tMaxF.z)), tSegEnd));
+        let p0 = ro + rd * tPrevF; let p1 = ro + rd * tCurF;
+        let lo = clamp(vec3i(floor((min(p0, p1) - gMin) * invCellSz - margin)), vec3i(0), vec3i(G - 1));
+        let hi = clamp(vec3i(floor((max(p0, p1) - gMin) * invCellSz + margin)), vec3i(0), vec3i(G - 1));
+        for (var cz = lo.z; cz <= hi.z; cz++) {
+          for (var cy = lo.y; cy <= hi.y; cy++) {
+            for (var cx = lo.x; cx <= hi.x; cx++) {
+              if (hasPrev && cx >= prevLo.x && cx <= prevHi.x && cy >= prevLo.y && cy <= prevHi.y && cz >= prevLo.z && cz <= prevHi.z) { continue; }
+              best.cells += 1u;
+              let gc = gridCells[gridFlat(vec3i(cx, cy, cz))];
+              let end = gc.x + gc.y;
+              for (var k = gc.x; k < end; k++) {
+                let j = i32(gridIdx[k]); if (j == own) { continue; }
+                best.bodies += 1u;
+                let pr = gridPosR[k]; let rj = abs(pr.w);
+                let oc = ro - pr.xyz; let b = dot(oc, rd);
+                let disc = b * b - (dot(oc, oc) - rj * rj);
+                if (disc < 0.) { continue; }
+                let sq = sqrt(disc); let tEnt = -b - sq;
+                if (tEnt > best.t || -b + sq <= 1e-4) { continue; }
+                best.hits += 1u;
+                let h = partHit(j, ro, rd);
+                if (h.ok && h.t < best.t) { best.t = h.t; best.n = h.n; best.id = j; }
+              }
+            }
+          }
+        }
+        hasPrev = true; prevLo = lo; prevHi = hi;
+        var tNextF = 0.;
+        if (tMaxF.x < tMaxF.y) { if (tMaxF.x < tMaxF.z) { tNextF = tMaxF.x; cell.x += step.x; tMaxF.x += tDeltaF.x; } else { tNextF = tMaxF.z; cell.z += step.z; tMaxF.z += tDeltaF.z; } }
+        else { if (tMaxF.y < tMaxF.z) { tNextF = tMaxF.y; cell.y += step.y; tMaxF.y += tDeltaF.y; } else { tNextF = tMaxF.z; cell.z += step.z; tMaxF.z += tDeltaF.z; } }
+        tPrevF = tNextF;
+        if (best.id >= 0 && tCurF >= best.t) { return best; }
+        if (tNextF >= tSegEnd || any(cell < vec3i(0)) || any(cell >= vec3i(G))) { break; }
+      }
+    }
+    q = nextQ; tPrevC = tNextC;
+    if (best.id >= 0 && tSegEnd >= best.t) { break; }
+    if (tNextC >= tFar || any(q < vec3i(0)) || any(q >= vec3i(CG))) { break; }
+  }
+  return best;
+}
+
+@compute @workgroup_size(8, 8)
+fn csReflWork(@builtin(global_invocation_id) id: vec3u) {
+  let W = u32(u.view.x); let H = u32(u.view.y);
+  let sw = (W + 1u) >> 1u; let sh = (H + 1u) >> 1u;
+  if (id.x >= sw || id.y >= sh) { return; }
+  let xy = vec2i(i32(id.x * 2u), i32(id.y * 2u));
+  let idx = id.y * sw + id.x;
+
+  let gn = textureLoad(gbNorm, xy, 0);
+  if (gn.w <= 0.5) { outWork[idx] = vec4u(0u); return; }
+  let gp = textureLoad(gbPos, xy, 0);
+  let pi = i32(gp.w + 0.5);
+  let M = mats[pi];
+  if (M.emit_mir.w < 0.5) { outWork[idx] = vec4u(0u); return; }
+
+  let p = gp.xyz; let n = normalize(gn.xyz);
+  let rd = normalize(p - u.pos.xyz);
+  let rDir = reflect(rd, n);
+  let rOrig = p + n * 0.008;
+  let h1 = countGridRay(rOrig, rDir, pi);
+  var rays = 1u; var cells = h1.cells; var bodies = h1.bodies; var hits = h1.hits;
+  if (h1.id >= 0 && mats[h1.id].emit_mir.w > 0.5) {
+    let p2 = rOrig + rDir * h1.t;
+    let rDir2 = reflect(rDir, h1.n);
+    let h2 = countGridRay(p2 + h1.n * 0.008, rDir2, h1.id);
+    rays += 1u; cells += h2.cells; bodies += h2.bodies; hits += h2.hits;
+  }
+  outWork[idx] = vec4u(rays, cells, bodies, hits);
 }
 `;
