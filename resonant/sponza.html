@@ -42,6 +42,7 @@
     <option value="8">Traditional Triangles · BVH GI + DP Lantern Shadows</option>
     <option value="9">Traditional Triangles · BVH GI + BVH Lantern Shadows</option>
     <option value="10">Hybrid · Triangles Primary + Wave-Packet Surfel GI</option>
+    <option value="11">Traditional Triangles · ~17k Proxy BVH GI + DP Lantern Shadows</option>
   </select></label>
   <label>Camera<select id="preset">
     <option value="courtyard" selected>Courtyard Nave (Classic)</option>
@@ -91,8 +92,8 @@ import {
   SHADER_SPONZA_RESOLVE_COMPACT_CMP, SHADER_SPONZA_RESOLVE_COMPACT8_CMP,
 } from './sponza-shaders.js';
 import {
-  buildTriangleSahBvh, SHADER_SPONZA_DP_SH, SHADER_SPONZA_GI_PROBE_BAKE,
-  SHADER_SPONZA_GI_BVH, SHADER_SPONZA_TRI_DP_GI, SHADER_SPONZA_TRI_BVH_GI,
+  buildTriangleSahBvh, simplifySoupVertexCluster, SHADER_SPONZA_DP_SH, SHADER_SPONZA_GI_PROBE_BAKE,
+  SHADER_SPONZA_GI_BVH, SHADER_SPONZA_GI_PT_REF, SHADER_SPONZA_TRI_DP_GI, SHADER_SPONZA_TRI_BVH_GI,
   SHADER_SPONZA_TRI_HYBRID_GI,
 } from './sponza-tri-parity.js';
 
@@ -118,7 +119,7 @@ function applyPreset(name) {
   cam.pos = [...p.pos]; cam.yaw = p.yaw; cam.pitch = p.pitch;
   $('preset').value = name;
 }
-const SPONZA_VIEWS = { main: '0', multi: '0', onebounce: '1', direct: '2', gi: '3', heatmap: '4', tri: '5', discs: '6', split: '7', tridp: '8', tribvh: '9', trihybrid: '10' };
+const SPONZA_VIEWS = { main: '0', multi: '0', onebounce: '1', direct: '2', gi: '3', heatmap: '4', tri: '5', discs: '6', split: '7', tridp: '8', tribvh: '9', trihybrid: '10', triproxy: '11' };
 if (qs.get('preset')) applyPreset(qs.get('preset'));
 if (qs.get('view') !== null) { const r = qs.get('view').toLowerCase(); $('viewMode').value = SPONZA_VIEWS[r] ?? r; }
 if (qs.get('lanterns') === '0') $('lanterns').checked = false;
@@ -1421,7 +1422,7 @@ async function start() {
   const giCellIdxBuf = mkBuf(cellIdx.byteLength, ST); device.queue.writeBuffer(giCellIdxBuf, 0, cellIdx);
   const giDirectBuf = mkBuf(NK * 16, ST);
   const giRadA = mkBuf(NK * 16, ST), giRadB = mkBuf(NK * 16, ST);
-  const giIrradA = mkBuf(NK * 16, ST), giIrradB = mkBuf(NK * 16, ST);
+  const giIrradA = mkBuf(NK * 16, ST | GPUBufferUsage.COPY_SRC), giIrradB = mkBuf(NK * 16, ST | GPUBufferUsage.COPY_SRC);
   let pktGiBuf = mkBuf(nPkts * 16, ST);
 
   // Triangle VBO for direct-only reference
@@ -1668,16 +1669,17 @@ async function start() {
   }
 
   // Lazy Apples-to-Apples Traditional Triangle Parity Subsystem (0 ms / 0 B unless viewMode >= 8 or ?triParity=1)
-  let triParity = null, triParityPromise = null, bvhTwoBounce = false, bvhPing = 0;
+  let triParity = null, triParityPromise = null, bvhTwoBounce = false, bvhUseProxy = false, bvhPing = 0;
   async function ensureTriParity() {
     if (triParity) return triParity;
-    await ensurePipelines(['pTriSh', 'pGiDir', 'pGiBnc']);
+    await ensurePipelines(['pTriSh', 'pGiDir', 'pGiBnc', 'pGiSpr']);
     const sampleTriAlbedo = (layer, u, v, tr, tg, tb, out) => {
       if (layer >= 0 && soup.texs[layer]) {
         const tc = sampleTexel(soup.texs[layer], u, v);
-        out[0] = Math.pow(tc[0], 2.2) * tr;
-        out[1] = Math.pow(tc[1], 2.2) * tg;
-        out[2] = Math.pow(tc[2], 2.2) * tb;
+        // sampleTexel() already returns linear RGB ((px/255)^2.2); multiply tint directly without double-gamma.
+        out[0] = tc[0] * tr;
+        out[1] = tc[1] * tg;
+        out[2] = tc[2] * tb;
       } else {
         out[0] = 0.72 * tr; out[1] = 0.72 * tg; out[2] = 0.72 * tb;
       }
@@ -1688,10 +1690,18 @@ async function start() {
     const bvhTrisBuf = mkBuf(bvh.triData.byteLength, ST);
     device.queue.writeBuffer(bvhTrisBuf, 0, bvh.triData);
 
+    const proxySoup = simplifySoupVertexCluster(soup, sampleTriAlbedo, { targetTris: 15000, cellSize: 0.31 });
+    const proxyBvh = buildTriangleSahBvh(proxySoup, null);
+    const proxyBvhNodesBuf = mkBuf(proxyBvh.nodeData.byteLength, ST);
+    device.queue.writeBuffer(proxyBvhNodesBuf, 0, proxyBvh.nodeData);
+    const proxyBvhTrisBuf = mkBuf(proxyBvh.triData.byteLength, ST);
+    device.queue.writeBuffer(proxyBvhTrisBuf, 0, proxyBvh.triData);
+
     const nCells = GX * GY * GZ;
     const probeGridBuf = mkBuf(nCells * 6 * 16, ST);
-    const bvhIrradA = mkBuf(NK * 16, ST);
-    const bvhIrradB = mkBuf(NK * 16, ST);
+    const bvhIrradA = mkBuf(NK * 16, ST | GPUBufferUsage.COPY_SRC);
+    const bvhIrradB = mkBuf(NK * 16, ST | GPUBufferUsage.COPY_SRC);
+    const ptRefIrradBuf = mkBuf(NK * 16, ST | GPUBufferUsage.COPY_SRC);
     const triParityUbo = mkBuf(352, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const dpUbos = Array.from({ length: 6 }, () => mkBuf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST));
     const dpShadowTex = device.createTexture({
@@ -1704,11 +1714,12 @@ async function start() {
     const mDp = device.createShaderModule({ code: SHADER_SPONZA_DP_SH });
     const mPb = device.createShaderModule({ code: SHADER_SPONZA_GI_PROBE_BAKE });
     const mBvhGi = device.createShaderModule({ code: SHADER_SPONZA_GI_BVH });
+    const mPtRef = device.createShaderModule({ code: SHADER_SPONZA_GI_PT_REF });
     const mTriDp = device.createShaderModule({ code: SHADER_SPONZA_TRI_DP_GI });
     const mTriBvh = device.createShaderModule({ code: SHADER_SPONZA_TRI_BVH_GI });
     const mTriHyb = device.createShaderModule({ code: SHADER_SPONZA_TRI_HYBRID_GI });
 
-    const [pDpSh, pGiProbeBake, pGiBncBvh, pTriDpGi, pTriBvhGi, pTriHybridGi] = await Promise.all([
+    const [pDpSh, pGiProbeBake, pGiBncBvh, pGiPtRef, pTriDpGi, pTriBvhGi, pTriHybridGi] = await Promise.all([
       device.createRenderPipelineAsync({
         layout: 'auto', vertex: { module: mDp, entryPoint: 'vsDpSh', buffers: triVbufLayout },
         fragment: { module: mDp, entryPoint: 'fsDpSh', targets: [] },
@@ -1717,6 +1728,7 @@ async function start() {
       }),
       device.createComputePipelineAsync({ layout: 'auto', compute: { module: mPb, entryPoint: 'csGiProbeBake' } }),
       device.createComputePipelineAsync({ layout: 'auto', compute: { module: mBvhGi, entryPoint: 'csGiBounceBvh' } }),
+      device.createComputePipelineAsync({ layout: 'auto', compute: { module: mPtRef, entryPoint: 'csGiPtRef' } }),
       device.createRenderPipelineAsync({
         layout: 'auto', vertex: { module: mTriDp, entryPoint: 'vsTriP', buffers: triVbufLayout },
         fragment: { module: mTriDp, entryPoint: 'fsTriDpGi', targets: [{ format: fmt }] },
@@ -1746,15 +1758,23 @@ async function start() {
     const bgProbeFromBvhA = mkProbeBg(bvhIrradA);
     const bgProbeFromBvhB = mkProbeBg(bvhIrradB);
     const bgProbeFromSurf = mkProbeBg(giIrradA);
-    const mkBvhGiBg = (prevBuf, outBuf) => device.createBindGroup({ layout: pGiBncBvh.getBindGroupLayout(0), entries: [
+    const bgProbeFromPtRef = mkProbeBg(ptRefIrradBuf);
+    const mkBvhGiBg = (nodesBuf, trisBuf, prevBuf, outBuf) => device.createBindGroup({ layout: pGiBncBvh.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: surfelBuf } },
-      { binding: 2, resource: { buffer: bvhNodesBuf } }, { binding: 3, resource: { buffer: bvhTrisBuf } },
+      { binding: 2, resource: { buffer: nodesBuf } }, { binding: 3, resource: { buffer: trisBuf } },
       { binding: 4, resource: shadowView }, { binding: 5, resource: shadowSmp },
       { binding: 6, resource: { buffer: probeGridBuf } }, { binding: 7, resource: { buffer: prevBuf } },
       { binding: 8, resource: { buffer: outBuf } },
     ] });
-    const bgBvhGiAB = mkBvhGiBg(bvhIrradA, bvhIrradB);
-    const bgBvhGiBA = mkBvhGiBg(bvhIrradB, bvhIrradA);
+    const bgBvhGiAB = mkBvhGiBg(bvhNodesBuf, bvhTrisBuf, bvhIrradA, bvhIrradB);
+    const bgBvhGiBA = mkBvhGiBg(bvhNodesBuf, bvhTrisBuf, bvhIrradB, bvhIrradA);
+    const bgProxyBvhGiAB = mkBvhGiBg(proxyBvhNodesBuf, proxyBvhTrisBuf, bvhIrradA, bvhIrradB);
+    const bgProxyBvhGiBA = mkBvhGiBg(proxyBvhNodesBuf, proxyBvhTrisBuf, bvhIrradB, bvhIrradA);
+    const bgPtRef = device.createBindGroup({ layout: pGiPtRef.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: surfelBuf } },
+      { binding: 2, resource: { buffer: bvhNodesBuf } }, { binding: 3, resource: { buffer: bvhTrisBuf } },
+      { binding: 4, resource: { buffer: ptRefIrradBuf } },
+    ] });
     const bgTriDpGi = device.createBindGroup({ layout: pTriDpGi.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: triParityUbo } }, { binding: 1, resource: atlasView },
       { binding: 2, resource: atlasSmp }, { binding: 3, resource: shadowView },
@@ -1777,17 +1797,23 @@ async function start() {
 
     triParity = {
       bvhMeta: { nodeCount: bvh.nodeCount, leafCount: bvh.leafCount, maxDepth: bvh.maxDepth, buildMs: bvh.buildMs, bvhMB: +(bvh.bytes / 1e6).toFixed(2) },
+      proxyMeta: {
+        nTris: proxySoup.nT, nClusters: proxySoup.nClusters, cellSize: +proxySoup.cellSize.toFixed(4), simplifyMs: proxySoup.buildMs,
+        nodeCount: proxyBvh.nodeCount, leafCount: proxyBvh.leafCount, maxDepth: proxyBvh.maxDepth, bvhBuildMs: proxyBvh.buildMs, bvhMB: +(proxyBvh.bytes / 1e6).toFixed(2),
+      },
       vramMB: {
         triVbo: +(soup.triVboData.byteLength / 1e6).toFixed(2),
         bvh: +(bvh.bytes / 1e6).toFixed(2),
+        proxyBvh: +(proxyBvh.bytes / 1e6).toFixed(2),
         dpShadows: +((512 * 512 * 6 * 4) / 1e6).toFixed(2),
         probeGrid: +((nCells * 6 * 16 + NK * 32) / 1e6).toFixed(2),
         surfelGrid: +((NK * (48 + 64) + nCells * 8 + giCellIdxBuf.size) / 1e6).toFixed(2),
         wavePkts: +((nPkts * (112 + 32 + 16)) / 1e6).toFixed(2),
       },
-      nCells, triParityUbo, dpUbos, dpShadowViews,
-      pDpSh, pGiProbeBake, pGiBncBvh, pTriDpGi, pTriBvhGi, pTriHybridGi,
-      bgDp, bgProbeFromBvhA, bgProbeFromBvhB, bgProbeFromSurf, bgBvhGiAB, bgBvhGiBA,
+      nCells, triParityUbo, dpUbos, dpShadowViews, bvhIrradA, bvhIrradB, ptRefIrradBuf, probeGridBuf,
+      pDpSh, pGiProbeBake, pGiBncBvh, pGiPtRef, pTriDpGi, pTriBvhGi, pTriHybridGi,
+      bgDp, bgProbeFromBvhA, bgProbeFromBvhB, bgProbeFromSurf, bgProbeFromPtRef,
+      bgBvhGiAB, bgBvhGiBA, bgProxyBvhGiAB, bgProxyBvhGiBA, bgPtRef,
       bgTriDpGi, bgTriBvhGi, bgTriHybridGi,
     };
     return triParity;
@@ -2429,7 +2455,7 @@ async function start() {
   let shadowDirty = true, lastShadowMode = -1;
   function encodeFrame(enc, w, h, L, timed = false, forceDynamic = false) {
     const viewMode = +$('viewMode').value;
-    const isParity = viewMode === 8 || viewMode === 9 || viewMode === 10;
+    const isParity = viewMode === 8 || viewMode === 9 || viewMode === 10 || viewMode === 11;
     const isTri = viewMode === 5 || isParity;
     const sunMoved = L.sunKey !== prevSunKey;
     if (sunMoved) { prevSunKey = L.sunKey; shadowDirty = true; }
@@ -2470,11 +2496,14 @@ async function start() {
         giCp.setBindGroup(0, bgGiBncBA); giCp.dispatchWorkgroups(NK);
         giCp.setPipeline(tp.pGiProbeBake); giCp.setBindGroup(0, tp.bgProbeFromSurf); giCp.dispatchWorkgroups(Math.ceil(tp.nCells / 64));
       } else {
-        // Traditional Stack A/B: SAH Triangle BVH Multi-Bounce GI (1x or 2x 7,340*32 rays) + Ambient-Cube Probe Bake
+        // Traditional Stack A/B/Proxy: SAH Triangle BVH Multi-Bounce GI (1x or 2x 7,340*32 rays) + Ambient-Cube Probe Bake
         const bPasses = bvhTwoBounce ? 2 : 1;
+        const useProxy = bvhUseProxy || viewMode === 11;
+        const bgAB = useProxy ? tp.bgProxyBvhGiAB : tp.bgBvhGiAB;
+        const bgBA = useProxy ? tp.bgProxyBvhGiBA : tp.bgBvhGiBA;
         for (let bp = 0; bp < bPasses; bp++) {
           giCp.setPipeline(tp.pGiBncBvh);
-          giCp.setBindGroup(0, bvhPing === 0 ? tp.bgBvhGiAB : tp.bgBvhGiBA);
+          giCp.setBindGroup(0, bvhPing === 0 ? bgAB : bgBA);
           giCp.dispatchWorkgroups(NK);
           giCp.setPipeline(tp.pGiProbeBake);
           giCp.setBindGroup(0, bvhPing === 0 ? tp.bgProbeFromBvhB : tp.bgProbeFromBvhA);
@@ -2484,8 +2513,8 @@ async function start() {
       }
       giCp.end();
 
-      // Pass 2 (ts 2): 6 x 512^2 Dual-Paraboloid Lantern Shadow Maps (Stack A only)
-      if (viewMode === 8 && $('lanterns').checked) {
+      // Pass 2 (ts 2): 6 x 512^2 Dual-Paraboloid Lantern Shadow Maps (Stack A / Proxy only)
+      if ((viewMode === 8 || viewMode === 11) && $('lanterns').checked) {
         for (let i = 0; i < 6; i++) {
           const tw = (timed && hasTs && (i === 0 || i === 5)) ? {
             querySet: tsSet,
@@ -2510,9 +2539,9 @@ async function start() {
         depthStencilAttachment: { view: triDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
         timestampWrites: ts(3),
       });
-      if (viewMode === 8)      { rp.setPipeline(tp.pTriDpGi);     rp.setBindGroup(0, tp.bgTriDpGi); }
-      else if (viewMode === 9) { rp.setPipeline(tp.pTriBvhGi);    rp.setBindGroup(0, tp.bgTriBvhGi); }
-      else                     { rp.setPipeline(tp.pTriHybridGi); rp.setBindGroup(0, tp.bgTriHybridGi); }
+      if (viewMode === 8 || viewMode === 11) { rp.setPipeline(tp.pTriDpGi); rp.setBindGroup(0, tp.bgTriDpGi); }
+      else if (viewMode === 9)               { rp.setPipeline(tp.pTriBvhGi);    rp.setBindGroup(0, tp.bgTriBvhGi); }
+      else                                   { rp.setPipeline(tp.pTriHybridGi); rp.setBindGroup(0, tp.bgTriHybridGi); }
       rp.setVertexBuffer(0, triVbo); rp.draw(triVerts);
       rp.end();
 
@@ -3943,6 +3972,359 @@ async function start() {
       }
       return { baseline, probeDisc1, probeFloor01, probeAlphaSky };
     },
+    async evalGiGroundTruth(opts = {}) {
+      const tp = await ensureTriParity();
+      await ensurePipelines(['pProj', 'pScanBlock', 'pScanTop', 'pScanAdd', 'pBin', 'pResDB', 'pBlit', 'pPktSh', 'pGiDir', 'pGiBnc', 'pGiSpr', 'pTriSh']);
+      const ptPasses = Math.max(2, (opts.ptPasses ?? 16) & ~1); // Even >=2; default 16 * 32 = 512 2D-stratified rays/surfel x 4 bounces
+      const prevPaused = pausedLoop; pausedLoop = true;
+      const saved = {
+        view: $('viewMode').value, animLan: $('animLan').checked, animSun: $('animSun').checked,
+        lanterns: $('lanterns').checked, shadows: $('shadows').checked,
+        sunElev: $('sunElev').value, sunAzim: $('sunAzim').value,
+        pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch,
+        bvhTwo: bvhTwoBounce, bvhProxy: bvhUseProxy,
+        tile8: cfgTile8, db: cfgDepthBuckets, hiz: cfgHiz, compact: cfgCompact, thiz: cfgThiz,
+      };
+      cfgTile8 = false; cfgDepthBuckets = true; cfgHiz = false; cfgCompact = false; cfgThiz = false;
+      const W320 = 320, H200 = 200;
+      const offTex = device.createTexture({ size: [W320, H200], format: fmt, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+      const offDepth = device.createTexture({ size: [W320, H200], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      const offRead = mkBuf(W320 * H200 * 4, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
+      const surfelRead = mkBuf(NK * 16, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
+
+      const readSurfels = async (buf) => {
+        const enc = device.createCommandEncoder();
+        enc.copyBufferToBuffer(buf, 0, surfelRead, 0, NK * 16);
+        device.queue.submit([enc.finish()]);
+        await surfelRead.mapAsync(GPUMapMode.READ);
+        const arr = new Float32Array(surfelRead.getMappedRange().slice(0));
+        surfelRead.unmap();
+        return arr;
+      };
+      const readOffscreen = async () => {
+        const enc = device.createCommandEncoder();
+        enc.copyTextureToBuffer({ texture: offTex }, { buffer: offRead, bytesPerRow: W320 * 4 }, [W320, H200]);
+        device.queue.submit([enc.finish()]);
+        await offRead.mapAsync(GPUMapMode.READ);
+        const px = new Uint8Array(offRead.getMappedRange().slice(0));
+        offRead.unmap();
+        return px;
+      };
+      const scoreSurfels = (ref, test) => {
+        let sumSq = 0, sumR = 0, sumT = 0;
+        const nScalar = NK * 3;
+        const perSurfelErr = new Float32Array(NK);
+        for (let i = 0; i < NK; i++) {
+          const o = i * 4;
+          let s2 = 0;
+          for (let c = 0; c < 3; c++) {
+            const rv = ref[o + c], tv = test[o + c];
+            const d = tv - rv;
+            sumSq += d * d; s2 += d * d;
+            sumR += rv; sumT += tv;
+          }
+          perSurfelErr[i] = Math.sqrt(s2 / 3);
+        }
+        const meanR = sumR / nScalar, meanT = sumT / nScalar;
+        let cov = 0, varR = 0, varT = 0;
+        for (let i = 0; i < NK; i++) {
+          const o = i * 4;
+          for (let c = 0; c < 3; c++) {
+            const dr = ref[o + c] - meanR, dt = test[o + c] - meanT;
+            cov += dr * dt; varR += dr * dr; varT += dt * dt;
+          }
+        }
+        const pearsonR = cov / Math.max(Math.sqrt(varR * varT), 1e-12);
+        perSurfelErr.sort();
+        return {
+          surfelRms: +Math.sqrt(sumSq / nScalar).toFixed(4),
+          pearsonR: +pearsonR.toFixed(4),
+          meanRef: +meanR.toFixed(4),
+          meanTest: +meanT.toFixed(4),
+          meanRatio: +(meanT / Math.max(meanR, 1e-6)).toFixed(4),
+          p95AbsErr: +perSurfelErr[Math.floor(NK * 0.95)].toFixed(4),
+        };
+      };
+      const imageRgbRms = (a, b) => {
+        let s = 0;
+        const nPx = W320 * H200;
+        for (let i = 0; i < nPx; i++) {
+          const o = i * 4;
+          const d0 = (a[o] - b[o]) / 255;
+          const d1 = (a[o + 1] - b[o + 1]) / 255;
+          const d2 = (a[o + 2] - b[o + 2]) / 255;
+          s += d0 * d0 + d1 * d1 + d2 * d2;
+        }
+        return +Math.sqrt(s / (nPx * 3)).toFixed(4);
+      };
+
+      try {
+        // Freeze lighting identically across reference and all real-time GI methods
+        $('animLan').checked = false; $('animSun').checked = false;
+        $('lanterns').checked = true; $('shadows').checked = true;
+        $('sunElev').value = '62'; $('sunAzim').value = '28';
+        $('viewMode').value = '8';
+        const L = computeLighting(1.3);
+        const renderTriShadows = () => {
+          writeUniforms(W320, H200, L, true);
+          const enc = device.createCommandEncoder();
+          const rp = enc.beginRenderPass({
+            colorAttachments: [],
+            depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+          });
+          rp.setPipeline(P.pTriSh); rp.setBindGroup(0, bgTriSh); rp.setVertexBuffer(0, triVbo); rp.draw(triVerts);
+          rp.end();
+          for (let i = 0; i < 6; i++) {
+            const dp = enc.beginRenderPass({
+              colorAttachments: [],
+              depthStencilAttachment: { view: tp.dpShadowViews[i], depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+            });
+            dp.setPipeline(tp.pDpSh); dp.setBindGroup(0, tp.bgDp[i]); dp.setVertexBuffer(0, triVbo); dp.draw(triVerts);
+            dp.end();
+          }
+          device.queue.submit([enc.finish()]);
+        };
+        renderTriShadows();
+        await device.queue.onSubmittedWorkDone();
+
+        // 1. Multi-bounce Path-Traced Ground-Truth Reference (512 stratified rays/surfel x 4 bounces on 262k SAH BVH)
+        const tPt0 = performance.now();
+        let ptHalfA = null;
+        const halfPass = Math.floor(ptPasses / 2) - 1;
+        for (let p = 0; p < ptPasses; p++) {
+          writeUniforms(W320, H200, L, false);
+          // Override passIdx (giUbo.info.w @ byte 12) and totalPasses (giUbo.gridDim.w @ byte 268)
+          device.queue.writeBuffer(giUbo, 12, new Float32Array([p]));
+          device.queue.writeBuffer(giUbo, 268, new Float32Array([ptPasses]));
+          const enc = device.createCommandEncoder();
+          const cp = enc.beginComputePass();
+          cp.setPipeline(tp.pGiPtRef); cp.setBindGroup(0, tp.bgPtRef); cp.dispatchWorkgroups(NK);
+          cp.end();
+          device.queue.submit([enc.finish()]);
+          await device.queue.onSubmittedWorkDone();
+          if (p === halfPass) ptHalfA = await readSurfels(tp.ptRefIrradBuf);
+        }
+        const ptFull = await readSurfels(tp.ptRefIrradBuf);
+        const ptBuildMs = Math.round(performance.now() - tPt0);
+        // Split-half noise floor: halfA = mean(0..7), halfB = 2*full - halfA -> SE of 512-spp mean = RMS(halfA, halfB)/2
+        let noiseSq = 0;
+        for (let i = 0; i < NK; i++) {
+          const o = i * 4;
+          for (let c = 0; c < 3; c++) {
+            const hb = 2 * ptFull[o + c] - ptHalfA[o + c];
+            const d = hb - ptHalfA[o + c];
+            noiseSq += d * d;
+          }
+        }
+        const ptRefNoiseRms = +(Math.sqrt(noiseSq / (NK * 3)) * 0.5).toFixed(4);
+
+        // Render 320x200 PT-GI-lit reference images on courtyard & colonnade (exact 262k tris + exact BVH lantern shadows + PT GI)
+        const renderTriOffscreen = async (presetName, pipe, bg) => {
+          applyPreset(presetName);
+          writeUniforms(W320, H200, L, false);
+          const enc = device.createCommandEncoder();
+          const rp = enc.beginRenderPass({
+            colorAttachments: [{ view: offTex.createView(), clearValue: { r: 0.25, g: 0.45, b: 0.78, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+            depthStencilAttachment: { view: offDepth.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+          });
+          rp.setPipeline(pipe); rp.setBindGroup(0, bg); rp.setVertexBuffer(0, triVbo); rp.draw(triVerts);
+          rp.end();
+          device.queue.submit([enc.finish()]);
+          return readOffscreen();
+        };
+        {
+          writeUniforms(W320, H200, L, false);
+          const enc = device.createCommandEncoder();
+          const cp = enc.beginComputePass();
+          cp.setPipeline(tp.pGiProbeBake); cp.setBindGroup(0, tp.bgProbeFromPtRef); cp.dispatchWorkgroups(Math.ceil(tp.nCells / 64));
+          cp.end();
+          device.queue.submit([enc.finish()]);
+          await device.queue.onSubmittedWorkDone();
+        }
+        const refImg = {
+          courtyard: await renderTriOffscreen('courtyard', tp.pTriBvhGi, tp.bgTriBvhGi),
+          colonnade: await renderTriOffscreen('colonnade', tp.pTriBvhGi, tp.bgTriBvhGi),
+        };
+
+        // 2. Converge and score each BVH GI variant (full 262k 1x/2x, ~17k proxy 1x/2x)
+        const CONVERGE_STEPS = 32;
+        const methods = {};
+        const methodImgs = {};
+        const runBvhVariant = async (key, useProxy, twoBounce) => {
+          const enc0 = device.createCommandEncoder();
+          enc0.clearBuffer(tp.bvhIrradA); enc0.clearBuffer(tp.bvhIrradB); enc0.clearBuffer(tp.probeGridBuf);
+          device.queue.submit([enc0.finish()]);
+          bvhPing = 0;
+          const bgAB = useProxy ? tp.bgProxyBvhGiAB : tp.bgBvhGiAB;
+          const bgBA = useProxy ? tp.bgProxyBvhGiBA : tp.bgBvhGiBA;
+          for (let step = 0; step <= CONVERGE_STEPS; step++) {
+            frameIdx++;
+            $('viewMode').value = '8';
+            writeUniforms(W320, H200, L, step === 0);
+            const enc = device.createCommandEncoder();
+            const cp = enc.beginComputePass();
+            const bPasses = twoBounce ? 2 : 1;
+            for (let bp = 0; bp < bPasses; bp++) {
+              cp.setPipeline(tp.pGiBncBvh); cp.setBindGroup(0, bvhPing === 0 ? bgAB : bgBA); cp.dispatchWorkgroups(NK);
+              cp.setPipeline(tp.pGiProbeBake); cp.setBindGroup(0, bvhPing === 0 ? tp.bgProbeFromBvhB : tp.bgProbeFromBvhA); cp.dispatchWorkgroups(Math.ceil(tp.nCells / 64));
+              bvhPing = 1 - bvhPing;
+            }
+            cp.end();
+            device.queue.submit([enc.finish()]);
+          }
+          await device.queue.onSubmittedWorkDone();
+          const finalBuf = bvhPing === 0 ? tp.bvhIrradA : tp.bvhIrradB;
+          const surfArr = await readSurfels(finalBuf);
+          const imgC = await renderTriOffscreen('courtyard', tp.pTriDpGi, tp.bgTriDpGi);
+          const imgL = await renderTriOffscreen('colonnade', tp.pTriDpGi, tp.bgTriDpGi);
+          methodImgs[key] = { courtyard: imgC, colonnade: imgL };
+          const surfScoreBvh = scoreSurfels(ptFull, surfArr);
+          methods[key] = {
+            ...surfScoreBvh,
+            imgRms320_courtyard: imageRgbRms(refImg.courtyard, imgC),
+            imgRms320_colonnade: imageRgbRms(refImg.colonnade, imgL),
+          };
+          // Also score 2_triBvhGi1_bvhLantern (same exact BVH lantern shadows as PT ref -> isolates GI-only image RMS)
+          if (key === '1a_triBvhGi1_dpLantern') {
+            const bvhC = await renderTriOffscreen('courtyard', tp.pTriBvhGi, tp.bgTriBvhGi);
+            const bvhL = await renderTriOffscreen('colonnade', tp.pTriBvhGi, tp.bgTriBvhGi);
+            methods['2_triBvhGi1_bvhLantern'] = {
+              ...surfScoreBvh,
+              imgRms320_courtyard: imageRgbRms(refImg.courtyard, bvhC),
+              imgRms320_colonnade: imageRgbRms(refImg.colonnade, bvhL),
+            };
+          }
+        };
+
+        await runBvhVariant('1a_triBvhGi1_dpLantern', false, false);
+        await runBvhVariant('1b_triBvhGi2_dpLantern', false, true);
+        await runBvhVariant('1c_triProxyBvhGi1_dpLantern', true, false);
+        await runBvhVariant('1d_triProxyBvhGi2_dpLantern', true, true);
+
+        // 3. Converge and score Wave-Packet Surfel GI (used by both 3_hybrid and 4_pureWavePackets)
+        {
+          const enc0 = device.createCommandEncoder();
+          enc0.clearBuffer(giDirectBuf); enc0.clearBuffer(giRadA); enc0.clearBuffer(giRadB);
+          enc0.clearBuffer(giIrradA); enc0.clearBuffer(giIrradB);
+          device.queue.submit([enc0.finish()]);
+          // Render 2048^2 wave-packet shadow map for wave-packet GI & primary pass
+          $('viewMode').value = '0';
+          writeUniforms(W320, H200, L, true);
+          {
+            const encSh = device.createCommandEncoder();
+            const rp = encSh.beginRenderPass({
+              colorAttachments: [],
+              depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+            });
+            rp.setPipeline(P.pPktSh); rp.setBindGroup(0, bgPktSh); rp.draw(6, nPkts);
+            rp.end();
+            device.queue.submit([encSh.finish()]);
+          }
+          for (let step = 0; step <= CONVERGE_STEPS; step++) {
+            frameIdx++;
+            $('viewMode').value = '0';
+            writeUniforms(W320, H200, L, step === 0);
+            const enc = device.createCommandEncoder();
+            const cp = enc.beginComputePass();
+            cp.setPipeline(P.pGiDir); cp.setBindGroup(0, bgGiDir); cp.dispatchWorkgroups(Math.ceil(NK / 64));
+            cp.setPipeline(P.pGiBnc);
+            cp.setBindGroup(0, bgGiBncAB); cp.dispatchWorkgroups(NK);
+            cp.setBindGroup(0, bgGiBncBA); cp.dispatchWorkgroups(NK);
+            cp.end();
+            device.queue.submit([enc.finish()]);
+          }
+          await device.queue.onSubmittedWorkDone();
+          const surfGiArr = await readSurfels(giIrradA);
+          const surfScore = scoreSurfels(ptFull, surfGiArr);
+
+          // Bake surfel GI to probeGrid and render 3_hybrid at 320x200 (using triangle sun shadow map for hybrid)
+          renderTriShadows();
+          {
+            writeUniforms(W320, H200, L, false);
+            const enc = device.createCommandEncoder();
+            const cp = enc.beginComputePass();
+            cp.setPipeline(tp.pGiProbeBake); cp.setBindGroup(0, tp.bgProbeFromSurf); cp.dispatchWorkgroups(Math.ceil(tp.nCells / 64));
+            cp.end();
+            device.queue.submit([enc.finish()]);
+            await device.queue.onSubmittedWorkDone();
+          }
+          const hybC = await renderTriOffscreen('courtyard', tp.pTriHybridGi, tp.bgTriHybridGi);
+          const hybL = await renderTriOffscreen('colonnade', tp.pTriHybridGi, tp.bgTriHybridGi);
+          methodImgs['3_hybrid_triPlusSurfelGi'] = { courtyard: hybC, colonnade: hybL };
+          methods['3_hybrid_triPlusSurfelGi'] = {
+            ...surfScore,
+            imgRms320_courtyard: imageRgbRms(refImg.courtyard, hybC),
+            imgRms320_colonnade: imageRgbRms(refImg.colonnade, hybL),
+          };
+
+          // Render 4_pureWavePackets_multiGI at 320x200 using csGiSpread + wave-packet resolve + blit into offTex
+          ensureScreen(W320, H200);
+          const renderPktsOffscreen = async (presetName) => {
+            applyPreset(presetName);
+            $('viewMode').value = '0';
+            const { tx, ty } = writeUniforms(W320, H200, L, false);
+            const enc = device.createCommandEncoder();
+            const rp = enc.beginRenderPass({
+              colorAttachments: [],
+              depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+            });
+            rp.setPipeline(P.pPktSh); rp.setBindGroup(0, bgPktSh); rp.draw(6, nPkts);
+            rp.end();
+            const sprCp = enc.beginComputePass();
+            sprCp.setPipeline(P.pGiSpr); sprCp.setBindGroup(0, bgGiSprA); sprCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+            sprCp.end();
+            enc.clearBuffer(visCountBuf, 0, 16);
+            enc.clearBuffer(tileCountsBuf, 0, tx * ty * (cfgDepthBuckets ? 8 : 1) * 4);
+            const binCp = enc.beginComputePass();
+            binCp.setPipeline(P.pProj); binCp.setBindGroup(0, bgProj); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+            dispatchParallelScan(binCp, tx, ty);
+            binCp.setPipeline(P.pBin); binCp.setBindGroup(0, bgBin); binCp.dispatchWorkgroups(Math.ceil(nPkts / 64));
+            binCp.end();
+            const resCp = enc.beginComputePass();
+            resCp.setPipeline(cfgDepthBuckets ? P.pResDB : P.pRes);
+            resCp.setBindGroup(0, cfgDepthBuckets ? bgResDB : bgRes);
+            resCp.dispatchWorkgroups(tx, ty);
+            resCp.end();
+            const bp = enc.beginRenderPass({
+              colorAttachments: [{ view: offTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+            });
+            bp.setPipeline(P.pBlit); bp.setBindGroup(0, bgBlit); bp.draw(3);
+            bp.end();
+            device.queue.submit([enc.finish()]);
+            return readOffscreen();
+          };
+          const pktC = await renderPktsOffscreen('courtyard');
+          const pktL = await renderPktsOffscreen('colonnade');
+          methods['4_pureWavePackets_multiGI'] = {
+            ...surfScore,
+            imgRms320_courtyard: imageRgbRms(refImg.courtyard, pktC),
+            imgRms320_colonnade: imageRgbRms(refImg.colonnade, pktL),
+          };
+        }
+
+        const crossRms_1a_vs_hybrid = {
+          courtyard: imageRgbRms(methodImgs['1a_triBvhGi1_dpLantern'].courtyard, methodImgs['3_hybrid_triPlusSurfelGi'].courtyard),
+          colonnade: imageRgbRms(methodImgs['1a_triBvhGi1_dpLantern'].colonnade, methodImgs['3_hybrid_triPlusSurfelGi'].colonnade),
+        };
+        return {
+          ptRef: { spp: ptPasses * 32, bounces: 4, NK, exactBvhSunAndLanternShadows: true, buildMs: ptBuildMs, splitHalfNoiseRms: ptRefNoiseRms },
+          methods,
+          crossRms_1a_vs_hybrid,
+          gapAnalysis: 'Root cause of Fable\'s prior 0.095 RGB RMS gap between 1a and hybrid: ensureTriParity()\'s sampleTriAlbedo() previously applied Math.pow(tc, 2.2) a second time onto sampleTexel() (which already returns linear (px/255)^2.2), crushing BVH triangle bounce albedo to sRGB^4.84 (~5-6x darker bounced light). Fixed here; residual gaps reflect (i) 1.42 bounce-albedo boost vs exact physical 1.0 albedo in PT ref, (ii) unshadowed lanterns on BVH hit in real-time 1a-1d vs exact BVH/DDA lantern shadows, and (iii) DP vs DDA vs BVH primary lantern shadow differences.',
+        };
+      } finally {
+        offTex.destroy(); offDepth.destroy(); offRead.destroy(); surfelRead.destroy();
+        $('viewMode').value = saved.view; $('animLan').checked = saved.animLan; $('animSun').checked = saved.animSun;
+        $('lanterns').checked = saved.lanterns; $('shadows').checked = saved.shadows;
+        $('sunElev').value = saved.sunElev; $('sunAzim').value = saved.sunAzim;
+        cam.pos = saved.pos; cam.yaw = saved.yaw; cam.pitch = saved.pitch;
+        bvhTwoBounce = saved.bvhTwo; bvhUseProxy = saved.bvhProxy;
+        cfgTile8 = saved.tile8; cfgDepthBuckets = saved.db; cfgHiz = saved.hiz; cfgCompact = saved.compact; cfgThiz = saved.thiz;
+        shadowDirty = true; giResetCount = 3;
+        ensureScreen(1280, 800);
+        pausedLoop = prevPaused;
+      }
+    },
   };
 
   let lastMs = performance.now(), fpsAcc = 0, fpsCnt = 0, fpsDisp = 0;
@@ -3975,14 +4357,14 @@ async function start() {
     device.queue.submit([enc.finish()]);
 
     if (frameIdx % 15 === 0) {
-      const mLabel = ['Multi-Bounce GI', '1-Bounce GI', 'Direct Only', 'GI Bleed Only', 'Tile Heatmap', 'Plain Triangles', 'Outlined Packet Discs', 'Split · Tri | Packets'][+$('viewMode').value] || 'View';
+      const mLabel = ['Multi-Bounce GI', '1-Bounce GI', 'Direct Only', 'GI Bleed Only', 'Tile Heatmap', 'Plain Triangles', 'Outlined Packet Discs', 'Split · Tri | Packets', 'Tri · 262k BVH GI + DP', 'Tri · 262k BVH GI + BVH', 'Hybrid · Tri + Surfel GI', 'Tri · ~17k Proxy BVH GI + DP'][+$('viewMode').value] || 'View';
       setStatus(`${mLabel} · ${fpsDisp} FPS (${w}×${h})\n${nPkts.toLocaleString()} wave packets ← ${soup.nT.toLocaleString()} tris\nGI: ${NK.toLocaleString()} surfels · 32×16×24 DDA grid\nBuild: ${window.sponza.buildMs} ms`);
     }
   }
 
   if (qs.get('triParity') === '1') {
     $('benchOut').style.display = 'block';
-    $('benchOut').textContent = 'Building 8-bin SAH Triangle BVH (262k tris) + running 3-round interleaved Apples-to-Apples Feature-Parity benchmark...';
+    $('benchOut').textContent = 'Building 262k + ~17k Proxy SAH BVH, running 3-round interleaved A/B timings + 512-spp 4-bounce Path-Traced GI ground-truth audit...';
     await window.sponza.stepFrames(4, 1280, 800);
     const prevPaused = pausedLoop; pausedLoop = true;
     const baseCfg = { adaptive: true, aniso: false, clipSeed: true, dsFix: true, discMul: 1.24, depthBuckets: true, hiz: false, tile8: false, mls: false, fallthrough: false, alphaSky: false, hashedAlpha: false, compact: false, split: false, thiz: false, curved: false };
@@ -3990,21 +4372,24 @@ async function start() {
       const tp = await ensureTriParity();
       window.sponza.setFix(baseCfg);
       const stacks = [
-        ['0_triDirectOnly_NO_GI',      5, false],
-        ['1a_triBvhGi1_dpLantern',     8, false],
-        ['1b_triBvhGi2_dpLantern',     8, true],
-        ['2_triBvhGi1_bvhLantern',     9, false],
-        ['3_hybrid_triPlusSurfelGi',  10, false],
-        ['4_pureWavePackets_multiGI',  0, false],
+        ['0_triDirectOnly_NO_GI',          5, false, false],
+        ['1a_triBvhGi1_dpLantern',         8, false, false],
+        ['1b_triBvhGi2_dpLantern',         8, true,  false],
+        ['1c_triProxyBvhGi1_dpLantern',   11, false, true],
+        ['1d_triProxyBvhGi2_dpLantern',   11, true,  true],
+        ['2_triBvhGi1_bvhLantern',         9, false, false],
+        ['3_hybrid_triPlusSurfelGi',      10, false, false],
+        ['4_pureWavePackets_multiGI',      0, false, false],
       ];
       const runCamera = async (presetName) => {
         applyPreset(presetName);
         const rounds = { '800p': {}, '1080p': {} };
         for (const [k] of stacks) { rounds['800p'][k] = []; rounds['1080p'][k] = []; }
         for (let r = 0; r < 3; r++) {
-          for (const [k, vm, twoB] of stacks) {
+          for (const [k, vm, twoB, useProxy] of stacks) {
             $('viewMode').value = String(vm);
             bvhTwoBounce = twoB;
+            bvhUseProxy = useProxy;
             giResetCount = 3; shadowDirty = true;
             const b8 = await bench(1280, 800, 30);
             const b10 = await bench(1920, 1080, 30);
@@ -4036,24 +4421,30 @@ async function start() {
       };
       const courtyard = await runCamera('courtyard');
       const colonnade = await runCamera('colonnade');
+      $('benchOut').textContent = 'Timings complete. Running 512-spp x 4-bounce Path-Traced GI ground-truth reference & 320x200 RGB image scoring...';
+      const giGroundTruth = await window.sponza.evalGiGroundTruth({ ptPasses: 16 });
       const outParity = {
+        hardwareRtNote: 'WebGPU has no hardware ray tracing (DXR/VK_KHR_ray_tracing); all BVH and wave-packet DDA ray traversals are software compute shaders.',
         nTris: soup.nT, nPkts, NK,
         pktBuildMs: buildBreakdownMs.total,
         bvhMeta: tp.bvhMeta,
+        proxyMeta: tp.proxyMeta,
         vramMB: {
           ...tp.vramMB,
           stackA_triBvhDp_total: +(tp.vramMB.triVbo + tp.vramMB.bvh + tp.vramMB.dpShadows + tp.vramMB.probeGrid).toFixed(2),
+          stackA_triProxyBvhDp_total: +(tp.vramMB.triVbo + tp.vramMB.proxyBvh + tp.vramMB.dpShadows + tp.vramMB.probeGrid).toFixed(2),
           stackB_triBvhRay_total: +(tp.vramMB.triVbo + tp.vramMB.bvh + tp.vramMB.probeGrid).toFixed(2),
           stackC_hybrid_total: +(tp.vramMB.triVbo + tp.vramMB.surfelGrid + tp.vramMB.probeGrid).toFixed(2),
           stackD_purePkts_total: +(tp.vramMB.wavePkts + tp.vramMB.surfelGrid).toFixed(2),
         },
         courtyard,
         colonnade,
+        giGroundTruth,
       };
       $('benchOut').textContent = JSON.stringify(outParity, null, 2);
       console.log('SPONZA_TRI_PARITY:', JSON.stringify(outParity));
     } finally {
-      bvhTwoBounce = false;
+      bvhTwoBounce = false; bvhUseProxy = false;
       $('viewMode').value = '0'; applyPreset('courtyard');
       window.sponza.setFix(baseCfg);
       pausedLoop = prevPaused;

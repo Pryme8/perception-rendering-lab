@@ -22,16 +22,19 @@ perception links are analogies, not tested claims.
 - **No single technique in it is new.** Support functions, grid broad phases, clustered lights and form-factor
   bounce light are all published. What is unusual is the combination: one shape function and one grid serving
   physics and lighting together, at this scale, in a browser.
-- **Compared at equal work, the picture is mixed, not one-sided.** On the one job the ball page also does
-  with triangles (direct light and a sun shadow), triangles are 2.7 times faster at 16,384 bodies, the two
-  cross near 100,000 bodies, and support maps are 1.7 times faster at 262,144. For the rest of the lighting
-  (shadowed light from a thousand glowing bodies, bounced colour, reflections) no triangle version exists yet,
-  so the totals cannot be compared; one is being built.
-- **On Sponza with the same lighting on both sides, packets cost 0.9 to 1.8 times a triangle renderer, not
-  12 times.** Both sides do a sun shadow, three moving shadowed lanterns and bounced light redone every frame.
-  The triangle side traces its bounce rays through a software BVH (browsers have no hardware ray tracing).
-  Triangles for visibility with packet-carried bounced light are the fastest of the stacks measured. The
-  lighting pictures of the stacks do not match each other and there is no ground truth yet.
+- **Against a fair triangle version of the ball scene, support maps are level on speed and ahead on
+  accuracy.** The triangle side has culling, three levels of detail, a two-level BVH rebuilt every frame and
+  exact spheres for its rays. With all the lighting, it costs 0.8 to 1.04 times what support maps cost, and
+  it wins direct light alone at every count by 2.4 to 3.8 times. Its picture is twice as far from the
+  many-ray reference (0.048 against 0.024) and it needs 18 to 136 MB more memory. With no spheres in the mix
+  triangles pull further ahead (0.7 to 0.96 times). So the earlier line "support maps win above 100,000
+  bodies" held only against triangles with no level of detail. [Details below](#the-ball-scene).
+- **On Sponza with the same lighting on both sides, packets cost about the same as a triangle renderer, not
+  12 times, but their lighting is less accurate.** Both sides do a sun shadow, three moving shadowed lanterns
+  and bounced light redone every frame; the triangle side traces bounce rays through a software BVH (browsers
+  have no hardware ray tracing). Scored against a path-traced reference, the triangle bounce light is about
+  2.7 times closer than packet-carried light. Triangles for visibility with packet-carried light are the
+  fastest stack measured, 1.9 to 3.4 times faster than the accurate triangle stack, at that lower accuracy.
   [Details below](#packets-on-a-real-building).
 - **Packets now draw a real building with clean outlines** ([`resonant/sponza.html`](resonant/sponza.html)).
   On Sponza, packet that covers pixels it should not fell from 25% to 41% of the frame to 4% to 7%, and 88% to
@@ -99,10 +102,33 @@ job two ways, direct light with a sun shadow and nothing else:
 
 The triangle column draws each body as a 320-triangle sphere, instanced, blended per vertex where a body
 morphs, with one 1,024 by 1,024 shadow map filtered over 9 taps. It has no level of detail and no culling, so
-at 262,144 bodies it submits 84 million triangles; a production engine would not. The support-map shadow is
-soft; the triangle one is not. Read the crossover near 100,000 bodies with both of those in mind. Nothing on
-the triangle side does the other jobs (light and shadows from the glowing bodies, bounced colour,
-reflections), so "everything" has no triangle figure beside it yet.
+at 262,144 bodies it submits 84 million triangles; a production engine would not. That is why it loses at the
+largest counts in this table, and the next table replaces it.
+
+**Against a triangle version that does everything** (`wild/balls.html?triParity=1`, built by the second
+agent, re-run by the orchestrator; 1,024 lights, 1280 by 800, medians of three interleaved rounds of 20
+frames). The triangle side culls to the view, draws 320, 80 or 20 triangles a body by size on screen, blends
+morphing bodies' vertices each frame, rebuilds a two-level BVH each frame (0.2 to 0.66 ms), traces spheres
+exactly, and does the same shadowed emitters, bounce and reflections through that BVH:
+
+| Bodies | Direct light: support maps / triangles | All lighting, no physics: support maps / triangles | With physics |
+|---:|---:|---:|---:|
+| 4,096 | 0.72 / 0.20 ms | 9.4 / 9.5 ms | 10.4 / 10.2 ms |
+| 16,384 | 1.25 / 0.33 ms | 10.6 / 11.0 ms | 12.5 / 12.8 ms |
+| 65,536 | 2.29 / 0.72 ms | 13.1 / 11.5 ms | 17.0 / 15.6 ms |
+| 131,072 | 3.08 / 1.18 ms | 14.4 / 11.7 ms | 22.0 / 19.1 ms |
+| 262,144 | 4.59 / 1.90 ms | 17.7 / 13.9 ms | 32.5 / 28.8 ms |
+
+- Speed is level: triangles cost 1.01 to 1.04 times support maps up to 16,384 bodies and 0.79 to 0.88 times
+  from 65,536. For direct light alone triangles are 2.4 to 3.8 times faster at every count.
+- Accuracy at 16,384 bodies against the 64-ray reference: support maps 0.024, triangles 0.048 (mirrors 0.029
+  against 0.086; 1.1% of pixels show a different body outline). The triangle top level is 320 triangles
+  whatever the size on screen; a finer top level would cost more and score better, and was not tried.
+- Memory: triangles need 18 MB more at 4,096 bodies and 136 MB more at 262,144.
+- With only convex solids and no spheres (orchestrator's variant, two rounds): triangles cost 0.96, 0.76 and
+  0.68 times support maps at 16,384, 65,536 and 262,144 bodies; accuracy 0.027 against 0.051.
+- What support maps keep: one description for drawing, colliding and ray casting, morphing with no mesh
+  rebuilt, the lower error, the lower memory. What they do not have: a speed advantage.
 
 - **Morphing costs physics nothing.** A morphing body is a weighted blend of two shape functions; no mesh is
   rebuilt. It does cost lighting time, because a morphing body cannot take the fast exact-sphere path.
@@ -114,7 +140,7 @@ reflections), so "everything" has no triangle figure beside it yet.
   reach 504 MB against a 512 MB cap.
 - **What was traded away:** far lights are merged into coarse cells and cast no sharp shadows; in dense
   all-glowing piles only the nearest 8 to 12 lights are traced for shadow.
-- **Not measured:** a triangle scene with the same lighting (being built); stability beyond 16,384 bodies on a second run;
+- **Not measured:** stability beyond 16,384 bodies on a second run;
   whether the drawn shape and the collider agree exactly on morphing bodies.
 
 [`resonant/matter.html`](resonant/matter.html) is a second new page: 4,096 to 32,768 wave packets moved by a
@@ -168,11 +194,32 @@ the first does a 2,048 by 2,048 sun shadow, three moving shadowed lanterns and b
   simplified stand-in; our rays hit 7,340 coarse discs. A native engine with hardware ray tracing would trace
   far faster than any BVH written in a shader. The per-pixel ray-traced shadow row is not something an engine
   would do when shadow maps are available.
-- **The pictures differ.** On the same triangle geometry, packet-carried light against BVH-traced light:
-  RGB RMS difference 0.095 (courtyard) and 0.066 (colonnade) on a 0 to 1 scale, 15% and 9% of pixels off by
-  more than 0.1, mean brightness 8% lower and 14% higher (frame-to-frame noise is 0.004 to 0.008). Packets
-  alone against the triangle stack: 0.16 and 0.11, which includes the remaining holes and overhang. Neither
-  lighting has been compared with a path-traced reference, so which is closer to correct is not known.
+- **Accuracy against a path-traced reference** (second agent's reference, re-run by the orchestrator: 512
+  rays and 4 bounces from each of the 7,340 surface points, exact shadows, noise 0.005; the reference picture
+  is that light pushed through the same probe grid onto the triangles):
+
+| Bounce light | Bounce step | Error at the surface points (correlation) | Mean brightness | Picture error, courtyard / colonnade |
+|---|---:|---:|---:|---:|
+| Triangle BVH as handed off (lanterns unshadowed at bounce hits) | 0.85 ms | 0.113 (0.945) | 1.37 times | 0.104 / 0.061 |
+| Triangle BVH, lanterns shadowed at bounce hits, no brightness boost (orchestrator's variant) | 1.57 to 1.64 ms | 0.051 (0.984) | 1.05 times | 0.030 / 0.015 |
+| The same on a 16,174-triangle stand-in mesh | 1.25 ms | 0.057 (0.981) | 1.06 times | 0.032 / 0.016 |
+| Packet-carried light on triangles | 0.20 ms | 0.137 (0.886) | 1.18 times | 0.082 / 0.039 |
+| Packets alone | 0.52 ms | 0.137 (0.886) | 1.18 times | 0.145 / 0.100 |
+
+- **Read together with the times.** The accurate triangle stack costs 2.10 / 2.29 ms (courtyard) and 2.03 /
+  2.16 ms (colonnade); on the stand-in mesh 1.77 / 1.97 and 1.64 / 1.77 ms. Packets alone cost 0.84 to 1.2
+  times the first and 1.0 to 1.4 times the second, with 5 to 7 times the picture error. Triangles with
+  packet-carried light cost 1.9 to 3.4 times less than the first and 1.7 to 2.8 times less than the second,
+  with about 2.6 times the picture error. The times in the table above are for the triangle stack as handed
+  off, whose bounce light is cheaper and worse.
+- **Limits of the reference.** It uses one colour per triangle and the same surface points and probe grid as
+  every stack, so it favours the triangle rows and is not a per-pixel path-traced picture. Removing the
+  brightness boost alone changes little on either side (0.113 to 0.103; 0.137 to 0.138).
+- **A version with moving parts and holes blown in the walls** ([`resonant/sponza-destruct.html`](resonant/sponza-destruct.html))
+  runs at 1.84 / 2.43 ms for packets alone and 1.18 / 1.77 ms for triangles with packet light. Its triangle
+  rows (2.75 to 4.19 ms) rebuild a tree over all 262,555 triangles every frame although only 288 triangles
+  move and the holes are cut per ray hit, which a fixed tree handles; so those rows overstate the triangle
+  cost and are not a comparison to quote. Accuracy was not measured on that page.
 
 What changed: packet size and density follow the size of the feature; edges get cuts taken from the source
 triangles; each screen tile keeps its packets in depth order so a pixel stops at the first surface (the

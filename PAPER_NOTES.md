@@ -1256,3 +1256,71 @@ traces the full mesh, not a simplified proxy; it is our surfel design with trian
 row 2 is not a method an engine would choose. Claim allowed: "with the same dynamic lighting on both sides, in WebGPU,
 packets alone cost 0.9 to 1.8 times a triangle renderer with software-traced bounce light; triangle visibility with
 packet-carried bounce light is the fastest stack measured". Not allowed: equal picture quality, or anything about native engines.
+
+## Path-traced reference, fairer triangle baselines, ball scene parity, destructible Sponza, 2026-12-26 (second agent's hand-offs 40 and 41; every harness re-run once by the orchestrator, who also ran three temporary variants; 1280 by 800 unless stated; timer step 0.066 ms)
+
+All of the second agent's figures reproduce (accuracy to four decimals, times within one or two timer steps). Default paths unchanged:
+`wild/balls.html` 16,384 bodies 11.67 ms twice, parity module not loaded; `sponza.html` packets alone 2.10 / 2.75 ms. No GPU or console errors.
+
+### Sponza bounce light against a path-traced reference
+Reference: 512 rays, 4 bounces from each of 7,340 surfels through the 262k-triangle BVH, exact sun and lantern shadows at every hit,
+plain albedo (no boost), split-half noise 0.005. Reference picture: that irradiance through the same probe grid onto the triangles
+with ray-traced lantern shadows, 320 x 200.
+
+| Bounce light | Bounce step ms | Surfel RMS | Pearson r | Mean ratio | p95 | Picture RMS courtyard / colonnade |
+|---|---:|---:|---:|---:|---:|---:|
+| 1a triangle BVH, as handed off | 0.85 | 0.1133 | 0.945 | 1.369 | 0.253 | 0.104 / 0.061 |
+| 1c 16,174-triangle proxy, as handed off | 0.52 to 0.59 | 0.1218 | 0.937 | 1.393 | 0.254 | 0.110 / 0.067 |
+| 1a with the 1.42 boost removed only (variant) | 0.85 | 0.1026 | 0.953 | 1.324 | 0.253 | 0.095 / 0.053 |
+| 1a with lanterns shadowed at bounce hits and no boost (variant) | 1.57 to 1.64 | 0.0509 | 0.984 | 1.046 | 0.046 | 0.030 / 0.015 |
+| 1c the same on the proxy (variant) | 1.25 | 0.0566 | 0.981 | 1.063 | 0.060 | 0.032 / 0.016 |
+| row 2 with that GI and ray-traced lantern shadows (variant) | 1.57 | 0.0509 | 0.984 | 1.046 | 0.046 | 0.005 / 0.004 |
+| packet surfel GI (hybrid picture) | 0.20 | 0.1370 | 0.886 | 1.182 | 0.191 | 0.082 / 0.039 |
+| packet surfel GI with the boost removed (variant) | 0.20 | 0.1375 | 0.883 | 1.158 | 0.198 | 0.084 / 0.040 |
+| packets alone (same GI, packet geometry) | 0.52 | 0.1370 | 0.886 | 1.182 | 0.191 | 0.145 / 0.100 |
+
+Totals of the corrected variant (courtyard 800p / 1080p; colonnade): 1a 2.10 / 2.29; 2.03 / 2.16. 1c 1.77 / 1.97; 1.64 / 1.77.
+1b 3.47 / 3.80; 3.54 / 3.54. Hybrid 0.79 / 1.18; 0.59 / 0.72. Packets 2.10 / 2.75; 1.70 / 2.10.
+Ratios: packets / 1a 0.84 to 1.20; packets / 1c 1.04 to 1.40; 1a / hybrid 1.9 to 3.4; 1c / hybrid 1.7 to 2.8.
+
+Findings: (1) the hand-off's statement that packet light beats the BVH light on picture error holds only against a BVH light that
+leaves lanterns unshadowed at bounce hits; with that corrected the triangle light is 2.7 times closer to the reference at the
+surfels and 2.6 to 2.7 times closer in the picture, for about twice the bounce cost. (2) The 1.42 boost is not the cause on either
+side. (3) The double-gamma fix did not close the gap between 1a and the hybrid: their picture difference is 0.145 / 0.073 after the
+fix (0.095 / 0.066 before, measured differently), and 0.083 / 0.040 against the corrected variant. (4) The reference shares one
+colour per triangle, the surfels and the probe grid with the triangle rows, so it favours them by an unknown amount; it is not a
+per-pixel path-traced picture. Not tried: shadowing lanterns at bounce hits from the existing dual-paraboloid maps, which should
+cost far less than rays.
+
+### Ball scene against a full triangle baseline (`wild/balls.html?triParity=1`, 1,024 lights, 3 rounds x 20 frames)
+Triangle side: frustum culling, three levels of detail (320 / 80 / 20 triangles at 14 and 5.5 pixels), per-frame vertex blend for
+morphing bodies, two-level BVH (static BLAS per shape, Morton LBVH TLAS rebuilt each frame, validity checked), analytic spheres
+in TLAS leaves, 2,048^2 soft shadow map, same emitter grid, bounce and reflections.
+
+| Bodies | Direct SM / tri LOD / tri raw | TLAS + morph | All lighting no physics SM / tri | With physics SM / tri | Tri / SM | VRAM SM / tri MB |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4,096 | 0.72 / 0.20 / 0.20 | 0.20 | 9.44 / 9.50 | 10.36 / 10.16 | 1.01 | 127 / 145 |
+| 16,384 | 1.25 / 0.33 / 0.46 | 0.20 | 10.55 / 11.01 | 12.45 / 12.78 | 1.04 | 134 / 157 |
+| 65,536 | 2.29 / 0.72 / 1.84 | 0.26 | 13.11 / 11.47 | 17.04 / 15.60 | 0.88 | 191 / 237 |
+| 131,072 | 3.08 / 1.18 / 3.67 | 0.39 | 14.35 / 11.67 | 21.96 / 19.14 | 0.81 | 315 / 391 |
+| 262,144 | 4.59 / 1.90 / 7.54 | 0.66 | 17.70 / 13.89 | 32.51 / 28.77 | 0.79 | 563 / 699 |
+
+Accuracy at 16,384 against the 64-ray reference (noise 0.0084): support maps 0.0237 (matte 0.034, mirror 0.029), triangles 0.0475
+(matte 0.060, mirror 0.086, emitter 0.049; 0.0408 on pixels where both show the same body), silhouette mismatch 1.1%.
+All-convex mix, no spheres (orchestrator's variant, 2 rounds): no physics SM / tri 14.55 / 14.03 at 16,384, 17.24 / 13.17 at 65,536,
+21.10 / 14.42 at 262,144; accuracy 0.0266 against 0.0505.
+This replaces the 2026-12-26 "equal work" table: the crossover near 100,000 bodies came from triangles without level of detail.
+Not read line by line: `wild/balls-tri-parity.js` is 2,951 lines; checked by its outputs, the TLAS validity flags and the picture
+score only. Not tried: a finer top level of detail, hardware instancing limits, a native engine.
+
+### Destructible Sponza (`resonant/sponza-destruct.html?bench=1`; 4 breach spheres, 6 moving parts of 288 triangles in all, 353,145 packets, 4,206 surfels)
+| Stack | Courtyard 800p / 1080p | Colonnade |
+|---|---:|---:|
+| Packets alone | 1.84 / 2.43 | 1.57 / 1.97 |
+| Triangles + packet surfel light | 1.18 / 1.77 | 0.92 / 1.38 |
+| Triangles + LBVH over 262,555 triangles rebuilt each frame | 3.80 / 4.19 | 3.67 / 3.93 |
+| Triangles + LBVH over the 16,462-triangle proxy rebuilt each frame | 2.75 / 3.21 | 2.62 / 2.95 |
+
+Reproduces. Not a fair comparison: breaches are cut per ray hit (`isPointBreached` in the trace), which a fixed SAH tree handles
+unchanged, and only 288 triangles move, which a two-level tree handles with a tiny rebuild. The full rebuild with a lower-quality
+tree is what raises the triangle bounce step to 1.6 to 2.4 ms. No accuracy score on this page. Showcase only.

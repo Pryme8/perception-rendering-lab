@@ -49,6 +49,7 @@
   <label>View<select id="viewMode">
     <option value="full" selected>Full dynamic lighting</option>
     <option value="tri">Plain triangles + shadow map (scale ref)</option>
+    <option value="triParity">Traditional tris + 2-level BVH + LOD (parity)</option>
   </select></label>
   <label class="check"><input type="checkbox" id="run" checked>Run physics + stir</label>
   <label class="check"><input type="checkbox" id="stir" checked>Continuous stir</label>
@@ -574,6 +575,7 @@ async function start() {
 
   // ---- Scene state & reset ----
   let nBodies = 16384, nEmit = 1024, HALF = 26.4, simTime = 0, shapeGroups = [], nMorph = 0, glowScale = 1;
+  let sceneVersion = 0, lastMorphIds = new Uint32Array(0), lastMorphSlotOf = new Int32Array(1024);
   const SUN_DIR = norm([0.48, 0.82, 0.34]);
   const SOFT_AMP = 0.055;
   const EMIT_SCALE = 1.65, BOUNCE_SCALE = 1.35;
@@ -595,6 +597,9 @@ async function start() {
 
     allocateFor(nBodies, Math.max(1, reqLights), reqGrid);
     if (lastMatTypes.length < nBodies) lastMatTypes = new Int8Array(nBodies);
+    if (lastMorphSlotOf.length < nBodies) lastMorphSlotOf = new Int32Array(nBodies);
+    lastMorphSlotOf.fill(-1, 0, nBodies);
+    const morphList = [];
     nEmit = reqLights;
     simTime = 0;
 
@@ -629,7 +634,7 @@ async function start() {
           layerB = isMorph ? (layer + 1 + (i % (SHAPE_NAMES.length - 1))) % SHAPE_NAMES.length : 0;
         }
       }
-      if (isMorph) nMorph++;
+      if (isMorph) { lastMorphSlotOf[i] = nMorph++; morphList.push(i); }
       const pKey = isMorph ? `m:${Math.min(layer, layerB)}:${Math.max(layer, layerB)}` : `s:${layer}`;
       let grp = byProxy.get(pKey);
       if (!grp) { grp = { proxy: getProxy(layer, layerB, isMorph), list: [] }; byProxy.set(pKey, grp); }
@@ -686,6 +691,8 @@ async function start() {
       matsData.set([emitCol[0], emitCol[1], emitCol[2], mirFlag, alb[0], alb[1], alb[2], rMax], i * 8);
     }
     nEmit = eCursor;
+    lastMorphIds = Uint32Array.from(morphList);
+    sceneVersion++;
 
     const ids = new Uint32Array(nBodies);
     shapeGroups = [];
@@ -954,6 +961,32 @@ async function start() {
     rp.drawIndexed(TRI_F * 3, nBodies); rp.end();
   }
 
+  // ---- Lazy loader for wild/balls-tri-parity.js (zero cost on default / ?optBench=1 / ?workCount=1) ----
+  let triParityEng = null, triParityPromise = null;
+  function ensureTriParity() {
+    if (triParityEng) return Promise.resolve(triParityEng);
+    if (!triParityPromise) {
+      triParityPromise = import('./balls-tri-parity.js').then(m => m.createTriParityEngine({
+        device, format, stamps, timeBatch, tsPass,
+        SHAPE_NAMES, sampleMap, SUN_DIR, SOFT_AMP,
+        ubo, physCnts, coarseBuf,
+        getState: () => ({
+          nBodies, nEmit, nMorph, curGridG, HALF, simTime, dynVramMB, sceneVersion,
+          lastMorphIds, lastMorphSlotOf, lastMatTypes,
+          pbo, physBodies, matBuf, emitGridBuf, emitCellsBuf,
+          gridCellsBuf, gridIdxBuf, gridPosRBuf, bodyRadBuf,
+          gbPos, depthView, gbPosView, gbNormView, directView, emitView, bounceView, reflView, tW, tH,
+          bouncePipe, bgBounce, bgComp, compPipe, compRgbaPipe,
+        }),
+        setSimTime: t => { simTime = t; },
+        resetScene, ensureTargets, cameraBasis, writeMainUbo, copyGridMetaToUbo,
+        encodePhysics, encodeGridSyncOnly, encodeDirect, encodeEmitted, encodeBounced, encodeReflectAndComp, encodePlainTri,
+        slowRefPipe, getBaseRes, physMaps,
+      })).then(eng => (triParityEng = eng));
+    }
+    return triParityPromise;
+  }
+
   function renderLive(doStep) {
     const w = Math.max(1, Math.round(innerWidth * Math.min(devicePixelRatio, 1.5)));
     const h = Math.max(1, Math.round(innerHeight * Math.min(devicePixelRatio, 1.5)));
@@ -965,8 +998,16 @@ async function start() {
     writeMainUbo(w, h, flags, shOn, panelShift);
     const enc = device.createCommandEncoder();
     if (doStep) encodePhysics(enc, 2, $('stir').checked ? 3.8 : 0);
-    if ($('viewMode').value === 'tri') {
+    const vm = $('viewMode').value;
+    if (vm === 'tri') {
       encodePlainTri(enc, ctx.getCurrentTexture().createView(), w, h, panelShift);
+    } else if (vm === 'triParity') {
+      if (triParityEng) {
+        triParityEng.encodeLiveFrame(enc, ctx.getCurrentTexture().createView(), w, h, shOn, false);
+      } else {
+        ensureTriParity().catch(e => fail('triParity load error: ' + (e?.stack || e)));
+        encodePlainTri(enc, ctx.getCurrentTexture().createView(), w, h, panelShift);
+      }
     } else {
       encodeDirect(enc, w, h, shOn);
       encodeEmitted(enc);
@@ -1623,7 +1664,9 @@ async function start() {
     renderLive($('run').checked);
     if (ms > statAt) {
       statAt = ms + 400;
-      $('stats').textContent = `${Math.round(1000 / avg)} fps | ${nBodies.toLocaleString()} bodies (${nEmit.toLocaleString()} lights, ${nMorph.toLocaleString()} morph)\n${curGridG}³ grid + 16×2×16 far lights | ${curShG}² sh | ${dynVramMB} MB`;
+      const vm = $('viewMode').value;
+      const extra = vm === 'triParity' ? `\nTri+2-Level BVH+LOD parity (software RT) | +${triParityEng?.getVramInfo?.().triExtraTotalMB ?? '…'} MB` : '';
+      $('stats').textContent = `${Math.round(1000 / avg)} fps | ${nBodies.toLocaleString()} bodies (${nEmit.toLocaleString()} lights, ${nMorph.toLocaleString()} morph)\n${curGridG}³ grid + 16×2×16 far lights | ${curShG}² sh | ${dynVramMB} MB${extra}`;
     }
   }
   const quiet = fn => async (...a) => { busy = true; try { return await fn(...a); } finally { busy = false; } };
@@ -1724,10 +1767,21 @@ async function start() {
     return out;
   }
 
+  async function triParityBench(opts = {}, onProg = null) {
+    const eng = await ensureTriParity();
+    return eng.runTriParityBench(opts, onProg);
+  }
+  async function triParityAccuracy(cnt = 16384, w = 1280, h = 800, samples = 64, stride = 4, onProg = null) {
+    const eng = await ensureTriParity();
+    return eng.runTriParityAccuracy(cnt, w, h, samples, stride, onProg);
+  }
+
   window.balls = {
     benchOne: quiet(benchOne),
     scaleBench: quiet(scaleBench),
     optBench: quiet(optBench),
+    triParityBench: quiet(triParityBench),
+    triParityAccuracy: quiet(triParityAccuracy),
     measureWork: quiet(measureWork),
     accuracy: quiet(accuracy),
     stability: quiet(stability),
@@ -1737,7 +1791,27 @@ async function start() {
   };
   requestAnimationFrame(loop);
 
-  if (q.get('optBench') === '1') {
+  if (q.get('triParity') === '1') {
+    const pre = document.createElement('pre'); pre.id = 'ballsOut';
+    pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:66vw;max-height:92vh;overflow:auto;background:#111e;color:#9f9;padding:10px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
+    pre.textContent = 'Running ?triParity=1 (Support Maps vs Traditional Tris+2-Level BVH+LOD crossover sweep + 16k 64-ray accuracy)…';
+    document.body.appendChild(pre);
+    setTimeout(async () => {
+      try {
+        $('run').checked = false;
+        const customCounts = q.has('counts') ? q.get('counts').split(',').map(x => Math.round(+x)).filter(x => x >= 16) : undefined;
+        const rounds = q.has('rounds') ? Math.max(1, Math.round(+q.get('rounds'))) : 3;
+        const frames = q.has('frames') ? Math.max(4, Math.round(+q.get('frames'))) : 20;
+        const runAcc = q.get('acc') !== '0';
+        const out = await window.balls.triParityBench({ ...(customCounts ? { counts: customCounts } : {}), rounds, frames, accuracy: runAcc }, m => { pre.textContent = m; });
+        pre.textContent = JSON.stringify(out, null, 2);
+        pre.dataset.done = '1';
+      } catch (err) {
+        pre.textContent = 'ERROR: ' + (err?.stack || err);
+        console.error(err);
+      }
+    }, 200);
+  } else if (q.get('optBench') === '1') {
     const pre = document.createElement('pre'); pre.id = 'ballsOut';
     pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:66vw;max-height:92vh;overflow:auto;background:#111e;color:#9f9;padding:10px;font:11px/1.3 monospace;white-space:pre-wrap;z-index:99';
     pre.textContent = 'Running ?optBench=1 (16k & 262k timings + measureWork + 16k accuracy)…'; document.body.appendChild(pre);

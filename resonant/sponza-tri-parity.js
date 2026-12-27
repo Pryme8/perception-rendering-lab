@@ -1,9 +1,11 @@
 // Apples-to-apples Traditional Triangle Feature-Parity Module for Sponza:
-//   1. Fast 8-bin SAH BVH2 builder over all 262,267 triangles (32 B nodes, 64 B pre-swizzled Moller-Trumbore tris)
-//   2. 6 x 512^2 Dual-Paraboloid hardware depth shadow maps for 3 dynamic swinging lanterns
-//   3. O(1) 32x16x24 x 6-face Ambient-Cube probe bake from the 7,340-surfel GI grid (DDGI-style O(1) lookup)
-//   4. SAH Triangle BVH Multi-Bounce GI (exact same 7,340 surfels x 32 hemisphere rays/frame as wave-packet GI)
-//   5. Full-feature Triangle fragment shaders: DP-shadowed+GI, BVH-shadowed+GI, and Hybrid (Tris + Surfel GI + DDA)
+//   1. Fast 8-bin SAH BVH2 builder over 262,267 triangles or simplified ~15k proxy (32 B nodes, 64 B tris)
+//   2. Spatial vertex-clustering mesh simplifier (zero deps, preserves linear albedo + watertight corners)
+//   3. 6 x 512^2 Dual-Paraboloid hardware depth shadow maps for 3 dynamic swinging lanterns
+//   4. O(1) 32x16x24 x 6-face Ambient-Cube probe bake from the 7,340-surfel GI grid (DDGI-style O(1) lookup)
+//   5. SAH Triangle BVH Multi-Bounce GI (exact same 7,340 surfels x 32 hemisphere rays/frame as wave-packet GI)
+//   6. Multi-Bounce Path-Traced Ground-Truth Reference at the 7,340 GI surfels (512 stratified rays x 4 bounces)
+//   7. Full-feature Triangle fragment shaders: DP-shadowed+GI, BVH-shadowed+GI, and Hybrid (Tris + Surfel GI + DDA)
 
 // Zero external shader imports — self-contained acesTonemap helper matching sponza-shaders.js
 const PARITY_ACES = /* wgsl */`
@@ -13,11 +15,213 @@ fn acesTonemap(x: vec3f) -> vec3f {
 }
 `;
 
+// ============================================================ Spatial Vertex-Clustering Mesh Simplifier (Zero Deps)
+// Generates a watertight ~10k-20k triangle GI proxy from Sponza's 262,267 triangles, preserving area-weighted linear albedo & doubleSided flags.
+export function simplifySoupVertexCluster(soup, sampleAlbedoFn, opts = {}) {
+  const t0 = performance.now();
+  const targetTris = opts.targetTris ?? 15000;
+  const minTris = opts.minTris ?? 10000;
+  const maxTris = opts.maxTris ?? 20000;
+  const nT = soup.nT;
+  const pos = soup.pos, uv = soup.uv, texOf = soup.texOf, flagsOf = soup.flagsOf, tintOf = soup.tintOf;
+  const bMin = soup.bMin || [-20, -2, -12], bMax = soup.bMax || [20, 16, 12];
+
+  // Precompute per-triangle area, area-weighted normal, & linear albedo once
+  const triArea = new Float32Array(nT);
+  const triNor = new Float32Array(nT * 3);
+  const triCol = new Float32Array(nT * 3);
+  const colTmp = [0.7, 0.7, 0.7];
+  for (let i = 0; i < nT; i++) {
+    const p = i * 9;
+    const e1x = pos[p + 3] - pos[p], e1y = pos[p + 4] - pos[p + 1], e1z = pos[p + 5] - pos[p + 2];
+    const e2x = pos[p + 6] - pos[p], e2y = pos[p + 7] - pos[p + 1], e2z = pos[p + 8] - pos[p + 2];
+    const cx = e1y * e2z - e1z * e2y, cy = e1z * e2x - e1x * e2z, cz = e1x * e2y - e1y * e2x;
+    triArea[i] = Math.hypot(cx, cy, cz) * 0.5;
+    triNor[i * 3] = cx * 0.5; triNor[i * 3 + 1] = cy * 0.5; triNor[i * 3 + 2] = cz * 0.5;
+    if (soup.col) {
+      triCol[i * 3] = soup.col[i * 3]; triCol[i * 3 + 1] = soup.col[i * 3 + 1]; triCol[i * 3 + 2] = soup.col[i * 3 + 2];
+    } else if (sampleAlbedoFn) {
+      const uo = i * 6;
+      const tu = (uv[uo] + uv[uo + 2] + uv[uo + 4]) / 3;
+      const tv = (uv[uo + 1] + uv[uo + 3] + uv[uo + 5]) / 3;
+      sampleAlbedoFn(texOf[i], tu, tv, tintOf[i * 3], tintOf[i * 3 + 1], tintOf[i * 3 + 2], colTmp);
+      triCol[i * 3] = colTmp[0]; triCol[i * 3 + 1] = colTmp[1]; triCol[i * 3 + 2] = colTmp[2];
+    } else {
+      triCol[i * 3] = 0.72; triCol[i * 3 + 1] = 0.72; triCol[i * 3 + 2] = 0.72;
+    }
+  }
+
+  const VCAP = 131072, VMASK = VCAP - 1;
+  const vHead = new Int32Array(VCAP);
+  const TCAP = 131072, TMASK = TCAP - 1;
+  const tHead = new Int32Array(TCAP);
+
+  const clusterAt = (cellSize) => {
+    const inv = 1 / cellSize;
+    vHead.fill(-1);
+    let vCap = 32768;
+    let vkx = new Int32Array(vCap), vky = new Int32Array(vCap), vkz = new Int32Array(vCap), vNext = new Int32Array(vCap);
+    let vsx = new Float64Array(vCap), vsy = new Float64Array(vCap), vsz = new Float64Array(vCap), vsw = new Float64Array(vCap);
+    let nV = 0;
+
+    const getCluster = (x, y, z, w) => {
+      const ix = Math.floor((x - bMin[0]) * inv) | 0;
+      const iy = Math.floor((y - bMin[1]) * inv) | 0;
+      const iz = Math.floor((z - bMin[2]) * inv) | 0;
+      const h = ((Math.imul(ix, 73856093) ^ Math.imul(iy, 19349663) ^ Math.imul(iz, 83492791)) >>> 0) & VMASK;
+      for (let id = vHead[h]; id >= 0; id = vNext[id]) {
+        if (vkx[id] === ix && vky[id] === iy && vkz[id] === iz) {
+          vsx[id] += x * w; vsy[id] += y * w; vsz[id] += z * w; vsw[id] += w;
+          return id;
+        }
+      }
+      if (nV >= vCap) {
+        const nc = vCap * 2;
+        const gI = a => { const b = new Int32Array(nc); b.set(a); return b; };
+        const gF = a => { const b = new Float64Array(nc); b.set(a); return b; };
+        vkx = gI(vkx); vky = gI(vky); vkz = gI(vkz); vNext = gI(vNext);
+        vsx = gF(vsx); vsy = gF(vsy); vsz = gF(vsz); vsw = gF(vsw);
+        vCap = nc;
+      }
+      const id = nV++;
+      vkx[id] = ix; vky[id] = iy; vkz[id] = iz;
+      vsx[id] = x * w; vsy[id] = y * w; vsz[id] = z * w; vsw[id] = w;
+      vNext[id] = vHead[h]; vHead[h] = id;
+      return id;
+    };
+
+    const triC0 = new Int32Array(nT), triC1 = new Int32Array(nT), triC2 = new Int32Array(nT);
+    for (let i = 0; i < nT; i++) {
+      const p = i * 9;
+      const w = Math.max(triArea[i], 1e-6);
+      triC0[i] = getCluster(pos[p], pos[p + 1], pos[p + 2], w);
+      triC1[i] = getCluster(pos[p + 3], pos[p + 4], pos[p + 5], w);
+      triC2[i] = getCluster(pos[p + 6], pos[p + 7], pos[p + 8], w);
+    }
+
+    const vx = new Float32Array(nV), vy = new Float32Array(nV), vz = new Float32Array(nV);
+    for (let i = 0; i < nV; i++) {
+      const iw = 1 / Math.max(vsw[i], 1e-12);
+      vx[i] = vsx[i] * iw; vy[i] = vsy[i] * iw; vz[i] = vsz[i] * iw;
+    }
+
+    // Deduplicate surviving cluster triangles (by unordered vertex triple) & area-weight albedo + orientation
+    tHead.fill(-1);
+    let tCap = 32768;
+    let ka = new Int32Array(tCap), kb = new Int32Array(tCap), kc = new Int32Array(tCap), tNext = new Int32Array(tCap);
+    let o0 = new Int32Array(tCap), o1 = new Int32Array(tCap), o2 = new Int32Array(tCap);
+    let bestA = new Float32Array(tCap), sumA = new Float32Array(tCap);
+    let cr = new Float32Array(tCap), cg = new Float32Array(tCap), cb = new Float32Array(tCap);
+    let snx = new Float32Array(tCap), sny = new Float32Array(tCap), snz = new Float32Array(tCap);
+    let fl = new Uint8Array(tCap);
+    let nOut = 0;
+
+    for (let i = 0; i < nT; i++) {
+      const c0 = triC0[i], c1 = triC1[i], c2 = triC2[i];
+      if (c0 === c1 || c1 === c2 || c2 === c0) continue;
+      let a = c0, b = c1, c = c2;
+      if (a > b) { const t = a; a = b; b = t; }
+      if (b > c) { const t = b; b = c; c = t; }
+      if (a > b) { const t = a; a = b; b = t; }
+      const h = ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) >>> 0) & TMASK;
+      let found = -1;
+      for (let id = tHead[h]; id >= 0; id = tNext[id]) {
+        if (ka[id] === a && kb[id] === b && kc[id] === c) { found = id; break; }
+      }
+      const w = Math.max(triArea[i], 1e-6);
+      const cOff = i * 3;
+      if (found >= 0) {
+        sumA[found] += w;
+        cr[found] += triCol[cOff] * w; cg[found] += triCol[cOff + 1] * w; cb[found] += triCol[cOff + 2] * w;
+        snx[found] += triNor[cOff]; sny[found] += triNor[cOff + 1]; snz[found] += triNor[cOff + 2];
+        // If opposite winding meets same triple, mark doubleSided so both sides light cleanly
+        const sameWind = (o0[found] === c0 && o1[found] === c1) || (o0[found] === c1 && o1[found] === c2) || (o0[found] === c2 && o1[found] === c0);
+        if (!sameWind) fl[found] |= 1;
+        fl[found] |= (flagsOf[i] & 1);
+        if (w > bestA[found]) { bestA[found] = w; o0[found] = c0; o1[found] = c1; o2[found] = c2; }
+      } else {
+        if (nOut >= tCap) {
+          const nc = tCap * 2;
+          const gI = x => { const y = new Int32Array(nc); y.set(x); return y; };
+          const gF = x => { const y = new Float32Array(nc); y.set(x); return y; };
+          const gU = x => { const y = new Uint8Array(nc); y.set(x); return y; };
+          ka = gI(ka); kb = gI(kb); kc = gI(kc); tNext = gI(tNext);
+          o0 = gI(o0); o1 = gI(o1); o2 = gI(o2);
+          bestA = gF(bestA); sumA = gF(sumA); cr = gF(cr); cg = gF(cg); cb = gF(cb);
+          snx = gF(snx); sny = gF(sny); snz = gF(snz); fl = gU(fl);
+          tCap = nc;
+        }
+        const id = nOut++;
+        ka[id] = a; kb[id] = b; kc[id] = c;
+        o0[id] = c0; o1[id] = c1; o2[id] = c2;
+        bestA[id] = w; sumA[id] = w;
+        cr[id] = triCol[cOff] * w; cg[id] = triCol[cOff + 1] * w; cb[id] = triCol[cOff + 2] * w;
+        snx[id] = triNor[cOff]; sny[id] = triNor[cOff + 1]; snz[id] = triNor[cOff + 2];
+        fl[id] = flagsOf[i] & 1;
+        tNext[id] = tHead[h]; tHead[h] = id;
+      }
+    }
+
+    const outPos = new Float32Array(nOut * 9);
+    const outCol = new Float32Array(nOut * 3);
+    const outFlags = new Uint8Array(nOut);
+    let kept = 0;
+    for (let i = 0; i < nOut; i++) {
+      let i0 = o0[i], i1 = o1[i], i2 = o2[i];
+      const ax = vx[i0], ay = vy[i0], az = vz[i0];
+      let bx = vx[i1], by = vy[i1], bz = vz[i1];
+      let cx = vx[i2], cy = vy[i2], cz = vz[i2];
+      const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+      const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+      const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+      if (nx * nx + ny * ny + nz * nz < 1e-12) continue;
+      // Preserve area-weighted source surface facing if centroid shift inverted the triangle winding
+      if (!(fl[i] & 1) && (nx * snx[i] + ny * sny[i] + nz * snz[i]) < 0) {
+        const tx = bx, ty = by, tz = bz;
+        bx = cx; by = cy; bz = cz;
+        cx = tx; cy = ty; cz = tz;
+      }
+      const p = kept * 9, co = kept * 3, invW = 1 / Math.max(sumA[i], 1e-12);
+      outPos[p] = ax; outPos[p + 1] = ay; outPos[p + 2] = az;
+      outPos[p + 3] = bx; outPos[p + 4] = by; outPos[p + 5] = bz;
+      outPos[p + 6] = cx; outPos[p + 7] = cy; outPos[p + 8] = cz;
+      outCol[co] = cr[i] * invW; outCol[co + 1] = cg[i] * invW; outCol[co + 2] = cb[i] * invW;
+      outFlags[kept] = fl[i];
+      kept++;
+    }
+    return {
+      nT: kept, nClusters: nV, cellSize,
+      pos: outPos.subarray(0, kept * 9),
+      col: outCol.subarray(0, kept * 3),
+      flagsOf: outFlags.subarray(0, kept),
+      bMin, bMax,
+    };
+  };
+
+  let cellSize = opts.cellSize ?? 0.24;
+  let res = clusterAt(cellSize);
+  if (opts.cellSize == null) {
+    for (let it = 0; it < 4 && (res.nT < minTris || res.nT > maxTris); it++) {
+      const ratio = Math.max(0.25, Math.min(4.0, res.nT / targetTris));
+      cellSize *= Math.pow(ratio, 0.55);
+      res = clusterAt(cellSize);
+    }
+  }
+  res.buildMs = Math.round(performance.now() - t0);
+  return res;
+}
+
 // ============================================================ 8-Bin SAH BVH2 Builder (CPU, lazy)
 export function buildTriangleSahBvh(soup, sampleAlbedoFn) {
   const t0 = performance.now();
   const nT = soup.nT;
-  const pos = soup.pos, uv = soup.uv, texOf = soup.texOf, flagsOf = soup.flagsOf, tintOf = soup.tintOf;
+  if (nT <= 0) {
+    const emptyNode = new Float32Array(8);
+    emptyNode[0] = 1e9; emptyNode[1] = 1e9; emptyNode[2] = 1e9;
+    emptyNode[4] = -1e9; emptyNode[5] = -1e9; emptyNode[6] = -1e9;
+    return { nodeData: emptyNode, triData: new Float32Array(16), nodeCount: 1, leafCount: 1, maxDepth: 0, buildMs: 0, bytes: 96 };
+  }
+  const pos = soup.pos, uv = soup.uv, texOf = soup.texOf, flagsOf = soup.flagsOf, tintOf = soup.tintOf, preCol = soup.col || null;
 
   // Precompute per-triangle AABB + centroid
   const tMinX = new Float32Array(nT), tMinY = new Float32Array(nT), tMinZ = new Float32Array(nT);
@@ -208,9 +412,15 @@ export function buildTriangleSahBvh(soup, sampleAlbedoFn) {
     let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
     const nl = Math.hypot(nx, ny, nz) || 1;
     nx /= nl; ny /= nl; nz /= nl;
-    const tu = (uv[uo] + uv[uo + 2] + uv[uo + 4]) / 3;
-    const tv = (uv[uo + 1] + uv[uo + 3] + uv[uo + 5]) / 3;
-    sampleAlbedoFn(texOf[ti], tu, tv, tintOf[ti * 3], tintOf[ti * 3 + 1], tintOf[ti * 3 + 2], colOut);
+    if (preCol) {
+      colOut[0] = preCol[ti * 3]; colOut[1] = preCol[ti * 3 + 1]; colOut[2] = preCol[ti * 3 + 2];
+    } else if (sampleAlbedoFn) {
+      const tu = (uv[uo] + uv[uo + 2] + uv[uo + 4]) / 3;
+      const tv = (uv[uo + 1] + uv[uo + 3] + uv[uo + 5]) / 3;
+      sampleAlbedoFn(texOf[ti], tu, tv, tintOf[ti * 3], tintOf[ti * 3 + 1], tintOf[ti * 3 + 2], colOut);
+    } else {
+      colOut[0] = 0.72; colOut[1] = 0.72; colOut[2] = 0.72;
+    }
     triBuf[o]      = ax;  triBuf[o + 1]  = ay;  triBuf[o + 2]  = az;  triBuf[o + 3]  = nx;
     triBuf[o + 4]  = e1x; triBuf[o + 5]  = e1y; triBuf[o + 6]  = e1z; triBuf[o + 7]  = ny;
     triBuf[o + 8]  = e2x; triBuf[o + 9]  = e2y; triBuf[o + 10] = e2z; triBuf[o + 11] = nz;
@@ -250,6 +460,7 @@ struct BvhHit {
 };
 
 fn slabHit(bmin: vec3f, bmax: vec3f, ro: vec3f, invD: vec3f, tMax: f32) -> f32 {
+  if (bmin.x > bmax.x) { return 1e30; }
   let t0 = (bmin - ro) * invD;
   let t1 = (bmax - ro) * invD;
   let tlo = min(t0, t1);
@@ -660,6 +871,156 @@ fn csGiBounceBvh(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id
     let alpha = gu.cfg.z;
     let prev = giIrradPrev[i].rgb;
     giIrradOut[i] = vec4f(mix(prev, sampleIrrad, alpha), 1.0);
+  }
+}
+`;
+
+// ============================================================ 3b. Multi-Bounce Path-Traced GI Ground-Truth Reference
+// Runs multi-pass stratified cosine-weighted 4-bounce path tracing at all NK surfels over the exact 262k SAH BVH,
+// with exact BVH shadow rays for the sun AND all 3 lanterns at every bounce hit (zero shadow-map or probe-grid bias).
+// 4 storage buffers total (<= 10).
+export const SHADER_SPONZA_GI_PT_REF = BVH_WGSL + /* wgsl */`
+struct GiSurfel { p_r: vec4f, n_ds: vec4f, alb_p: vec4f };
+struct GiU {
+  info: vec4f, cfg: vec4f, sunDir_int: vec4f, sunCol_bias: vec4f,
+  shOrigin: vec4f, shRight: vec4f, shUp: vec4f, shFwd: vec4f,
+  lan0Pos: vec4f, lan0Col: vec4f, lan1Pos: vec4f, lan1Col: vec4f, lan2Pos: vec4f, lan2Col: vec4f,
+  gridMin: vec4f, gridInv: vec4f, gridDim: vec4f,
+};
+
+fn ptHash(n: u32) -> f32 {
+  var x = n * 747796405u + 2891336453u;
+  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+  x = (x >> 22u) ^ x;
+  return f32(x) * (1.0 / 4294967296.0);
+}
+
+fn ptSky(d: vec3f) -> vec3f {
+  let y = clamp(d.y, -0.2, 1.0);
+  return mix(vec3f(0.56, 0.68, 0.86), vec3f(0.18, 0.42, 0.85), pow(max(y, 0.0), 0.55));
+}
+
+@group(0) @binding(0) var<uniform> gu: GiU;
+@group(0) @binding(1) var<storage, read> surfels: array<GiSurfel>;
+@group(0) @binding(2) var<storage, read> bvhNodes: array<BvhNode>;
+@group(0) @binding(3) var<storage, read> bvhTris: array<BvhTri>;
+@group(0) @binding(4) var<storage, read_write> ptAccum: array<vec4f>;
+
+fn ptLanternExact(p: vec3f, n: vec3f, lPos: vec4f, lCol: vec4f) -> vec3f {
+  if (lPos.w <= 0.0) { return vec3f(0.0); }
+  let toL = lPos.xyz - p;
+  let d2 = dot(toL, toL);
+  if (d2 > 144.0) { return vec3f(0.0); }
+  let d = sqrt(max(d2, 0.04));
+  let rd = toL / d;
+  let ndl = max(dot(n, rd), 0.0);
+  if (ndl <= 0.0) { return vec3f(0.0); }
+  if (d > 0.20) {
+    let occ = traceTriBvhAny(p + n * 0.03, rd, 0.015, d - 0.12, &bvhNodes, &bvhTris);
+    if (occ) { return vec3f(0.0); }
+  }
+  return lCol.rgb * (ndl / (0.65 + d2 * lCol.w));
+}
+
+fn ptSampleHemi(n: vec3f, u1: f32, phi: f32) -> vec3f {
+  let upRef = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(n.x) > 0.9);
+  let ex = normalize(cross(n, upRef));
+  let ey = cross(n, ex);
+  let sinT = sqrt(clamp(u1, 0.0, 1.0));
+  let cosT = sqrt(max(1.0 - u1, 0.0));
+  return normalize((ex * cos(phi) + ey * sin(phi)) * sinT + n * cosT);
+}
+
+var<workgroup> shSumPt: array<vec3f, 32>;
+
+@compute @workgroup_size(32)
+fn csGiPtRef(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+  let i = wid.x;
+  let r = lid.x;
+  if (i >= u32(gu.info.x)) { return; }
+  let s = surfels[i];
+  let passIdx = u32(gu.info.w + 0.5);
+  let totalPasses = max(u32(gu.gridDim.w + 0.5), 2u);
+  // Stratify each half (passes 0..totalPasses/2-1 vs totalPasses/2..totalPasses-1) independently across the FULL hemisphere
+  // as a 2D jittered (phi, u1) grid (16x16 = 256 strata per half when totalPasses=16) so split-half SE is exact & unbiased.
+  let halfPasses = max(totalPasses >> 1u, 1u);
+  let halfIdx = select(0u, 1u, passIdx >= halfPasses);
+  let localPass = select(passIdx, passIdx - halfPasses, halfIdx == 1u);
+  let localRay = localPass * 32u + r;
+  let raysPerHalf = halfPasses * 32u;
+  let gridCols = 16u;
+  let gridRows = max(raysPerHalf / gridCols, 1u);
+  let gx = localRay % gridCols;
+  let gy = min(localRay / gridCols, gridRows - 1u);
+  let strata = passIdx * 32u + r;
+
+  let h0 = ptHash(i * 1973u + halfIdx * 99991u + localRay * 26699u + 17u);
+  let h1 = ptHash(i * 7919u + halfIdx * 131071u + localRay * 104729u + 31u);
+  let u1 = clamp((f32(gy) + h0) / f32(gridRows), 0.0005, 0.9995);
+  let phi = 6.2831853 * ((f32(gx) + h1) / f32(gridCols));
+
+  var ro = s.p_r.xyz + s.n_ds.xyz * 0.04;
+  var rd = ptSampleHemi(s.n_ds.xyz, u1, phi);
+  var thr = vec3f(1.0);
+  var pathIrrad = vec3f(0.0);
+
+  for (var bounce = 0u; bounce < 4u; bounce++) {
+    let hit = traceTriBvh(ro, rd, 0.015, 45.0, &bvhNodes, &bvhTris);
+    if (hit.triIdx < 0) {
+      pathIrrad += thr * ptSky(rd) * gu.cfg.x;
+      break;
+    }
+    if (hit.back != 0u) { break; }
+    let tr = bvhTris[u32(hit.triIdx)];
+    let hp = ro + rd * hit.t;
+    var hn = vec3f(tr.v0_nx.w, tr.e1_ny.w, tr.e2_nz.w);
+    if (dot(hn, rd) > 0.0) { hn = -hn; }
+    let alb = tr.col_fl.rgb;
+
+    var dirIrr = vec3f(0.0);
+    let ndlSun = max(dot(hn, gu.sunDir_int.xyz), 0.0);
+    if (ndlSun > 0.0) {
+      var sunOcc = false;
+      if (gu.cfg.w > 0.5) {
+        sunOcc = traceTriBvhAny(hp + hn * 0.03, gu.sunDir_int.xyz, 0.015, 50.0, &bvhNodes, &bvhTris);
+      }
+      if (!sunOcc) {
+        dirIrr += gu.sunCol_bias.rgb * (gu.sunDir_int.w * ndlSun);
+      }
+    }
+    dirIrr += ptLanternExact(hp, hn, gu.lan0Pos, gu.lan0Col);
+    dirIrr += ptLanternExact(hp, hn, gu.lan1Pos, gu.lan1Col);
+    dirIrr += ptLanternExact(hp, hn, gu.lan2Pos, gu.lan2Col);
+
+    pathIrrad += thr * alb * dirIrr;
+    thr *= min(alb, vec3f(0.94));
+    if (max(thr.r, max(thr.g, thr.b)) < 1e-4 || bounce == 3u) { break; }
+
+    let hb0 = ptHash(i * 4999u + strata * 13007u + (bounce + 1u) * 8191u);
+    let hb1 = ptHash(i * 6571u + strata * 19997u + (bounce + 1u) * 16381u);
+    rd = ptSampleHemi(hn, clamp(hb0, 0.0005, 0.9995), 6.2831853 * hb1);
+    ro = hp + hn * 0.03;
+  }
+
+  shSumPt[r] = pathIrrad;
+  workgroupBarrier();
+  if (r < 16u) { shSumPt[r] += shSumPt[r + 16u]; }
+  workgroupBarrier();
+  if (r < 8u)  { shSumPt[r] += shSumPt[r + 8u]; }
+  workgroupBarrier();
+  if (r < 4u)  { shSumPt[r] += shSumPt[r + 4u]; }
+  workgroupBarrier();
+  if (r < 2u)  { shSumPt[r] += shSumPt[r + 2u]; }
+  workgroupBarrier();
+  if (r == 0u) {
+    let passMean = (shSumPt[0] + shSumPt[1]) * (1.0 / 32.0);
+    if (passIdx == 0u) {
+      ptAccum[i] = vec4f(passMean, 1.0);
+    } else {
+      let prev = ptAccum[i];
+      let cnt = prev.w + 1.0;
+      ptAccum[i] = vec4f(mix(prev.rgb, passMean, 1.0 / cnt), cnt);
+    }
   }
 }
 `;
