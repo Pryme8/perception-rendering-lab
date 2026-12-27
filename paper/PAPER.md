@@ -619,6 +619,13 @@ primitives at 1280 by 800, about four to a pixel (3.4 million when the triangles
 1080p (`native/dxr_crossover/`). Neither side has level of detail, and the effect is the known one behind
 compute-shader point rendering and software rasterisation of very small triangles.
 
+**A smaller packet** (`native/packet_format/`). The packet of the Sponza page takes 176 bytes, much of it unused or
+derivable. Quantised to 32 bytes (positions to 0.45 mm, normals to 22 bits, uv coordinates inside a shared table of
+rectangles) the scene falls from 61.1 to 11.4 MB. Agreement with the triangle picture is unchanged on five views to
+0.03 points, 0.05% to 0.18% of pixels differ by more than 10/255 on two views, and the native renderer decodes the
+buffer at no measurable cost (1.29 ms in the courtyard with either). At 19 bytes agreement drops by up to 0.6 points.
+The triangle mesh quantised in the same way takes 4.65 MB, so packets are not a compact form of a mesh.
+
 ## 3. Light gathered by the packets
 
 Direct light and shadows are per pixel. Everything else (sky, bounces, light from glowing objects) is
@@ -1235,6 +1242,33 @@ less than one ray blended over frames with a history clamp and a denoiser, at ab
 error. When only the camera turns, the blended ray without a denoiser has lower error than cones (0.021
 against 0.030). On 65,536 bodies seen from close the two are level on flicker and cones have twice the
 error. Rays at half resolution are a missing baseline. Voxel cone tracing is an established method.
+
+**The same kind of body in ray-tracing hardware** (`native/dxr_support/`, main session). DirectX 12 lets a program
+give the hardware a box and answer the hit itself. Here each body is one box and the answer is the
+support-function search; the baseline samples the same function into meshes, rewrites every vertex and refits the
+tree each frame. Settings: RTX 5080, DirectX 12 with inline ray queries, 1280 by 800, three rays a pixel at most (camera, sun shadow, one random
+bounce), all from the same ray lists; median of 24 moving frames; the timed frame holds the geometry update, the tree update and the
+trace. Every body has its own eight-parameter shape that changes every frame. "Wide" sees the whole crowd, "close" stands in front of it.
+
+| | 4,096 wide / close | 16,384 wide / close | 65,536 wide / close | Depth error at 16,384 | Normal error | Memory at 16,384 |
+|---|---:|---:|---:|---:|---:|---:|
+| Support maps, medium search | 1.08 / 0.94 | 1.21 / 1.03 | 1.45 / 1.19 | 2.8 / 2.9 mm | 1.6 / 1.6 deg | 5 / 5 MB |
+| Support maps, fine search | 1.32 / 1.15 | 1.49 / 1.26 | 1.76 / 1.43 | 0.5 / 0.6 mm | 0.2 / 0.2 deg | 5 / 5 MB |
+| Triangles by size, one pixel | 0.70 / 1.07 | 0.87 / 1.89 | 1.48 / 2.91 | 24.1 / 9.0 mm | 4.8 / 1.3 deg | 152 / 437 MB |
+| Triangles by size, half a pixel | 1.64 / 1.44 | 1.94 / 3.92 | 2.93 / 7.33 | 12.7 / 6.6 mm | 2.6 / 1.0 deg | 437 / 1015 MB |
+| Triangles, 80 a body, refitted | 0.39 / 0.37 | 0.60 / 0.56 | 1.42 / 1.34 | 34.4 / 35.8 mm | 7.8 / 7.5 deg | 104 / 104 MB |
+| Triangles, 320 a body, refitted | 0.63 / 0.59 | 1.49 / 1.40 | 4.78 / 4.58 | 13.8 / 14.6 mm | 3.0 / 2.9 deg | 411 / 411 MB |
+| Triangles, 1,280 a body, refitted | 1.49 / 1.43 | 4.98 / 4.69 | not run (over 6 GB) | 5.8 / 6.0 mm | 0.9 / 0.9 deg | 1641 / 1641 MB |
+
+Total ms unless stated. "By size" picks 20, 80, 320 or 1,280 triangles a body by the size of its error on screen.
+
+Support maps update 3 to 12 times faster than triangles by size at one pixel and trace 2.7 to 3.6 times slower.
+The total is lower for support maps on the close view (1.1, 1.8 and 2.5 times), level on the wide view at 65,536
+bodies and higher there below that. With more rays the lead goes: the two tie at about 3.8 times these rays at
+65,536 bodies seen close. The result depends on every shape changing every frame; rigid or shared meshes need no
+refit. The error lead is by construction, as above. The mesh levels were fixed for a still camera and the refits
+ran for 24 frames from a fresh tree, both in the triangles' favour. No prior-art search has been made for this
+combination.
 
 **Jointed figures** (`wild/support-skin-rig.html`, 2,048 figures of 14 rigid limbs): 28,672 limbs draw and
 collide from 1.8 MB with no mesh, at about twice the cost of 1,280-triangle skinned figures (1.18 to 1.25

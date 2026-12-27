@@ -1980,3 +1980,67 @@ With only the camera moving the grid is within 4% of the triangle tree per pixel
 
 Limits: one crop, one scene a page, one motion speed, 24 frames, models of flicker and no viewers. The variants shared the GPU
 with other jobs, so their times are not given.
+
+## Support maps inside the ray-tracing hardware, 2026-12-27 (orchestrator)
+
+`native/dxr_support/`, one full run plus partial repeats within 1%; three rows re-run after the GPU lowered its clocks.
+
+Setting: RTX 5080, DirectX 12 with inline ray queries, 1280 by 800, three rays a pixel at most (camera, sun shadow, one random
+bounce), all from the same ray lists; median of 24 moving frames; the timed frame holds the geometry update, the tree update and the
+trace. Every body has its own eight-parameter shape that changes every frame. "Wide" sees the whole crowd, "close" stands in front of it.
+
+| | 4,096 wide / close | 16,384 wide / close | 65,536 wide / close | Depth error at 16,384 | Normal error | Memory at 16,384 |
+|---|---:|---:|---:|---:|---:|---:|
+| Support maps, medium search | 1.08 / 0.94 | 1.21 / 1.03 | 1.45 / 1.19 | 2.8 / 2.9 mm | 1.6 / 1.6 deg | 5 / 5 MB |
+| Support maps, fine search | 1.32 / 1.15 | 1.49 / 1.26 | 1.76 / 1.43 | 0.5 / 0.6 mm | 0.2 / 0.2 deg | 5 / 5 MB |
+| Triangles by size, one pixel | 0.70 / 1.07 | 0.87 / 1.89 | 1.48 / 2.91 | 24.1 / 9.0 mm | 4.8 / 1.3 deg | 152 / 437 MB |
+| Triangles by size, half a pixel | 1.64 / 1.44 | 1.94 / 3.92 | 2.93 / 7.33 | 12.7 / 6.6 mm | 2.6 / 1.0 deg | 437 / 1015 MB |
+| Triangles, 80 a body, refitted | 0.39 / 0.37 | 0.60 / 0.56 | 1.42 / 1.34 | 34.4 / 35.8 mm | 7.8 / 7.5 deg | 104 / 104 MB |
+| Triangles, 320 a body, refitted | 0.63 / 0.59 | 1.49 / 1.40 | 4.78 / 4.58 | 13.8 / 14.6 mm | 3.0 / 2.9 deg | 411 / 411 MB |
+| Triangles, 1,280 a body, refitted | 1.49 / 1.43 | 4.98 / 4.69 | not run (over 6 GB) | 5.8 / 6.0 mm | 0.9 / 0.9 deg | 1641 / 1641 MB |
+
+Total ms unless stated. "By size" picks 20, 80, 320 or 1,280 triangles a body by the size of its error on screen.
+
+What it says
+- Updating is where support maps save: 0.12 to 0.22 ms against 0.39 to 2.56 ms for triangles by size at one pixel. Only a 64-byte
+  record a body changes; the triangle side rewrites every vertex and refits its tree.
+- Tracing is where they lose: 2.7 to 3.6 times slower for the same rays, since each hit runs a search in a shader.
+- Against triangles by size at one pixel the totals are 1.4 to 1.5 times worse than triangles on the wide view at 4,096 and 16,384
+  bodies and level at 65,536; on the close view 1.1, 1.8 and 2.5 times better. Doubling the rays removes the lead except on the close
+  view at 16,384 bodies (tie at 2.5 times these rays) and 65,536 (3.8 times).
+- Depth error is 3 to 15 times lower than one-pixel triangles and memory 30 to 80 times lower at 16,384 bodies (5 against 152 to 437 MB).
+
+What it does not say
+- Nothing about shapes that do not change, or that share a mesh: rigid instances of one mesh need no refit and triangles win those.
+- The reference is the support function itself at a tighter tolerance, so the error lead is by construction. The triangles' corners lie
+  on the surface; meshes pushed outward slightly would roughly halve their depth error.
+- Meshes by size were chosen once for a still camera and are not charged for changing level. Refitting starts from a fresh tree and runs
+  24 frames; a real scene also has to rebuild now and then (7 to 30 ms at 65,536 bodies). Both favour the triangles.
+- The "tree a body" rows are not in the table: 27 to 34 ms at 65,536 bodies, most of it recording and building one tree at a time, and
+  the GPU lowers its clocks while it waits, so those rows and the one after them need a second run.
+- One GPU, one kind of shape, motion without physics. Newer cluster structures for triangles were not tried. No prior-art search yet:
+  custom shapes in boxes are a standard feature of the hardware interface.
+
+## A 32-byte wave packet, 2026-12-27 (orchestrator)
+
+`native/packet_format/`, Sponza, 347,305 packets.
+
+| Format | Bytes in memory | Whole scene | On disk | Pixels off by more than 10/255 | Difference from the original | Same pixels as the triangles, five views |
+|---|---:|---:|---:|---:|---:|---|
+| Original | 176 | 61.1 MB | not coded | | | 92.21 / 88.39 / 94.66 / 94.18 / 81.35% |
+| 30-byte fields, stored as 32 (read by the GPU) | 32 | 11.4 MB | 6.62 MB | 0.18 / 0.05% | 0.014 / 0.010 | 92.21 / 88.37 / 94.66 / 94.18 / 81.32% |
+| 26-byte fields | 25.9 | 9.3 MB | 5.51 MB | 0.40 / 0.14% | 0.019 / 0.014 | 92.19 / 88.39 / 94.63 / 94.15 / 81.39% |
+| 22-byte fields | 22.5 | 8.1 MB | 4.64 MB | 1.12 / 0.33% | 0.028 / 0.019 | 92.18 / 88.46 / 94.62 / 94.17 / 81.36% |
+| 19-byte fields | 19.0 | 6.9 MB | 3.76 MB | 2.06 / 0.66% | 0.042 / 0.031 | 91.72 / 88.46 / 94.27 / 93.57 / 80.81% |
+| Sponza as triangles, 16-byte vertices | | 4.65 MB | 1.16 MB | | | |
+
+- Nothing useful was lost at 32 bytes: the packet picture differs from the triangle picture by 0.057 / 0.040 RMSE either way.
+- The renderer reads the 32-byte buffer directly (`decode.hlsli`): 1.29 / 1.02 ms at 1280 by 800 and 1.65 / 1.19 ms at 1080p, the same
+  as with 176 bytes to within 0.01 ms, over two alternating runs of each. Smaller packets did not make drawing faster, because the time is in the per-pixel
+  search, which works on its own short-lived copy.
+- Most of the saving is waste in the old layout: phase, tint and the second size carry nothing on this scene, the tangent can be rebuilt
+  from the normal because both sizes are equal, and 17,517 uv rectangles serve all 347,305 packets.
+- Packets remain larger than the triangles they stand for: 2.4 times in memory and 4 to 6 times on disk, coded the same way (sorted,
+  differenced, deflated). The case for them is not storage of a mesh.
+- Limits: one scene, whose packets are round and carry no curvature or wave phase; elongated packets need about 2 more bytes and curved ones more. The
+  sizes other than 32 bytes were scored by decoding back to floats, not on the GPU. Colour compared on two views, direct light only.

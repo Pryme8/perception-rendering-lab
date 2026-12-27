@@ -366,6 +366,16 @@ One run each on one machine unless the notes say otherwise; details and settings
   at 80 triangles for most bodies, 5.4 ms at 320 each and 11.7 ms at 1,280 each, with depth error 53, 19 and 8
   times higher. Shape memory is 4 MB against an 86 MB vertex arena. Below about 16,000 bodies the triangles are
   faster at every tier. The reference is the shapes' own mathematical definition.
+- **Unique morphing bodies in ray-tracing hardware** ([`native/dxr_support/`](native/dxr_support/)): the hardware
+  gets one box a body and the support function answers the hits. With every shape changing every frame and three
+  rays a pixel at 1280 by 800, update and trace together cost 1.45 / 1.19 ms at 65,536 bodies (whole crowd /
+  close), against 1.48 / 2.91 ms for triangles with levels of detail held to one pixel of error. At 16,384 bodies
+  it is 1.21 / 1.03 against 0.87 / 1.89 ms. Support maps update 3 to 12 times faster and trace about 3 times
+  slower, so triangles win with more rays, fewer bodies, or shapes that do not change.
+- **A 32-byte wave packet** ([`native/packet_format/`](native/packet_format/)): Sponza's packets shrink from 176
+  to 32 bytes each (61.1 to 11.4 MB) with unchanged scores against the triangle picture on five views, and the
+  native renderer reads them directly at the same speed. The triangle mesh, quantised the same way, is still
+  smaller: 4.65 MB.
 - **Curved anisotropic packets** ([`resonant/curved-aniso.html`](resonant/curved-aniso.html), second agent,
   audited): on an exact curved scene, packets that store two curvatures and an elongated footprint match about
   4.5 times as many flat round packets, at more GPU time; triangles at the same memory are better on every
