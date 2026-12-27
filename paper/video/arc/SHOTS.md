@@ -1,7 +1,7 @@
-# Shot list: "We tried to replace the triangle" (working title), first version, 2026-12-27
+# Shot list: "We tried to replace the triangle" (working title), second version, 2026-12-27
 
 The order of shots is the order in `narration.txt`, which carries each shot's on-screen text beside the words.
-About 8 minutes 15 seconds at the second cut's speaking rate (99 spoken lines, 1,246 words, 39 shots);
+About 9 minutes 22 seconds at the second cut's speaking rate (112 spoken lines, 1,417 words, 40 shots);
 not recorded, not voiced, not cut. Build scripts: copy `prep.py`, `voice.py` and `film.py` from
 `paper/video/three/` when the cut starts.
 
@@ -29,7 +29,7 @@ the support-map picture, since its card quotes both renderers.
 | `a03-megacrowd` | `wild/megacrowd-vct.html?hideui=1` | 65,536 bodies, overview, then push in until single bodies and their change of shape read | 10 s |
 | `a04-cone-gloss-v2` | `wild/cone-gloss-v2.html?hideui=1`, view 7 (split: cones against one ray with a denoiser) | Still camera, 4,096 bodies; the two halves should look alike | 8 s |
 | `a05-levelset-fast` | `resonant/levelset-fast.html?hideui=1`, view 5 (split against marching cubes), camera `splash_closeup` | The splash; holes in the marching-cubes half should be visible | 8 s |
-| `a06-bit-clouds` | `resonant/bit-clouds.html?hideui=1&view=split_bit_single` | Plume with fire, the cone method beside single scattering | 8 s |
+| `a06-bit-clouds` | `resonant/bit-clouds-game.html?hideui=1&regime=fire_ash_plume&view=split_bit_beer` | Plume with fire, our method beside the Beer-powder method; then `view=split_bit_froxel` for the last 4 s | 10 s |
 | `a07-soft-tear` | `wild/soft-tear.html?hideui=1` | Press "Launch Blade Barrage" and record the banners tearing | 8 s |
 
 Clips with moving bodies, fluid or cloth are never reversed. `a04` may play forward then backward if the
@@ -41,6 +41,7 @@ line runs long.
 |---|---|---|
 | `native-hw-tri.png` | `native/dxr_bench/render_hw_tri.png` | Native triangle rasterisation, courtyard |
 | `native-tile-pkt.png` | `native/dxr_bench/render_tile_pkt.png` | Native packets as plain discs, same view; plants and thin edges are visibly rougher |
+| `native-hybrid.png` | `native/dxr_crossover/render_hybrid_gi.png` | Sponza with 24 coloured boxes and 8 wall openings, lit by hardware first bounce plus grid; not looked at by the orchestrator yet |
 
 A wipe between the two stills under the last two lines of section 10 would show the difference better than a hard cut.
 
@@ -59,6 +60,6 @@ checked names no agent; say "a second agent" throughout.
 ## To check before voicing
 
 Every figure against PAPER_NOTES.md once more (sections: audits of hand-offs 44 to 60, equal features, ball
-scene baseline). Pronunciation of "Sponza" and "caustics". The break-even on the hardware card is an estimate
-from two measured ray budgets and is labelled so; if the second agent's `native/dxr_crossover/` is audited
-before the cut, replace it with the measured sweep.
+scene baseline). Pronunciation of "Sponza" and "caustics". The line "we estimate that a better organised hardware scene would
+close most of that gap" rests on one measured part (a top-level-only rebuild, 0.021 ms) and arithmetic; if the
+second agent measures the instanced set-up, replace the estimate with the figure.

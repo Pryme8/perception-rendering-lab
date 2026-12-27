@@ -1685,3 +1685,67 @@ Sixteen jointed support-map figures, 32,768 fluid particles, four refracting pri
 - Native packets at 1.2 to 2 times triangle rasterisation is hard-disc splatting, not the phase-blended surface, with 5% of pixels more than 10 cm off.
 - Clouds: holds against single scattering and the octave approximation as tried.
 - Tearing: a tie. Living world: a showcase.
+
+## Audit of hand-offs 61 and 62, 2026-12-27
+
+Second agent's work; the browser harness re-run once and the native suite rebuilt from source in a temporary copy and run three times by the orchestrator (RTX 5080, DirectX 12), with two temporary variants. Every handed-off figure reproduces. One headline is corrected.
+
+### 61, clouds against game-style baselines (`resonant/bit-clouds-game.html?bench=1&hideui=1`)
+
+Three scenes (sunlit cloud, fire and ash plume, cloud in a canyon); reference is a path tracer at 2,048 to 4,096 samples and 12 bounces, scored at 320 by 200. Accuracy identical to the hand-off to four places; times within one timer step (0.066 ms).
+
+| Row | RGB RMSE, three scenes | Total, 1280 by 800 | Total, 1080p | Error change under a moving camera |
+|---|---|---|---|---|
+| Cone scattering through a radiance pyramid (home) | 0.033 / 0.052 / 0.049 | 1.57 / 1.70 / 1.77 ms | 2.36 / 2.56 / 2.75 ms | 0.016 / 0.025 / 0.026 |
+| Multi-octave Beer-powder, two-lobe phase | 0.055 / 0.094 / 0.096 | 1.18 / 1.57 / 1.51 | 2.03 / 2.69 / 2.62 | 0.018 / 0.027 / 0.030 |
+| Froxel grid 160 by 90 by 64 | 0.052 / 0.085 / 0.088 | 0.92 / 0.98 / 1.05 | 1.57 / 1.70 / 1.84 | 0.018 / 0.027 / 0.029 |
+| Path tracing, 8 samples, denoised | 0.050 / 0.065 / 0.058 | 92 to 108 | not re-read | 0.028 / 0.043 / 0.042 |
+| Single scattering | 0.220 / 0.197 / 0.204 | 1.11 / 1.18 / 1.25 | not re-read | 0.038 / 0.033 / 0.042 |
+| Reference noise | 0.006 / 0.008 / 0.011 | | | 0.013 / 0.022 / 0.021 |
+
+Reading: 1.6 to 2.0 times lower error than the two game-style rows; 1.1 to 1.3 times the cost of the Beer-powder row at 1280 by 800 and level with it at 1080p (ahead on one scene, behind on another, within two timer steps on this run); the froxel grid is 1.5 to 1.7 times faster. Lowest change of error under a moving camera, by a small margin over the two game-style rows once the reference's own noise is taken off. Limits: both baselines are the second agent's own implementations with its own settings (the powder weighting is not from the cited papers), not an engine; one 128 by 64 by 128 volume; scored at a quarter of the timed resolution, which the hand-off says favours the froxel grid slightly. Not checked: other settings of the baselines, the pictures by eye.
+
+### 62, native crossover suite (`native/dxr_crossover/`, `build_and_run.ps1`)
+
+Rebuilt clean (40 shaders, 0 warnings). Static trace on this run 0.036 / 0.056 ms at 8 / 32 rays a point against 0.025 / 0.049 handed off (the same gap as on hand-off 59); all other figures within 2%.
+
+Test 1, the building split into 60 chunks, k chunks changed a frame, whole lighting step at 7,293 points (58,000 or 233,000 rays):
+
+| Chunks changed | Hardware, rebuild (8 / 32 rays) | Hardware, refit | Surfel grid |
+|---|---|---|---|
+| 0 | 0.066 / 0.095 ms | 0.066 / 0.095 | 0.133 / 0.237 |
+| 1 (4,371 triangles) | 0.354 / 0.388 | 0.189 / 0.223 | 0.142 / 0.246 |
+| 8 | 0.413 / 0.447 | 0.211 / 0.245 | 0.156 / 0.262 |
+| 60 (all) | 0.541 / 0.575 | 0.244 / 0.278 | 0.180 / 0.292 |
+
+The hardware's cost has a floor that does not shrink with the size of the change: 0.287 ms to rebuild and 0.126 ms to refit one chunk. So the grid is cheaper from the first changed chunk against a rebuild (1.6 to 2.5 times) and, at 8 rays a point, against a refit (1.3 times); at 32 rays a point the refit is cheaper at every k. Error against the 512-sample reference: hardware 0.0035, grid 0.0187 (5.4 times higher). This replaces the estimated break-even of the last audit with measured rows and agrees with it.
+
+Test 2, 24 moving boxes and 8 wall openings; hardware rays for the first bounce with the grid's stored light at the hit ("hybrid"):
+
+| Row | 8 rays: total, error | 32 rays: total, error |
+|---|---|---|
+| Hardware, every bounce, as handed off (30 carved chunks rebuilt each frame) | 0.533 ms, 2.9% | 0.609 ms, 2.1% |
+| Hardware, every bounce, building left fixed, openings tested per hit, box structure and top level rebuilt (orchestrator's variant) | 0.202 ms, 2.7% | 0.265 ms, 1.8% |
+| The same with the boxes as instances, top level only (estimate: trace + 0.021 ms measured top-level rebuild + probes) | about 0.10 ms | about 0.16 ms |
+| Hybrid | 0.109 ms, 3.3% | 0.137 ms, 2.8% |
+| Surfel grid alone | 0.176 ms, 7.1% | 0.282 ms, 7.0% |
+
+The handed-off 4.4 to 4.9 times is against a hardware row that rebuilds 30 chunks of the building for openings the hybrid row handles with a per-hit sphere test on a fixed building. The suite's own reference already uses that cheaper set-up; run as a row it costs 0.20 / 0.27 ms with lower error than either the carved row or the hybrid. So the hybrid is 1.9 times cheaper than a fair full-hardware row as measured, at 1.2 to 1.6 times its error, and about level (0.9 to 1.2 times) with the estimated instanced set-up. Rebuilding a 288-triangle structure costs 0.105 ms on its own, the same floor as in Test 1.
+
+Test 3, 250,000 to 4 million primitives on a generated hall, one disc per triangle, discs written with a 64-bit atomic minimum:
+
+| Primitives | Hardware triangles, 800p / 1080p | Atomic disc splat | Tile-binned discs |
+|---|---|---|---|
+| 250,000 | 0.036 / 0.059 ms | 0.104 / 0.182 | 0.175 / 0.219 |
+| 1 million | 0.072 / 0.100 | 0.114 / 0.215 | 0.435 / 0.446 |
+| 2 million | 0.113 / 0.145 | 0.117 / 0.229 | 0.747 / 0.719 |
+| 4 million | 0.199 / 0.232 | 0.159 / 0.256 | 1.321 / 1.242 |
+
+Crossover at 2.2 million primitives at 1280 by 800; none at 1080p. With no shading in the triangles' pixel shader (orchestrator's variant, a lower bound for a visibility-buffer path) the triangles cost 0.173 / 0.183 ms at 4 million and the crossover moves to 3.4 million, so shading of hidden triangles is not the main cause. Discs against the triangle picture at 4 million: RGB RMSE 0.0095, depth median 0.3 mm, depth RMS 0.107 m. Limits: the discs are nearest hard discs with no blending and no phase rule (the hand-off calls them wave packets); neither side has level of detail, and 4 million primitives at 1280 by 800 is four to a pixel; no mesh-shader or cluster-culled triangle row. Software rasterisation overtaking hardware for sub-pixel primitives is established (Nanite; compute-shader point rendering by Schuetz and others, 2021; from memory, not searched).
+
+### What changes in the claims
+
+- Clouds: 1.6 to 2.0 times lower error than two game-style methods as built here, at up to 1.3 times the cost of one and 1.5 to 1.7 times the cost of the other. Say "our implementations of", never the engines' names as if they had been run.
+- The grid against hardware with changing geometry is now measured: cheaper at 58,000 rays from the first changed chunk, cheaper than a rebuild but not a refit at 233,000, at about 5 times the error.
+- Hybrid: about 1.9 times cheaper than a fair full-hardware row, at 1.2 to 1.6 times its error; not 4.4 to 4.9 times. An instanced hardware row is estimated to be level and is owed as a measurement.
+- Dense discs: real at four primitives a pixel at 1280 by 800 only; a known effect; not the packet method.

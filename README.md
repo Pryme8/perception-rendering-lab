@@ -411,6 +411,20 @@ One run each on one machine unless the notes say otherwise; details and settings
   cone scattering through a radiance pyramid at 1.7 / 2.6 ms, 4 to 5 times lower error than single scattering
   at 1.25 to 1.45 times its cost, and 2.2 to 2.4 times lower error than the usual octave multi-scatter
   approximation at the one standard setting tried. One procedural plume, scored at 320 by 200.
+- **Clouds against game-style methods** ([`resonant/bit-clouds-game.html`](resonant/bit-clouds-game.html),
+  second agent, audited): on three scenes the cone method has 1.6 to 2.0 times lower error than a multi-octave
+  Beer-powder march and a froxel grid, both our own implementations, at 1.57 to 1.77 ms against 1.18 to 1.57
+  and 0.92 to 1.05 ms (1280 by 800). Level with the Beer-powder row at 1080p; the froxel grid stays 1.5 to 1.7
+  times faster. Scored at 320 by 200 on one volume.
+- **Native test, changing geometry** ([`native/dxr_crossover/`](native/dxr_crossover/), second agent, rebuilt
+  and re-run by the orchestrator): hardware ray tracing pays at least 0.13 ms (refit) or 0.29 ms (rebuild) for
+  any change, however small, so the surfel grid's whole step is cheaper from the first changed chunk at 58,000
+  rays a frame (0.14 against 0.19 or 0.35 ms) and cheaper than a rebuild but not a refit at 233,000, at about
+  5 times the error. Hardware rays for the first bounce with the grid for the rest cost 0.11 to 0.14 ms, about
+  1.9 times less than hardware rays for every bounce on a fixed building (0.20 to 0.27 ms, orchestrator's row)
+  at 1.2 to 1.6 times its error; the handed-off 4.4 to 4.9 times is against a row that rebuilds 30 chunks a
+  frame. Discs written with an atomic minimum overtake hardware triangles only above 2.2 million primitives at
+  1280 by 800 (four to a pixel), not at 1080p: a known effect, and nearest hard discs, not the packet method.
 - **Tearing cloth** ([`wild/soft-tear.html`](wild/soft-tear.html), second agent, audited): a tie on time with
   triangle cloth that splits its vertices (0.82 / 1.44 ms); triangles match the collider far better (0.04
   against 12 mm), the bit-mask version needs no vertex pool.

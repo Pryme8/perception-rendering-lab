@@ -1,11 +1,11 @@
 # "We tried to replace the triangle" (working title; the owner chooses the final one).
-# Where the project started, what failed, what survived, and where it is heading. Narration, first version, 2026-12-27.
+# Where the project started, what failed, what survived, and where it is heading. Narration, second version, 2026-12-27 (hand-offs 61 and 62 folded in).
 # Replaces the unpublished second cut of "Three methods, one frame" (paper/video/three/), and reuses its footage.
 # One sentence a line. [pause S] waits S seconds. Lines starting with # are notes, not spoken.
 # "> clip NAME | card | note", "> still IMAGE | card | note" and "> card TITLE" start a shot at the next spoken line
 # (" / " in a card is a line break). "+ text" adds a bullet to a card when the line above it is spoken.
 # Every figure is GPU time, one run, from the pages' own benchmarks, re-run by the orchestrator; browser figures are
-# at 1280 by 800 unless a card says otherwise. Sources: PAPER_NOTES.md (audits of hand-offs 29 to 60, equal features,
+# at 1280 by 800 unless a card says otherwise. Sources: PAPER_NOTES.md (audits of hand-offs 29 to 62, equal features,
 # the ball scene, RSI5, patches, perception experiments). Clips named a.. are still to record; see SHOTS.md.
 
 # --- 1. Open
@@ -146,9 +146,12 @@ That is on still frames; under motion, we have not measured it.
 The same kind of grid draws a fluid.
 Sixty-five thousand particles become a smooth surface in a millisecond and a half.
 That is about one and a half times the cost of rebuilding a triangle surface every frame, with far fewer holes.
-> clip a06-bit-clouds | Clouds, smoke and fire, light scattered many times / 1.7 ms a frame | Error against a path-traced reference: 0.042. Single scattering 0.199. The usual multi-scatter shortcut, one setting tried: 0.099.
+> clip a06-bit-clouds | Clouds, smoke and fire, light scattered many times / 1.6 to 1.8 ms a frame | Three scenes. Error against a path-traced reference: ours 0.033 to 0.052. Two methods games use, as we built them: 0.052 to 0.096, at 0.9 to 1.6 ms.
 And it lights clouds, smoke and fire, with light that scatters many times.
-It has a quarter of the error of scattering once, and less than half the error of the usual shortcut, as far as we tested that.
+We built two methods that games use for this, and compared them on three scenes.
+Ours has between half and two thirds of their error.
+One of them costs a little less than ours, and the other is clearly faster.
+They are our own versions of those methods, not a game engine's.
 > clip a07-soft-tear | Cloth that tears / 0.82 ms, a tie with triangle cloth |
 Cloth that tears came out as a tie with triangles.
 > clip a01-living-world | Everything at once / 2.0 ms a frame | Sixteen jointed figures, 32,768 fluid particles, caustics, bounced light, 13,863 translucent packets. No baseline for this scene.
@@ -172,15 +175,27 @@ The grid keeps two advantages.
 It is small: four megabytes, against fifteen for the hardware's own structure.
 + Memory: grid 4.3 MB · hardware structure 15.5 MB (36.5 MB with its triangle data)
 And when the scene changes, updating it costs almost nothing.
-+ Update: grid 0.0035 ms · hardware 0.12 ms (refit) or 0.52 ms (rebuild)
-That makes the grid cheaper only when geometry is changing and few rays are traced: below roughly a million a frame.
-+ Grid cheaper per frame only below about 0.2 to 1 million rays (estimated from two measured budgets)
-Above that, the hardware wins, even when it rebuilds everything every frame.
-+ At 1.9 million rays: hardware with a full rebuild 0.85 to 0.91 ms · grid 1.25 to 1.56 ms
++ Update: grid 0.003 to 0.016 ms · hardware at least 0.13 ms (refit) or 0.29 ms (rebuild), however small the change
+So when part of the building changes, and few rays are traced, the grid's whole step is cheaper.
+It costs a quarter less than refitting the hardware's structure, and less than half of rebuilding it.
++ One part changed, 58,000 rays: grid 0.14 ms · hardware 0.19 ms (refit) or 0.35 ms (rebuild)
+With four times the rays, refitting wins again.
++ 233,000 rays: grid 0.25 ms · hardware 0.22 ms (refit) or 0.39 ms (rebuild)
+With two million, the hardware wins even when it rebuilds everything every frame.
++ 1.9 million rays: hardware with a full rebuild 0.85 to 0.91 ms · grid 1.25 to 1.56 ms
+And at every budget, the hardware is the more accurate.
+[pause 1.0]
+> still native-hybrid.png | Both together / hardware rays for the first bounce, the grid for the rest | 24 moving boxes and 8 openings. Both together: 0.11 to 0.14 ms, error 2.8% to 3.3%. Hardware for every bounce, building left fixed: 0.20 to 0.27 ms, error 1.8% to 2.7%.
+The most useful result used both together.
+Hardware rays find the first bounce, and the grid supplies the rest.
+That cost about half as much as hardware rays for every bounce, with somewhat more error.
+We estimate that a better organised hardware scene would close most of that gap, so read it as promising, not settled.
 [pause 1.0]
 > still native-tile-pkt.png | Packets in native code, as plain discs / 1.2 to 2.0 times the cost of the triangles | One pixel in twenty is more than 10 cm out in depth. No blending between discs.
 Packets drawn in native code came within one point two to two times the cost of the triangles.
 But that version draws plain discs, without the wave blending that was the whole idea, and one pixel in twenty is more than ten centimetres out.
+Only with four million pieces, most of them smaller than a pixel, did the discs overtake the hardware's triangles, and only at the lower resolution.
+That effect is known, and no renderer with levels of detail draws four pieces to a pixel.
 [pause 1.2]
 
 # --- 11. Where it is now, and where it is heading
@@ -191,6 +206,7 @@ What we have is three parts that work beside them.
 + Now: three parts that work beside triangles
 A light grid, that is small, needs no special hardware, and is cheap when the scene changes.
 + A light grid: small, no ray-tracing hardware needed, cheap when the scene changes
+Where that hardware exists, the grid can still supply the later bounces.
 Support maps, for bodies that change shape and collide.
 + Support maps: one function to draw and collide bodies that change shape
 And grids for water and smoke.
@@ -203,8 +219,8 @@ What is ours is the measurement: where each one is worth its cost, and where it 
 Four things are still owed.
 The wave-blended packet renderer, in native code.
 + The wave-blended packet renderer in native code
-The hardware test again, with a small separate structure for the parts that move.
-+ Hardware ray tracing with a small structure for the moving parts
+A real game engine as the baseline, in place of our own versions of its methods.
++ A real game engine as the baseline
 Flicker, measured while things move.
 + Flicker measured under motion
 And viewers.
