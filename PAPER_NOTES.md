@@ -1603,3 +1603,85 @@ Corrections. (1) More than half of the triangle row's time is its primary pass, 
 - Stands: cone lighting second version, about 1.9 times cheaper than one ray with a spatial denoiser at similar error on still frames (51); fluid level set at about 1.4 times the cost of marching cubes with far lower error against the exact field (54, no packets); level set of packets fixes most of the outline error of blended packets at 1.6 to 3 times the time (52).
 - Does not stand: "beats every conventional stack" (50; the same triangles with the same light are faster, the GI accuracy win is noise against bias), "beats every triangle stack" (53; triangles with the same lighting are 5% to 25% faster), zero volume error and zero collider error for jointed figures (55; by construction), 9 to 10 times faster caustics than triangles and about 1,000 times faster than path tracing (56; primary rays and a known-bad method), zero flicker under motion (51, 53; frozen geometry).
 - None of 49, 50 (light), 51, 53, 54, 55, 56 is a wave-packet result; they are surfel or voxel light caches, support maps and a density grid.
+
+## Audit of hand-offs 57 to 60, 2026-12-27
+
+Four more pieces by the second agent. The three browser pages were re-run once by the orchestrator at 1280 by 800 and 1080p (timer step 0.066 ms); the native benchmark was copied to a temporary folder, rebuilt from source with its own script (30 shaders and `main.cpp`, no warnings) and run there. Every handed-off figure reproduces. Three temporary variants were run and deleted. These hand-offs carry their own caveats and no hard-coded metrics were found.
+
+### 59, native DirectX 12 with hardware ray tracing (`native/dxr_bench/`, run by `build_and_run.ps1`)
+
+RTX 5080, DXR 1.1 inline ray queries, Sponza (262,267 triangles, alpha-tested foliage), timestamps at 1 ns. This is the comparison owed since the equal-lighting work: the surfel-grid bounced light against hardware ray tracing.
+
+Bounced light at 7,293 points, reference 512 rays and 4 bounces through the hardware:
+
+| Row | Rays a point | Trace, ms (orchestrator / second agent) | RMSE, all points | RMSE, shadowed points |
+|---|---|---|---|---|
+| Hardware rays | 8 | 0.036 / 0.025 | 0.0056 (2.0%) | 0.0049 (2.7%) |
+| Surfel grid | 8 | 0.086 / 0.086 | 0.0189 (6.7%) | 0.0067 (3.7%) |
+| Hardware rays | 32 | 0.058 / 0.049 | 0.0035 (1.2%) | 0.0030 (1.7%) |
+| Surfel grid | 32 | 0.187 / 0.188 | 0.0187 (6.7%) | 0.0058 (3.2%) |
+
+Updates when geometry changes: grid 0.0035 ms; hardware 0.117 ms (refit) or 0.516 ms (full rebuild, fast-build setting), plus 0.020 ms for the top level. Probe bake 0.030 ms on both, grid relight 0.012 ms.
+
+So on a still scene hardware rays are 2.4 to 3.8 times faster with 3.4 to 5.4 times lower error over all points, and the grid's error does not fall with more rays (it is a bias of the representation). With geometry changing every frame, at this page's budget of 58,000 to 233,000 rays a frame, the grid's whole step is 0.13 / 0.23 ms against 0.19 to 0.20 / 0.22 to 0.23 ms (refit) and 0.59 to 0.60 / 0.62 ms (rebuild).
+
+Orchestrator's variant, the same shaders at 1.87 million rays a dispatch (the points repeated with different ray directions, timing only; rows above the 65,535-group dispatch limit were discarded):
+
+| Row | Trace, ms (two runs) | Rays a second | Whole step with refit / rebuild |
+|---|---|---|---|
+| Hardware rays, 8-ray layout | 0.33 to 0.34 | 5.5 to 5.7 billion | 0.50 to 0.51 / 0.90 to 0.91 ms |
+| Surfel grid, 8-ray layout | 1.52 | 1.23 billion | 1.56 ms |
+| Hardware rays, 32-ray layout | 0.28 to 0.29 | 6.5 to 6.7 billion | 0.45 / 0.85 ms |
+| Surfel grid, 32-ray layout | 1.20 | 1.56 billion | 1.25 ms |
+
+At that budget hardware rays are 4.2 to 4.6 times faster to trace and win even when the whole acceleration structure is rebuilt every frame (1.4 to 1.8 times). The grid's cheap update pays only below roughly 0.2 million rays a frame against a refit and roughly 1 million against a full rebuild (break-even inferred from the two measured budgets, not measured). Not tested by anyone: a separate small acceleration structure for the part that changes, which would cut the hardware update to a small fraction.
+
+Memory: 36.5 MB against 4.26 MB as built (8.6 times). Reading: 21 MB of that is vertex positions and per-triangle shading data that a triangle renderer holds anyway; the acceleration structure itself is 15.5 MB, plus 11 MB of scratch while updating.
+
+Native packets against native triangle rasterisation, same shadow map, probes and textures:
+
+| View | Triangles | Tile-binned packets | 64-bit atomic splat | Depth error median / 95th percentile / RMS | PSNR against the triangle picture |
+|---|---|---|---|---|---|
+| Courtyard, 1280 by 800 | 0.210 ms | 0.319 (1.5 times) | 0.302 | 1.6 mm / 0.107 m / 0.47 m | 27.6 dB |
+| Colonnade, 1280 by 800 | 0.133 | 0.268 (2.0) | 0.323 | 1.6 mm / 0.107 m / 0.54 m | 33.6 dB |
+| Courtyard, 1080p | 0.355 | 0.433 (1.2) | 0.515 | 1.9 mm / 0.103 m / 0.48 m | 28.1 dB |
+| Colonnade, 1080p | 0.212 | 0.377 (1.8) | 0.567 | 1.0 mm / 0.100 m / 0.54 m | 33.3 dB |
+
+Corrections to the reading. (1) The native resolve keeps the nearest clipped disc on each pixel's ray and shades it; it does not blend overlapping packets or apply the phase rule. It is hard-disc surfel splatting of the packet data (308,386 discs for 262,267 triangles), so "packets within 1.2 to 2 times of triangles" is true of that simpler renderer, and the drop from the WebGPU figure (1.25 to 1.77 ms resolve) mixes a change of API with a change of algorithm. (2) One pixel in twenty is more than 10 cm from the triangle depth; holes and overhang are near zero only because both count sky pixels. Plants and thin edges are visibly rougher in the saved render. (3) The 64-bit atomic path is slower than tile binning in three cases of four, and 64-bit masks are 4% to 5% slower than paired 32-bit ones, as handed off.
+
+### 58, clouds, smoke and fire (`resonant/bit-clouds.html?bench=1&hideui=1`)
+
+A 128 by 64 by 128 density field with eight passes of 14-cone scattering through a four-level, six-direction radiance pyramid. Reference: volumetric path tracing, 2,048 and 4,096 samples (noise 0.009), scored at 320 by 200.
+
+| Row | 1280 by 800 / 1080p, ms | RGB RMSE, overview / close-up | Change of error between moving frames |
+|---|---|---|---|
+| Cone pyramid (home) | 1.70 / 2.62 | 0.042 / 0.053 | 0.0196 / 0.0242 |
+| Single scattering | 1.18 / 2.10 | 0.199 / 0.205 | 0.0203 / 0.0248 |
+| Single scattering with octave multi-scatter approximation (orchestrator's variant) | 1.25 / 2.16 | 0.099 / 0.114 | 0.0203 / 0.0249 |
+| Path tracing, 8 samples + denoiser | 83 / 154 | 0.056 / 0.067 | 0.036 / 0.042 |
+| Path tracing, 32 samples | 399 / 739 | 0.059 / 0.073 | 0.078 / 0.093 |
+
+The hand-off's multiples (56 to 227 times) are against path tracing, which nobody runs for real-time clouds. The row it lacked is the cheap approximation games use: several octaves of the single-scatter term with extinction, contribution and phase eccentricity scaled per octave (from memory: Wrenninge and others 2013; Hillaire 2016; not searched). With the textbook setting (0.5, 0.5, 0.5, six octaves) it halves the single-scatter error and still has 2.2 to 2.4 times the home method's error at 73% to 82% of its time. A second setting (0.35, 0.7, 0.5, eight octaves) overshoots (0.31 / 0.40); no fit of the parameters was made. So this stands: about 1.25 to 1.45 times the cost of single scattering for 4 to 5 times lower error, and ahead of the octave approximation as tried. The moving-frame measure has a noise floor of 0.0187 / 0.0232, so it cannot separate the three cheap rows; it does show the denoised path tracer flickers more. Limits: one procedural plume, low-resolution scoring, static accuracy of the path-traced rows from one frame, a warm spot at the fire boundary the hand-off itself reports. Cone tracing through a voxel radiance pyramid is an established method.
+
+### 60, tearing cloth and soft bodies (`wild/soft-tear.html?bench=1&hideui=1`)
+
+7,936 simulated nodes, bonds cut by clearing neighbour bits; drawn as per-node quads against a triangle cloth with real vertex splitting, both with the brick light field.
+
+| Row | Total, 1280 by 800 / 1080p | Collider to drawn surface, RMS (max) | Torn-edge gap RMSE | Frame-to-frame change | Split vertices |
+|---|---|---|---|---|---|
+| Per-node quads, bit tearing (home) | 0.82 / 1.44 ms | 12.1 mm (101 mm) | 54.9 mm | 0.046 | 0 |
+| Triangles, split topology, same light | 0.82 / 1.44 | 0.04 mm (0.16 mm) | 62.0 mm | 0.033 | 15,238 |
+| Triangles, direct light only | 0.20 / 0.33 | 0.04 mm | 64.8 mm | 0.035 | 0 |
+
+A tie on time; the full-screen light resolve dominates both. Triangles agree with the collider 300 times better and flicker less; the home method has a slightly tighter torn edge and needs no vertex pool. The handed-off "3.3 times faster tear step" (0.003 against 0.010 ms) is below one timer step in this browser and reads 0 on every row; it is 1% of the frame either way. Reported honestly by the second agent; recorded as a tie.
+
+### 57, all systems in one scene (`resonant/living-world.html?bench=1&hideui=1`)
+
+Sixteen jointed support-map figures, 32,768 fluid particles, four refracting prisms with caustics, bounced light, wet-floor reflections and 13,863 translucent packets in one courtyard: 1.97 / 2.75 ms (handed off 1.84 / 2.69). Largest parts: translucent packets 0.46 / 0.79, water 0.39 / 0.59, courtyard and figures 0.33 / 0.59, bounced light 0.26. Figure animation and the occupancy update read 0 (below one timer step). 82 / 126 MB. No reference picture and no triangle baseline; the "pixelDeltaRms" column is how much the picture changes when a system is switched off, not an error. A showcase that the parts run together.
+
+### What changes in the claims
+
+- New, and the most important figure of the day: against hardware ray tracing on a still scene the surfel-grid light is 2.4 to 4.6 times slower and 3 to 5 times less accurate. Its advantages are memory and update cost, and the update advantage decides the frame only at small ray budgets (below about 0.2 to 1 million rays a frame). The earlier claim "cheaper than triangle-tree light" was against software ray tracing in WebGPU and must now say so every time.
+- Native packets at 1.2 to 2 times triangle rasterisation is hard-disc splatting, not the phase-blended surface, with 5% of pixels more than 10 cm off.
+- Clouds: holds against single scattering and the octave approximation as tried.
+- Tearing: a tie. Living world: a showcase.

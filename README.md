@@ -399,6 +399,24 @@ One run each on one machine unless the notes say otherwise; details and settings
   - [`resonant/bit-caustics.html`](resonant/bit-caustics.html): photon caustics through six analytic lenses and
     a water surface at 1.2 to 1.8 ms. A demonstration: the triangle row ray-traces its primary view and the
     path-tracer row is a method known to fail on caustics; no rasterised caustic-map baseline.
+- **Native test against hardware ray tracing** ([`native/dxr_bench/`](native/dxr_bench/), second agent, rebuilt
+  and re-run by the orchestrator; RTX 5080, DirectX 12, Sponza): on a still scene hardware rays trace bounced
+  light 2.4 to 3.8 times faster than our surfel grid at 58,000 to 233,000 rays a frame, and 4.2 to 4.6 times
+  faster at 1.9 million, with 3 to 5 times lower error. The grid uses 4.3 MB against 36.5 MB and updates in
+  0.0035 ms against 0.12 ms (refit) or 0.52 ms (rebuild), which makes its whole step cheaper only at small ray
+  budgets (below roughly 0.2 to 1 million rays a frame). In the same program, packets drawn as nearest hard
+  discs (no blending) cost 1.2 to 2.0 times native triangle rasterisation, with 5% of pixels more than 10 cm
+  off in depth.
+- **Clouds, smoke and fire** ([`resonant/bit-clouds.html`](resonant/bit-clouds.html), second agent, audited):
+  cone scattering through a radiance pyramid at 1.7 / 2.6 ms, 4 to 5 times lower error than single scattering
+  at 1.25 to 1.45 times its cost, and 2.2 to 2.4 times lower error than the usual octave multi-scatter
+  approximation at the one standard setting tried. One procedural plume, scored at 320 by 200.
+- **Tearing cloth** ([`wild/soft-tear.html`](wild/soft-tear.html), second agent, audited): a tie on time with
+  triangle cloth that splits its vertices (0.82 / 1.44 ms); triangles match the collider far better (0.04
+  against 12 mm), the bit-mask version needs no vertex pool.
+- **All systems in one scene** ([`resonant/living-world.html`](resonant/living-world.html), second agent,
+  audited): jointed figures, fluid, caustics, bounced light, reflections and translucent packets together at
+  2.0 / 2.8 ms. A showcase with no baseline.
 - **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and
   surface RMS error is 0.09% of model size, across five animation poses.
 - **Resonant surfaces, files:** the showcase scene is 41.7 KB as a compact `.rsi` file (14-bit positions,
