@@ -425,6 +425,7 @@ One run each on one machine unless the notes say otherwise; details and settings
   at 1.2 to 1.6 times its error; the handed-off 4.4 to 4.9 times is against a row that rebuilds 30 chunks a
   frame. Discs written with an atomic minimum overtake hardware triangles only above 2.2 million primitives at
   1280 by 800 (four to a pixel), not at 1080p: a known effect, and nearest hard discs, not the packet method.
+- **The light grid beside a game engine** (`native/godot_baseline/`, orchestrator): the same Sponza scene in Godot 4.8 on the same GPU. Godot's two real-time bounced-light methods add 0.31 to 0.46 ms a frame (SDFGI) and 0.06 to 0.38 ms (VoxelGI); our grid adds 0.20 ms in the browser and 0.13 ms natively, and whole frames are level (0.79 against 0.61 to 0.92 ms at 1280 by 800). No speed advantage. VoxelGI needs a 1.4 s re-bake when fixed geometry changes; the grid updates in under 0.02 ms. Accuracy is not compared.
 - **Light grid over a kilometre** ([`resonant/clipmap-world.html`](resonant/clipmap-world.html), second agent,
   audited): four nested grids around the camera (cells from 12.5 cm to 8 m, 12 MB in all) give bounced light
   over a 1 km world of analytic shapes at 3.8 ms a frame at 1280 by 800 and 7.0 ms at 1080p, with an error of

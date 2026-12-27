@@ -834,6 +834,30 @@ caustics. A demonstration only.
 `resonant/living-world.html` runs these together with jointed support-map figures, 32,768 fluid particles and
 13,863 translucent packets at 1.97 / 2.75 ms. It has no baseline and shows only that the parts share a frame.
 
+### 3.5 Against a game engine's own bounced light (added 2026-12-27)
+
+Every baseline above is our own code. As a first outside one, the same Sponza file was loaded in Godot 4.8 with the same
+camera, sun, three moving shadowed lanterns and twelve moving slabs, plain diffuse materials, and the frame timed with the
+engine's own GPU timer (`native/godot_baseline/`; Vulkan, RTX 5080, median of 120 frames, two runs within 3.2%).
+
+| Courtyard, lights and slabs moving, 1280 by 800 / 1080p | Frame, ms | Added by the bounced light, ms |
+|---|---:|---:|
+| Godot, no bounced light | 0.53 / 0.75 | |
+| Godot, SDFGI (cascaded distance fields), default settings | 0.92 / 1.14 | 0.39 / 0.39 |
+| Godot, VoxelGI, 128 cells | 0.73 / 1.02 | 0.20 / 0.27 |
+| Godot, VoxelGI, lighting at half size | 0.61 / 0.87 | 0.08 / 0.12 |
+| Ours, browser: triangles with the grid light of Section 3.1, 8 rays | 0.79 / 0.98 | 0.20 |
+| Ours, native: the grid's whole bounce step (Section 3.2) | | 0.13 |
+
+The grid light costs about what Godot's voxel method costs and about half what its cascaded method costs; whole frames
+are level. No speed advantage is shown. What differs is the cost of change: re-baking VoxelGI, which a change to fixed
+geometry needs, took 1.4 to 1.5 s at 128 cells, against 0.003 to 0.016 ms for the grid; and by Godot's documentation
+moving objects do not block or bounce light in either of its methods (not measured here).
+
+Limits. Accuracy is not compared: Godot has no path tracer and its shading and exposure differ from ours. Godot runs
+natively and our frame figures come from the browser; its frame includes work ours does not. Default quality settings,
+one scene, one GPU.
+
 ## 4. Support maps
 
 ### 4.1 Definition and standard facts
@@ -1667,7 +1691,8 @@ native tests of Section 3.2 build and run with `native/dxr_bench/build_and_run.p
     code. Several references are the home method's own definition (support functions, the fluid's kernel sum),
     so accuracy leads there are partly by construction. Flicker is measured on still or frozen scenes only.
     The cloud, fog, marching-cubes and triangle-ray baselines are our implementations, not an engine's. The
-    native test is one scene on one GPU against our own hardware-ray renderer.
+    native test is one scene on one GPU against our own hardware-ray renderer. The one engine baseline
+    (Godot 4.8, Section 3.5) compares cost only, at default settings, with no accuracy figure.
 
 ## 11. Contributions
 

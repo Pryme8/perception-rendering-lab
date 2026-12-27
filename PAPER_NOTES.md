@@ -1810,3 +1810,43 @@ Claim allowed: a demonstration that the light grid scales to a kilometre of worl
 bounced light scores 0.20 to 0.27. Not allowed: that four cascades are the best configuration, any speed claim
 against a conventional method, "3.1 to 5 times faster" for the scroll.
 
+## Godot 4 as an outside baseline for bounced light on Sponza (orchestrator, 2026-12-27)
+
+The first figures from an engine we did not write. Owner chose Godot 4 and approved the download (official
+`Godot_v4.8-stable_win64.exe.zip`, 70 MB, checksum verified, in git-ignored `thread/external/godot/`). Project, command and
+full table: `native/godot_baseline/` (README.md, RESULTS.json). Same Sponza file, camera, sun (one 2048 shadow map), three
+moving shadowed lanterns, twelve moving slabs, plain diffuse materials, RTX 5080. Godot's own GPU timer
+(`viewport_get_measured_render_time_gpu`), Vulkan, Forward+, median of 120 frames after 90 to settle, two runs within 3.2%.
+
+GPU ms a frame, courtyard, lights and slabs moving, 1280 by 800 / 1080p:
+
+| | Frame | Added by the bounced light |
+|---|---:|---:|
+| Godot, no bounced light | 0.53 / 0.75 | |
+| Godot, SDFGI (default settings) | 0.92 / 1.14 | 0.39 / 0.39 |
+| Godot, VoxelGI 128 cells | 0.73 / 1.02 | 0.20 / 0.27 |
+| Godot, VoxelGI 128 cells, lighting at half size | 0.61 / 0.87 | 0.08 / 0.12 |
+| Ours in the browser: triangles with the grid light, 8 rays (`resonant/bit-radiance.html`) | 0.79 / 0.98 | 0.20 (bounce step) |
+| Ours in the browser: triangles, direct light and shadow map only (`resonant/sponza-hybrid.html`) | 0.39 / 0.66 | |
+| Ours in native code: grid, whole bounce step (`native/dxr_bench/`) | | 0.13 (8 rays), 0.23 (32 rays) |
+
+Across both views and sizes Godot's methods add 0.31 to 0.46 ms (SDFGI), 0.14 to 0.38 ms (VoxelGI) and 0.06 to 0.20 ms
+(VoxelGI at half size). With lights and slabs still, every Godot row is 0.20 to 0.24 ms lower (cached shadow maps).
+
+Reading. Our grid light costs about what Godot's voxel method costs and about half what its cascaded method costs; whole
+frames are level (0.79 / 0.98 ms against 0.61 to 0.92 / 0.87 to 1.14 ms). No speed advantage is shown. The difference is in
+what changes for free: re-baking Godot's VoxelGI, which any change to fixed geometry needs, took 1.41 to 1.54 s at 128
+cells and 2.85 to 3.09 s at 256 (wall time), where our grid updates in 0.003 to 0.016 ms natively; and by Godot's
+documentation moving objects receive bounced light in both methods but do not block or bounce it (VoxelGI takes their
+emission only), where our slabs do both. That last point is from the documentation, not measured.
+
+Limits. Accuracy is not compared: Godot has no path tracer and its shading and exposure differ from ours, so there is no
+error figure for its light; at default settings the SDFGI picture is much darker in the nave than VoxelGI or our pages
+(`paper/figures/godot-sponza-*.jpg`). Godot is native and our frame figures are from the browser. Godot's frame includes
+work ours does not (depth pre-pass, three cube shadow maps, its tone mapping); light intensities are not matched; no wall
+openings; the slabs follow different paths. Default quality settings only; what SDFGI pays when fixed geometry changes is
+not measured. One scene, one GPU. Godot's lighting methods are named from its 4.8 documentation.
+
+Claim allowed: on Sponza on one GPU, our grid's bounced light costs about the same per frame as Godot 4.8's VoxelGI and
+about half its SDFGI, and unlike VoxelGI it needs no re-bake when geometry changes. Not allowed: faster than Godot, more
+accurate than Godot, anything about engines in general.
