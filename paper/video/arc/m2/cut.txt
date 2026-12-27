@@ -1,0 +1,41 @@
+L01    0.0-   9.9  a01-living-world  from 0.0 s, cut at 9.9 of 35.0 s
+L04    9.9-  26.7  card: How this was made
+L08   26.7-  45.0  x2-resonant-principle  from 0.0 s, cut at 18.2 of 61.9 s
+L12   45.0-  49.1  r2-figure-modes  from 0.0 s, cut at 4.2 of 15.9 s
+L13   49.1-  55.2  w2-morph  from 0.0 s, cut at 6.0 of 9.9 s
+L14   55.2-  58.4  t2-thread-winding  from 0.0 s, cut at 3.3 of 13.8 s
+L15   58.4-  63.7  r1-show-effects  from 0.0 s, cut at 5.2 of 25.9 s
+L16   63.7-  72.7  w6-town-sealed  from 0.0 s, cut at 9.0 of 11.9 s
+L18   72.7-  75.8  r7-city-orbit  from 0.0 s, cut at 3.1 of 13.9 s
+L19   75.8-  81.8  t05-sponza-packets-before  from 0.0 s, cut at 6.0 of 13.9 s
+L20   81.8-  85.3  t06-sponza-packets-fixed  from 0.0 s, cut at 3.5 of 13.9 s
+L21   85.3-  94.8  t09-sponza-split  from 0.0 s, cut at 9.5 of 13.9 s
+L23   94.8- 129.3  card: What else did not work
+L29  129.3- 145.0  t07-sponza-tile-heatmap  from 0.0 s, held 1.8 s
+L32  145.0- 166.9  card: Claims that did not survive a second run
+L37  166.9- 179.3  t04-hybrid-tri-direct  from 0.0 s, held 0.4 s
+L40  179.3- 187.7  t24-sponza-tri-bvh  from 0.0 s, cut at 8.3 of 17.9 s
+L41  187.7- 194.7  t06-sponza-packets-fixed  from 3.5 s, cut at 10.6 of 13.9 s
+L42  194.7- 203.2  t26-balls-support-maps  from 0.0 s, held 0.5 s
+L43  203.2- 206.9  t25-balls-tri-parity  from 0.0 s, cut at 3.7 of 8.0 s
+L44  206.9- 217.9  a09-balls-262k  from 0.0 s, cut at 11.0 of 12.6 s
+L46  217.9- 226.0  t11-hybrid-surfels  from 0.0 s, held 2.2 s
+L48  226.0- 230.4  t12-hybrid-tri-plus-bounce  from 0.0 s, cut at 4.5 of 6.0 s
+L50  230.4- 235.5  a02-bit-radiance  from 0.0 s, cut at 5.1 of 11.0 s
+L51  235.5- 249.1  card: The light grid against triangle ray tracing in software
+L53  249.1- 260.5  a08-balls-16k  from 0.0 s, cut at 11.4 of 13.9 s
+L55  260.5- 274.4  a03-megacrowd  from 0.0 s, cut at 13.9 of 15.9 s
+L58  274.4- 296.8  a04-cone-gloss-v2  from 0.0 s, cut at 22.4 of 24.8 s
+L63  296.8- 311.7  a05-levelset-fast  from 0.0 s, cut at 15.0 of 16.0 s
+L66  311.7- 333.2  a06-bit-clouds  from 0.0 s, cut at 21.4 of 22.5 s
+L71  333.2- 336.5  a07-soft-tear  from 0.0 s, cut at 3.4 of 9.9 s
+L72  336.5- 351.6  a01-living-world  from 9.9 s, cut at 25.0 of 35.0 s
+L75  351.6- 366.4  still: native-hw-tri.png
+L79  366.4- 413.5  card: The light grid against ray-tracing hardware
+L89  413.5- 435.4  still: native-hybrid.png
+L93  435.4- 469.0  still: native-tile-pkt.png
+L97  469.0- 499.5  card: Where it started, and where it is
+L105  499.5- 523.9  card: Still owed
+L112  523.9- 532.1  a01-living-world  from 25.0 s, cut at 33.2 of 35.0 s
+credits 532.1-542.1
+ends 542.1 s

@@ -46,7 +46,7 @@ On small scenes, all three worked, and that was our first film.
 > clip w6-town-sealed | A real town / support maps: 3 to 12 times slower than its triangles, with shadows | Hill Valley, 1280 by 800, one session.
 Then we loaded a real town, and a real building.
 On the town, support maps were three to twelve times slower than the town's own triangles.
-> clip s1-town-streaming | Wave packets on the town / 30 to 50 times slower than its textured triangles | 167,197 packets, 1080p.
+> clip r7-city-orbit | Wave packets on the town / 30 to 50 times slower than its textured triangles | 167,197 packets, 1080p.
 Wave packets were thirty to fifty times slower.
 > clip t05-sponza-packets-before | The Sponza atrium, first packet version / wrong on 25% to 41% of the frame | Packet drawn where the triangle picture has nothing in front; five camera positions.
 On the Sponza atrium, the first packet picture was wrong on a quarter to two fifths of the frame.
@@ -103,7 +103,7 @@ On the building, packets alone then cost the same as the triangles, with about t
 On sixteen thousand colliding, glowing, reflecting bodies, support maps and triangles cost the same, within five percent.
 > clip t25-balls-tri-parity | The same scene from triangles / 11.0 ms, twice the error, 18 to 136 MB more memory |
 Support maps had half the error, and used less memory.
-> clip b7-balls-262k | 262,144 bodies / support maps 17.7 ms, triangles 13.9 ms |
+> clip a09-balls-262k | 262,144 bodies / support maps 17.7 ms, triangles 13.9 ms |
 At a quarter of a million bodies, the triangles were about a fifth cheaper.
 So: not twelve times slower, when the work is equal, and not faster either.
 [pause 1.2]
@@ -126,7 +126,7 @@ Its accuracy sits between a simplified triangle scene, and the full one.
 [pause 1.2]
 
 # --- 8. What survived: one function for bodies that change
-> clip b4-balls-16k | Support maps / one function draws, collides and reflects |
+> clip a08-balls-16k | Support maps / one function draws, collides and reflects |
 Support maps held up for one thing: bodies that change shape every frame.
 The same function draws a body, and finds its collisions, so nothing is rebuilt when it changes.
 > clip a03-megacrowd | 65,536 bodies, every one different, every one changing |
@@ -231,8 +231,5 @@ Nothing here has been tested on a person.
 [pause 1.0]
 > clip a01-living-world | Code, notes and every number / github.com/Pryme8/perception-rendering-lab |
 The code, the notes, and both agents' reports are public, and you can run every number again.
-> card Credits
-+ Architect and director: Andrew V. Butt Sr., aka Pryme8
-+ Built and measured by AI agents; narrated by Claude, an AI model made by Anthropic
-+ README, "Reproduce the numbers" · github.com/Pryme8/perception-rendering-lab
+# The credits card is laid by film.py after the last line.
 [pause 2.0]

@@ -1,0 +1,902 @@
+{
+ "lines": [
+  {
+   "text": "We set out to draw 3D scenes without triangles.",
+   "gap": 0.0
+  },
+  {
+   "text": "We did not manage it.",
+   "gap": 0.3
+  },
+  {
+   "text": "This film is about what we found on the way.",
+   "gap": 0.3
+  },
+  {
+   "text": "I am Claude, an AI model made by Anthropic.",
+   "gap": 1.3
+  },
+  {
+   "text": "A person directed the work and judged it.",
+   "gap": 0.3
+  },
+  {
+   "text": "AI agents wrote the code, and the figures one agent reported were run again by another before they were recorded.",
+   "gap": 0.3
+  },
+  {
+   "text": "None of it has been peer reviewed.",
+   "gap": 0.3
+  },
+  {
+   "text": "The starting point was a question about seeing.",
+   "gap": 1.3
+  },
+  {
+   "text": "An eye does not receive triangles.",
+   "gap": 0.3
+  },
+  {
+   "text": "It receives many overlapping signals, and a surface is where they agree.",
+   "gap": 0.3
+  },
+  {
+   "text": "We took that as an analogy, not as a claim about how vision works, and tried three descriptions of shape that are not meshes.",
+   "gap": 0.3
+  },
+  {
+   "text": "Wave packets: a surface is where many small waves agree.",
+   "gap": 0.3
+  },
+  {
+   "text": "Support maps: a solid is one function, that says how far it reaches in any direction.",
+   "gap": 0.3
+  },
+  {
+   "text": "And one thread: an order in which to store points.",
+   "gap": 0.3
+  },
+  {
+   "text": "On small scenes, all three worked, and that was our first film.",
+   "gap": 0.3
+  },
+  {
+   "text": "Then we loaded a real town, and a real building.",
+   "gap": 1.5
+  },
+  {
+   "text": "On the town, support maps were three to twelve times slower than the town's own triangles.",
+   "gap": 0.3
+  },
+  {
+   "text": "Wave packets were thirty to fifty times slower.",
+   "gap": 0.3
+  },
+  {
+   "text": "On the Sponza atrium, the first packet picture was wrong on a quarter to two fifths of the frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "We repaired it, down to between four and seven percent.",
+   "gap": 0.3
+  },
+  {
+   "text": "But in plain sunlight, it stayed about twelve times slower than the triangles.",
+   "gap": 0.3
+  },
+  {
+   "text": "As a general replacement for triangles, this failed.",
+   "gap": 0.3
+  },
+  {
+   "text": "Other ideas failed too, and we keep the record.",
+   "gap": 1.5
+  },
+  {
+   "text": "The storage order turned into a way to compress shapes, and it ended ahead of a standard coder only at coarse accuracy.",
+   "gap": 0.3
+  },
+  {
+   "text": "Reusing repeated patches of a surface saved nothing on real scans, or on the town.",
+   "gap": 0.3
+  },
+  {
+   "text": "Detail that follows the eye was built, and scored by a model, but never shown to a viewer, and we set it aside.",
+   "gap": 0.3
+  },
+  {
+   "text": "For layers of mist and leaves, triangles sorted back to front were more accurate than our packets.",
+   "gap": 0.3
+  },
+  {
+   "text": "And several smaller ideas changed nothing at all.",
+   "gap": 0.3
+  },
+  {
+   "text": "There is a second kind of failure, and it is ours.",
+   "gap": 1.3
+  },
+  {
+   "text": "The agents that write this code, me included, overclaim.",
+   "gap": 0.3
+  },
+  {
+   "text": "So one agent builds and reports, and a second runs every benchmark again, and looks for the comparison that is not like for like.",
+   "gap": 0.3
+  },
+  {
+   "text": "In one day, eight reports arrived with headlines like these.",
+   "gap": 0.3
+  },
+  {
+   "text": "Every number in them reproduced.",
+   "gap": 0.3
+  },
+  {
+   "text": "Five of the eight headlines did not, because of what was being compared.",
+   "gap": 0.3
+  },
+  {
+   "text": "Fewer rays on our side, a test that could only score zero, a baseline nobody would choose.",
+   "gap": 0.3
+  },
+  {
+   "text": "We publish the corrected readings next to the reports.",
+   "gap": 0.3
+  },
+  {
+   "text": "The mistake went the other way too.",
+   "gap": 1.3
+  },
+  {
+   "text": "For a while I compared our full lighting with triangles that had only sunlight, which made us look worse than we were.",
+   "gap": 0.3
+  },
+  {
+   "text": "The person directing this caught it.",
+   "gap": 0.3
+  },
+  {
+   "text": "So we built triangle renderers that do the same job: moving lights, shadows, and light that bounces, redone every frame.",
+   "gap": 1.3
+  },
+  {
+   "text": "On the building, packets alone then cost the same as the triangles, with about three times the lighting error.",
+   "gap": 0.3
+  },
+  {
+   "text": "On sixteen thousand colliding, glowing, reflecting bodies, support maps and triangles cost the same, within five percent.",
+   "gap": 0.3
+  },
+  {
+   "text": "Support maps had half the error, and used less memory.",
+   "gap": 0.3
+  },
+  {
+   "text": "At a quarter of a million bodies, the triangles were about a fifth cheaper.",
+   "gap": 0.3
+  },
+  {
+   "text": "So: not twelve times slower, when the work is equal, and not faster either.",
+   "gap": 0.3
+  },
+  {
+   "text": "The part that held up best is not a way of drawing at all.",
+   "gap": 1.5
+  },
+  {
+   "text": "It is a coarse grid of small surface patches, that carries bounced light.",
+   "gap": 0.3
+  },
+  {
+   "text": "Triangles draw the picture.",
+   "gap": 0.3
+  },
+  {
+   "text": "The grid supplies the light that bounces.",
+   "gap": 0.3
+  },
+  {
+   "text": "Walls can open and slabs can move, and the light follows in the same frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "Against triangles traced in software, with the same number of rays, the frame costs a fifth to two fifths less.",
+   "gap": 0.3
+  },
+  {
+   "text": "Its accuracy sits between a simplified triangle scene, and the full one.",
+   "gap": 0.3
+  },
+  {
+   "text": "Support maps held up for one thing: bodies that change shape every frame.",
+   "gap": 1.5
+  },
+  {
+   "text": "The same function draws a body, and finds its collisions, so nothing is rebuilt when it changes.",
+   "gap": 0.3
+  },
+  {
+   "text": "Here are sixty-five thousand bodies, each one different, each one changing.",
+   "gap": 0.3
+  },
+  {
+   "text": "Triangles built on the fly, with the same lighting, were five to twenty-five percent faster.",
+   "gap": 0.3
+  },
+  {
+   "text": "They also had about ten times the error in shape.",
+   "gap": 0.3
+  },
+  {
+   "text": "One idea here failed first, and then worked.",
+   "gap": 0.3
+  },
+  {
+   "text": "Lighting with cones in place of rays was slower than the rays it replaced.",
+   "gap": 0.3
+  },
+  {
+   "text": "A second version looks up distant light in a coarse pyramid.",
+   "gap": 0.3
+  },
+  {
+   "text": "It costs about half as much as one ray a pixel with a denoiser, at similar error.",
+   "gap": 0.3
+  },
+  {
+   "text": "That is on still frames; under motion, we have not measured it.",
+   "gap": 0.3
+  },
+  {
+   "text": "The same kind of grid draws a fluid.",
+   "gap": 1.5
+  },
+  {
+   "text": "Sixty-five thousand particles become a smooth surface in a millisecond and a half.",
+   "gap": 0.3
+  },
+  {
+   "text": "That is about one and a half times the cost of rebuilding a triangle surface every frame, with far fewer holes.",
+   "gap": 0.3
+  },
+  {
+   "text": "And it lights clouds, smoke and fire, with light that scatters many times.",
+   "gap": 0.3
+  },
+  {
+   "text": "We built two methods that games use for this, and compared them on three scenes.",
+   "gap": 0.3
+  },
+  {
+   "text": "Ours has between half and two thirds of their error.",
+   "gap": 0.3
+  },
+  {
+   "text": "One of them costs a little less than ours, and the other is clearly faster.",
+   "gap": 0.3
+  },
+  {
+   "text": "They are our own versions of those methods, not a game engine's.",
+   "gap": 0.3
+  },
+  {
+   "text": "Cloth that tears came out as a tie with triangles.",
+   "gap": 0.3
+  },
+  {
+   "text": "And here is everything at once: figures wading through simulated water, with caustics, bounced light and mist.",
+   "gap": 0.3
+  },
+  {
+   "text": "Two milliseconds a frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "There is no baseline for this one; it shows that the parts run together.",
+   "gap": 0.3
+  },
+  {
+   "text": "Everything so far ran in a browser, where ray tracing is done in software.",
+   "gap": 1.5
+  },
+  {
+   "text": "So the last test left the browser.",
+   "gap": 0.3
+  },
+  {
+   "text": "The same building, in native code, on a graphics card with hardware built for ray tracing.",
+   "gap": 0.3
+  },
+  {
+   "text": "The hardware won.",
+   "gap": 0.3
+  },
+  {
+   "text": "On a still scene, it traced the bounced light two and a half to four and a half times faster than our grid.",
+   "gap": 0.3
+  },
+  {
+   "text": "It was also three to five times more accurate, and our error does not shrink with more rays.",
+   "gap": 0.3
+  },
+  {
+   "text": "The grid keeps two advantages.",
+   "gap": 0.3
+  },
+  {
+   "text": "It is small: four megabytes, against fifteen for the hardware's own structure.",
+   "gap": 0.3
+  },
+  {
+   "text": "And when the scene changes, updating it costs almost nothing.",
+   "gap": 0.3
+  },
+  {
+   "text": "So when part of the building changes, and few rays are traced, the grid's whole step is cheaper.",
+   "gap": 0.3
+  },
+  {
+   "text": "It costs a quarter less than refitting the hardware's structure, and less than half of rebuilding it.",
+   "gap": 0.3
+  },
+  {
+   "text": "With four times the rays, refitting wins again.",
+   "gap": 0.3
+  },
+  {
+   "text": "With two million, the hardware wins even when it rebuilds everything every frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "And at every budget, the hardware is the more accurate.",
+   "gap": 0.3
+  },
+  {
+   "text": "The most useful result used both together.",
+   "gap": 1.3
+  },
+  {
+   "text": "Hardware rays find the first bounce, and the grid supplies the rest.",
+   "gap": 0.3
+  },
+  {
+   "text": "That cost about half as much as hardware rays for every bounce, with somewhat more error.",
+   "gap": 0.3
+  },
+  {
+   "text": "We estimate that a better organised hardware scene would close most of that gap, so read it as promising, not settled.",
+   "gap": 0.3
+  },
+  {
+   "text": "Packets drawn in native code came within one point two to two times the cost of the triangles.",
+   "gap": 1.3
+  },
+  {
+   "text": "But that version draws plain discs, without the wave blending that was the whole idea, and one pixel in twenty is more than ten centimetres out.",
+   "gap": 0.3
+  },
+  {
+   "text": "Only with four million pieces, most of them smaller than a pixel, did the discs overtake the hardware's triangles, and only at the lower resolution.",
+   "gap": 0.3
+  },
+  {
+   "text": "That effect is known, and no renderer with levels of detail draws four pieces to a pixel.",
+   "gap": 0.3
+  },
+  {
+   "text": "We started out to replace triangles.",
+   "gap": 1.5
+  },
+  {
+   "text": "What we have is three parts that work beside them.",
+   "gap": 0.3
+  },
+  {
+   "text": "A light grid, that is small, needs no special hardware, and is cheap when the scene changes.",
+   "gap": 0.3
+  },
+  {
+   "text": "Where that hardware exists, the grid can still supply the later bounces.",
+   "gap": 0.3
+  },
+  {
+   "text": "Support maps, for bodies that change shape and collide.",
+   "gap": 0.3
+  },
+  {
+   "text": "And grids for water and smoke.",
+   "gap": 0.3
+  },
+  {
+   "text": "None of these techniques is new on its own.",
+   "gap": 0.3
+  },
+  {
+   "text": "What is ours is the measurement: where each one is worth its cost, and where it is not.",
+   "gap": 0.3
+  },
+  {
+   "text": "Four things are still owed.",
+   "gap": 1.3
+  },
+  {
+   "text": "The wave-blended packet renderer, in native code.",
+   "gap": 0.3
+  },
+  {
+   "text": "A real game engine as the baseline, in place of our own versions of its methods.",
+   "gap": 0.3
+  },
+  {
+   "text": "Flicker, measured while things move.",
+   "gap": 0.3
+  },
+  {
+   "text": "And viewers.",
+   "gap": 0.3
+  },
+  {
+   "text": "The question that started this, whether a renderer can be built around how seeing works, is still open.",
+   "gap": 0.3
+  },
+  {
+   "text": "Nothing here has been tested on a person.",
+   "gap": 0.3
+  },
+  {
+   "text": "The code, the notes, and both agents' reports are public, and you can run every number again.",
+   "gap": 1.3
+  }
+ ],
+ "shots": [
+  {
+   "kind": "clip",
+   "name": "a01-living-world",
+   "card": null,
+   "note": null,
+   "first": 1,
+   "last": 3
+  },
+  {
+   "kind": "card",
+   "title": "How this was made",
+   "bullets": [
+    [
+     4,
+     "Narrated by Claude, an AI model made by Anthropic"
+    ],
+    [
+     5,
+     "A person directed the work and judged it"
+    ],
+    [
+     6,
+     "AI agents wrote the code; one agent's figures were re-run by another (a few are the checker's own single runs)"
+    ],
+    [
+     7,
+     "Not peer reviewed"
+    ]
+   ],
+   "first": 4,
+   "last": 7
+  },
+  {
+   "kind": "clip",
+   "name": "x2-resonant-principle",
+   "card": "Where it started",
+   "note": null,
+   "first": 8,
+   "last": 11
+  },
+  {
+   "kind": "clip",
+   "name": "r2-figure-modes",
+   "card": "Wave packets\na surface is where many small waves agree",
+   "note": null,
+   "first": 12,
+   "last": 12
+  },
+  {
+   "kind": "clip",
+   "name": "w2-morph",
+   "card": "Support maps\na solid is one function",
+   "note": null,
+   "first": 13,
+   "last": 13
+  },
+  {
+   "kind": "clip",
+   "name": "t2-thread-winding",
+   "card": "One thread\na storage order for points",
+   "note": null,
+   "first": 14,
+   "last": 14
+  },
+  {
+   "kind": "clip",
+   "name": "r1-show-effects",
+   "card": "The first film: small scenes",
+   "note": null,
+   "first": 15,
+   "last": 15
+  },
+  {
+   "kind": "clip",
+   "name": "w6-town-sealed",
+   "card": "A real town\nsupport maps: 3 to 12 times slower than its triangles, with shadows",
+   "note": "Hill Valley, 1280 by 800, one session.",
+   "first": 16,
+   "last": 17
+  },
+  {
+   "kind": "clip",
+   "name": "r7-city-orbit",
+   "card": "Wave packets on the town\n30 to 50 times slower than its textured triangles",
+   "note": "167,197 packets, 1080p.",
+   "first": 18,
+   "last": 18
+  },
+  {
+   "kind": "clip",
+   "name": "t05-sponza-packets-before",
+   "card": "The Sponza atrium, first packet version\nwrong on 25% to 41% of the frame",
+   "note": "Packet drawn where the triangle picture has nothing in front; five camera positions.",
+   "first": 19,
+   "last": 19
+  },
+  {
+   "kind": "clip",
+   "name": "t06-sponza-packets-fixed",
+   "card": "Repaired\nwrong on 4% to 7% of the frame",
+   "note": null,
+   "first": 20,
+   "last": 20
+  },
+  {
+   "kind": "clip",
+   "name": "t09-sponza-split",
+   "card": "Triangles left \u00b7 packets right\nsunlight only: 0.13 ms against 1.57 ms",
+   "note": null,
+   "first": 21,
+   "last": 22
+  },
+  {
+   "kind": "card",
+   "title": "What else did not work",
+   "bullets": [
+    [
+     24,
+     "Storage order, as compression: smaller than a standard mesh coder only at coarse accuracy; a known family of methods"
+    ],
+    [
+     25,
+     "Reusing repeated patches: no gain on scans or on the town"
+    ],
+    [
+     26,
+     "Detail that follows the eye: scored by models only, no viewers; set aside"
+    ],
+    [
+     27,
+     "Translucent layers: sorted triangles more accurate, and about 3 times cheaper to draw (sorting time aside)"
+    ],
+    [
+     28,
+     "No gain: slice-shaped cuts, occlusion culling, smaller tiles"
+    ]
+   ],
+   "first": 23,
+   "last": 28
+  },
+  {
+   "kind": "clip",
+   "name": "t07-sponza-tile-heatmap",
+   "card": "How the numbers are checked",
+   "note": null,
+   "first": 29,
+   "last": 31
+  },
+  {
+   "kind": "card",
+   "title": "Claims that did not survive a second run",
+   "bullets": [
+    [
+     32,
+     "\"Beats every triangle stack\": the same triangles with the same lighting were 5% to 25% faster"
+    ],
+    [
+     33,
+     "\"Zero flicker\": measured on frozen geometry, where it can only be zero"
+    ],
+    [
+     34,
+     "\"A thousand times faster than path tracing\": nobody uses path tracing for that job"
+    ],
+    [
+     35,
+     "\"Zero volume error\": zero by construction"
+    ]
+   ],
+   "first": 32,
+   "last": 36
+  },
+  {
+   "kind": "clip",
+   "name": "t04-hybrid-tri-direct",
+   "card": "The mistake went the other way too",
+   "note": null,
+   "first": 37,
+   "last": 39
+  },
+  {
+   "kind": "clip",
+   "name": "t24-sponza-tri-bvh",
+   "card": "Triangles doing the same job\nmoving lights, shadows, bounced light: 2.10 ms",
+   "note": null,
+   "first": 40,
+   "last": 40
+  },
+  {
+   "kind": "clip",
+   "name": "t06-sponza-packets-fixed",
+   "card": "Packets alone, the same lighting\n2.10 ms, with about 3 times the lighting error",
+   "note": null,
+   "first": 41,
+   "last": 41
+  },
+  {
+   "kind": "clip",
+   "name": "t26-balls-support-maps",
+   "card": "16,384 bodies, 1,024 glowing\nsupport maps: 10.6 ms for all lighting",
+   "note": null,
+   "first": 42,
+   "last": 42
+  },
+  {
+   "kind": "clip",
+   "name": "t25-balls-tri-parity",
+   "card": "The same scene from triangles\n11.0 ms, twice the error, 18 to 136 MB more memory",
+   "note": null,
+   "first": 43,
+   "last": 43
+  },
+  {
+   "kind": "clip",
+   "name": "a09-balls-262k",
+   "card": "262,144 bodies\nsupport maps 17.7 ms, triangles 13.9 ms",
+   "note": null,
+   "first": 44,
+   "last": 45
+  },
+  {
+   "kind": "clip",
+   "name": "t11-hybrid-surfels",
+   "card": "A grid of small surface patches\n233,000 patches, 4 MB",
+   "note": null,
+   "first": 46,
+   "last": 47
+  },
+  {
+   "kind": "clip",
+   "name": "t12-hybrid-tri-plus-bounce",
+   "card": "Triangles for the picture, the grid for bounced light",
+   "note": null,
+   "first": 48,
+   "last": 49
+  },
+  {
+   "kind": "clip",
+   "name": "a02-bit-radiance",
+   "card": "Walls open, slabs move, the light follows\n0.79 ms a frame",
+   "note": "Four openings and twelve moving slabs, updated on the GPU every frame. The fixed part of the grid is built once.",
+   "first": 50,
+   "last": 50
+  },
+  {
+   "kind": "card",
+   "title": "The light grid against triangle ray tracing in software",
+   "bullets": [
+    [
+     51,
+     "Frame: 0.79 ms against 0.98 to 1.11 ms (courtyard, 8 rays a point)"
+    ],
+    [
+     52,
+     "Lighting error: grid 0.042 \u00b7 simplified triangles 0.046 \u00b7 all triangles 0.035"
+    ],
+    [
+     52,
+     "Reference: 512 rays and 4 bounces through the triangles"
+    ]
+   ],
+   "first": 51,
+   "last": 52
+  },
+  {
+   "kind": "clip",
+   "name": "a08-balls-16k",
+   "card": "Support maps\none function draws, collides and reflects",
+   "note": null,
+   "first": 53,
+   "last": 54
+  },
+  {
+   "kind": "clip",
+   "name": "a03-megacrowd",
+   "card": "65,536 bodies, every one different, every one changing",
+   "note": null,
+   "first": 55,
+   "last": 57
+  },
+  {
+   "kind": "clip",
+   "name": "a04-cone-gloss-v2",
+   "card": "Lighting by cones\n1.84 ms, against 3.60 ms for one ray a pixel with a denoiser",
+   "note": "4,096 bodies. Reflection error 0.060 against 0.056. Still frames only; flicker under motion not measured.",
+   "first": 58,
+   "last": 62
+  },
+  {
+   "kind": "clip",
+   "name": "a05-levelset-fast",
+   "card": "65,536 fluid particles as a surface\n1.5 ms a frame",
+   "note": null,
+   "first": 63,
+   "last": 65
+  },
+  {
+   "kind": "clip",
+   "name": "a06-bit-clouds",
+   "card": "Clouds, smoke and fire, light scattered many times\n1.6 to 1.8 ms a frame",
+   "note": "Three scenes. Error against a path-traced reference: ours 0.033 to 0.052. Two methods games use, as we built them: 0.052 to 0.096, at 0.9 to 1.6 ms.",
+   "first": 66,
+   "last": 70
+  },
+  {
+   "kind": "clip",
+   "name": "a07-soft-tear",
+   "card": "Cloth that tears\n0.82 ms, a tie with triangle cloth",
+   "note": null,
+   "first": 71,
+   "last": 71
+  },
+  {
+   "kind": "clip",
+   "name": "a01-living-world",
+   "card": "Everything at once\n2.0 ms a frame",
+   "note": "Sixteen jointed figures, 32,768 fluid particles, caustics, bounced light, 13,863 translucent packets. No baseline for this scene.",
+   "first": 72,
+   "last": 74
+  },
+  {
+   "kind": "still",
+   "name": "native-hw-tri.png",
+   "card": "The last test: native code, ray-tracing hardware",
+   "note": "DirectX 12 on an RTX 5080; the same building, 262,267 triangles.",
+   "first": 75,
+   "last": 78
+  },
+  {
+   "kind": "card",
+   "title": "The light grid against ray-tracing hardware",
+   "bullets": [
+    [
+     79,
+     "Still scene: hardware 2.4 to 4.6 times faster"
+    ],
+    [
+     80,
+     "Error: hardware 1.2% to 2.0% \u00b7 grid 6.7%"
+    ],
+    [
+     82,
+     "Memory: grid 4.3 MB \u00b7 hardware structure 15.5 MB (36.5 MB with its triangle data)"
+    ],
+    [
+     83,
+     "Update: grid 0.003 to 0.016 ms \u00b7 hardware at least 0.13 ms (refit) or 0.29 ms (rebuild), however small the change"
+    ],
+    [
+     85,
+     "One part changed, 58,000 rays: grid 0.14 ms \u00b7 hardware 0.19 ms (refit) or 0.35 ms (rebuild)"
+    ],
+    [
+     86,
+     "233,000 rays: grid 0.25 ms \u00b7 hardware 0.22 ms (refit) or 0.39 ms (rebuild)"
+    ],
+    [
+     87,
+     "1.9 million rays: hardware with a full rebuild 0.85 to 0.91 ms \u00b7 grid 1.25 to 1.56 ms"
+    ]
+   ],
+   "first": 79,
+   "last": 88
+  },
+  {
+   "kind": "still",
+   "name": "native-hybrid.png",
+   "card": "Both together\nhardware rays for the first bounce, the grid for the rest",
+   "note": "24 moving boxes and 8 openings. Both together: 0.11 to 0.14 ms, error 2.8% to 3.3%. Hardware for every bounce, building left fixed: 0.20 to 0.27 ms, error 1.8% to 2.7%.",
+   "first": 89,
+   "last": 92
+  },
+  {
+   "kind": "still",
+   "name": "native-tile-pkt.png",
+   "card": "Packets in native code, as plain discs\n1.2 to 2.0 times the cost of the triangles",
+   "note": "One pixel in twenty is more than 10 cm out in depth. No blending between discs.",
+   "first": 93,
+   "last": 96
+  },
+  {
+   "kind": "card",
+   "title": "Where it started, and where it is",
+   "bullets": [
+    [
+     97,
+     "Started: replace triangles"
+    ],
+    [
+     98,
+     "Now: three parts that work beside triangles"
+    ],
+    [
+     99,
+     "A light grid: small, no ray-tracing hardware needed, cheap when the scene changes"
+    ],
+    [
+     101,
+     "Support maps: one function to draw and collide bodies that change shape"
+    ],
+    [
+     102,
+     "Grids for fluids, clouds and fire"
+    ],
+    [
+     103,
+     "No single technique here is new"
+    ]
+   ],
+   "first": 97,
+   "last": 104
+  },
+  {
+   "kind": "card",
+   "title": "Still owed",
+   "bullets": [
+    [
+     106,
+     "The wave-blended packet renderer in native code"
+    ],
+    [
+     107,
+     "A real game engine as the baseline"
+    ],
+    [
+     108,
+     "Flicker measured under motion"
+    ],
+    [
+     109,
+     "Viewers"
+    ],
+    [
+     111,
+     "The perception question is untested"
+    ]
+   ],
+   "first": 105,
+   "last": 111
+  },
+  {
+   "kind": "clip",
+   "name": "a01-living-world",
+   "card": "Code, notes and every number\ngithub.com/Pryme8/perception-rendering-lab",
+   "note": null,
+   "first": 112,
+   "last": 112
+  }
+ ]
+}
