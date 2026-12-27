@@ -33,7 +33,7 @@
 <main>
   <p><a href="./">Back to the lab</a></p>
   <h1>Where the three methods stand</h1>
-  <p class="lead">Stills from the demos, captured at 1280 by 800 on 2026-12-26, with what each one cost to draw and what is wrong with it.</p>
+  <p class="lead">Stills from the demos, captured at 1280 by 800 on 2026-12-26 and 2026-12-27, with what each one cost to draw and what is wrong with it.</p>
   <p>Times are GPU time for one frame at 1280 by 800, the median of 40 frames from each page's own benchmark, one run. The timer on the test machine reports in steps of about 0.066 ms, so the small figures are coarse. Click a picture for full size.</p>
 
   <h2>1. One building, drawn three ways</h2>
@@ -94,14 +94,60 @@
       <figcaption><b>Close up (opens the live page)</b><br>Shapes are limited to convex solids, so the architecture is blocky, and noise is visible in the obelisk's reflections.</figcaption></figure>
   </div>
 
+  <h2>5. A grid for bounced light <small>(added 2026-12-27)</small></h2>
+  <p>The packet-carried bounced light of section 1 turned out to be the least accurate of the lights measured. Its replacement is not made of packets: the building is sampled once into 232,945 small surface elements in a grid (4.3 MB), and rays for bounced light step through the grid in place of a triangle tree. A native DirectX 12 program then put it against ray-tracing hardware on the same building.</p>
+  <div class="grid">
+    <figure><a href="paper/figures/gal-light-grid.jpg"><img src="paper/figures/gal-light-grid.jpg" alt="Sponza with coloured slabs moving through it and openings cut in the walls, lit by bounced light"></a>
+      <figcaption><b>In the browser: walls open, slabs move, the light follows <span class="good">(works)</span></b><span class="ms">0.79 ms</span><br>Triangles for what is visible, the grid for bounced light. At equal rays the frame costs 1.25 to 1.6 times less than tracing triangles in software, at an error between the two triangle lights (0.042 against 0.046 and 0.035). The moving parts are four analytic holes and twelve slabs; the fixed part of the grid is built once.</figcaption></figure>
+    <figure><a href="paper/figures/gal-native-hw.jpg"><img src="paper/figures/gal-native-hw.jpg" alt="Sponza rendered by the native program with hardware ray tracing"></a>
+      <figcaption><b>Native code, ray-tracing hardware</b><br>The same building in DirectX 12 on an RTX 5080. On a still scene hardware rays trace the bounced light 2.4 to 4.6 times faster than the grid, with 3 to 5 times lower error. The grid is smaller (4.3 MB against 15.5 MB) and changes for 0.003 to 0.016 ms where the hardware pays at least 0.13 ms.</figcaption></figure>
+    <figure><a href="paper/figures/gal-native-hybrid.jpg"><img src="paper/figures/gal-native-hybrid.jpg" alt="Sponza with coloured boxes flying through it, rendered natively"></a>
+      <figcaption><b>Hardware rays for the first bounce, the grid for the rest</b><span class="ms">0.11 to 0.14 ms</span><br>24 moving boxes and 8 wall openings. About 1.9 times cheaper than hardware rays for every bounce on a fixed building (0.20 to 0.27 ms), at 1.2 to 1.6 times its error. A hardware scene with the boxes as instances is estimated to cost about the same as the hybrid; that row was not run.</figcaption></figure>
+  </div>
+  <p>When one part of the building changes, the grid's whole step is cheaper than the hardware's at 58,000 rays a frame (0.14 ms against 0.19 ms refitting or 0.35 ms rebuilding), cheaper than a rebuild but not a refit at 233,000 rays, and dearer at 1.9 million even if the hardware rebuilds everything. Its error is about five times the hardware's throughout.</p>
+
+  <h2>6. A kilometre of world <small>(added 2026-12-27)</small></h2>
+  <p>One grid covers one building. Here four grids are nested around the camera, each four times coarser than the last (cells from 12.5 cm to 8 m, 12 MB in all), and scrolled as the camera flies. The world is made of analytic shapes: no triangles and no packets.</p>
+  <div class="grid two">
+    <figure><a href="resonant/clipmap-world.html?preset=valley_overview&fly=1"><img src="paper/figures/gal-clipmap.jpg" alt="An aqueduct, towers and a citadel in a hazy valley"></a>
+      <figcaption><b>Bounced light over 1 km (opens the live page)</b><span class="ms">3.8 ms</span><br>Error about 0.075 against a path-traced reference, where no bounced light scores 0.20 to 0.27. Stripes on the distant hills are an artefact of the coarse grids. Nothing from outside the method has been compared with it yet.</figcaption></figure>
+    <figure><a href="resonant/clipmap-world.html?preset=valley_overview&fly=1&view=cascade_overlay"><img src="paper/figures/gal-clipmap-cascades.jpg" alt="The same valley coloured in bands by which grid lights each pixel"></a>
+      <figcaption><b>Which grid lights which pixel (opens the live page) <span class="bad">(fourth grid hurts)</span></b><br>Yellow, magenta, cyan and pink are the four grids from finest to coarsest. In our control rows three grids were more accurate than four (0.057 and 0.047 against 0.076 and 0.074): the coarsest one does harm as built.</figcaption></figure>
+  </div>
+
+  <h2>7. Fluid, clouds, cloth <small>(added 2026-12-27)</small></h2>
+  <p>Grids again, and no packets, except in the last picture. Each is compared with the method a game would use, as we built it.</p>
+  <div class="grid">
+    <figure><a href="resonant/levelset-fast.html?mode=5&preset=overview"><img src="paper/figures/gal-fluid.jpg" alt="A pour of liquid in a room, split between two surface methods"></a>
+      <figcaption><b>Fluid surface (opens the live page) <span class="good">(works)</span></b><span class="ms">1.5 ms</span><br>65,536 simulated particles, surface found by ray marching a density grid. About 1.4 times the cost of marching cubes (1.0 ms) for far lower error: holes 0.06% against 2.1%, normals 1.1 against 10.6 degrees.</figcaption></figure>
+    <figure><a href="resonant/bit-clouds-game.html?regime=fire_ash_plume&view=split_bit_beer"><img src="paper/figures/gal-clouds.jpg" alt="A plume of smoke and fire, split between two lighting methods"></a>
+      <figcaption><b>Clouds, smoke and fire (opens the live page)</b><span class="ms">1.6 to 1.8 ms</span><br>Light scattered many times, gathered by cones through a pyramid of stored light. Error 0.033 to 0.052 on three scenes against 0.052 to 0.096 for two game-style methods as built here, which cost 0.9 to 1.6 ms. They are our implementations, not an engine's.</figcaption></figure>
+    <figure><a href="wild/soft-tear.html"><img src="paper/figures/gal-tear.jpg" alt="Banners being cut by blades, with blocks of cloth"></a>
+      <figcaption><b>Cloth that tears (opens the live page)</b><span class="ms">0.82 ms</span><br>A tie on time with triangle cloth that splits its vertices. The triangles follow the collider about 300 times more closely and flicker less.</figcaption></figure>
+    <figure><a href="resonant/living-world.html"><img src="paper/figures/gal-living-world.jpg" alt="Jointed figures wading through water under glass shapes in a courtyard"></a>
+      <figcaption><b>Everything at once (opens the live page)</b><span class="ms">2.0 ms</span><br>Sixteen jointed figures, 32,768 fluid particles, caustics, bounced light and 13,863 translucent packets. No baseline: it shows the parts share a frame.</figcaption></figure>
+  </div>
+
+  <h2>8. Many changing bodies <small>(added 2026-12-27)</small></h2>
+  <p>Support maps for bodies that are all different and change shape every frame, where a mesh would have to be rebuilt.</p>
+  <div class="grid two">
+    <figure><a href="wild/megacrowd-vct.html?n=65536"><img src="paper/figures/gal-megacrowd.jpg" alt="A close view of glossy bodies of many shapes, some glowing"></a>
+      <figcaption><b>65,536 bodies, every one different (opens the live page)</b><span class="ms">4.9 ms</span><br>Drawn, collided and lit by cones; the time is drawing and lighting, with physics 2.1 ms more on either side. Triangles built on the fly with the same lighting are 5% to 25% faster (4.3 ms), with about ten times the error in shape, measured against the shape function itself.</figcaption></figure>
+    <figure><a href="wild/cone-gloss-v2.html?view=7&n=4096"><img src="paper/figures/gal-cones.jpg" alt="Glossy bodies on a reflective floor"></a>
+      <figcaption><b>Lighting by cones (opens the live page) <span class="good">(works)</span></b><span class="ms">1.84 ms</span><br>Rough reflections from one cone a pixel through a pyramid of stored light, against 3.60 ms for one ray a pixel with a denoiser, at similar error (0.060 against 0.056). Still frames only; flicker while bodies move is not measured.</figcaption></figure>
+  </div>
+
   <h2>What this does and does not show</h2>
   <ul>
     <li><b style="color:var(--ink)">Shown:</b> the three methods can share one frame, and packets can add bounced light to a triangle scene for a small measured cost.</li>
     <li><b style="color:var(--ink)">Partly shown:</b> how accurate the bounced light is. Against a path-traced reference at 7,340 surface points on Sponza, packet-carried light has RMS error 0.137 (correlation 0.886); bounce rays through a triangle tree, with lanterns shadowed where they land, have 0.051 (0.984). The reference uses one colour per triangle, which favours the triangle rows.</li>
     <li><b style="color:var(--ink)">Still true:</b> with direct light on both sides, packets alone are about 12 times slower than triangles on Sponza after the fixes.</li>
     <li><b style="color:var(--ink)">Compared at equal lighting (2026-12-26):</b> a triangle renderer with a sun shadow, three shadowed lanterns and bounce rays through a software tree costs 2.10 ms at 1280 by 800 on Sponza. Packets alone cost 2.10 ms with 5 to 7 times its picture error; triangles with packet-carried light cost 0.79 ms with about 2.6 times its picture error. Not compared: light probes placed by an engine, screen-space methods, hardware ray tracing.</li>
-    <li><b style="color:var(--ink)">Not new:</b> bounced light from surface points, tiled shadows and grid-traced reflections are all published techniques. What is being tried is using one representation for several jobs.</li>
-    <li>The two Sponza pages need the Sponza model on disk and so do not run from this site; the hall of mirrors does.</li>
+    <li><b style="color:var(--ink)">Compared with ray-tracing hardware (2026-12-27):</b> in native code on one GPU, hardware rays are faster and more accurate than the light grid on a still scene. The grid is smaller, and cheaper per frame only when geometry changes and few rays are traced.</li>
+    <li><b style="color:var(--ink)">Did not survive a second run (2026-12-27):</b> "beats every triangle stack" (the same triangles with the same light were faster), "zero flicker" (measured on frozen geometry), any multiple against path tracing, and "four grids are best" for the open world.</li>
+    <li><b style="color:var(--ink)">Not new:</b> grids of surface elements, nested camera-centred grids, cone tracing, photon mapping and ray-marched fluid surfaces are established methods; ours are versions of them.</li>
+    <li><b style="color:var(--ink)">Also not new:</b> bounced light from surface points, tiled shadows and grid-traced reflections are all published techniques. What is being tried is using one representation for several jobs.</li>
+    <li>The Sponza pages need the Sponza model on disk and the native tests need Windows and a ray-tracing GPU, so neither runs from this site; the hall of mirrors and the pages of sections 6 to 8 do.</li>
   </ul>
   <small>Figures and limits are recorded in the <a href="https://github.com/Pryme8/perception-rendering-lab/blob/main/PAPER_NOTES.md">lab notes</a>. Sponza model: Khronos glTF sample assets.</small>
 </main>

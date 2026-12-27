@@ -53,8 +53,11 @@ WebGPU demos and measured against references.
 
 None of the three beats triangles at drawing a static scene. With the same dynamic lighting on both sides,
 packets and support maps cost about the same as triangles ray traced in software (WebGPU has no hardware ray
-tracing); the fastest stack we measured draws triangles and lets packets carry the bounced light, at lower
-lighting accuracy. Each method makes something else cheap or free that triangles need separate systems for. We state what is proved, what is measured, what is only seen, and what
+tracing); the fastest stack we measured in the browser draws triangles and takes bounced light from a small
+grid of surface elements, at a lighting accuracy between two triangle-traced lights (Section 3.1). In a native
+test against ray-tracing hardware on the same building that grid is 2.4 to 4.6 times slower and 3 to 5 times
+less accurate on a still scene, 3.6 times smaller, and cheaper per frame only when geometry changes and few
+rays are traced (Section 3.2). Each method makes something else cheap or free that triangles need separate systems for. We state what is proved, what is measured, what is only seen, and what
 is not new.
 
 ## 1. Aim and scope
@@ -594,6 +597,26 @@ scene with moving parts and holes in the walls (`resonant/sponza-destruct.html`)
 packets alone and 1.18 / 1.77 ms for the hybrid, but its triangle rows rebuild a tree over all 262,555
 triangles each frame although only 288 move, so it is a demonstration and not a comparison.
 
+### 2.12 Further packet experiments (added 2026-12-27)
+
+Pages built by a second AI agent; each page's own benchmark (`?bench=1`) was re-run once by the main session,
+which also ran temporary variants where a baseline looked unfair. Times are GPU timestamp queries at 1280 by
+800 / 1080p, one run, on a timer that steps by 0.066 ms. None of these is a result against triangles.
+
+| Experiment (page) | Packets | Closest conventional method | Reading |
+|---|---|---|---|
+| Root-finding on the packets' implicit surface in place of blending discs (`resonant/levelset-packets.html`, 20,327 curved packets on an analytic sculpture) | outline mismatch 0.77% to 0.020%, depth RMS 2.96 to 0.53 mm, at 4.46 / 5.24 ms against 1.44 / 2.62 ms for blended packets | 250,554 triangles: 0.041%, 1.27 mm, 0.07 / 0.13 ms | Fixes most of the outline error of blended packets at 1.6 to 3 times their time; level with triangles on outline and 40 to 130 times slower |
+| Curved anisotropic packets (`resonant/curved-aniso.html`) | about 4.5 times fewer packets than flat ones for similar error, at more GPU time than the dense flat set | triangles at equal memory are better on every measure and 12 to 53 times faster | A gain inside the packet method only |
+| Sub-pixel geometry, 12 million triangles' worth (`resonant/subpixel-wall.html`) | four-level packet tree, 185,952 drawn: 0.98 / 1.51 ms, RGB RMSE 0.041, frame-to-frame change 0.0168 (reference 0.0202) | triangle levels of detail with 4x MSAA: 0.26 / 0.33 ms, 0.038, 0.0291 | The packet picture is smoother than the reference in motion, not equal to it; triangles are 3.8 to 5.6 times faster and slightly more accurate on the still picture. No temporal antialiasing baseline |
+| Up to 113 translucent layers a pixel (`resonant/fuzzy-matter.html`, 72,138 packets) | 1.11 / 1.51 ms, RGB RMSE 0.0101 | the same cards sorted back to front and blended: 0.33 / 0.46 ms, 0.0093 (main session's variant; the sort took 20 to 36 ms on the CPU and is not in that time; no GPU sort was built) | More accurate than weighted blended transparency (0.0245) and 8-layer peeling (0.0232); not than sorted blending |
+| One packet buffer through solid, shards, liquid and mist (`resonant/matter-gi.html`, 65,536 particles) | 0.66 / 0.72 ms solid, 1.57 / 2.03 ms liquid | marching cubes rebuilt each frame with the same light: 0.52 to 0.66 ms solid, 0.79 to 0.98 ms liquid, and more accurate on the liquid on every measure but holes | A demonstration that one renderer covers four states |
+| Packets in native code (`native/dxr_bench/`, DirectX 12) | 1.2 to 2.0 times the cost of native triangle rasterisation | | The native resolve keeps the nearest hard disc: no blending and no phase rule, and 5% of pixels are more than 10 cm off in depth. It is point splatting, not the method of Section 2 |
+
+Discs written to the frame with a 64-bit atomic minimum overtake hardware triangles above 2.2 million
+primitives at 1280 by 800, about four to a pixel (3.4 million when the triangles are not shaded), and not at
+1080p (`native/dxr_crossover/`). Neither side has level of detail, and the effect is the known one behind
+compute-shader point rendering and software rasterisation of very small triangles.
+
 ## 3. Light gathered by the packets
 
 Direct light and shadows are per pixel. Everything else (sky, bounces, light from glowing objects) is
@@ -666,6 +689,150 @@ ball's underside is lit from the slab. Right: the ball given glow 1.5 lights the
 spacing of 1,024 places is smoothed away. A small glowing object can fall between the 384 discs. One lamp.
 The method is in the family of irradiance caching [Ward et al. 1988] and surfel gathering [Bunnell 2005];
 what is specific here is that one file order supplies the cache, the occluders and the level of detail.
+
+### 3.1 A grid of surface elements in place of packets (added 2026-12-27)
+
+The packet-carried bounced light of Section 2.11 scored 0.137 against the path-traced reference where triangle
+rays scored 0.051. Its replacement is not made of packets. The building's triangles are sampled once, on the
+CPU, into 232,945 small oriented surface elements held in a 128 by 64 by 96 grid with a coarse skip mask (12
+bytes an element, 4.3 MB); rays for bounced light step through the grid instead of through a triangle tree, and
+the elements are relit every frame. Parts that move or open are handled by cutting holes with a function and
+updating a few hundred elements on the GPU. Grids of surface elements for bounced light exist in shipping
+engines (said from memory; no search was made), so this is our version of a known design.
+
+Sponza with four holes cut by a function and twelve moving slabs (`resonant/bit-radiance.html?bench=1`, second
+agent; re-run once by the main session, which added the two 8-ray tree rows). Triangles are rasterised for
+visibility on every row. Error is RMS against 512-ray, 4-bounce path tracing through the triangle tree with the
+same holes and slabs, at 7,340 surface points (noise 0.006). Every row blends over frames with weight 0.14.
+
+| Bounced light from | Rays a point | Bounce step, ms | Frame, courtyard, ms | Error (correlation) |
+|---|---:|---:|---:|---:|
+| Grid of surface elements | 8 | 0.20 | 0.79 / 0.98 | 0.042 (0.990) |
+| Triangle rays, 16,174-triangle proxy tree | 8 | 0.39 | 0.98 / 1.25 | 0.046 (0.988) |
+| Triangle rays, full tree, lantern shadow maps | 8 | 0.52 to 0.59 | 1.11 / 1.38 | 0.035 (0.993) |
+| Triangle rays, full tree, lantern shadow maps | 32 | 0.98 | 1.57 / 1.77 | 0.030 (0.995) |
+| Triangle rays, full tree, lantern shadow rays | 32 | 2.10 | 2.69 / 2.95 | 0.022 (0.997) |
+
+At equal rays the grid's bounce step costs 2.0 times less than the proxy tree and 2.7 to 3.0 times less than
+the full tree, and the frame 1.25 to 1.6 times less, at an error between the two. On the still building
+(`resonant/sponza-gi-v2.html`) the same holds at 32 rays a point: 0.79 / 0.98 ms against 1.11 / 1.38 (proxy
+tree) and 1.44 / 1.64 (full tree), error 0.043 against 0.040 and 0.025. After the holes open the grid's error
+goes from 0.045 to 0.071 on the next frame and is back to 0.050 after four frames.
+
+Limits. The tree is traced in a shader; "triangle rays" here always means software ray tracing. The moving
+geometry is four analytic holes and twelve slabs; the static elements are built once from the mesh, so
+arbitrary change is not shown. One scene. The triangle rows are our own.
+
+### 3.2 The grid against ray-tracing hardware, in native code (added 2026-12-27)
+
+WebGPU has no hardware ray tracing, so the comparison above cannot say how the grid stands against the method
+a current engine would use. The second agent wrote two native programs in C++ and DirectX 12
+(`native/dxr_bench/`, `native/dxr_crossover/`; built by `build_and_run.ps1`, needing Visual Studio 2022, the
+Windows SDK and the Sponza model). The main session rebuilt both from source and re-ran them; figures are GPU
+timestamps on an RTX 5080, which are fine-grained, unlike the browser's.
+
+| Sponza, bounced light | Grid of surface elements | Hardware rays (DXR) |
+|---|---|---|
+| Still scene, trace time, 58,000 to 233,000 rays a frame | 2.4 to 3.8 times slower | |
+| Still scene, 1.87 million rays a frame (main session's variant) | 4.2 to 4.6 times slower | |
+| Error against the reference | 3.4 to 5.4 times higher; does not fall with more rays | |
+| Memory | 4.3 MB | 15.5 MB for the acceleration structure (36.5 MB with the vertex data a triangle renderer already holds) |
+| Cost of any change to the scene | 0.003 to 0.016 ms | at least 0.13 ms (refit) or 0.29 ms (rebuild) for one of 60 chunks |
+| Whole step, one chunk changed, 58,000 rays | 0.14 ms | 0.19 ms (refit), 0.35 ms (rebuild) |
+| Whole step, one chunk changed, 233,000 rays | 0.25 ms | 0.22 ms (refit), 0.39 ms (rebuild) |
+| Whole step, 1.87 million rays, whole scene rebuilt | 1.25 to 1.56 ms | 0.85 to 0.91 ms |
+
+So on a still scene the hardware is faster and more accurate at every ray count tried. The grid is smaller, and
+its whole step is cheaper only when geometry changes and the ray budget is small: from the first changed chunk
+at 58,000 rays, and against a rebuild but not a refit at 233,000, at about five times the error (0.0187 against
+0.0035).
+
+A hybrid uses hardware rays for the first bounce and the grid for the rest (24 moving boxes, 8 wall openings):
+0.109 / 0.137 ms at 3.3% / 2.8% error. The handed-off comparison had the hardware row rebuild 30 carved chunks
+a frame; with the building left fixed and openings tested per hit, as the suite's own reference does (main
+session's variant), hardware rays throughout cost 0.202 / 0.265 ms at 2.7% / 1.8%. The hybrid is therefore
+about 1.9 times cheaper at 1.2 to 1.6 times the error. With the boxes as instances the hardware row is
+estimated at about 0.10 / 0.16 ms, which would be level; that row was not run (only its top-level rebuild was
+timed, 0.021 ms).
+
+Limits. One scene, one GPU, our own hardware-ray renderer and not an engine's. The estimate above is
+arithmetic on one measured part.
+
+### 3.3 Nested grids over a kilometre (added 2026-12-27)
+
+One grid covers one building. `resonant/clipmap-world.html` (second agent) nests four grids of 128 by 48 by 128
+cells around the camera, with cells of 0.125, 0.5, 2 and 8 m, and scrolls them as the camera moves, rebuilding
+only the slices that enter (1,489 of 49,152 bricks a frame at 60 m/s). The world is 1,024 m square and made of
+analytic shapes drawn by sphere tracing: no triangles and no packets. Occupancy takes 384 KB and the radiance
+and surface caches bring the grids to 12.4 MB. Re-run once by the main session on a quiet GPU: 3.80 ms a frame
+at 1280 by 800 and 6.95 ms at 1080p (primary rays 1.57, bounced light 1.97, filter 0.13 ms at the smaller
+size); over 64 frames of flight the peak is 3.87 / 7.60 ms.
+
+RGB RMSE against the page's own reference (256 paths a pixel, two bounces, traced against the analytic scene
+at 512 by 320; direct light and primary rays are the same code on both sides). Rows marked * were added by the
+main session in a temporary copy.
+
+| Grids traced | Courtyard | Valley |
+|---|---:|---:|
+| All four (the method) | 0.076 | 0.074 |
+| Finest three * | 0.057 | 0.047 |
+| Second grid alone, 64 m at 0.5 m cells * | 0.073 | 0.074 |
+| Third grid alone, 256 m at 2 m cells * | 0.216 | 0.062 |
+| Finest alone (handed-off baseline) | 0.123 | 0.080 |
+| Coarsest alone (handed-off baseline) | 0.179 | 0.227 |
+| No bounced light * | 0.197 | 0.275 |
+
+The bounced light is worth having (0.075 against 0.20 to 0.27 without it). The coarsest grid makes the result
+worse as built: three grids beat four on both views. A single middle grid matches four on each view, though not
+the same grid on both; those starred single-grid rows read radiance lit with all four grids present and are
+favoured. Opening a 4 m hole in a wall raises interior bounced light by 5.3% where the reference rises 9.5%.
+
+Limits. Nothing from outside the method is compared: no triangle scene, probe grid, screen-space method or
+hardware rays. Camera-centred nested grids with wrap-around addressing are established (clipmaps for textures
+and terrain, cascaded voxel lighting and distance-field cascades in games; from memory, not searched).
+
+### 3.4 Other grids: a fluid surface, clouds, caustics (added 2026-12-27)
+
+Three more pages by the second agent use grids and no packets. Each was re-run once by the main session.
+
+**Fluid surface** (`resonant/levelset-fast.html`). 65,536 simulated particles are splatted to a 128 by 64 by
+128 density grid in a box fitted to the fluid each frame (34 mm cells), and the surface is found by ray
+marching.
+
+| | ms | Holes | Depth RMS | Normals | PSNR |
+|---|---:|---:|---:|---:|---:|
+| Ray-marched density grid | 1.51 / 1.57 | 0.06% | 32 mm | 1.1 deg | 41.0 dB |
+| Marching cubes, 96 by 64 by 96 | 0.98 / 1.11 | 2.1% | 149 mm | 10.6 deg | 28.5 dB |
+| Marching cubes, 128 by 64 by 128 (main session's variant) | 1.11 / 1.25 | 1.6% | 191 mm | 8.6 deg | 28.4 dB |
+
+About 1.3 to 1.5 times the cost of marching cubes for far lower error against the exact field. The fluid is a
+live simulation, so depth RMS moves by tens of millimetres between runs; marching cubes at 34 mm cells in a
+fitted box could not be tested. Ray-marched and screen-space fluid surfaces are a known family (from memory).
+
+**Clouds, smoke and fire** (`resonant/bit-clouds.html`, `resonant/bit-clouds-game.html`). Light scattered many
+times is gathered by cones through a pyramid of stored radiance. On three scenes, RGB RMSE against a converged
+path-traced reference, scored at 320 by 200 on one volume:
+
+| Method | RGB RMSE | ms at 1280 by 800 | ms at 1080p |
+|---|---:|---:|---:|
+| Cones through a radiance pyramid | 0.033 to 0.052 | 1.57 to 1.77 | 2.36 to 2.75 |
+| Multi-octave Beer-powder march, as built here | 0.055 to 0.096 | 1.18 to 1.57 | 2.03 to 2.69 |
+| Froxel grid, 160 by 90 by 64, as built here | 0.052 to 0.088 | 0.92 to 1.05 | 1.57 to 1.84 |
+| Single scattering | 0.197 to 0.220 | | |
+
+The cone method has 1.6 to 2.0 times lower error than the two game-style methods, at up to 1.3 times the cost
+of one and 1.5 to 1.7 times the cost of the other; under a moving camera its error changes least, by a small
+margin (0.016 to 0.026 against 0.018 to 0.030). Both baselines are the second agent's own implementations with
+its own settings, not an engine's.
+
+**Caustics** (`resonant/bit-caustics.html`). Six analytic lenses over a height-field water surface, 262,144
+photons a frame: 1.18 / 1.84 ms. This is photon mapping with analytic shapes. Its triangle row ray-traces
+primary visibility, which a triangle renderer would rasterise, and no rasterised caustic map is among the
+rows, so there is no fair baseline; the multiples against path tracing compare with a method known to fail on
+caustics. A demonstration only.
+
+`resonant/living-world.html` runs these together with jointed support-map figures, 32,768 fluid particles and
+13,863 translucent packets at 1.97 / 2.75 ms. It has no baseline and shows only that the parts share a frame.
 
 ## 4. Support maps
 
@@ -981,6 +1148,61 @@ ambient occlusion. See PAPER_NOTES.md for the table; in short, cones match about
 occlusion at a third to a quarter of their cost but are slower than one ray a pixel with a spatial denoiser,
 and for reflections they are slower than the 16 rays they match.
 
+### 4.6 Further support-map experiments (added 2026-12-27)
+
+Pages by the second agent, each benchmark re-run once by the main session. Physics is the same code on every
+row of each table. The reference for shape is the support function itself, so the support maps' accuracy lead
+is by construction; shapes authored as meshes would reverse it.
+
+**Every body different and changing** (`wild/unique-morph.html`, 65,536 bodies, each with its own
+eight-parameter convex shape that changes every frame, overview camera):
+
+| | Total, ms | Depth RMS | Normal error | RGB RMSE |
+|---|---:|---:|---:|---:|
+| Support maps | 6.29 / 6.95 | 0.57 mm | 0.25 deg | 0.020 |
+| Triangles, 80 to 1,280 a body by size | 4.78 / 4.78 | 30.1 mm | 7.7 deg | 0.042 |
+| Triangles, 320 a body | 5.37 / 5.37 | 10.8 mm | 3.1 deg | 0.028 |
+| Triangles, 1,280 a body | 11.73 / 11.73 | 4.3 mm | 0.94 deg | 0.023 |
+
+Support maps cost 1.2 to 1.45 times the two cheaper triangle rows, with 19 to 53 times lower depth error; the
+triangle side needs between 320 and 1,280 triangles a body to match the picture. Shape data is 4.2 MB against
+an 86 MB vertex arena as built.
+
+**The same with cone lighting** (`wild/megacrowd-vct.html`). With triangles that evaluate the support function
+in the vertex shader and the same cone lighting, triangles are 1.05 to 1.25 times faster than support maps at
+16,384 and 65,536 bodies (4.26 against 4.92 ms at 65,536, overview), with about ten times the depth error
+(29.6 against 2.75 mm).
+
+**Cone lighting, second version** (`wild/cone-gloss-v2.html`). Section 4.5 recorded cones as slower than the
+rays they replace. The second version traces the near field against support maps and looks up the far field
+in a four-level, six-direction pyramid of stored light (3.6 MB) rebuilt every frame.
+
+| 4,096 bodies | Total, ms | Reflection RMSE | Occlusion RMSE |
+|---|---:|---:|---:|
+| Cones, second version | 1.84 | 0.060 | 0.044 |
+| One ray a pixel with a spatial denoiser | 3.60 | 0.056 | 0.045 |
+| Cones, first version | 33.0 | 0.047 | 0.050 |
+| 16 rays a pixel | 46.3 | 0.044 | 0.043 |
+
+About 1.9 times cheaper than one ray with a denoiser at 5% to 7% more reflection error (2.29 against 4.26 ms
+at 16,384 bodies). Still frames only: the page's zero-flicker figure changes only the random seed on frozen
+geometry, so flicker from bodies crossing cells while moving is not measured. Rays blended over frames and
+rays at half resolution are missing baselines. Voxel cone tracing is an established method.
+
+**Jointed figures** (`wild/support-skin-rig.html`, 2,048 figures of 14 rigid limbs): 28,672 limbs draw and
+collide from 1.8 MB with no mesh, at about twice the cost of 1,280-triangle skinned figures (1.18 to 1.25
+against 0.66 to 0.72 ms in the crowd view). The page's zero volume error and zero collider error are true by
+construction, and its triangle rig is linear blend skinning at its classic failure case; triangle limbs posed
+rigidly were not built.
+
+**Cloth that tears** (`wild/soft-tear.html`): a tie on time with triangle cloth that splits its vertices
+(0.82 / 1.44 ms on both). The triangles agree with the collider about 300 times better and flicker less.
+
+**Support maps, translucent packets and a voxel light in one scene** (`resonant/unified-bitfield.html`, 16,384
+bodies, 48,000 translucent cards): 2.10 / 3.15 ms without physics. The same triangles with the same light are
+faster (1.57 / 2.23 ms), so this is a demonstration that the pieces run together and not a win over a triangle
+stack.
+
 ## 5. One thread
 
 Samples on the surface are ordered into one curve. Pass $`k`$ keeps points at least
@@ -1217,6 +1439,14 @@ test; ripples as phase shifts of geometry-defining packets; smoke as the incoher
 sum; a renderer that draws convex parts directly from support-point images; Proposition 10 as stated; one
 progressive file order serving as detail level, light cache and occluder set.
 
+**Added 2026-12-27.** The methods of Sections 2.12, 3.1 to 3.4 and 4.6 are our versions of established ones,
+named here from memory and not searched or read for this report: bounced light from grids of surface elements
+and from voxel cone tracing; clipmaps and cascaded voxel or distance-field lighting; photon mapping for
+caustics; ray-marched and screen-space fluid surfaces; Beer-powder cloud marching, froxel fog and multi-octave
+scattering approximations; compute-shader point rasterisation and software rasterisation of very small
+triangles. No novelty is claimed for any of them. What is ours is the measurement of where each is worth its
+cost against a baseline doing the same job.
+
 ## 7. What each method is for
 
 | | Costs | Gives without a separate system |
@@ -1224,6 +1454,7 @@ progressive file order serving as detail level, light cache and occluder set.
 | Resonant surfaces | 0.55–1.10 ms static single shapes, 1.25–2.11 ms dynamic (shadows+GI), **3.49 ms** dynamic moving showcase at 1080p (many times triangle time); 166–174 MB of screen buffers (`f16` depth) | Level of detail by truncation, existence confidence, ripples, dissolve and smoke, distance query, light cache |
 | Support maps | 2.5 to 9 times triangle time without shadows (0.25–0.48 ms on Hill Valley, 0.17 / 0.34 / 0.47 ms on `car` and 0.16 / 0.27 / 0.39 ms on 100 shapes for off / hard / soft shadows at 1280×800); convex parts only | Collider identical to the picture; two-sided soft penumbrae (`r >= 0.9995` vs 64-ray area light) without extra shadow rays; sums, blends and hulls as image arithmetic |
 | One thread | Not a renderer; ~2× Hilbert sort time via KD-tree | Smaller packet/point/splat files (beating Morton and 3D Hilbert), progressive loading |
+| Grid of surface elements (Sections 3.1 to 3.3; not one of the three methods) | 0.2 ms a frame for bounced light on Sponza in the browser, 4.3 MB; slower and less accurate than hardware rays on a still scene | Bounced light that follows moving parts and opened walls without ray-tracing hardware; cheaper than hardware rays only when geometry changes and few rays are traced |
 
 Uses that follow from these properties and that we have not tested: displaying sensor data that is already
 amplitude and phase (ultrasound, optical coherence tomography, sonar) with the coherence value as a
@@ -1396,6 +1627,12 @@ and the settings behind it. `thread/packet_order.mjs` and `thread/relational_com
 compression tables with Node. Each demo exposes its measurement functions on `window` (`rs`, `eng`, `wild`, `col`,
 `sdf`); the accuracy and timing tables come from those functions, not from offline tools.
 
+The pages of Sections 2.10 to 2.12, 3.1, 3.3, 3.4, 4.5 and 4.6 print their tables when opened with `?bench=1`
+(add `&hideui=1` to hide the controls); the result is also left in `window.__BENCH_RESULT__` on the newer ones.
+The Sponza pages need the Sponza model in `thread/external/sponza/`, which is not in the repository. The
+native tests of Section 3.2 build and run with `native/dxr_bench/build_and_run.ps1` and
+`native/dxr_crossover/build_and_run.ps1` on Windows with Visual Studio 2022 and a GPU with DirectX ray tracing.
+
 ## 10. Threats to validity
 
 1. **One machine, one browser, one GPU.** Nothing was run elsewhere.
@@ -1425,6 +1662,12 @@ compression tables with Node. Each demo exposes its measurement functions on `wi
 12. **The codec comparison.** `RSI5` was compared with Draco and G-PCC on two scans without colour, one run
     each, and with re-sampling coders we wrote ourselves, not published ones. Draco solves a harder problem
     (it keeps the given mesh). The 2 to 4 times figures come from shapes we generated.
+13. **Work added on 2026-12-27** (Sections 2.12, 3.1 to 3.4, 4.6). The pages and their baselines were written
+    by one AI agent and re-run once by another, which corrected several headlines; no person has checked the
+    code. Several references are the home method's own definition (support functions, the fluid's kernel sum),
+    so accuracy leads there are partly by construction. Flicker is measured on still or frozen scenes only.
+    The cloud, fog, marching-cubes and triangle-ray baselines are our implementations, not an engine's. The
+    native test is one scene on one GPU against our own hardware-ray renderer.
 
 ## 11. Contributions
 
@@ -1440,6 +1683,13 @@ the per-file-order light gathering, support-map rendering and the Legendre relat
 wrote the propositions and proofs; implemented and measured everything; ran the literature searches; and
 wrote this report. Side tasks (one thread, support maps, the packet-order experiment, the collision study)
 were carried out by separate AI agents under the main session's briefs.
+
+From 2026-12-24 a second AI agent, a different system working in the same repository, built most of the
+engine and showcase code and all of the pages, baselines, references and native programs of Sections 2.10 to
+2.12, 3.1 to 3.4, 4.5 and 4.6. The main session re-ran each of its benchmarks before recording a figure,
+added control rows where a comparison looked unfair, and wrote the readings given here; where the two
+disagreed the corrected figure is the one reported. A third AI agent reviewed claims and measures for the
+codec work of Section 5.1.
 
 An AI system cannot take responsibility for a publication. Responsibility for this report rests with the
 human author.
