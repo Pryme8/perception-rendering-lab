@@ -2668,8 +2668,12 @@ async function start() {
     frameIdx++;
   }
 
+  let pausedLoop = false;
   // Batched GPU timestamp benchmark (40 frames median)
   async function bench(w = 1280, h = 800, n = 40) {
+    const prevPaused = pausedLoop;
+    pausedLoop = true;
+    try {
     ensureScreen(w, h);
     await ensurePipelines(getNeededPipeNames(+$('viewMode').value));
     const L = computeLighting(time);
@@ -2705,6 +2709,9 @@ async function start() {
       solveMs: med(rec.solve), shadeMs: med(rec.shade), resolveMs: med(rec.res),
       blitMs: med(rec.blit), totalMs: med(rec.tot),
     };
+    } finally {
+      pausedLoop = prevPaused;
+    }
   }
 
   // Controls & input
@@ -2734,7 +2741,6 @@ async function start() {
   $('lanterns').addEventListener('change', () => { giResetCount = 3; });
   $('resetGiBtn').addEventListener('click', () => { giResetCount = 4; shadowDirty = true; });
 
-  let pausedLoop = false;
   $('benchBtn').addEventListener('click', async () => {
     pausedLoop = true;
     setStatus('Running 40-frame GPU benchmarks…');
@@ -2754,6 +2760,51 @@ async function start() {
     setPreset(p) { applyPreset(p); },
     setSun(elev, azim) { $('sunElev').value = elev; $('sunAzim').value = azim; $('sunElevV').textContent = elev + '°'; $('sunAzimV').textContent = azim + '°'; giResetCount = 3; shadowDirty = true; },
     setLanterns(on, anim) { $('lanterns').checked = !!on; if (anim !== undefined) $('animLan').checked = !!anim; giResetCount = 3; },
+    exportDefaultPackets() {
+      const hdrBytes = 128;
+      const pktBytes = nPkts * 28 * 4;
+      const uvBytes = nPkts * 16 * 4;
+      const buf = new ArrayBuffer(hdrBytes + pktBytes + uvBytes);
+      const u8 = new Uint8Array(buf);
+      u8[0] = 0x57; u8[1] = 0x50; u8[2] = 0x44; u8[3] = 0x50; // "WPDP"
+      const dv = new DataView(buf);
+      const flags = (cfgAdaptive ? 1 : 0) | (cfgClipSeed ? 2 : 0) | (cfgDepthBuckets ? 4 : 0) | (cfgDsFix ? 8 : 0);
+      dv.setUint32(4, 1, true);           // version
+      dv.setUint32(8, nPkts, true);       // nPkts
+      dv.setUint32(12, 28, true);         // pktFloats (112 B)
+      dv.setUint32(16, 16, true);         // uvFloats (64 B)
+      dv.setUint32(20, flags, true);      // flags
+      dv.setFloat32(24, K, true);
+      dv.setFloat32(28, stBase, true);
+      dv.setFloat32(32, hMean, true);
+      dv.setFloat32(36, cfgDiscMul, true);
+      dv.setFloat32(40, 1.95, true);      // footMul
+      dv.setFloat32(44, 0.15, true);      // nearP (camUbo)
+      dv.setFloat32(48, 90.0, true);      // farP
+      dv.setFloat32(52, 0.08, true);      // thr
+      dv.setFloat32(56, 0.010, true);     // graze
+      dv.setFloat32(60, 0.72, true);      // agree
+      dv.setFloat32(64, 0.04, true);      // steep
+      dv.setFloat32(68, 0.52, true);      // gateCos
+      dv.setFloat32(72, shOrigin[0], true);
+      dv.setFloat32(76, shOrigin[1], true);
+      dv.setFloat32(80, shOrigin[2], true);
+      dv.setFloat32(84, shHalfExtent, true);
+      dv.setFloat32(88, shDepthSpan, true);
+      new Float32Array(buf, hdrBytes, nPkts * 28).set(packedPkts.subarray(0, nPkts * 28));
+      new Float32Array(buf, hdrBytes + pktBytes, nPkts * 16).set(packedUv.subarray(0, nPkts * 16));
+      return {
+        meta: {
+          nPkts, pktFloats: 28, uvFloats: 16, flags, K, stBase, hMean,
+          discMul: cfgDiscMul, footMul: 1.95, nearP: 0.15, farP: 90.0,
+          thr: 0.08, graze: 0.010, agree: 0.72, steep: 0.04, gateCos: 0.52,
+          adaptive: cfgAdaptive, clipSeed: cfgClipSeed, depthBuckets: cfgDepthBuckets, dsFix: cfgDsFix,
+          shOrigin: [...shOrigin], shHalfExtent, shDepthSpan,
+          totalBytes: buf.byteLength,
+        },
+        buffer: buf,
+      };
+    },
     async stepFrames(n = 20, w = 1280, h = 800) {
       ensureScreen(w, h);
       await ensurePipelines(getNeededPipeNames(+$('viewMode').value));
@@ -3101,8 +3152,11 @@ async function start() {
       const seedFrontArr = hasWorkCounters ? new Uint32Array(nPx) : null;
       const passDistArr = hasWorkCounters ? new Uint32Array(nPx) : null;
       const contribArr = hasWorkCounters ? new Uint32Array(nPx) : null;
+      const pktDepthOut = opts.returnDepths ? new Float32Array(nPx) : null;
+      const triDepthOut = opts.returnDepths ? new Float32Array(nPx) : null;
       let sumInTile = 0, sumSeedTest = 0, sumSeedFront = 0, sumPassDist = 0, sumContrib = 0;
       let nPktHit = 0, sumPassDistHit = 0, sumContribHit = 0;
+      let nGt10cm = 0, nMutHit = 0;
 
       const stride4 = bpr4, stride16 = bpr16 >> 2;
       for (let y = 0; y < h; y++) {
@@ -3181,6 +3235,12 @@ async function start() {
             if (pktHit) { nPktHit++; sumPassDistHit += passDist; sumContribHit += contrib1; }
           }
 
+          if (pktDepthOut) pktDepthOut[pi] = pktHit ? pktT : 80.0;
+          if (triDepthOut) triDepthOut[pi] = triHit ? triT : 80.0;
+          if (triHit && pktHit) {
+            nMutHit++;
+            if (Math.abs(pktT - triT) > 0.10) nGt10cm++;
+          }
           if (triHit) nTriHit++;
           if (!triHit && !pktHit) {
             nBothSky++;
@@ -3254,7 +3314,10 @@ async function start() {
         skyPct: pct(nBothSky),
         depthRmsM: +Math.sqrt(sumD2 / Math.max(nMatch, 1)).toFixed(4),
         depthRelRmsPct: +(100 * Math.sqrt(sumRelD2 / Math.max(nMatch, 1))).toFixed(3),
+        gt10cmMutPct: +(100 * nGt10cm / Math.max(nMutHit, 1)).toFixed(3),
+        gt10cmAllPct: pct(nGt10cm),
         colorRmse: +Math.sqrt(sumC2 / Math.max(nMatch, 1)).toFixed(4),
+        ...(opts.returnDepths ? { pktDepth: pktDepthOut, triDepth: triDepthOut } : {}),
         gpuDirectMs: timedRun ? timedRun.totalMs : null,
         gpuResolveMs: timedRun ? timedRun.resolveMs : null,
         gpuSolveMs: timedRun ? timedRun.solveMs : null,

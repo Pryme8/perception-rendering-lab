@@ -32,7 +32,7 @@ WebGPU demos and measured against references.
    (1.34 to 2.35 ms dynamic with shadows and gathered light) and 3.6 to 3.9 ms dynamic on the moving
    showcase with shadows, gathered light, glass and mist — several times slower than triangles on static scenes.
    On a whole building (Sponza, Section 2.10) 88% to 95% of pixels agree in depth with the triangle view on
-   four camera positions of five, at about 12 times the triangles' cost when both do direct light only and at
+   four camera positions of five, at 9 to 10.6 times the triangles' cost when both do direct light only and at
    about the same cost when both redo the same bounced light every frame, with less accurate lighting
    (Section 2.11); packets that also store curvature need
    4 to 8 times fewer packets for the same error on smooth test shapes.
@@ -552,9 +552,10 @@ occlusion pass, 8 by 8 pixel tiles, a compact seed record and a two-pass solve-t
 more than they save here. Anisotropic packets cut the count by 32% for 0.7 to 2.1 points less agreement on
 four views.
 
-**Where this leaves the method.** With direct light on both sides, packets alone are about 12 times slower
-than the triangles of the same building (1.57 against 0.13 ms; the 2.10 ms figure includes bounced light that
-the triangle figure does not), with softer edges and missing thin parts. The gains of this section are in
+**Where this leaves the method.** With direct light on both sides, packets alone are 9 to 10.6 times slower
+than the triangles of the same building in the browser (1.46 against 0.15 ms; an earlier figure of 12 came from a
+coarser timer reading) and 7 to 8 times slower in native code (Section 2.12). (The 2.10 ms figure includes bounced light that
+the triangle figure does not.) Their edges are softer and thin parts go missing. The gains of this section are in
 picture quality and in knowing where the remaining error comes from. Section 2.11 compares at equal lighting.
 Not done: dense scans, the f32 path for curvature, curvature in the packet files.
 
@@ -580,7 +581,7 @@ the timer steps by 0.066 ms. Error is RMS against the reference on a 0 to 1 scal
 | Packets alone | 2.10 / 2.75 ms | 0.52 ms | 0.137 (0.886) | 0.145 / 0.100 |
 
 Three things follow. Packets alone cost 0.84 to 1.2 times the accurate triangle stack over both views and both
-resolutions, not 12 times, with 5 to 7 times its picture error. Triangles with packet-carried light are the
+resolutions, not the 9 to 10.6 times of direct light alone, with 5 to 7 times its picture error. Triangles with packet-carried light are the
 fastest stack, 1.9 to 3.4 times faster than the accurate triangle stack, at about 2.6 times its picture error
 and 2.7 times its error at the surface points. And the bounce step is where packets are cheap: 0.20 ms against
 0.85 to 1.6 ms, because a ray crosses 7,340 coarse discs in a grid and not a tree over a quarter of a million
@@ -611,6 +612,7 @@ which also ran temporary variants where a baseline looked unfair. Times are GPU 
 | Up to 113 translucent layers a pixel (`resonant/fuzzy-matter.html`, 72,138 packets) | 1.11 / 1.51 ms, RGB RMSE 0.0101 | the same cards sorted back to front and blended: 0.33 / 0.46 ms, 0.0093 (main session's variant; the sort took 20 to 36 ms on the CPU and is not in that time; no GPU sort was built) | More accurate than weighted blended transparency (0.0245) and 8-layer peeling (0.0232); not than sorted blending |
 | One packet buffer through solid, shards, liquid and mist (`resonant/matter-gi.html`, 65,536 particles) | 0.66 / 0.72 ms solid, 1.57 / 2.03 ms liquid | marching cubes rebuilt each frame with the same light: 0.52 to 0.66 ms solid, 0.79 to 0.98 ms liquid, and more accurate on the liquid on every measure but holes | A demonstration that one renderer covers four states |
 | Packets in native code (`native/dxr_bench/`, DirectX 12) | 1.2 to 2.0 times the cost of native triangle rasterisation | | The native resolve keeps the nearest hard disc: no blending and no phase rule, and 5% of pixels are more than 10 cm off in depth. It is point splatting, not the method of Section 2 |
+| Wave-blended packets in native code (`native/dxr_bench/`, 347,305 packets, direct sun and shadow) | 1.30 / 1.65 ms courtyard, 1.03 / 1.19 ms colonnade | native triangles 0.16 / 0.20 and 0.14 / 0.17 ms: 6.9 to 8.1 times | The method of Section 2: agrees with the browser's packet depth to 1 cm on 99.999% of pixels. Only 9% to 17% less time than in the browser, so the gap to triangles belongs to the method |
 
 Discs written to the frame with a 64-bit atomic minimum overtake hardware triangles above 2.2 million
 primitives at 1280 by 800, about four to a pixel (3.4 million when the triangles are not shaded), and not at
@@ -722,6 +724,12 @@ goes from 0.045 to 0.071 on the next frame and is back to 0.050 after four frame
 Limits. The tree is traced in a shader; "triangle rays" here always means software ray tracing. The moving
 geometry is four analytic holes and twelve slabs; the static elements are built once from the mesh, so
 arbitrary change is not shown. One scene. The triangle rows are our own.
+
+**Flicker while geometry moves (added 2026-12-27).** With twelve moving slabs the grid as shipped flickers 9.4
+times more than the full triangle tree (13.5 times on 8 by 8 block averages; `?flicker=1`). Most of it comes from a rule that
+discards the history of points near a changed brick, so that they show one frame of 8 rays. With history always
+blended, as in the triangle rows, the figure is 1.4 times (1.7) and the error falls from 0.032 to 0.027, level with
+the full tree. That variant is not in the page yet and has not been tested when a wall opens suddenly.
 
 ### 3.2 The grid against ray-tracing hardware, in native code (added 2026-12-27)
 
@@ -1221,9 +1229,12 @@ in a four-level, six-direction pyramid of stored light (3.6 MB) rebuilt every fr
 | 16 rays a pixel | 46.3 | 0.044 | 0.043 |
 
 About 1.9 times cheaper than one ray with a denoiser at 5% to 7% more reflection error (2.29 against 4.26 ms
-at 16,384 bodies). Still frames only: the page's zero-flicker figure changes only the random seed on frozen
-geometry, so flicker from bodies crossing cells while moving is not measured. Rays blended over frames and
-rays at half resolution are missing baselines. Voxel cone tracing is an established method.
+at 16,384 bodies). The page's zero-flicker figure changes only the random seed on frozen geometry. Measured
+while bodies move (`?flicker=1`: change of the error picture between frames), cones flicker 1.3 to 1.5 times
+less than one ray blended over frames with a history clamp and a denoiser, at about half the cost and lower
+error. When only the camera turns, the blended ray without a denoiser has lower error than cones (0.021
+against 0.030). On 65,536 bodies seen from close the two are level on flicker and cones have twice the
+error. Rays at half resolution are a missing baseline. Voxel cone tracing is an established method.
 
 **Jointed figures** (`wild/support-skin-rig.html`, 2,048 figures of 14 rigid limbs): 28,672 limbs draw and
 collide from 1.8 MB with no mesh, at about twice the cost of 1,280-triangle skinned figures (1.18 to 1.25

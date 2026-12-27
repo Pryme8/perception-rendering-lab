@@ -1289,14 +1289,16 @@ async function start() {
     const u8A = acesTonemapToSrgbU8(halfA, W320 * H200, expo);
     const u8B = acesTonemapToSrgbU8(halfBLin, W320 * H200, expo);
     const u8Full = acesTonemapToSrgbU8(fullLin, W320 * H200, expo);
+    const validMask = new Uint8Array(W320 * H200);
     let nSq = 0;
     for (let i = 0; i < W320 * H200; i++) {
       const o = i * 4;
+      validMask[i] = fullLin[o + 3] >= -0.5 ? 1 : 0;
       for (let c = 0; c < 3; c++) { const d = (u8B[o+c] - u8A[o+c]) / 255; nSq += d * d; }
     }
     const splitHalfNoiseRms = +(Math.sqrt(nSq / (W320 * H200 * 3)) * 0.5).toFixed(4);
     if (presetName) { cam.pos = savedCam.pos; cam.yaw = savedCam.yaw; cam.pitch = savedCam.pitch; }
-    return { u8: u8Full, spp: passes * 16, splitHalfNoiseRms, buildMs: Math.round(performance.now() - t0) };
+    return { u8: u8Full, u8A, u8B, validMask, spp: passes * 16, splitHalfNoiseRms, buildMs: Math.round(performance.now() - t0) };
   }
 
   // Batched GPU timing for one stack at (w, h) over nFrames
@@ -1789,11 +1791,295 @@ async function start() {
     console.log('BIT_RADIANCE_BENCH:', JSON.stringify(res));
   });
 
+  // ---- ?flicker=1 Moving-Motion Flicker Harness (wild/FLICKER_BRIEF.md Part 3 — 12 Moving Slabs) ----
+  function scoreFlickerSequenceRgb(framesM, framesR, framesMask, w, h, startFrame = 8) {
+    const T = framesM.length;
+    const nPix = w * h;
+    const bw = Math.floor(w / 8), bh = Math.floor(h / 8), nBlocks = bw * bh;
+    const f0 = Math.max(0, Math.min(startFrame, T - 2));
+    const inv255 = 1 / 255;
+
+    let errAbs = 0, errSq = 0, errN = 0;
+    let flkPx = 0, chgM = 0, chgR = 0, chgRmsSq = 0, trN = 0;
+    let blkSum = 0, blkN = 0;
+    const b0 = new Float64Array(nBlocks), b1 = new Float64Array(nBlocks), b2 = new Float64Array(nBlocks);
+    const bCnt = new Uint32Array(nBlocks);
+
+    for (let t = f0; t < T; t++) {
+      const m = framesM[t], r = framesR[t], mask = framesMask[t];
+      for (let i = 0; i < nPix; i++) {
+        if (!mask[i]) continue;
+        const k = i * 4;
+        const e0 = (m[k] - r[k]) * inv255;
+        const e1 = (m[k+1] - r[k+1]) * inv255;
+        const e2 = (m[k+2] - r[k+2]) * inv255;
+        errAbs += (Math.abs(e0) + Math.abs(e1) + Math.abs(e2)) / 3;
+        errSq += (e0*e0 + e1*e1 + e2*e2) / 3;
+        errN++;
+      }
+      if (t === f0) continue;
+      const pm = framesM[t - 1], pr = framesR[t - 1], pmask = framesMask[t - 1];
+      b0.fill(0); b1.fill(0); b2.fill(0); bCnt.fill(0);
+      for (let y = 0; y < h; y++) {
+        const by = y >> 3;
+        const rowOff = y * w;
+        for (let x = 0; x < w; x++) {
+          const i = rowOff + x;
+          if (!mask[i] || !pmask[i]) continue;
+          const k = i * 4;
+          const dm0 = (m[k] - pm[k]) * inv255, dm1 = (m[k+1] - pm[k+1]) * inv255, dm2 = (m[k+2] - pm[k+2]) * inv255;
+          const dr0 = (r[k] - pr[k]) * inv255, dr1 = (r[k+1] - pr[k+1]) * inv255, dr2 = (r[k+2] - pr[k+2]) * inv255;
+          const d0 = dm0 - dr0, d1 = dm1 - dr1, d2 = dm2 - dr2;
+          flkPx += (Math.abs(d0) + Math.abs(d1) + Math.abs(d2)) / 3;
+          chgM += (Math.abs(dm0) + Math.abs(dm1) + Math.abs(dm2)) / 3;
+          chgR += (Math.abs(dr0) + Math.abs(dr1) + Math.abs(dr2)) / 3;
+          chgRmsSq += (dm0*dm0 + dm1*dm1 + dm2*dm2) / 3;
+          trN++;
+          if (by < bh && (x >> 3) < bw) {
+            const bi = by * bw + (x >> 3);
+            b0[bi] += d0; b1[bi] += d1; b2[bi] += d2; bCnt[bi]++;
+          }
+        }
+      }
+      for (let bi = 0; bi < nBlocks; bi++) {
+        const c = bCnt[bi];
+        if (c < 16) continue;
+        blkSum += (Math.abs(b0[bi]) + Math.abs(b1[bi]) + Math.abs(b2[bi])) / (3 * c);
+        blkN++;
+      }
+    }
+
+    const r6 = v => +v.toFixed(6);
+    return {
+      frameRange: `${f0}..${T - 1}`,
+      meanAbsErr: errN ? r6(errAbs / errN) : 0,
+      rmsErr: errN ? r6(Math.sqrt(errSq / errN)) : 0,
+      flickerPerPixel: trN ? r6(flkPx / trN) : 0,
+      flickerPooled8x8: blkN ? r6(blkSum / blkN) : 0,
+      plainChange: trN ? r6(chgM / trN) : 0,
+      plainChangeRms: trN ? r6(Math.sqrt(chgRmsSq / trN)) : 0,
+      refPlainChange: trN ? r6(chgR / trN) : 0,
+      changeRatio: (trN && chgR > 1e-9) ? +((chgM / chgR).toFixed(4)) : null,
+    };
+  }
+
+  async function runFlickerSuite(opts = {}) {
+    const prevPaused = pausedLoop; pausedLoop = true;
+    const saved = {
+      view: $('viewMode').value, breaches: $('breaches').checked, animBreach: $('animBreach').checked,
+      dynSlabs: $('dynSlabs').checked, animDyn: $('animDyn').checked, animLan: $('animLan').checked,
+      lanterns: $('lanterns').checked, shadows: $('shadows').checked,
+      sunElev: $('sunElev').value, sunAzim: $('sunAzim').value,
+      giStr: $('giStr').value, expo: $('expo').value, floorRough: $('floorRough').value,
+      pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch,
+    };
+
+    const presetName = opts.preset ?? 'courtyard';
+    const nFrames = opts.nFrames ?? 32;
+    const warmSkip = opts.warmSkip ?? 8;
+    const ptPasses = opts.ptPasses ?? 24; // 24 * 16 = 384 spp (192+192 halves)
+    const dtStep = opts.dtStep ?? (1 / 60);
+    const stepRad = 0.2 * Math.PI / 180;
+    const rowMap = [
+      { key: 'bit_surfel', stackId: 'bit_surfel_ta' },
+      { key: 'tri_bvh_proxy', stackId: 'bvh_proxy_2level_dp' },
+      { key: 'tri_bvh_full', stackId: 'bvh_2level_dp' },
+    ];
+
+    const off320 = device.createTexture({ size: [W320, H200], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const off320Depth = device.createTexture({ size: [W320, H200], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const off320Read = mkBuf(W320 * H200 * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+
+    const readOff320 = async () => {
+      const enc = device.createCommandEncoder();
+      enc.copyTextureToBuffer({ texture: off320 }, { buffer: off320Read, bytesPerRow: W320 * 4 }, [W320, H200]);
+      device.queue.submit([enc.finish()]);
+      await off320Read.mapAsync(GPUMapMode.READ);
+      const px = new Uint8Array(off320Read.getMappedRange().slice(0));
+      off320Read.unmap();
+      return px;
+    };
+
+    try {
+      $('breaches').checked = true; $('animBreach').checked = false;
+      $('dynSlabs').checked = true; $('animDyn').checked = false;
+      $('animLan').checked = false; $('lanterns').checked = true; $('shadows').checked = true;
+      $('sunElev').value = '62'; $('sunAzim').value = '28';
+      $('giStr').value = '1.00'; $('expo').value = '1.15'; $('floorRough').value = '0.16';
+      applyPreset(presetName);
+      const basePos = [...cam.pos], baseYaw = cam.yaw, basePitch = cam.pitch;
+      const L = computeLighting(1.3);
+
+      // Save the exact 32 moving-slab states (shared identically by PT reference & all 3 stacks)
+      const savedDynStates = [];
+      for (let t = 0; t < nFrames; t++) {
+        savedDynStates.push(computeDynamicSceneState(1.3 + t * dtStep, {
+          breachesOn: true, animBreach: false, dynSlabsOn: true, breachScale: 1.0,
+        }));
+      }
+
+      // GPU Timings at 1280x800 and 1920x1080 (warmup + 3 interleaved rounds x 20 frames, median)
+      const timings = { '1280x800': {}, '1920x1080': {} };
+      const r800 = Object.fromEntries(rowMap.map(r => [r.key, []]));
+      const r1080 = Object.fromEntries(rowMap.map(r => [r.key, []]));
+      for (const r of rowMap) {
+        cam.pos = [...basePos]; cam.yaw = baseYaw; cam.pitch = basePitch;
+        await timeStack(r.stackId, 1280, 800, L, savedDynStates[0], 4);
+      }
+      for (let rd = 0; rd < 3; rd++) {
+        for (const r of rowMap) {
+          $('benchOut').textContent = `[bit-radiance flicker] Timing ${r.key} round ${rd+1}/3 (800p & 1080p)…`;
+          cam.pos = [...basePos]; cam.yaw = baseYaw; cam.pitch = basePitch;
+          r800[r.key].push(await timeStack(r.stackId, 1280, 800, L, savedDynStates[0], 20));
+          r1080[r.key].push(await timeStack(r.stackId, 1920, 1080, L, savedDynStates[0], 20));
+        }
+      }
+      const medVal = arr => { const s = [...arr].sort((a, b) => a - b); return s[s.length >> 1]; };
+      for (const r of rowMap) {
+        const finT = a => ({
+          updateMs: medVal(a.map(x => x.updateMs)),
+          sunSh: medVal(a.map(x => x.sunSh)),
+          dpSh: medVal(a.map(x => x.dpSh)),
+          giMs: medVal(a.map(x => x.giMs)),
+          primaryMs: medVal(a.map(x => x.primaryMs)),
+          totalMs: medVal(a.map(x => x.totalMs)),
+        });
+        timings['1280x800'][r.key] = finT(r800[r.key]);
+        timings['1920x1080'][r.key] = finT(r1080[r.key]);
+      }
+
+      const runMotion = async (motionName, T, stateForFrame, yawForFrame, singleRef = false) => {
+        const refFull = [], refA = [], refB = [], refMasks = [];
+        for (let t = 0; t < T; t++) {
+          if (singleRef && t > 0) {
+            refFull.push(refFull[0]); refA.push(refA[0]); refB.push(refB[0]); refMasks.push(refMasks[0]);
+            continue;
+          }
+          $('benchOut').textContent = `[bit-radiance | ${motionName}] Reference ${ptPasses * 16}-spp PT frame ${t+1}/${T}…`;
+          cam.pos = [...basePos]; cam.yaw = yawForFrame(t); cam.pitch = basePitch;
+          const gt = await computePixelPtGt(null, L, savedDynStates[stateForFrame(t)], ptPasses, 1.0, 1.15);
+          refFull.push(gt.u8); refA.push(gt.u8A); refB.push(gt.u8B); refMasks.push(gt.validMask);
+        }
+
+        const wSkip = Math.min(warmSkip, Math.max(0, T - 4));
+        const refHalfFloor = scoreFlickerSequenceRgb(refA, refB, refMasks, W320, H200, wSkip);
+        const refHalfFloorFull = scoreFlickerSequenceRgb(refA, refB, refMasks, W320, H200, 0);
+
+        const rows = {};
+        for (const r of rowMap) {
+          $('benchOut').textContent = `[bit-radiance | ${motionName}] Rendering ${r.key} (${T} frames)…`;
+          clearGiState();
+          // Warm up 16 frames on frame 0's state so multi-bounce GI is populated before motion begins
+          cam.pos = [...basePos]; cam.yaw = yawForFrame(0); cam.pitch = basePitch;
+          const d0 = savedDynStates[stateForFrame(0)];
+          for (let wf = 0; wf < 16; wf++) {
+            writeUniforms(W320, H200, L, d0, d0, {
+              resetGi: wf === 0, blendAlpha: wf === 0 ? 1.0 : 0.14, topoDirtyFlag: wf === 0, giStr: 1.0, expo: 1.15,
+            });
+            const enc = device.createCommandEncoder();
+            encodeStackFrame(enc, r.stackId, off320.createView(), off320Depth.createView(), false, false, true);
+            device.queue.submit([enc.finish()]);
+          }
+          await device.queue.onSubmittedWorkDone();
+
+          const framesM = [];
+          let prevDyn = d0;
+          for (let t = 0; t < T; t++) {
+            const curDyn = savedDynStates[stateForFrame(t)];
+            cam.pos = [...basePos]; cam.yaw = yawForFrame(t); cam.pitch = basePitch;
+            writeUniforms(W320, H200, L, curDyn, prevDyn, {
+              resetGi: false, blendAlpha: 0.14, topoDirtyFlag: false, giStr: 1.0, expo: 1.15,
+            });
+            prevDyn = curDyn;
+            const enc = device.createCommandEncoder();
+            encodeStackFrame(enc, r.stackId, off320.createView(), off320Depth.createView(), false, false, true);
+            device.queue.submit([enc.finish()]);
+            framesM.push(await readOff320());
+          }
+          rows[r.key] = {
+            steadyState: scoreFlickerSequenceRgb(framesM, refFull, refMasks, W320, H200, wSkip),
+            fullSequence: scoreFlickerSequenceRgb(framesM, refFull, refMasks, W320, H200, 0),
+          };
+        }
+
+        return {
+          frames: T,
+          steadyStateRange: `${wSkip}..${T - 1}`,
+          refHalfFloor: { steadyState: refHalfFloor, fullSequence: refHalfFloorFull },
+          rows,
+        };
+      };
+
+      const bodiesMoving = await runMotion('bodies_moving', nFrames, t => t, () => baseYaw, false);
+      const cameraTurning = await runMotion('camera_turning', nFrames, () => 0, t => baseYaw + t * stepRad, false);
+      const frozenSanity = await runMotion('frozen_sanity', 16, () => 0, () => baseYaw, true);
+
+      const bs = bodiesMoving.rows.bit_surfel.steadyState;
+      const bf = bodiesMoving.rows.tri_bvh_full.steadyState;
+      const bp = bodiesMoving.rows.tri_bvh_proxy.steadyState;
+      const bsMs = timings['1280x800'].bit_surfel.totalMs;
+      const bfMs = timings['1280x800'].tri_bvh_full.totalMs;
+      const bpMs = timings['1280x800'].tri_bvh_proxy.totalMs;
+      const mkV = (label, a, b, aMs, bMs) => {
+        const cr = +(aMs / Math.max(bMs, 1e-4)).toFixed(2);
+        if (a <= b) return `At 12 moving slabs (${label}), bit_surfel flickers ${(b / Math.max(a, 1e-9)).toFixed(2)} times less than ${label.includes('proxy') ? 'tri_bvh_proxy' : 'tri_bvh_full'}, at ${cr} times the cost (${aMs} ms vs ${bMs} ms at 1280x800).`;
+        return `At 12 moving slabs (${label}), bit_surfel flickers ${(a / Math.max(b, 1e-9)).toFixed(2)} times more than ${label.includes('proxy') ? 'tri_bvh_proxy' : 'tri_bvh_full'}, at ${cr} times the cost (${aMs} ms vs ${bMs} ms at 1280x800).`;
+      };
+      const verdicts = {
+        vsFullPerPixel: mkV('vs full BVH per-pixel', bs.flickerPerPixel, bf.flickerPerPixel, bsMs, bfMs),
+        vsFullPooled8x8: mkV('vs full BVH 8x8 pooled', bs.flickerPooled8x8, bf.flickerPooled8x8, bsMs, bfMs),
+        vsProxyPerPixel: mkV('vs proxy BVH per-pixel', bs.flickerPerPixel, bp.flickerPerPixel, bsMs, bpMs),
+        vsProxyPooled8x8: mkV('vs proxy BVH 8x8 pooled', bs.flickerPooled8x8, bp.flickerPooled8x8, bsMs, bpMs),
+      };
+
+      return {
+        suite: 'FLICKER_BRIEF Part 3 — Flicker Measured While 12 Slabs Move (resonant/bit-radiance.html)',
+        preset: presetName,
+        denseResolution: `${W320}x${H200}`,
+        frames: nFrames,
+        steadyStateRange: `${warmSkip}..${nFrames - 1}`,
+        gtSamplesPerFrame: ptPasses * 16,
+        blendAlpha: 0.14,
+        raysPerSurfel: 8,
+        cameraTurnDegPerFrame: 0.2,
+        timings,
+        motions: { bodies_moving: bodiesMoving, camera_turning: cameraTurning, frozen_sanity: frozenSanity },
+        verdicts,
+      };
+    } finally {
+      off320.destroy(); off320Depth.destroy(); off320Read.destroy();
+      $('viewMode').value = saved.view; $('breaches').checked = saved.breaches; $('animBreach').checked = saved.animBreach;
+      $('dynSlabs').checked = saved.dynSlabs; $('animDyn').checked = saved.animDyn; $('animLan').checked = saved.animLan;
+      $('lanterns').checked = saved.lanterns; $('shadows').checked = saved.shadows;
+      $('sunElev').value = saved.sunElev; $('sunAzim').value = saved.sunAzim;
+      $('giStr').value = saved.giStr; $('expo').value = saved.expo; $('floorRough').value = saved.floorRough;
+      cam.pos = saved.pos; cam.yaw = saved.yaw; cam.pitch = saved.pitch;
+      giResetCount = 2;
+      pausedLoop = prevPaused;
+    }
+  }
+
+  function formatFlickerTable(res) {
+    const lines = [res.suite, `Preset: ${res.preset}, Dense: ${res.denseResolution}, ${res.frames} frames (steady-state ${res.steadyStateRange}), GT=${res.gtSamplesPerFrame} spp, 8 rays @ alpha=${res.blendAlpha}`, ''];
+    for (const [vk, vv] of Object.entries(res.verdicts)) lines.push(`  ${vk}: ${vv}`);
+    for (const [mName, m] of Object.entries(res.motions)) {
+      lines.push(`\n  Motion: ${mName} (steady-state ${m.steadyStateRange})`);
+      lines.push('  Row           | MeanAbsErr | RmsErr   | FlkPerPx | Flk8x8   | ChgRatio | 800p ms | 1080p ms');
+      const fmt = (name, st, t800, t1080) =>
+        `  ${name.padEnd(13)} | ${st.meanAbsErr.toFixed(6)}   | ${st.rmsErr.toFixed(6)} | ${st.flickerPerPixel.toFixed(6)} | ${st.flickerPooled8x8.toFixed(6)} | ${String(st.changeRatio ?? '-').padStart(8)} | ${t800.padStart(7)} | ${t1080.padStart(8)}`;
+      lines.push(fmt('refHalfFloor', m.refHalfFloor.steadyState, '-', '-'));
+      for (const [rk, rv] of Object.entries(m.rows)) {
+        lines.push(fmt(rk, rv.steadyState, res.timings['1280x800'][rk].totalMs.toFixed(3), res.timings['1920x1080'][rk].totalMs.toFixed(3)));
+      }
+    }
+    return lines.join('\n');
+  }
+
   const buildMs = Math.round(performance.now() - tLoad0);
   const cacheMB = (bitGrid.bytes / (1024 * 1024)).toFixed(2);
   window.bitRadiance = {
     ready: true, buildMs, NK, bitSurfels: bitGrid.nSurfels, cacheMB: +cacheMB, nTris: soup.nT, proxyTris: proxySoup.nT,
-    runFullBench, timeStack, computePixelPtGt,
+    runFullBench, runFlickerSuite, timeStack, computePixelPtGt,
     setView(v) { $('viewMode').value = v; giResetCount = 2; },
     setPreset(p) { applyPreset(p); },
   };
@@ -1905,6 +2191,21 @@ async function start() {
     if (frameIdx % 15 === 0) {
       setStatus(`Stack: ${vm} · ${fpsDisp} FPS (${w}×${h})\nBit-Cache: ${cacheMB} MB (vs Wall 4 11.98 MB) · ${bitGrid.nSurfels.toLocaleString()} surfels @ 8B+4B\nDynamic: ${dynCur.nBreaches} breaches · ${dynCur.nSlabs} slabs (${NUM_DYN_TRIS} tris) · Build: ${buildMs} ms`);
     }
+  }
+
+  if (qs.get('flicker') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').dataset.done = '0';
+    $('benchOut').textContent = 'Running ?flicker=1 (Part 3: 12 moving slabs × 32 frames, bit_surfel vs tri_bvh_proxy vs tri_bvh_full)…';
+    pausedLoop = true;
+    const ptPasses = qs.has('passes') ? Math.max(8, Math.round(+qs.get('passes'))) : 24;
+    const nFrames = qs.has('frames') ? Math.max(12, Math.round(+qs.get('frames'))) : 32;
+    const res = await runFlickerSuite({ ptPasses, nFrames });
+    window.__FLICKER_RESULT__ = res;
+    $('benchOut').textContent = formatFlickerTable(res) + '\n\n' + JSON.stringify(res, null, 2);
+    $('benchOut').dataset.done = '1';
+    console.log('BIT_RADIANCE_FLICKER:', JSON.stringify(res));
+    pausedLoop = false;
   }
 
   if (qs.get('bench') === '1') {

@@ -3262,7 +3262,11 @@ fn csLightGt256(@builtin(global_invocation_id) id: vec3u) {
   let nPix = gu.w * gu.h;
   let pix = gy * gu.w + gx;
   let pix1 = pix + nPix;
-  let fullXY = vec2i(i32(gx * gu.stride + (gu.stride >> 1u)), i32(gy * gu.stride + (gu.stride >> 1u)));
+  let fullXY = select(
+    vec2i(i32(gx * gu.stride + (gu.stride >> 1u)), i32(gy * gu.stride + (gu.stride >> 1u))),
+    vec2i(i32((gu.pad & 0xffffu) + gx * gu.stride), i32((gu.pad >> 16u) + gy * gu.stride)),
+    gu.pad != 0u
+  );
 
   if (gu.clearFlag != 0u) {
     gtReflHalves[pix] = vec4f(0.0); gtReflHalves[pix1] = vec4f(0.0);
@@ -3406,7 +3410,11 @@ fn csStrideRead(@builtin(global_invocation_id) id: vec3u) {
   let gx = id.x; let gy = id.y;
   if (gx >= ru.w || gy >= ru.h) { return; }
   let pix = gy * ru.w + gx;
-  let xy = vec2i(i32(gx * ru.stride + (ru.stride >> 1u)), i32(gy * ru.stride + (ru.stride >> 1u)));
+  let xy = select(
+    vec2i(i32(gx * ru.stride + (ru.stride >> 1u)), i32(gy * ru.stride + (ru.stride >> 1u))),
+    vec2i(i32((ru.pad & 0xffffu) + gx * ru.stride), i32((ru.pad >> 16u) + gy * ru.stride)),
+    ru.pad != 0u
+  );
   let gp = textureLoad(gbPos, xy, 0);
   let gn = textureLoad(gbNorm, xy, 0);
   let ga = textureLoad(gbAlbR, xy, 0);
@@ -3531,5 +3539,135 @@ fn shadeComposed(xy: vec2i) -> vec3f {
   }
 
   return vec4f(shadeComposed(xy) + dither, 1.0);
+}
+`;
+
+// ============================================================ 18. Motion-Reprojected Temporal Blend (for ?flicker=1 tri_mc1_taa_denoise)
+export const SHADER_TAA_BLEND_DUAL = /* wgsl */`
+struct BodyRender {
+  pos_r: vec4f,
+  quat: vec4f,
+  p01: vec4u,
+  p2_col: vec4u,
+};
+struct TaaU {
+  prevPos: vec4f,   // xyz: prev cam pos
+  prevRight: vec4f, // xyz: prev right, w: tanX
+  prevUp: vec4f,    // xyz: prev up,    w: tanY
+  prevFwd: vec4f,   // xyz: prev fwd
+  params: vec4f,    // x: w, y: h, z: alpha, w: resetFlag
+};
+@group(0) @binding(0) var<uniform> tu: TaaU;
+@group(0) @binding(1) var<storage, read> bodyCur: array<BodyRender>;
+@group(0) @binding(2) var<storage, read> bodyPrev: array<BodyRender>;
+@group(0) @binding(3) var gbPos: texture_2d<f32>;
+@group(0) @binding(4) var gbNorm: texture_2d<f32>;
+@group(0) @binding(5) var prevGbPos: texture_2d<f32>;
+@group(0) @binding(6) var prevGbNorm: texture_2d<f32>;
+@group(0) @binding(7) var curRefl: texture_2d<f32>;
+@group(0) @binding(8) var curAoGi: texture_2d<f32>;
+@group(0) @binding(9) var histRefl: texture_2d<f32>;
+@group(0) @binding(10) var histAoGi: texture_2d<f32>;
+
+@vertex fn vsFull(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+fn qRotTaa(q: vec4f, v: vec3f) -> vec3f {
+  let u = q.xyz;
+  let t = 2.0 * cross(u, v);
+  return v + q.w * t + cross(u, t);
+}
+
+fn qRotInvTaa(q: vec4f, v: vec3f) -> vec3f {
+  let u = -q.xyz;
+  let t = 2.0 * cross(u, v);
+  return v + q.w * t + cross(u, t);
+}
+
+struct TaaOut {
+  @location(0) reflOut: vec4f,
+  @location(1) aoGiOut: vec4f,
+};
+
+@fragment fn fsTaaBlendDual(@builtin(position) frag: vec4f) -> TaaOut {
+  let xy = vec2i(frag.xy);
+  let gp = textureLoad(gbPos, xy, 0);
+  let gn = textureLoad(gbNorm, xy, 0);
+  let curR = textureLoad(curRefl, xy, 0).rgb;
+  let curAG = textureLoad(curAoGi, xy, 0);
+
+  if (gp.w < -1.5 || gn.w < -0.5 || tu.params.w > 0.5) {
+    return TaaOut(vec4f(curR, 1.0), curAG);
+  }
+
+  let pCur = gp.xyz;
+  let idCur = i32(round(gp.w));
+  let nCur = normalize(gn.xyz);
+  var pPrev = pCur;
+  var nPrevExp = nCur;
+  if (idCur >= 0) {
+    let bc = bodyCur[u32(idCur)];
+    let bp = bodyPrev[u32(idCur)];
+    let loc = qRotInvTaa(bc.quat, pCur - bc.pos_r.xyz);
+    pPrev = bp.pos_r.xyz + qRotTaa(bp.quat, loc);
+    nPrevExp = normalize(qRotTaa(bp.quat, qRotInvTaa(bc.quat, nCur)));
+  }
+
+  let rel = pPrev - tu.prevPos.xyz;
+  let zPrev = dot(rel, tu.prevFwd.xyz);
+  if (zPrev <= 0.05) {
+    return TaaOut(vec4f(curR, 1.0), curAG);
+  }
+  let ndcX = dot(rel, tu.prevRight.xyz) / (zPrev * tu.prevRight.w);
+  let ndcY = dot(rel, tu.prevUp.xyz) / (zPrev * tu.prevUp.w);
+  let pxF = vec2f((ndcX * 0.5 + 0.5) * tu.params.x - 0.5, (0.5 - ndcY * 0.5) * tu.params.y - 0.5);
+  if (pxF.x < -0.5 || pxF.x > tu.params.x - 0.5 || pxF.y < -0.5 || pxF.y > tu.params.y - 0.5) {
+    return TaaOut(vec4f(curR, 1.0), curAG);
+  }
+
+  let pClamped = clamp(pxF, vec2f(0.0), vec2f(tu.params.x - 1.001, tu.params.y - 1.001));
+  let base = vec2i(floor(pClamped));
+  let f = fract(pClamped);
+  let maxX = i32(tu.params.x) - 1;
+  let maxY = i32(tu.params.y) - 1;
+  let posTol = max(0.20, 0.045 * zPrev);
+  let posTol2 = posTol * posTol;
+
+  var wSum = 0.0;
+  var hRefl = vec3f(0.0);
+  var hCnt = 0.0;
+  var hAoGi = vec4f(0.0);
+  for (var dy = 0; dy <= 1; dy++) {
+    let wy = select(1.0 - f.y, f.y, dy == 1);
+    let py = clamp(base.y + dy, 0, maxY);
+    for (var dx = 0; dx <= 1; dx++) {
+      let wx = select(1.0 - f.x, f.x, dx == 1);
+      let px = clamp(base.x + dx, 0, maxX);
+      let q = vec2i(px, py);
+      let pgp = textureLoad(prevGbPos, q, 0);
+      if (i32(round(pgp.w)) != idCur) { continue; }
+      let dp = pgp.xyz - pPrev;
+      if (dot(dp, dp) > posTol2) { continue; }
+      let pgn = textureLoad(prevGbNorm, q, 0);
+      if (pgn.w < -0.5) { continue; }
+      if (dot(normalize(pgn.xyz), nPrevExp) < 0.80) { continue; }
+      let w = wx * wy;
+      wSum += w;
+      let hr = textureLoad(histRefl, q, 0);
+      hRefl += hr.rgb * w;
+      hCnt += max(hr.a, 1.0) * w;
+      hAoGi += textureLoad(histAoGi, q, 0) * w;
+    }
+  }
+
+  if (wSum <= 1e-4) {
+    return TaaOut(vec4f(curR, 1.0), curAG);
+  }
+  let cnt = min(hCnt / wSum + 1.0, 64.0);
+  let alpha = max(clamp(tu.params.z, 0.02, 1.0), 1.0 / cnt);
+  let outR = mix(hRefl / wSum, curR, alpha);
+  let outAG = mix(hAoGi / wSum, curAG, alpha);
+  return TaaOut(vec4f(outR, cnt), outAG);
 }
 `;

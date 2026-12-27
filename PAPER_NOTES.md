@@ -1909,3 +1909,74 @@ Limits. Three exact shapes; one GPU; no shadows; shading normals on flat faces a
 128 against 0.02). Not tried: choosing the map size by size on screen, dropping empty triangles, the ball scene or crowd
 pages. The duality is classical (from memory, not searched); computing extreme points by drawing them is what the crowd page's
 vertex-shader triangles already do with a closed-form function.
+
+## Audit of hand-offs 69 and 70: flicker under motion, and wave-blended packets in native code (orchestrator, 2026-12-27)
+
+Second agent's work, RTX 5080, every harness re-run once by the orchestrator, plus temporary variants (deleted). All handed-off
+figures reproduce; two readings change.
+
+**70, native wave-blended packets** (`native/dxr_bench/`, rebuilt from source; the browser side re-measured with its exporter, which
+wrote a byte-identical packet file). The native resolve agrees with the browser page's packet depth to 1 cm on at least 99.999% of
+pixels on five views, and scores the same against triangles (match 81.4% to 94.7%, holes 1.4% to 4.6%, overhang 3.9% to 14.9%), so it is the
+real method and not the nearest-disc rows. Direct sun with a 2048 shadow map on both sides, no bounced light, no lanterns. GPU ms:
+
+| View | Native triangles | Native nearest disc | Native wave-blended | Ratio | Browser triangles / packets | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| Courtyard, 1280 by 800 | 0.162 | 0.554 | 1.299 | 8.0 | 0.147 / 1.461 | 9.9 |
+| Colonnade, 1280 by 800 | 0.141 | 0.500 | 1.033 | 7.3 | 0.126 / 1.132 | 9.0 |
+| Courtyard, 1080p | 0.204 | 0.597 | 1.654 | 8.1 | 0.188 / 1.984 | 10.6 |
+| Colonnade, 1080p | 0.172 | 0.534 | 1.190 | 6.9 | 0.152 / 1.416 | 9.3 |
+
+Without the shadow pass the native ratio is 10.4 to 12.7. Native code takes 9% to 17% less time for packets than the browser; the gap to
+triangles is the method's, not the browser's. The per-pixel resolve is 65% to 78% of the packet time. Blending costs 2.0 to 2.8
+times the nearest-disc picture and buys 0.1 to 4.8 points more agreement. The browser ratio is 9 to 10.6 (8.9 to 10.5 with the
+three lanterns), so "about 12 times" in our documents, from 0.13 ms on a 0.066 ms timer step, is corrected. The picture has visible bright
+pinholes at edges (the 1.7% holes). Memory 155 MB allocated. The exporter failed at start-up on one run (it queries the page before
+it has loaded) and worked on a retry.
+
+**69, flicker while things move** (`?flicker=1` on three pages; error picture against 512 paths, 384 on Sponza; mean absolute change of
+that error between frames, per pixel / averaged over 8 by 8 blocks; 24 frames, a 320 by 200 crop). Reflections, bodies moving:
+
+| Page, row | Error | Flicker | ms at 1280 by 800 |
+|---|---:|---:|---:|
+| Cone page, 4,096 bodies: cones | 0.032 | 0.0262 / 0.0070 | 1.84 |
+| one ray blended over frames, denoised, as handed off | 0.072 | 0.0378 / 0.0144 | 3.67 |
+| the same with a history clamp (variant) | 0.050 | 0.0343 / 0.0111 | |
+| the same, clamp, no denoiser (variant) | 0.036 | 0.0362 / 0.0088 | |
+| Cone page, 16,384 bodies: cones | 0.036 | 0.0371 / 0.0082 | 2.29 |
+| one ray blended, denoised, as handed off | 0.081 | 0.0604 / 0.0164 | 4.33 |
+| with a history clamp (variant) | 0.061 | 0.0557 / 0.0133 | |
+| Crowd page, 65,536, wide view: support maps with cones | 0.062 | 0.0339 / 0.0077 | 4.92 |
+| triangles with cones | 0.095 | 0.0665 / 0.0150 | 4.23 |
+| triangles, one ray blended, denoised, as handed off | 0.110 | 0.0577 / 0.0138 | 6.82 |
+| support maps, one ray blended, denoised, clamp (variant) | 0.084 | 0.0467 / 0.0114 | |
+| Crowd page, close view: support maps with cones | 0.064 | 0.0076 / 0.0054 | 5.11 |
+| triangles, one ray blended, denoised, as handed off | 0.032 | 0.0072 / 0.0054 | 8.98 |
+
+- The ray baseline kept stale history (no clamp, which filters in use have; from memory, not searched). With a 3 by 3 variance clamp its
+  error falls by about a quarter to a third and the cones' lead shrinks from 1.4 to 1.6 (blocks 2.0) to 1.3 to 1.5 (blocks 1.6). It stands.
+- On the wide crowd view the triangle rows are scored against a reference made of the support maps themselves, so part of their
+  error and flicker is shape. With support-map shapes on both sides the cones' lead is 1.4 (blocks 1.5), not 1.7 (1.8).
+- On the close crowd view cones are level on flicker with twice the reflection error.
+- With only the camera turning, the blended ray without a denoiser has lower error than cones (0.021 against 0.030 at 4,096
+  bodies) and level or lower block flicker (0.0028 against 0.0033).
+- Ambient occlusion, bodies moving: cones flicker 1.5 to 4 times less than the blended ray as handed off.
+- All rays here are software rays.
+
+**The light grid flickers when geometry moves, and the cause is a rule we can drop.** On Sponza with twelve moving slabs:
+
+| Row | Error | Flicker | ms at 1280 by 800 |
+|---|---:|---:|---:|
+| Light grid, as shipped | 0.0323 | 0.0190 / 0.0165 | 0.79 |
+| without the reset for rays crossing a changed brick (variant) | 0.0313 | 0.0163 / 0.0141 | |
+| without that and the reset for points near a changed brick (variant) | 0.0273 | 0.0029 / 0.0020 | |
+| Triangle tree, proxy / full | 0.0287 / 0.0275 | 0.0021 / 0.0013, 0.0020 / 0.0012 | 1.31 / 1.57 |
+
+As shipped it flickers 9.4 times more than the full triangle tree (13.5 on blocks). The hand-off blames rays crossing changed bricks;
+that is a small part. Most comes from points near a changed brick throwing away their history and showing one frame of 8 rays.
+Blending always, as the triangle rows do, brings it to 1.4 times (1.7 on blocks) and lowers the error to the level of the
+full tree. Not tested without the resets: a wall opening suddenly, moving lanterns (what the rule was for), time.
+With only the camera moving the grid is within 4% of the triangle tree per pixel (15% on blocks).
+
+Limits: one crop, one scene a page, one motion speed, 24 frames, models of flicker and no viewers. The variants shared the GPU
+with other jobs, so their times are not given.

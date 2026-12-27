@@ -28,7 +28,24 @@ export {
   SHADER_STRIDE_READ,
 } from './cone-gloss-shaders.js';
 
-import { COMMON_WGSL } from './cone-gloss-shaders.js';
+import { COMMON_WGSL, SHADER_GT_256 as _BASE_GT_256, SHADER_STRIDE_READ as _BASE_STRIDE_READ } from './cone-gloss-shaders.js';
+
+// Non-breaking crop-capable wrappers for native 1280x800 dense-crop ?flicker=1 evaluation
+// (when pad == 0 / upper crop bits == 0, behavior is 100% bit-identical to ?bench=1!)
+export const SHADER_GT_256_CROP = (S, useTex) => _BASE_GT_256(S, useTex).replace(
+  'let fullXY = vec2i(i32(gx * gu.stride + (gu.stride >> 1u)), i32(gy * gu.stride + (gu.stride >> 1u)));',
+  'let fullXY = select(vec2i(i32(gx * gu.stride + (gu.stride >> 1u)), i32(gy * gu.stride + (gu.stride >> 1u))), vec2i(i32((gu.pad & 0xffffu) + gx * gu.stride), i32((gu.pad >> 16u) + gy * gu.stride)), gu.pad != 0u);'
+);
+
+export const SHADER_STRIDE_READ_CROP = _BASE_STRIDE_READ
+  .replace(
+    'let xy = vec2i(i32(gx * ru.stride + (ru.stride >> 1u)), i32(gy * ru.stride + (ru.stride >> 1u)));',
+    'let hasCrop = (ru.packedAO >> 1u) != 0u; let xy = select(vec2i(i32(gx * ru.stride + (ru.stride >> 1u)), i32(gy * ru.stride + (ru.stride >> 1u))), vec2i(i32(((ru.packedAO >> 1u) & 0x7fffu) + gx * ru.stride), i32((ru.packedAO >> 16u) + gy * ru.stride)), hasCrop);'
+  )
+  .replace(
+    'let aoVal = select(textureLoad(texAO, xy, 0).r, rC.a, ru.packedAO != 0u);',
+    'let aoVal = select(textureLoad(texAO, xy, 0).r, rC.a, (ru.packedAO & 1u) != 0u);'
+  );
 
 // ---- Pure-JS mirrors of Advancement 1 O(log t) Mipmapped Directional Cone math (for Node tests) ----
 export const VOX_X = 64;
@@ -1083,5 +1100,122 @@ fn sampleGT(xy: vec2i) -> vec4f {
   let ao = textureLoad(texAoA, xy, 0).r;
   let col = dir.rgb + ambBase * ao + rC.rgb;
   return vec4f(tonemap(col) + dither, 1.);
+}
+`;
+
+// ---- Pass V8: Motion-Reprojected Temporal Blend for 1-spp MC (used by ?flicker=1 baselines mc1_taa & mc1_taa_denoise) ----
+export const SHADER_TAA_BLEND = /* wgsl */`
+struct Part { m0: vec4f, m1: vec4f, m2: vec4f, a: vec4f, w: vec4f, col: vec4f };
+struct TaaU {
+  prevPos: vec4f,   // xyz: prev cam pos
+  prevRight: vec4f, // xyz: prev right, w: tanX
+  prevUp: vec4f,    // xyz: prev up,    w: tanY
+  prevFwd: vec4f,   // xyz: prev fwd
+  params: vec4f,    // x: w, y: h, z: alpha, w: resetFlag
+};
+@group(0) @binding(0) var<uniform> tu: TaaU;
+@group(0) @binding(1) var<storage, read> parts: array<Part>;
+@group(0) @binding(2) var<storage, read> prevParts: array<Part>;
+@group(0) @binding(3) var gbPos: texture_2d<f32>;
+@group(0) @binding(4) var gbNorm: texture_2d<f32>;
+@group(0) @binding(5) var prevGbPos: texture_2d<f32>;
+@group(0) @binding(6) var prevGbNorm: texture_2d<f32>;
+@group(0) @binding(7) var curRefl: texture_2d<f32>;
+@group(0) @binding(8) var curAo: texture_2d<f32>;
+@group(0) @binding(9) var histRefl: texture_2d<f32>;
+@group(0) @binding(10) var histAo: texture_2d<f32>;
+
+@vertex fn vsFull(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.);
+}
+
+struct TaaOut {
+  @location(0) reflOut: vec4f,
+  @location(1) aoOut: vec4f,
+};
+
+@fragment fn fsTaaBlend(@builtin(position) frag: vec4f) -> TaaOut {
+  let xy = vec2i(frag.xy);
+  let gp = textureLoad(gbPos, xy, 0);
+  let gn = textureLoad(gbNorm, xy, 0);
+  let curR = textureLoad(curRefl, xy, 0).rgb;
+  let curA = textureLoad(curAo, xy, 0).r;
+
+  if (gp.w < -1.5 || gn.w < -0.5 || tu.params.w > 0.5) {
+    return TaaOut(vec4f(curR, 1.0), vec4f(curA, curA, curA, 1.0));
+  }
+
+  let pCur = gp.xyz;
+  let idCur = i32(round(gp.w));
+  let nCur = normalize(gn.xyz);
+  var pPrev = pCur;
+  var nPrevExp = nCur;
+  if (idCur >= 0) {
+    let P = parts[u32(idCur)];
+    let PP = prevParts[u32(idCur)];
+    let cCur = vec3f(P.m0.w, P.m1.w, P.m2.w);
+    let cPrev = vec3f(PP.m0.w, PP.m1.w, PP.m2.w);
+    let d = pCur - cCur;
+    let loc = vec3f(dot(d, P.m0.xyz), dot(d, P.m1.xyz), dot(d, P.m2.xyz));
+    pPrev = PP.m0.xyz * loc.x + PP.m1.xyz * loc.y + PP.m2.xyz * loc.z + cPrev;
+    let nLoc = vec3f(dot(nCur, P.m0.xyz), dot(nCur, P.m1.xyz), dot(nCur, P.m2.xyz));
+    nPrevExp = normalize(PP.m0.xyz * nLoc.x + PP.m1.xyz * nLoc.y + PP.m2.xyz * nLoc.z);
+  }
+
+  let rel = pPrev - tu.prevPos.xyz;
+  let zPrev = dot(rel, tu.prevFwd.xyz);
+  if (zPrev <= 0.05) {
+    return TaaOut(vec4f(curR, 1.0), vec4f(curA, curA, curA, 1.0));
+  }
+  let ndcX = dot(rel, tu.prevRight.xyz) / (zPrev * tu.prevRight.w);
+  let ndcY = dot(rel, tu.prevUp.xyz) / (zPrev * tu.prevUp.w);
+  let pxF = vec2f((ndcX * 0.5 + 0.5) * tu.params.x - 0.5, (0.5 - ndcY * 0.5) * tu.params.y - 0.5);
+  if (pxF.x < -0.5 || pxF.x > tu.params.x - 0.5 || pxF.y < -0.5 || pxF.y > tu.params.y - 0.5) {
+    return TaaOut(vec4f(curR, 1.0), vec4f(curA, curA, curA, 1.0));
+  }
+
+  let pClamped = clamp(pxF, vec2f(0.0), vec2f(tu.params.x - 1.001, tu.params.y - 1.001));
+  let base = vec2i(floor(pClamped));
+  let f = fract(pClamped);
+  let maxX = i32(tu.params.x) - 1;
+  let maxY = i32(tu.params.y) - 1;
+  let posTol = max(0.18, 0.045 * zPrev);
+  let posTol2 = posTol * posTol;
+
+  var wSum = 0.0;
+  var hRefl = vec3f(0.0);
+  var hCnt = 0.0;
+  var hAo = 0.0;
+  for (var dy = 0; dy <= 1; dy++) {
+    let wy = select(1.0 - f.y, f.y, dy == 1);
+    let py = clamp(base.y + dy, 0, maxY);
+    for (var dx = 0; dx <= 1; dx++) {
+      let wx = select(1.0 - f.x, f.x, dx == 1);
+      let px = clamp(base.x + dx, 0, maxX);
+      let q = vec2i(px, py);
+      let pgp = textureLoad(prevGbPos, q, 0);
+      if (i32(round(pgp.w)) != idCur) { continue; }
+      let dp = pgp.xyz - pPrev;
+      if (dot(dp, dp) > posTol2) { continue; }
+      let pgn = textureLoad(prevGbNorm, q, 0);
+      if (pgn.w < -0.5) { continue; }
+      if (dot(normalize(pgn.xyz), nPrevExp) < 0.80) { continue; }
+      let w = wx * wy;
+      wSum += w;
+      let hr = textureLoad(histRefl, q, 0);
+      hRefl += hr.rgb * w;
+      hCnt += max(hr.a, 1.0) * w;
+      hAo += textureLoad(histAo, q, 0).r * w;
+    }
+  }
+
+  if (wSum <= 1e-4) {
+    return TaaOut(vec4f(curR, 1.0), vec4f(curA, curA, curA, 1.0));
+  }
+  let cnt = min(hCnt / wSum + 1.0, 64.0);
+  let alpha = max(clamp(tu.params.z, 0.02, 1.0), 1.0 / cnt);
+  let outR = mix(hRefl / wSum, curR, alpha);
+  let outA = mix(hAo / wSum, curA, alpha);
+  return TaaOut(vec4f(outR, cnt), vec4f(outA, outA, outA, 1.0));
 }
 `;

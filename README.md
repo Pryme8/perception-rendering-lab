@@ -30,7 +30,7 @@ perception links are analogies, not tested claims.
   triangles pull further ahead (0.7 to 0.96 times). So the earlier line "support maps win above 100,000
   bodies" held only against triangles with no level of detail. [Details below](#the-ball-scene).
 - **On Sponza with the same lighting on both sides, packets cost about the same as a triangle renderer, not
-  12 times, but their lighting is less accurate.** Both sides do a sun shadow, three moving shadowed lanterns
+  the 9 to 10.6 times of direct light alone, but their lighting is less accurate.** Both sides do a sun shadow, three moving shadowed lanterns
   and bounced light redone every frame; the triangle side traces bounce rays through a software BVH (browsers
   have no hardware ray tracing). Scored against a path-traced reference, the triangle bounce light is about
   2.7 times closer than packet-carried light. Triangles for visibility with packet-carried light are the
@@ -165,8 +165,8 @@ run; stills in the [gallery](gallery.html).
 | Packets, direct light only | | 1.57 / 2.23 ms |
 | Triangles, direct light only | 0.13 / 0.20 ms | same |
 
-**Like for like.** With direct light on both sides, packets cost about 12 times the triangles (1.57 against
-0.13 ms). The 2.10 ms figure also carries multi-bounce light, which the triangle figure does not, so dividing
+**Like for like.** With direct light on both sides, packets cost 9 to 10.6 times the triangles in the browser
+(1.46 against 0.15 ms) and 7 to 8 times in native DirectX 12 (1.30 against 0.16 ms). The 2.10 ms figure also carries multi-bounce light, which the triangle figure does not, so dividing
 those two overstates the gap.
 
 **The same lighting on both sides** (`resonant/sponza.html?triParity=1`, built by the second agent, re-run by
@@ -376,11 +376,14 @@ One run each on one machine unless the notes say otherwise; details and settings
   - [`resonant/bit-radiance.html`](resonant/bit-radiance.html): bounced light on Sponza from a packed grid of
     surface elements, with holes and moving slabs updated each frame. At equal ray counts the frame costs 1.25
     to 1.6 times less than with triangle-tree light (0.79 / 0.98 ms against 0.98 to 1.38 in the courtyard), at an error between
-    the proxy tree and the full tree. The static grid is still built once from the mesh.
+    the proxy tree and the full tree. The static grid is still built once from the mesh. While the slabs move it
+    flickers 9 times more than the triangle tree, because points near a change discard their history; without
+    that rule 1.4 times (tested, not yet in the page).
   - [`wild/cone-gloss-v2.html`](wild/cone-gloss-v2.html): cone lighting, second version (support maps near, a
     voxel radiance pyramid far). About 1.9 times cheaper than one ray a pixel with a spatial denoiser at similar
-    error on still frames (1.84 against 3.60 ms at 4,096 bodies). Flicker under motion is not measured; no
-    baseline that blends rays over frames.
+    error on still frames (1.84 against 3.60 ms at 4,096 bodies). While bodies move, cones flicker 1.3 to 1.5
+    times less than one ray blended over frames with a history clamp and a denoiser, at half the cost; when
+    only the camera turns, the blended ray without a denoiser is more accurate (`?flicker=1`).
   - [`resonant/levelset-fast.html`](resonant/levelset-fast.html): a fluid of 65,536 particles drawn by
     ray-marching a density grid, 1.5 to 2.0 ms, about 1.3 to 1.5 times the cost of marching cubes with far fewer
     holes and lower normal error against the exact field. No packets are involved.
@@ -406,7 +409,8 @@ One run each on one machine unless the notes say otherwise; details and settings
   0.0035 ms against 0.12 ms (refit) or 0.52 ms (rebuild), which makes its whole step cheaper only at small ray
   budgets (below roughly 0.2 to 1 million rays a frame). In the same program, packets drawn as nearest hard
   discs (no blending) cost 1.2 to 2.0 times native triangle rasterisation, with 5% of pixels more than 10 cm
-  off in depth.
+  off in depth. The real wave-blended packets, which match the browser's picture to 1 cm on 99.999% of pixels,
+  cost 7 to 8 times native triangles with direct light and a sun shadow on both sides.
 - **Clouds, smoke and fire** ([`resonant/bit-clouds.html`](resonant/bit-clouds.html), second agent, audited):
   cone scattering through a radiance pyramid at 1.7 / 2.6 ms, 4 to 5 times lower error than single scattering
   at 1.25 to 1.45 times its cost, and 2.2 to 2.4 times lower error than the usual octave multi-scatter

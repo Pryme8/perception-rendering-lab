@@ -1370,3 +1370,138 @@ inline std::vector<Packet> scatterSponzaPackets(const SponzaScene& sc, uint32_t 
     }
     return out;
 }
+
+// ============================================================ Exported Browser Default Wave-Packet Loader (WPDP v1)
+// Exact byte-for-byte parity with resonant/sponza.html packedPkts (112 B) + packedUv (64 B).
+struct WavePktFileHeader {
+    char magic[4];       // "WPDP"
+    uint32_t version;    // 1
+    uint32_t nPkts;      // 347305
+    uint32_t pktFloats;  // 28 (112 B)
+    uint32_t uvFloats;   // 16 (64 B)
+    uint32_t flags;      // bit0=adaptive, bit1=clipSeed, bit2=depthBuckets, bit3=dsFix
+    float K;
+    float stBase;
+    float hMean;
+    float discMul;
+    float footMul;
+    float nearP;
+    float farP;
+    float thr;
+    float graze;
+    float agree;
+    float steep;
+    float gateCos;
+    float shOrigin[3];
+    float shHalfExtent;
+    float shDepthSpan;
+    uint32_t reserved[9];
+};
+static_assert(sizeof(WavePktFileHeader) == 128, "WavePktFileHeader expected 128 bytes");
+
+struct alignas(16) WavePacketRaw {
+    float p_st[4];   // xyz: world pos, w: major tangent sigma st1
+    float n_sn[4];   // xyz: world normal, w: normal sigma sn
+    float attr[4];   // x: phase, y: amp, z: sharp/alpha, w: flags
+    float col[4];    // rgb: linear albedo, w: doubleSided
+    float clipA[4];  // world clip plane A (nx, ny, nz, d)
+    float clipB[4];  // world clip plane B (nx, ny, nz, d)
+    float t1_st2[4]; // xyz: unit major tangent t1, w: minor tangent sigma st2
+};
+static_assert(sizeof(WavePacketRaw) == 112, "WavePacketRaw expected 112 bytes");
+
+struct alignas(16) WavePktUv {
+    float tu[4];     // xyz: dU/dp, w: u0
+    float tv[4];     // xyz: dV/dp, w: v0
+    float tx[4];     // x: atlas layer (<0 untextured), yzw: base tint rgb
+    float uvLim[4];  // x: uMin, y: vMin, z: uMax, w: vMax
+};
+static_assert(sizeof(WavePktUv) == 64, "WavePktUv expected 64 bytes");
+
+struct WavePacketSet {
+    WavePktFileHeader hdr{};
+    std::vector<WavePacketRaw> pkts;
+    std::vector<WavePktUv> uvs;
+};
+
+inline bool loadWavePacketsBin(const std::string& path, WavePacketSet& out) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        fprintf(stderr, "Failed to open exported wave packet binary: %s\n", path.c_str());
+        return false;
+    }
+    f.read(reinterpret_cast<char*>(&out.hdr), sizeof(WavePktFileHeader));
+    if (!f || std::memcmp(out.hdr.magic, "WPDP", 4) != 0 || out.hdr.version != 1u ||
+        out.hdr.pktFloats != 28u || out.hdr.uvFloats != 16u || out.hdr.nPkts == 0u) {
+        fprintf(stderr, "Invalid WPDP header in %s\n", path.c_str());
+        return false;
+    }
+    out.pkts.resize(out.hdr.nPkts);
+    out.uvs.resize(out.hdr.nPkts);
+    f.read(reinterpret_cast<char*>(out.pkts.data()), static_cast<std::streamsize>(out.pkts.size() * sizeof(WavePacketRaw)));
+    f.read(reinterpret_cast<char*>(out.uvs.data()), static_cast<std::streamsize>(out.uvs.size() * sizeof(WavePktUv)));
+    if (!f) {
+        fprintf(stderr, "Truncated WPDP payload in %s\n", path.c_str());
+        return false;
+    }
+    return true;
+}
+
+// Convert exported WavePacketSet (347,305 browser default packets) into Benchmark 2 Packet layout
+// so tile_pkt_direct (nearest-disc point splatting) can be compared apples-to-apples on the exact same packet list!
+inline std::vector<Packet> wavePacketsToBench2Packets(const WavePacketSet& ws) {
+    std::vector<Packet> out(ws.pkts.size());
+    for (size_t i = 0; i < ws.pkts.size(); i++) {
+        const auto& wp = ws.pkts[i];
+        const auto& uv = ws.uvs[i];
+        Packet& p = out[i];
+        p.p_st1[0] = wp.p_st[0]; p.p_st1[1] = wp.p_st[1]; p.p_st1[2] = wp.p_st[2]; p.p_st1[3] = wp.p_st[3];
+        p.n_st2[0] = wp.n_sn[0]; p.n_st2[1] = wp.n_sn[1]; p.n_st2[2] = wp.n_sn[2]; p.n_st2[3] = wp.t1_st2[3];
+        p.t1_ds[0] = wp.t1_st2[0]; p.t1_ds[1] = wp.t1_st2[1]; p.t1_ds[2] = wp.t1_st2[2]; p.t1_ds[3] = wp.col[3];
+        p.col_tex[0] = (uv.tx[0] > -0.5f) ? uv.tx[1] : wp.col[0];
+        p.col_tex[1] = (uv.tx[0] > -0.5f) ? uv.tx[2] : wp.col[1];
+        p.col_tex[2] = (uv.tx[0] > -0.5f) ? uv.tx[3] : wp.col[2];
+        p.col_tex[3] = uv.tx[0];
+        std::memcpy(p.uvU, uv.tu, 16);
+        std::memcpy(p.uvV, uv.tv, 16);
+        std::memcpy(p.uvLim, uv.uvLim, 16);
+        auto shiftClip = [&](const float src[4], float dst[4]) {
+            float l2 = src[0] * src[0] + src[1] * src[1] + src[2] * src[2];
+            if (l2 > 0.25f) {
+                dst[0] = src[0]; dst[1] = src[1]; dst[2] = src[2];
+                dst[3] = src[0] * wp.p_st[0] + src[1] * wp.p_st[1] + src[2] * wp.p_st[2] - src[3];
+            } else {
+                dst[0] = dst[1] = dst[2] = dst[3] = 0.0f;
+            }
+        };
+        shiftClip(wp.clipA, p.clipA);
+        shiftClip(wp.clipB, p.clipB);
+    }
+    return out;
+}
+
+inline bool savePngWic(const std::string& path, uint32_t W, uint32_t H, const std::vector<uint8_t>& rgba) {
+    ComPtr<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) return false;
+    ComPtr<IWICStream> stream;
+    if (FAILED(factory->CreateStream(&stream))) return false;
+    std::wstring wpath(path.begin(), path.end());
+    if (FAILED(stream->InitializeFromFilename(wpath.c_str(), GENERIC_WRITE))) return false;
+    ComPtr<IWICBitmapEncoder> enc;
+    if (FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc))) return false;
+    if (FAILED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache))) return false;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    if (FAILED(enc->CreateNewFrame(&frame, nullptr))) return false;
+    if (FAILED(frame->Initialize(nullptr))) return false;
+    if (FAILED(frame->SetSize(W, H))) return false;
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppRGBA;
+    if (FAILED(frame->SetPixelFormat(&fmt))) return false;
+    // WIC PNG encoder typically prefers BGRA/RGBA; if format negotiated to BGRA, swizzle cleanly
+    std::vector<uint8_t> buf = rgba;
+    if (IsEqualGUID(fmt, GUID_WICPixelFormat32bppBGRA)) {
+        for (size_t i = 0; i + 3 < buf.size(); i += 4) std::swap(buf[i], buf[i + 2]);
+    }
+    if (FAILED(frame->WritePixels(H, W * 4u, static_cast<UINT>(buf.size()), buf.data()))) return false;
+    if (FAILED(frame->Commit())) return false;
+    return SUCCEEDED(enc->Commit());
+}

@@ -61,6 +61,29 @@ struct alignas(256) BenchCB {
 };
 static_assert(sizeof(BenchCB) == 512, "BenchCB expected 512 bytes (256-byte aligned)");
 
+// Exact Constant Buffer Layout for Benchmark 3 (Matches shaders.hlsl BENCH3 WaveCB b0)
+struct alignas(256) WaveCB {
+    float vp[16];
+    float camPos_tanX[4];
+    float camRight_tanY[4];
+    float camUp_near[4];
+    float camFwd_far[4];
+    float view_dims[4];
+    float wave_cfg[4];
+    float test_cfg[4];
+    float opt_cfg[4];
+    float sunDir_int[4];
+    float sunCol_bias[4];
+    float shOrigin_halfE[4];
+    float shRight_dSpan[4];
+    float shUp_shRes[4];
+    float shFwd_flags[4];
+    float env_cfg[4];
+    uint32_t dims_u[4];
+    uint32_t counts_u[4];
+};
+static_assert(sizeof(WaveCB) == 512, "WaveCB expected 512 bytes (256-byte aligned)");
+
 // ============================================================ Helpers
 static std::vector<uint8_t> readBinaryFile(const std::string& path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -191,6 +214,83 @@ static void fillLightingAndGridCB(BenchCB& cb, const float gMin[3], const float 
     cb.breachSphere[0] = 0.0f; cb.breachSphere[1] = 0.0f; cb.breachSphere[2] = 0.0f; cb.breachSphere[3] = 0.0f;
     cb.counts[0] = nEval; cb.counts[1] = nBitSurf; cb.counts[2] = nPackets; cb.counts[3] = maxRefs;
     cb.passCfg[0] = 0; cb.passCfg[1] = 1; cb.passCfg[2] = 1; cb.passCfg[3] = 0;
+}
+
+static void fillWaveCB(WaveCB& cb, const CameraPreset& cam, uint32_t W, uint32_t H,
+                       const WavePktFileHeader& hdr, uint32_t maxRefs, float nearOverride) {
+    float cp = std::cos(cam.pitch), sp = std::sin(cam.pitch);
+    float cy = std::cos(cam.yaw), sy = std::sin(cam.yaw);
+    float fwd[3] = { cp * cy, sp, cp * sy };
+    float right[3] = { -sy, 0.0f, cy };
+    float up[3] = {
+        right[1] * fwd[2] - right[2] * fwd[1],
+        right[2] * fwd[0] - right[0] * fwd[2],
+        right[0] * fwd[1] - right[1] * fwd[0]
+    };
+    const float fovY = 1.02f, triNear = 0.08f, farP = hdr.farP;
+    const float aspect = static_cast<float>(W) / static_cast<float>(H);
+    const float tanY = std::tan(fovY * 0.5f);
+    const float tanX = tanY * aspect;
+    const float f = 1.0f / tanY;
+
+    const float rx = -(right[0] * cam.pos[0] + right[1] * cam.pos[1] + right[2] * cam.pos[2]);
+    const float uy = -(up[0] * cam.pos[0] + up[1] * cam.pos[1] + up[2] * cam.pos[2]);
+    const float zz = -(fwd[0] * cam.pos[0] + fwd[1] * cam.pos[1] + fwd[2] * cam.pos[2]);
+    const float a = farP / (farP - triNear), b = -(farP * triNear) / (farP - triNear);
+
+    float vpCol[16] = {
+        right[0] * f / aspect, up[0] * f, fwd[0] * a, fwd[0],
+        right[1] * f / aspect, up[1] * f, fwd[1] * a, fwd[1],
+        right[2] * f / aspect, up[2] * f, fwd[2] * a, fwd[2],
+        rx * f / aspect,       uy * f,    zz * a + b, zz
+    };
+    std::memcpy(cb.vp, vpCol, sizeof(vpCol));
+
+    const uint32_t tx = (W + 15u) / 16u;
+    const uint32_t ty = (H + 15u) / 16u;
+
+    cb.camPos_tanX[0] = cam.pos[0]; cb.camPos_tanX[1] = cam.pos[1]; cb.camPos_tanX[2] = cam.pos[2]; cb.camPos_tanX[3] = tanX;
+    cb.camRight_tanY[0] = right[0]; cb.camRight_tanY[1] = right[1]; cb.camRight_tanY[2] = right[2]; cb.camRight_tanY[3] = tanY;
+    cb.camUp_near[0] = up[0]; cb.camUp_near[1] = up[1]; cb.camUp_near[2] = up[2]; cb.camUp_near[3] = nearOverride;
+    cb.camFwd_far[0] = fwd[0]; cb.camFwd_far[1] = fwd[1]; cb.camFwd_far[2] = fwd[2]; cb.camFwd_far[3] = farP;
+
+    cb.view_dims[0] = static_cast<float>(W); cb.view_dims[1] = static_cast<float>(H);
+    cb.view_dims[2] = static_cast<float>(tx); cb.view_dims[3] = static_cast<float>(ty);
+    cb.wave_cfg[0] = hdr.K; cb.wave_cfg[1] = 0.0f; cb.wave_cfg[2] = hdr.footMul; cb.wave_cfg[3] = hdr.discMul;
+    cb.test_cfg[0] = hdr.thr; cb.test_cfg[1] = hdr.graze; cb.test_cfg[2] = hdr.agree; cb.test_cfg[3] = hdr.steep;
+    cb.opt_cfg[0] = static_cast<float>(hdr.nPkts); cb.opt_cfg[1] = static_cast<float>(maxRefs);
+    cb.opt_cfg[2] = hdr.gateCos; cb.opt_cfg[3] = 1.0f; // shadowOn = 1
+
+    const float elev = 62.0f * 3.14159265f / 180.0f;
+    const float azim = 28.0f * 3.14159265f / 180.0f;
+    float sunDir[3] = { std::cos(elev) * std::sin(azim), std::sin(elev), std::cos(elev) * std::cos(azim) };
+    float shFwd[3] = { -sunDir[0], -sunDir[1], -sunDir[2] };
+    float upRef[3] = { 0.0f, 1.0f, 0.0f };
+    float srx = upRef[1] * shFwd[2] - upRef[2] * shFwd[1];
+    float sry = upRef[2] * shFwd[0] - upRef[0] * shFwd[2];
+    float srz = upRef[0] * shFwd[1] - upRef[1] * shFwd[0];
+    float srl = std::sqrt(srx * srx + sry * sry + srz * srz);
+    float shRight[3] = { srx / srl, sry / srl, srz / srl };
+    float shUp[3] = {
+        shFwd[1] * shRight[2] - shFwd[2] * shRight[1],
+        shFwd[2] * shRight[0] - shFwd[0] * shRight[2],
+        shFwd[0] * shRight[1] - shFwd[1] * shRight[0]
+    };
+
+    cb.sunDir_int[0] = sunDir[0]; cb.sunDir_int[1] = sunDir[1]; cb.sunDir_int[2] = sunDir[2]; cb.sunDir_int[3] = 4.2f;
+    cb.sunCol_bias[0] = 1.0f; cb.sunCol_bias[1] = 0.91f; cb.sunCol_bias[2] = 0.76f; cb.sunCol_bias[3] = 0.0022f;
+    cb.shOrigin_halfE[0] = hdr.shOrigin[0]; cb.shOrigin_halfE[1] = hdr.shOrigin[1]; cb.shOrigin_halfE[2] = hdr.shOrigin[2]; cb.shOrigin_halfE[3] = hdr.shHalfExtent;
+    cb.shRight_dSpan[0] = shRight[0]; cb.shRight_dSpan[1] = shRight[1]; cb.shRight_dSpan[2] = shRight[2]; cb.shRight_dSpan[3] = hdr.shDepthSpan;
+    cb.shUp_shRes[0] = shUp[0]; cb.shUp_shRes[1] = shUp[1]; cb.shUp_shRes[2] = shUp[2]; cb.shUp_shRes[3] = 2048.0f;
+    float fixFlags = ((hdr.flags & 2u) != 0u ? 2.0f : 0.0f) + ((hdr.flags & 8u) != 0u ? 4.0f : 0.0f);
+    cb.shFwd_flags[0] = shFwd[0]; cb.shFwd_flags[1] = shFwd[1]; cb.shFwd_flags[2] = shFwd[2]; cb.shFwd_flags[3] = fixFlags;
+    cb.env_cfg[0] = 1.15f; // exposure matching resonant/sponza.html default
+    cb.env_cfg[1] = 1.0f;  // uvOn = 1
+    cb.env_cfg[2] = 512.0f * 2.0f * tanY / static_cast<float>(H);
+    cb.env_cfg[3] = 0.0f;
+
+    cb.dims_u[0] = W; cb.dims_u[1] = H; cb.dims_u[2] = tx; cb.dims_u[3] = ty;
+    cb.counts_u[0] = hdr.nPkts; cb.counts_u[1] = maxRefs; cb.counts_u[2] = 2u; cb.counts_u[3] = 0u;
 }
 
 // ============================================================ DX12 Context Wrapper
@@ -453,14 +553,15 @@ struct Dx12Ctx {
         return buf;
     }
 
-    D3D12_GPU_VIRTUAL_ADDRESS allocCB(const BenchCB& cb) {
+    template<typename T>
+    D3D12_GPU_VIRTUAL_ADDRESS allocCB(const T& cb) {
         uint64_t off = alignUp(cbCursor, 256ull);
-        if (off + sizeof(BenchCB) > CB_POOL_SIZE) {
+        if (off + sizeof(T) > CB_POOL_SIZE) {
             fprintf(stderr, "FATAL: CB upload pool overflow!\n");
             std::exit(1);
         }
-        std::memcpy(cbMapped + off, &cb, sizeof(BenchCB));
-        cbCursor = off + sizeof(BenchCB);
+        std::memcpy(cbMapped + off, &cb, sizeof(T));
+        cbCursor = off + sizeof(T);
         return cbUpload->GetGPUVirtualAddress() + off;
     }
 
@@ -814,7 +915,19 @@ int main(int argc, char** argv) {
 
     auto packets = scatterSponzaPackets(sc, 320000);
     uint32_t nPackets = static_cast<uint32_t>(packets.size());
-    printf("Scattered %u anisotropic clipped wave packets\n", nPackets);
+    printf("Scattered %u anisotropic clipped point-splatting packets (Benchmark 2)\n", nPackets);
+
+    // Load exact exported browser default wave packets (347,305 packets from resonant/sponza.html)
+    WavePacketSet waveSet;
+    const std::string waveBinPath = baseDir + "sponza_default_packets.bin";
+    if (!loadWavePacketsBin(waveBinPath, waveSet)) {
+        fprintf(stderr, "FATAL: missing %s — run `node native/dxr_bench/export_browser_ref.mjs` first.\n", waveBinPath.c_str());
+        return 1;
+    }
+    uint32_t nWavePkts = waveSet.hdr.nPkts;
+    auto waveBench2Pkts = wavePacketsToBench2Packets(waveSet);
+    printf("Loaded exported browser default packets: %u wave packets (K=%.3f, discMul=%.2f, footMul=%.2f, near=%.2f, flags=%u)\n",
+           nWavePkts, waveSet.hdr.K, waveSet.hdr.discMul, waveSet.hdr.footMul, waveSet.hdr.nearP, waveSet.hdr.flags);
 
     // 3. Upload Sponza Texture Array (512x512xN, 1 mip for exact graphics/compute parity)
     uint32_t numTex = static_cast<uint32_t>(sc.texs.size());
@@ -863,6 +976,87 @@ int main(int argc, char** argv) {
     }
     dx.transition(atlasTex.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     dx.execAndWait();
+
+    // 3b. Upload Full 10-Mip Sponza Texture Array (512^2..1^2) for Benchmark 3 (exact parity with resonant/sponza.html!)
+    // Keeps Benchmark 1 & 2's 1-mip atlasTex untouched so all existing RESULTS.json rows stay unchanged.
+    const uint32_t ATLAS_MIPS = 10u; // log2(512) + 1
+    ComPtr<ID3D12Resource> atlasMipTex;
+    {
+        D3D12_RESOURCE_DESC md = atlasDesc;
+        md.MipLevels = static_cast<UINT16>(ATLAS_MIPS);
+        HR_CHECK(dx.device->CreateCommittedResource(&defHeap, D3D12_HEAP_FLAG_NONE, &md, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&atlasMipTex)));
+
+        // Compute total upload footprint for all slices x mips
+        struct MipFoot { uint64_t off; uint32_t w, h, rowPitch; };
+        std::vector<MipFoot> foots(static_cast<size_t>(numTex) * ATLAS_MIPS);
+        uint64_t totalUp = 0;
+        for (uint32_t i = 0; i < numTex; i++) {
+            uint32_t w = 512u, h = 512u;
+            for (uint32_t lv = 0; lv < ATLAS_MIPS; lv++) {
+                totalUp = alignUp(totalUp, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+                uint32_t rp = static_cast<uint32_t>(alignUp(static_cast<uint64_t>(w) * 4ull, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
+                foots[static_cast<size_t>(i) * ATLAS_MIPS + lv] = { totalUp, w, h, rp };
+                totalUp += static_cast<uint64_t>(rp) * h;
+                w = std::max(1u, w >> 1u);
+                h = std::max(1u, h >> 1u);
+            }
+        }
+        auto mipUpload = dx.createBuffer(totalUp, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        uint8_t* dst = nullptr;
+        D3D12_RANGE rr{ 0, 0 };
+        HR_CHECK(mipUpload->Map(0, &rr, reinterpret_cast<void**>(&dst)));
+        for (uint32_t i = 0; i < numTex; i++) {
+            uint32_t w = 512u, h = 512u;
+            std::vector<uint8_t> cur = sc.texs[i].px;
+            for (uint32_t lv = 0; lv < ATLAS_MIPS; lv++) {
+                const auto& mf = foots[static_cast<size_t>(i) * ATLAS_MIPS + lv];
+                for (uint32_t y = 0; y < h; y++) {
+                    std::memcpy(dst + mf.off + static_cast<uint64_t>(y) * mf.rowPitch, cur.data() + static_cast<size_t>(y) * w * 4u, static_cast<size_t>(w) * 4u);
+                }
+                if (lv + 1u < ATLAS_MIPS) {
+                    uint32_t nw = std::max(1u, w >> 1u), nh = std::max(1u, h >> 1u);
+                    std::vector<uint8_t> nxt(static_cast<size_t>(nw) * nh * 4u);
+                    for (uint32_t y = 0; y < nh; y++) {
+                        for (uint32_t x = 0; x < nw; x++) {
+                            size_t o = (static_cast<size_t>(y) * nw + x) * 4u;
+                            size_t a = (static_cast<size_t>(y * 2u) * w + x * 2u) * 4u;
+                            size_t b = a + ((x * 2u + 1u < w) ? 4u : 0u);
+                            size_t c = a + ((y * 2u + 1u < h) ? static_cast<size_t>(w) * 4u : 0u);
+                            size_t d = c + ((x * 2u + 1u < w) ? 4u : 0u);
+                            for (size_t ch = 0; ch < 4u; ch++) {
+                                nxt[o + ch] = static_cast<uint8_t>((cur[a + ch] + cur[b + ch] + cur[c + ch] + cur[d + ch] + 2u) >> 2u);
+                            }
+                        }
+                    }
+                    cur.swap(nxt); w = nw; h = nh;
+                }
+            }
+        }
+        mipUpload->Unmap(0, nullptr);
+
+        dx.resetCmd();
+        for (uint32_t i = 0; i < numTex; i++) {
+            for (uint32_t lv = 0; lv < ATLAS_MIPS; lv++) {
+                const auto& mf = foots[static_cast<size_t>(i) * ATLAS_MIPS + lv];
+                D3D12_TEXTURE_COPY_LOCATION dLoc{};
+                dLoc.pResource = atlasMipTex.Get();
+                dLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                dLoc.SubresourceIndex = lv + i * ATLAS_MIPS;
+                D3D12_TEXTURE_COPY_LOCATION sLoc{};
+                sLoc.pResource = mipUpload.Get();
+                sLoc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                sLoc.PlacedFootprint.Offset = mf.off;
+                sLoc.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                sLoc.PlacedFootprint.Footprint.Width = mf.w;
+                sLoc.PlacedFootprint.Footprint.Height = mf.h;
+                sLoc.PlacedFootprint.Footprint.Depth = 1;
+                sLoc.PlacedFootprint.Footprint.RowPitch = mf.rowPitch;
+                dx.cmd->CopyTextureRegion(&dLoc, 0, 0, 0, &sLoc, nullptr);
+            }
+        }
+        dx.transition(atlasMipTex.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        dx.execAndWait();
+    }
 
     // 4. Upload Geometry, DXR BLAS/TLAS (Static FAST_TRACE, ALLOW_UPDATE, and Breached)
     auto vboBuf = dx.uploadBufferData(sc.vbo.data(), sc.vbo.size() * sizeof(TriVertex), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
@@ -941,11 +1135,16 @@ int main(int argc, char** argv) {
         dx.device->CreateDepthStencilView(shadowMapTex.Get(), &dsv, dx.dsvCpu(0));
     }
 
-    // 7. Upload Benchmark 2 Buffers + Render Targets (1280x800 and 1920x1080)
+    // 7. Upload Benchmark 2 + Benchmark 3 Buffers + Render Targets (1280x800 and 1920x1080)
     const uint32_t MAX_TILE_REFS = 16777216u;
     const uint32_t MAX_TILE_SLOTS = ((1920u + 15u) / 16u) * ((1080u + 15u) / 16u) * 8u; // 120 * 68 * 8 = 65,280
-    const uint32_t MAX_LARGE_PKTS = std::max<uint32_t>(nPackets, 384000u);
+    const uint32_t MAX_LARGE_PKTS = std::max<uint32_t>(std::max<uint32_t>(nPackets, nWavePkts), 384000u);
     auto pktBuf = dx.uploadBufferData(packets.data(), packets.size() * sizeof(Packet), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto wavePktBuf = dx.uploadBufferData(waveSet.pkts.data(), waveSet.pkts.size() * sizeof(WavePacketRaw), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    auto waveUvBuf = dx.uploadBufferData(waveSet.uvs.data(), waveSet.uvs.size() * sizeof(WavePktUv), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto waveBench2PktBuf = dx.uploadBufferData(waveBench2Pkts.data(), waveBench2Pkts.size() * sizeof(Packet), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto waveEvalBuf = dx.createBuffer(static_cast<uint64_t>(nWavePkts) * 48ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    auto waveClipBuf = dx.createBuffer(static_cast<uint64_t>(nWavePkts) * 32ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     auto tileCountsBuf = dx.createBuffer(MAX_TILE_SLOTS * 4ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     auto tileOffsetsBuf = dx.createBuffer((MAX_TILE_SLOTS + 1ull) * 4ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     auto tileCursorsBuf = dx.createBuffer(MAX_TILE_SLOTS * 4ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -1099,6 +1298,53 @@ int main(int argc, char** argv) {
     fillB2Tables(B2_800_SRV, B2_800_UAV, rt800);
     fillB2Tables(B2_1080_SRV, B2_1080_UAV, rt1080);
 
+    auto writeAtlasMipSRV = [&](UINT slot) {
+        D3D12_SHADER_RESOURCE_VIEW_DESC d{};
+        d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        d.Texture2DArray.MipLevels = ATLAS_MIPS;
+        d.Texture2DArray.ArraySize = numTex;
+        dx.device->CreateShaderResourceView(atlasMipTex.Get(), &d, dx.srvCpu(slot));
+    };
+
+    auto fillB3Tables = [&](UINT srvBase, UINT uavBase, const ResTargets& rt) {
+        dx.createStructSRV(srvBase + 0, wavePktBuf.Get(), nWavePkts, sizeof(WavePacketRaw));
+        dx.createStructSRV(srvBase + 1, waveUvBuf.Get(), nWavePkts, sizeof(WavePktUv));
+        writeAtlasMipSRV(srvBase + 2);
+        dx.createStructSRV(srvBase + 3, waveEvalBuf.Get(), nWavePkts, 48);
+        dx.createStructSRV(srvBase + 4, waveClipBuf.Get(), nWavePkts, 32);
+        dx.createStructSRV(srvBase + 5, tileOffsetsBuf.Get(), MAX_TILE_SLOTS + 1u, 4);
+        dx.createStructSRV(srvBase + 6, tilePktsBuf.Get(), MAX_TILE_REFS, 4);
+        dx.createStructSRV(srvBase + 7, projBoundsBuf.Get(), MAX_LARGE_PKTS, 16);
+        dx.createStructSRV(srvBase + 8, visCountBuf.Get(), 64, 4);
+        dx.createStructSRV(srvBase + 9, waveBench2PktBuf.Get(), nWavePkts, sizeof(Packet));
+        writeShadowSRV(srvBase + 15);
+
+        dx.createStructUAV(uavBase + 0, waveEvalBuf.Get(), nWavePkts, 48);
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uCol{};
+        uCol.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        uCol.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        dx.device->CreateUnorderedAccessView(rt.outColor.Get(), nullptr, &uCol, dx.srvCpu(uavBase + 1));
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uDep{};
+        uDep.Format = DXGI_FORMAT_R32_FLOAT;
+        uDep.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        dx.device->CreateUnorderedAccessView(rt.outDepth.Get(), nullptr, &uDep, dx.srvCpu(uavBase + 2));
+        dx.createStructUAV(uavBase + 3, tileCountsBuf.Get(), MAX_TILE_SLOTS, 4);
+        dx.createStructUAV(uavBase + 4, tileOffsetsBuf.Get(), MAX_TILE_SLOTS + 1u, 4);
+        dx.createStructUAV(uavBase + 5, tileCursorsBuf.Get(), MAX_TILE_SLOTS, 4);
+        dx.createStructUAV(uavBase + 6, tilePktsBuf.Get(), MAX_TILE_REFS, 4);
+        dx.createStructUAV(uavBase + 7, blockSumsBuf.Get(), 512, 4);
+        dx.createStructUAV(uavBase + 8, projBoundsBuf.Get(), MAX_LARGE_PKTS, 16);
+        dx.createStructUAV(uavBase + 9, visCountBuf.Get(), 64, 4);
+        dx.createStructUAV(uavBase + 10, waveClipBuf.Get(), nWavePkts, 32);
+        dx.createStructUAV(uavBase + 11, statsBuf.Get(), 64, 4);
+    };
+    const UINT B3_800_SRV = 128, B3_800_UAV = 145;
+    const UINT B3_1080_SRV = 160, B3_1080_UAV = 177;
+    fillB3Tables(B3_800_SRV, B3_800_UAV, rt800);
+    fillB3Tables(B3_1080_SRV, B3_1080_UAV, rt1080);
+
     // 9. Create All Compute & Graphics PSOs
     auto psoDirectSun = dx.createComputePSO(dxilDir + "csDirectSun.dxil");
     auto psoPtGt512 = dx.createComputePSO(dxilDir + "csPtGt512.dxil");
@@ -1126,6 +1372,18 @@ int main(int argc, char** argv) {
     auto psoTileScanAdd = dx.createComputePSO(dxilDir + "csTileScanAdd.dxil");
     auto psoTileBin = dx.createComputePSO(dxilDir + "csTileBin.dxil");
     auto psoTileResolve = dx.createComputePSO(dxilDir + "csTileResolve.dxil");
+
+    // Benchmark 3 PSOs (Real Wave-Blended Packet Renderer wave_pkt + Direct-Sun Baselines)
+    auto psoWaveClear = dx.createComputePSO(dxilDir + "csWaveClear.dxil");
+    auto psoWaveScanBlock = dx.createComputePSO(dxilDir + "csWaveScanBlock.dxil");
+    auto psoWaveScanTop = dx.createComputePSO(dxilDir + "csWaveScanTop.dxil");
+    auto psoWaveScanAdd = dx.createComputePSO(dxilDir + "csWaveScanAdd.dxil");
+    auto psoWaveBin = dx.createComputePSO(dxilDir + "csWaveBin.dxil");
+    auto psoTileProjDir = dx.createComputePSO(dxilDir + "csTileProjectDirect.dxil");
+    auto psoTileBinDir = dx.createComputePSO(dxilDir + "csTileBinDirect.dxil");
+    auto psoTileResDir = dx.createComputePSO(dxilDir + "csTileResolveDirect.dxil");
+    auto psoWaveProject = dx.createComputePSO(dxilDir + "csWaveProject.dxil");
+    auto psoWaveResolve = dx.createComputePSO(dxilDir + "csWaveResolve.dxil");
 
     D3D12_INPUT_ELEMENT_DESC triLayout[] = {
         { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0,  0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
@@ -1201,6 +1459,102 @@ int main(int argc, char** argv) {
         d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
         d.SampleDesc.Count = 1;
         HR_CHECK(dx.device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&psoSky)));
+    }
+
+    ComPtr<ID3D12PipelineState> psoTriShadow3, psoTriShadow3Opaque, psoPktShadow3, psoHwTriDirect, psoHwTriDirectOpaque, psoSkyDirect;
+    {
+        auto vsB = readBinaryFile(dxilDir + "vsTriShadow3.dxil");
+        auto psB = readBinaryFile(dxilDir + "psTriShadow3.dxil");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+        d.pRootSignature = dx.rootSig.Get();
+        d.VS = { vsB.data(), vsB.size() };
+        d.PS = { psB.data(), psB.size() };
+        d.BlendState.RenderTarget[0].RenderTargetWriteMask = 0;
+        d.SampleMask = UINT_MAX;
+        d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        d.RasterizerState.DepthClipEnable = TRUE;
+        d.DepthStencilState.DepthEnable = TRUE;
+        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        d.InputLayout = { triLayout, _countof(triLayout) };
+        d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        d.NumRenderTargets = 0;
+        d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        d.SampleDesc.Count = 1;
+        HR_CHECK(dx.device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&psoTriShadow3)));
+        // Depth-only (NULL PS) variant for the 227,327 opaque triangles
+        d.PS = { nullptr, 0 };
+        HR_CHECK(dx.device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&psoTriShadow3Opaque)));
+    }
+    {
+        auto vsB = readBinaryFile(dxilDir + "vsPktShadow3.dxil");
+        auto psB = readBinaryFile(dxilDir + "psPktShadow3.dxil");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+        d.pRootSignature = dx.rootSig.Get();
+        d.VS = { vsB.data(), vsB.size() };
+        d.PS = { psB.data(), psB.size() };
+        d.BlendState.RenderTarget[0].RenderTargetWriteMask = 0;
+        d.SampleMask = UINT_MAX;
+        d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        d.RasterizerState.DepthClipEnable = TRUE;
+        d.DepthStencilState.DepthEnable = TRUE;
+        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        d.NumRenderTargets = 0;
+        d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        d.SampleDesc.Count = 1;
+        HR_CHECK(dx.device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&psoPktShadow3)));
+    }
+    {
+        auto vsB = readBinaryFile(dxilDir + "vsHwTriDirect.dxil");
+        auto psB = readBinaryFile(dxilDir + "psHwTriDirect.dxil");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+        d.pRootSignature = dx.rootSig.Get();
+        d.VS = { vsB.data(), vsB.size() };
+        d.PS = { psB.data(), psB.size() };
+        d.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        d.SampleMask = UINT_MAX;
+        d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        d.RasterizerState.DepthClipEnable = TRUE;
+        d.DepthStencilState.DepthEnable = TRUE;
+        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        d.InputLayout = { triLayout, _countof(triLayout) };
+        d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        d.NumRenderTargets = 1;
+        d.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        d.SampleDesc.Count = 1;
+        HR_CHECK(dx.device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&psoHwTriDirect)));
+        auto psOpqB = readBinaryFile(dxilDir + "psHwTriDirectOpaque.dxil");
+        d.PS = { psOpqB.data(), psOpqB.size() };
+        HR_CHECK(dx.device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&psoHwTriDirectOpaque)));
+    }
+    {
+        auto vsB = readBinaryFile(dxilDir + "vsSkyDirect.dxil");
+        auto psB = readBinaryFile(dxilDir + "psSkyDirect.dxil");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+        d.pRootSignature = dx.rootSig.Get();
+        d.VS = { vsB.data(), vsB.size() };
+        d.PS = { psB.data(), psB.size() };
+        d.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        d.SampleMask = UINT_MAX;
+        d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        d.RasterizerState.DepthClipEnable = TRUE;
+        d.DepthStencilState.DepthEnable = TRUE;
+        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+        d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        d.NumRenderTargets = 1;
+        d.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        d.SampleDesc.Count = 1;
+        HR_CHECK(dx.device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&psoSkyDirect)));
     }
 
     D3D12_VERTEX_BUFFER_VIEW vbv{};
@@ -2083,6 +2437,532 @@ int main(int argc, char** argv) {
     runBench2Case(cams[0], rt1080, B2_1080_SRV, B2_1080_UAV, true, false);
     runBench2Case(cams[1], rt1080, B2_1080_SRV, B2_1080_UAV, true, false);
 
+    // ============================================================ BENCHMARK 3: REAL WAVE-BLENDED PACKET RENDERER (wave_pkt)
+    // Exact native DX12 port of resonant/sponza.html default pipeline (347,305 packets, csMainDB)
+    // Direct sun + 2048^2 shadow map + 25 512^2 textures on BOTH sides (ZERO bounced light / ZERO GI).
+    printf("\n--- Running Benchmark 3: Native Wave-Blended Packets (wave_pkt) vs Direct Triangles & Point Splatting ---\n");
+
+    const CameraPreset gateCams[5] = {
+        { "courtyard",  { -7.8f, 1.85f, -0.25f },  0.00f,  0.10f },
+        { "colonnade",  { -8.2f, 1.85f,  3.25f }, -0.04f,  0.04f },
+        { "banners",    { -3.2f, 2.10f, -1.25f },  0.55f,  0.14f },
+        { "gallery",    { -7.2f, 5.45f, -3.45f },  0.38f, -0.18f },
+        { "bannerBack", {  3.2f, 2.10f,  2.60f }, -2.45f,  0.12f },
+    };
+
+    auto execHwTriDirectFrames = [&](const WaveCB& cb, ResTargets& rt, UINT srvTbl, int nFrames,
+                                     std::vector<double>* outSh, std::vector<double>* outRas, std::vector<double>* outTot) {
+        const int CHUNK = 5;
+        for (int done = 0; done < nFrames; done += CHUNK) {
+            int curN = std::min(CHUNK, nFrames - done);
+            dx.resetCmd();
+            dx.transition(rt.outColor.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            D3D12_VIEWPORT vpSh{ 0, 0, 2048, 2048, 0.0f, 1.0f };
+            D3D12_RECT scSh{ 0, 0, 2048, 2048 };
+            D3D12_VIEWPORT vpMain{ 0, 0, static_cast<float>(rt.W), static_cast<float>(rt.H), 0.0f, 1.0f };
+            D3D12_RECT scMain{ 0, 0, static_cast<LONG>(rt.W), static_cast<LONG>(rt.H) };
+            auto dsvSh = dx.dsvCpu(0);
+            auto rtvMain = dx.rtvCpu(rt.rtvIdx);
+            auto dsvMain = dx.dsvCpu(rt.dsvIdx);
+            dx.cmd->SetGraphicsRootSignature(dx.rootSig.Get());
+            auto cbAddr = dx.allocCB(cb);
+            dx.cmd->SetGraphicsRootConstantBufferView(0, cbAddr);
+            dx.cmd->SetGraphicsRootDescriptorTable(1, dx.srvGpu(srvTbl));
+            dx.cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            const float clearCol[4] = { 0.25f, 0.45f, 0.78f, 1.0f };
+
+            for (int f = 0; f < curN; f++) {
+                uint32_t qBase = static_cast<uint32_t>(f) * 3u;
+                dx.transition(shadowMapTex.Get(), shadowState, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                shadowState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 0);
+
+                dx.cmd->RSSetViewports(1, &vpSh);
+                dx.cmd->RSSetScissorRects(1, &scSh);
+                dx.cmd->ClearDepthStencilView(dsvSh, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+                dx.cmd->OMSetRenderTargets(0, nullptr, FALSE, &dsvSh);
+                dx.cmd->IASetVertexBuffers(0, 1, &vbv);
+                dx.cmd->SetPipelineState(psoTriShadow3Opaque.Get());
+                dx.cmd->DrawInstanced(sc.nOpaque * 3u, 1, 0, 0);
+                if (sc.nAlphaMask > 0u) {
+                    dx.cmd->SetPipelineState(psoTriShadow3.Get());
+                    dx.cmd->DrawInstanced(sc.nAlphaMask * 3u, 1, sc.nOpaque * 3u, 0);
+                }
+
+                dx.transition(shadowMapTex.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                shadowState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 1);
+
+                dx.cmd->RSSetViewports(1, &vpMain);
+                dx.cmd->RSSetScissorRects(1, &scMain);
+                dx.cmd->OMSetRenderTargets(1, &rtvMain, FALSE, &dsvMain);
+                dx.cmd->ClearRenderTargetView(rtvMain, clearCol, 0, nullptr);
+                dx.cmd->ClearDepthStencilView(dsvMain, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+                dx.cmd->IASetVertexBuffers(0, 1, &vbv);
+                dx.cmd->SetPipelineState(psoHwTriDirectOpaque.Get());
+                dx.cmd->DrawInstanced(sc.nOpaque * 3u, 1, 0, 0);
+                if (sc.nAlphaMask > 0u) {
+                    dx.cmd->SetPipelineState(psoHwTriDirect.Get());
+                    dx.cmd->DrawInstanced(sc.nAlphaMask * 3u, 1, sc.nOpaque * 3u, 0);
+                }
+                dx.cmd->SetPipelineState(psoSkyDirect.Get());
+                dx.cmd->DrawInstanced(3u, 1, 0, 0);
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 2);
+            }
+            dx.transition(rt.outColor.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if (outTot) dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, curN * 3, dx.tsReadback.Get(), 0);
+            dx.execAndWait();
+            if (outTot) {
+                std::vector<uint64_t> ticks; dx.readTimestamps(curN * 3, ticks);
+                for (int f = 0; f < curN; f++) {
+                    double sh = dx.ticksToMs(ticks[f * 3 + 0], ticks[f * 3 + 1]);
+                    double ra = dx.ticksToMs(ticks[f * 3 + 1], ticks[f * 3 + 2]);
+                    outSh->push_back(sh); outRas->push_back(ra); outTot->push_back(sh + ra);
+                }
+            }
+        }
+    };
+
+    auto execTileDirectFrames = [&](const WaveCB& cb, ResTargets& rt, UINT srvTbl, UINT uavTbl, int nFrames,
+                                    std::vector<double>* outSh, std::vector<double>* outBin, std::vector<double>* outRes, std::vector<double>* outTot) {
+        const int CHUNK = 5;
+        uint32_t totalTileSlots = cb.dims_u[2] * cb.dims_u[3] * 8u;
+        uint32_t scanBlocks = (totalTileSlots + 1023u) / 1024u;
+        for (int done = 0; done < nFrames; done += CHUNK) {
+            int curN = std::min(CHUNK, nFrames - done);
+            dx.resetCmd();
+            D3D12_VIEWPORT vpSh{ 0, 0, 2048, 2048, 0.0f, 1.0f };
+            D3D12_RECT scSh{ 0, 0, 2048, 2048 };
+            auto dsvSh = dx.dsvCpu(0);
+            auto cbAddr = dx.allocCB(cb);
+
+            for (int f = 0; f < curN; f++) {
+                uint32_t qBase = static_cast<uint32_t>(f) * 4u;
+                dx.transition(shadowMapTex.Get(), shadowState, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                shadowState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 0);
+
+                // Pass 0: 2048^2 wave-packet disc shadow map
+                dx.cmd->SetGraphicsRootSignature(dx.rootSig.Get());
+                dx.cmd->SetGraphicsRootConstantBufferView(0, cbAddr);
+                dx.cmd->SetGraphicsRootDescriptorTable(1, dx.srvGpu(srvTbl));
+                dx.cmd->RSSetViewports(1, &vpSh);
+                dx.cmd->RSSetScissorRects(1, &scSh);
+                dx.cmd->ClearDepthStencilView(dsvSh, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+                dx.cmd->OMSetRenderTargets(0, nullptr, FALSE, &dsvSh);
+                dx.cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                dx.cmd->SetPipelineState(psoPktShadow3.Get());
+                dx.cmd->DrawInstanced(6u, nWavePkts, 0, 0);
+
+                dx.transition(shadowMapTex.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                shadowState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 1);
+
+                // Pass 1: Project + 2-Pass Parallel Scan + Bin
+                dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+                dx.cmd->SetComputeRootConstantBufferView(0, cbAddr);
+                dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(srvTbl));
+                dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(uavTbl));
+
+                dx.cmd->SetPipelineState(psoWaveClear.Get());
+                dx.cmd->Dispatch((totalTileSlots + 63u) / 64u, 1, 1);
+                dx.uavBarrier(tileCountsBuf.Get());
+                dx.uavBarrier(visCountBuf.Get());
+
+                dx.cmd->SetPipelineState(psoTileProjDir.Get());
+                dx.cmd->Dispatch((nWavePkts + 63u) / 64u, 1, 1);
+                dx.uavBarrier(tileCountsBuf.Get());
+                dx.transition(projBoundsBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                dx.transition(visCountBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+                dx.cmd->SetPipelineState(psoWaveScanBlock.Get());
+                dx.cmd->Dispatch(scanBlocks, 1, 1);
+                dx.uavBarrier(blockSumsBuf.Get());
+                dx.uavBarrier(tileOffsetsBuf.Get());
+                dx.uavBarrier(tileCursorsBuf.Get());
+
+                dx.cmd->SetPipelineState(psoWaveScanTop.Get());
+                dx.cmd->Dispatch(1, 1, 1);
+                dx.uavBarrier(blockSumsBuf.Get());
+                dx.uavBarrier(tileOffsetsBuf.Get());
+
+                dx.cmd->SetPipelineState(psoWaveScanAdd.Get());
+                dx.cmd->Dispatch(scanBlocks, 1, 1);
+                dx.uavBarrier(tileCursorsBuf.Get());
+                dx.transition(tileOffsetsBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+                dx.cmd->SetPipelineState(psoTileBinDir.Get());
+                dx.cmd->Dispatch((nWavePkts + 63u) / 64u, 1, 1);
+                dx.transition(tilePktsBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 2);
+
+                // Pass 2: Nearest-disc tile resolve (direct sun only)
+                dx.cmd->SetPipelineState(psoTileResDir.Get());
+                dx.cmd->Dispatch(cb.dims_u[2], cb.dims_u[3], 1);
+                dx.uavBarrier(rt.outColor.Get());
+                dx.uavBarrier(rt.outDepth.Get());
+
+                dx.transition(tilePktsBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                dx.transition(tileOffsetsBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                dx.transition(projBoundsBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                dx.transition(visCountBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 3);
+            }
+            if (outTot) dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, curN * 4, dx.tsReadback.Get(), 0);
+            dx.execAndWait();
+            if (outTot) {
+                std::vector<uint64_t> ticks; dx.readTimestamps(curN * 4, ticks);
+                for (int f = 0; f < curN; f++) {
+                    double sh = dx.ticksToMs(ticks[f * 4 + 0], ticks[f * 4 + 1]);
+                    double bn = dx.ticksToMs(ticks[f * 4 + 1], ticks[f * 4 + 2]);
+                    double rs = dx.ticksToMs(ticks[f * 4 + 2], ticks[f * 4 + 3]);
+                    outSh->push_back(sh); outBin->push_back(bn); outRes->push_back(rs); outTot->push_back(sh + bn + rs);
+                }
+            }
+        }
+    };
+
+    auto execWavePktFrames = [&](const WaveCB& cb, ResTargets& rt, UINT srvTbl, UINT uavTbl, int nFrames,
+                                 std::vector<double>* outSh, std::vector<double>* outBin, std::vector<double>* outRes, std::vector<double>* outTot) {
+        const int CHUNK = 5;
+        uint32_t totalTileSlots = cb.dims_u[2] * cb.dims_u[3] * 8u;
+        uint32_t scanBlocks = (totalTileSlots + 1023u) / 1024u;
+        for (int done = 0; done < nFrames; done += CHUNK) {
+            int curN = std::min(CHUNK, nFrames - done);
+            dx.resetCmd();
+            D3D12_VIEWPORT vpSh{ 0, 0, 2048, 2048, 0.0f, 1.0f };
+            D3D12_RECT scSh{ 0, 0, 2048, 2048 };
+            auto dsvSh = dx.dsvCpu(0);
+            auto cbAddr = dx.allocCB(cb);
+
+            for (int f = 0; f < curN; f++) {
+                uint32_t qBase = static_cast<uint32_t>(f) * 4u;
+                dx.transition(shadowMapTex.Get(), shadowState, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                shadowState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 0);
+
+                // Pass 0: 2048^2 wave-packet disc shadow map
+                dx.cmd->SetGraphicsRootSignature(dx.rootSig.Get());
+                dx.cmd->SetGraphicsRootConstantBufferView(0, cbAddr);
+                dx.cmd->SetGraphicsRootDescriptorTable(1, dx.srvGpu(srvTbl));
+                dx.cmd->RSSetViewports(1, &vpSh);
+                dx.cmd->RSSetScissorRects(1, &scSh);
+                dx.cmd->ClearDepthStencilView(dsvSh, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+                dx.cmd->OMSetRenderTargets(0, nullptr, FALSE, &dsvSh);
+                dx.cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                dx.cmd->SetPipelineState(psoPktShadow3.Get());
+                dx.cmd->DrawInstanced(6u, nWavePkts, 0, 0);
+
+                dx.transition(shadowMapTex.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                shadowState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 1);
+
+                // Pass 1: FP16 Project + 2-Pass Parallel Scan + Bin
+                dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+                dx.cmd->SetComputeRootConstantBufferView(0, cbAddr);
+                dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(srvTbl));
+                dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(uavTbl));
+
+                dx.cmd->SetPipelineState(psoWaveClear.Get());
+                dx.cmd->Dispatch((totalTileSlots + 63u) / 64u, 1, 1);
+                dx.uavBarrier(tileCountsBuf.Get());
+                dx.uavBarrier(visCountBuf.Get());
+
+                dx.cmd->SetPipelineState(psoWaveProject.Get());
+                dx.cmd->Dispatch((nWavePkts + 63u) / 64u, 1, 1);
+                dx.uavBarrier(tileCountsBuf.Get());
+                dx.transition(waveEvalBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                dx.transition(waveClipBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                dx.transition(projBoundsBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                dx.transition(visCountBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+                dx.cmd->SetPipelineState(psoWaveScanBlock.Get());
+                dx.cmd->Dispatch(scanBlocks, 1, 1);
+                dx.uavBarrier(blockSumsBuf.Get());
+                dx.uavBarrier(tileOffsetsBuf.Get());
+                dx.uavBarrier(tileCursorsBuf.Get());
+
+                dx.cmd->SetPipelineState(psoWaveScanTop.Get());
+                dx.cmd->Dispatch(1, 1, 1);
+                dx.uavBarrier(blockSumsBuf.Get());
+                dx.uavBarrier(tileOffsetsBuf.Get());
+
+                dx.cmd->SetPipelineState(psoWaveScanAdd.Get());
+                dx.cmd->Dispatch(scanBlocks, 1, 1);
+                dx.uavBarrier(tileCursorsBuf.Get());
+                dx.transition(tileOffsetsBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+                dx.cmd->SetPipelineState(psoWaveBin.Get());
+                dx.cmd->Dispatch((nWavePkts + 63u) / 64u, 1, 1);
+                dx.transition(tilePktsBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 2);
+
+                // Pass 2: Real wave-blended tile resolve (exact csMainDB port)
+                dx.cmd->SetPipelineState(psoWaveResolve.Get());
+                dx.cmd->Dispatch(cb.dims_u[2], cb.dims_u[3], 1);
+                dx.uavBarrier(rt.outColor.Get());
+                dx.uavBarrier(rt.outDepth.Get());
+
+                dx.transition(tilePktsBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                dx.transition(tileOffsetsBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                dx.transition(waveEvalBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                dx.transition(waveClipBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                dx.transition(projBoundsBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                dx.transition(visCountBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                if (outTot) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qBase + 3);
+            }
+            if (outTot) dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, curN * 4, dx.tsReadback.Get(), 0);
+            dx.execAndWait();
+            if (outTot) {
+                std::vector<uint64_t> ticks; dx.readTimestamps(curN * 4, ticks);
+                for (int f = 0; f < curN; f++) {
+                    double sh = dx.ticksToMs(ticks[f * 4 + 0], ticks[f * 4 + 1]);
+                    double bn = dx.ticksToMs(ticks[f * 4 + 1], ticks[f * 4 + 2]);
+                    double rs = dx.ticksToMs(ticks[f * 4 + 2], ticks[f * 4 + 3]);
+                    outSh->push_back(sh); outBin->push_back(bn); outRes->push_back(rs); outTot->push_back(sh + bn + rs);
+                }
+            }
+        }
+    };
+
+    // 3.1 HARD GATE VERIFICATION ACROSS ALL 5 VIEWS (1280x800)
+    struct GateViewScore {
+        std::string view;
+        // Gate 1: Native wave_pkt vs Browser resonant/sponza.html packet depth
+        bool hasBrowserRef = false;
+        double gate1Within1cmPct = 0.0;
+        double gate1Within1mmPct = 0.0;
+        double gate1HitDisagreePct = 0.0;
+        double gate1RmsMm = 0.0;
+        // Gate 2: Native wave_pkt vs Native hw_tri_direct (exact sponza.compare definitions)
+        double waveMatchPct = 0.0, waveHolePct = 0.0, waveOverhangPct = 0.0, waveSkyPct = 0.0;
+        double waveDepthRmsMatchedM = 0.0, waveDepthRmsMutM = 0.0, waveGt10cmMutPct = 0.0, waveGt10cmAllPct = 0.0;
+        // Nearest-disc point splatting (tile_pkt_direct) vs Native hw_tri_direct (same definitions)
+        double tileMatchPct = 0.0, tileHolePct = 0.0, tileOverhangPct = 0.0, tileSkyPct = 0.0;
+        double tileDepthRmsMatchedM = 0.0, tileDepthRmsMutM = 0.0, tileGt10cmMutPct = 0.0, tileGt10cmAllPct = 0.0;
+    };
+    std::vector<GateViewScore> gateScores;
+    bool allGate1Pass = true;
+
+    printf("  [Gate] Verifying all 5 views (1280x800) against browser reference & native triangles...\n");
+    for (int vi = 0; vi < 5; vi++) {
+        const auto& cam = gateCams[vi];
+        GateViewScore gs{};
+        gs.view = cam.name;
+        const uint32_t W = rt800.W, H = rt800.H;
+        const size_t nPx = static_cast<size_t>(W) * H;
+
+        WaveCB cbTri{}, cbWave{}, cbTile{};
+        fillWaveCB(cbTri, cam, W, H, waveSet.hdr, MAX_TILE_REFS, 0.08f);
+        fillWaveCB(cbWave, cam, W, H, waveSet.hdr, MAX_TILE_REFS, waveSet.hdr.nearP); // 0.15f exact browser camUbo.up_near.w!
+        fillWaveCB(cbTile, cam, W, H, waveSet.hdr, MAX_TILE_REFS, 0.08f);
+
+        std::vector<uint8_t> hwCol, hwDepRaw, waveCol, waveDepRaw, tileCol, tileDepRaw;
+        execHwTriDirectFrames(cbTri, rt800, B3_800_SRV, 1, nullptr, nullptr, nullptr);
+        dx.readbackTexture2D(rt800.outColor.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, W, H, 4, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, hwCol);
+        dx.readbackTexture2D(rt800.hwDepth.Get(), DXGI_FORMAT_R32_FLOAT, W, H, 4, D3D12_RESOURCE_STATE_DEPTH_WRITE, hwDepRaw);
+
+        execWavePktFrames(cbWave, rt800, B3_800_SRV, B3_800_UAV, 1, nullptr, nullptr, nullptr, nullptr);
+        dx.readbackTexture2D(rt800.outColor.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, W, H, 4, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, waveCol);
+        dx.readbackTexture2D(rt800.outDepth.Get(), DXGI_FORMAT_R32_FLOAT, W, H, 4, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, waveDepRaw);
+
+        execTileDirectFrames(cbTile, rt800, B3_800_SRV, B3_800_UAV, 1, nullptr, nullptr, nullptr, nullptr);
+        dx.readbackTexture2D(rt800.outColor.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, W, H, 4, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, tileCol);
+        dx.readbackTexture2D(rt800.outDepth.Get(), DXGI_FORMAT_R32_FLOAT, W, H, 4, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, tileDepRaw);
+
+        if (vi == 0 || vi == 1) {
+            savePngWic(baseDir + "render_wave_pkt_" + cam.name + ".png", W, H, waveCol);
+            savePngWic(baseDir + "render_hw_tri_direct_" + cam.name + ".png", W, H, hwCol);
+            if (vi == 0) savePngWic(baseDir + "render_tile_pkt_direct_" + cam.name + ".png", W, H, tileCol);
+        }
+
+        const float* hwZ = reinterpret_cast<const float*>(hwDepRaw.data());
+        const float* waveT = reinterpret_cast<const float*>(waveDepRaw.data());
+        const float* tileT = reinterpret_cast<const float*>(tileDepRaw.data());
+
+        // Compute exact linear ray distance for native hw_tri_direct
+        std::vector<float> triT(nPx, 80.0f);
+        std::vector<uint8_t> triHit(nPx, 0);
+        const float nearTri = 0.08f, farTri = waveSet.hdr.farP;
+        for (uint32_t y = 0; y < H; y++) {
+            float ndcY = 1.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(H) * 2.0f;
+            for (uint32_t x = 0; x < W; x++) {
+                float ndcX = (static_cast<float>(x) + 0.5f) / static_cast<float>(W) * 2.0f - 1.0f;
+                size_t idx = static_cast<size_t>(y) * W + x;
+                float dz = hwZ[idx];
+                if (dz < 0.99999f) {
+                    triHit[idx] = 1;
+                    float viewZ = (nearTri * farTri) / std::max(farTri - dz * (farTri - nearTri), 1e-5f);
+                    float rx = ndcX * cbTri.camPos_tanX[3];
+                    float ry = ndcY * cbTri.camRight_tanY[3];
+                    float cosFwd = 1.0f / std::sqrt(1.0f + rx * rx + ry * ry);
+                    triT[idx] = viewZ / cosFwd;
+                }
+            }
+        }
+
+        // Gate 1: Compare native wave_pkt depth against browser_ref/pkt_depth_<view>.f32
+        std::string brPath = baseDir + "browser_ref/pkt_depth_" + cam.name + ".f32";
+        std::ifstream brf(brPath, std::ios::binary);
+        if (brf) {
+            std::vector<float> brT(nPx);
+            brf.read(reinterpret_cast<char*>(brT.data()), static_cast<std::streamsize>(nPx * sizeof(float)));
+            if (brf) {
+                gs.hasBrowserRef = true;
+                uint64_t nWithin1cm = 0, nWithin1mm = 0, nDisagree = 0, nBothHit = 0;
+                double sqDiff = 0.0;
+                for (size_t i = 0; i < nPx; i++) {
+                    bool nHit = (waveT[i] < 79.5f);
+                    bool bHit = (brT[i] < 79.5f);
+                    if (!nHit && !bHit) {
+                        nWithin1cm++;
+                        nWithin1mm++;
+                    } else if (nHit && bHit) {
+                        double d = std::fabs(static_cast<double>(waveT[i]) - static_cast<double>(brT[i]));
+                        if (d <= 0.01) nWithin1cm++;
+                        if (d <= 0.001) nWithin1mm++;
+                        sqDiff += d * d;
+                        nBothHit++;
+                    } else {
+                        nDisagree++;
+                    }
+                }
+                gs.gate1Within1cmPct = 100.0 * static_cast<double>(nWithin1cm) / static_cast<double>(nPx);
+                gs.gate1Within1mmPct = 100.0 * static_cast<double>(nWithin1mm) / static_cast<double>(nPx);
+                gs.gate1HitDisagreePct = 100.0 * static_cast<double>(nDisagree) / static_cast<double>(nPx);
+                gs.gate1RmsMm = std::sqrt(sqDiff / std::max<uint64_t>(1, nBothHit)) * 1000.0;
+                if (gs.gate1Within1cmPct < 99.0) allGate1Pass = false;
+            }
+        }
+        if (!gs.hasBrowserRef) allGate1Pass = false;
+
+        // Gate 2: Exact sponza.compare() definitions vs native hw_tri_direct
+        auto scoreSponzaCompare = [&](const float* pT,
+                                      double& matchPct, double& holePct, double& overPct, double& skyPct,
+                                      double& rmsMatchM, double& rmsMutM, double& gt10MutPct, double& gt10AllPct) {
+            uint64_t nMatch = 0, nHole = 0, nOver = 0, nSky = 0, nMut = 0, nGt10 = 0;
+            double d2Match = 0.0, d2Mut = 0.0;
+            for (size_t i = 0; i < nPx; i++) {
+                bool tH = (triHit[i] != 0);
+                bool pH = (pT[i] < 79.5f);
+                if (tH && pH) {
+                    nMut++;
+                    double dd = static_cast<double>(pT[i]) - static_cast<double>(triT[i]);
+                    d2Mut += dd * dd;
+                    if (std::fabs(dd) > 0.10) nGt10++;
+                }
+                if (!tH && !pH) {
+                    nSky++;
+                } else if (pH && (!tH || pT[i] < triT[i] * 0.99f)) {
+                    nOver++;
+                } else if (tH && (!pH || pT[i] > triT[i] * 1.01f)) {
+                    nHole++;
+                } else {
+                    nMatch++;
+                    double dd = static_cast<double>(pT[i]) - static_cast<double>(triT[i]);
+                    d2Match += dd * dd;
+                }
+            }
+            matchPct = 100.0 * static_cast<double>(nMatch) / static_cast<double>(nPx);
+            holePct = 100.0 * static_cast<double>(nHole) / static_cast<double>(nPx);
+            overPct = 100.0 * static_cast<double>(nOver) / static_cast<double>(nPx);
+            skyPct = 100.0 * static_cast<double>(nSky) / static_cast<double>(nPx);
+            rmsMatchM = std::sqrt(d2Match / std::max<uint64_t>(1, nMatch));
+            rmsMutM = std::sqrt(d2Mut / std::max<uint64_t>(1, nMut));
+            gt10MutPct = 100.0 * static_cast<double>(nGt10) / static_cast<double>(std::max<uint64_t>(1, nMut));
+            gt10AllPct = 100.0 * static_cast<double>(nGt10) / static_cast<double>(nPx);
+        };
+
+        scoreSponzaCompare(waveT, gs.waveMatchPct, gs.waveHolePct, gs.waveOverhangPct, gs.waveSkyPct,
+                           gs.waveDepthRmsMatchedM, gs.waveDepthRmsMutM, gs.waveGt10cmMutPct, gs.waveGt10cmAllPct);
+        scoreSponzaCompare(tileT, gs.tileMatchPct, gs.tileHolePct, gs.tileOverhangPct, gs.tileSkyPct,
+                           gs.tileDepthRmsMatchedM, gs.tileDepthRmsMutM, gs.tileGt10cmMutPct, gs.tileGt10cmAllPct);
+
+        printf("    [%-10s] Gate1(vsBrowser)=%.3f%% <=1cm (%.3f%% <=1mm, rms=%.3f mm) | wave_pkt: match=%.2f%% hole=%.2f%% over=%.2f%% rmsM=%.4fm (>10cm=%.2f%%) | tile_pkt: match=%.2f%% hole=%.2f%% over=%.2f%% (>10cm=%.2f%%)\n",
+               cam.name, gs.gate1Within1cmPct, gs.gate1Within1mmPct, gs.gate1RmsMm,
+               gs.waveMatchPct, gs.waveHolePct, gs.waveOverhangPct, gs.waveDepthRmsMatchedM, gs.waveGt10cmMutPct,
+               gs.tileMatchPct, gs.tileHolePct, gs.tileOverhangPct, gs.tileGt10cmMutPct);
+        gateScores.push_back(gs);
+    }
+
+    if (!allGate1Pass) {
+        fprintf(stderr, "WARNING: Gate 1 (<99.0%% within 1cm vs browser) FAILED on one or more views!\n");
+    }
+
+    // 3.2 DIRECT-LIGHT GPU BENCHMARKS (courtyard & colonnade, 1280x800 & 1920x1080, 3 interleaved rounds x 40 frames)
+    struct B3TimingCase {
+        std::string cam;
+        uint32_t W, H;
+        uint32_t waveVisPkts = 0, waveTileRefs = 0;
+        uint32_t tileVisPkts = 0, tileTileRefs = 0;
+        StatsSummary triSh, triRas, triTot;
+        StatsSummary tileSh, tileBin, tileRes, tilePrim, tileTot;
+        StatsSummary waveSh, waveBin, waveRes, wavePrim, waveTot;
+    };
+    std::vector<B3TimingCase> b3Cases;
+
+    auto runBench3Timing = [&](const CameraPreset& cam, ResTargets& rt, UINT srvTbl, UINT uavTbl) {
+        B3TimingCase tc{};
+        tc.cam = cam.name; tc.W = rt.W; tc.H = rt.H;
+
+        WaveCB cbTri{}, cbWave{}, cbTile{};
+        fillWaveCB(cbTri, cam, rt.W, rt.H, waveSet.hdr, MAX_TILE_REFS, 0.08f);
+        fillWaveCB(cbWave, cam, rt.W, rt.H, waveSet.hdr, MAX_TILE_REFS, waveSet.hdr.nearP);
+        fillWaveCB(cbTile, cam, rt.W, rt.H, waveSet.hdr, MAX_TILE_REFS, 0.08f);
+
+        // Warmup P0 clocks
+        execHwTriDirectFrames(cbTri, rt, srvTbl, 6, nullptr, nullptr, nullptr);
+        execTileDirectFrames(cbTile, rt, srvTbl, uavTbl, 6, nullptr, nullptr, nullptr, nullptr);
+        execWavePktFrames(cbWave, rt, srvTbl, uavTbl, 6, nullptr, nullptr, nullptr, nullptr);
+
+        // Read packet visibility & binned ref counts
+        {
+            uint32_t vc = 0, st[4] = {};
+            execTileDirectFrames(cbTile, rt, srvTbl, uavTbl, 1, nullptr, nullptr, nullptr, nullptr);
+            dx.readbackBuffer(visCountBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &vc, 4);
+            dx.readbackBuffer(statsBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, st, sizeof(st));
+            tc.tileVisPkts = vc; tc.tileTileRefs = st[1];
+
+            execWavePktFrames(cbWave, rt, srvTbl, uavTbl, 1, nullptr, nullptr, nullptr, nullptr);
+            dx.readbackBuffer(visCountBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &vc, 4);
+            dx.readbackBuffer(statsBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, st, sizeof(st));
+            tc.waveVisPkts = vc; tc.waveTileRefs = st[1];
+        }
+
+        std::vector<double> triShR[3], triRasR[3], triTotR[3];
+        std::vector<double> tileShR[3], tileBinR[3], tileResR[3], tilePrimR[3], tileTotR[3];
+        std::vector<double> waveShR[3], waveBinR[3], waveResR[3], wavePrimR[3], waveTotR[3];
+
+        for (int round = 0; round < 3; round++) {
+            execHwTriDirectFrames(cbTri, rt, srvTbl, 40, &triShR[round], &triRasR[round], &triTotR[round]);
+            execTileDirectFrames(cbTile, rt, srvTbl, uavTbl, 40, &tileShR[round], &tileBinR[round], &tileResR[round], &tileTotR[round]);
+            execWavePktFrames(cbWave, rt, srvTbl, uavTbl, 40, &waveShR[round], &waveBinR[round], &waveResR[round], &waveTotR[round]);
+            for (size_t k = 0; k < tileBinR[round].size(); k++) tilePrimR[round].push_back(tileBinR[round][k] + tileResR[round][k]);
+            for (size_t k = 0; k < waveBinR[round].size(); k++) wavePrimR[round].push_back(waveBinR[round][k] + waveResR[round][k]);
+        }
+
+        tc.triSh = summarizeRounds(triShR); tc.triRas = summarizeRounds(triRasR); tc.triTot = summarizeRounds(triTotR);
+        tc.tileSh = summarizeRounds(tileShR); tc.tileBin = summarizeRounds(tileBinR); tc.tileRes = summarizeRounds(tileResR);
+        tc.tilePrim = summarizeRounds(tilePrimR); tc.tileTot = summarizeRounds(tileTotR);
+        tc.waveSh = summarizeRounds(waveShR); tc.waveBin = summarizeRounds(waveBinR); tc.waveRes = summarizeRounds(waveResR);
+        tc.wavePrim = summarizeRounds(wavePrimR); tc.waveTot = summarizeRounds(waveTotR);
+
+        double ratioTot = tc.waveTot.median / std::max(tc.triTot.median, 1e-6);
+        double ratioPrim = tc.wavePrim.median / std::max(tc.triRas.median, 1e-6);
+        printf("  [Direct %s %ux%u] hw_tri=%.3f ms (sh=%.3f ras=%.3f) | tile_splat=%.3f ms (sh=%.3f bin=%.3f res=%.3f) | wave_pkt=%.3f ms (sh=%.3f bin=%.3f res=%.3f | vis=%u refs=%u) | wave/tri=%.2fx (prim=%.2fx)\n",
+               cam.name, rt.W, rt.H,
+               tc.triTot.median, tc.triSh.median, tc.triRas.median,
+               tc.tileTot.median, tc.tileSh.median, tc.tileBin.median, tc.tileRes.median,
+               tc.waveTot.median, tc.waveSh.median, tc.waveBin.median, tc.waveRes.median,
+               tc.waveVisPkts, tc.waveTileRefs, ratioTot, ratioPrim);
+        b3Cases.push_back(tc);
+    };
+
+    runBench3Timing(gateCams[0], rt800, B3_800_SRV, B3_800_UAV);
+    runBench3Timing(gateCams[1], rt800, B3_800_SRV, B3_800_UAV);
+    runBench3Timing(gateCams[0], rt1080, B3_1080_SRV, B3_1080_UAV);
+    runBench3Timing(gateCams[1], rt1080, B3_1080_SRV, B3_1080_UAV);
+
     // ============================================================ Write Verbatim RESULTS.json
     uint64_t dxrVertBytes = sc.blasPos.size() * sizeof(float);
     uint64_t dxrTriMetaBytes = sc.triData.size() * sizeof(TriData);
@@ -2245,7 +3125,94 @@ int main(int argc, char** argv) {
         }
         j << "    }" << (i + 1 < b2Results.size() ? "," : "") << "\n";
     }
-    j << "  ]\n";
+    j << "  ],\n";
+
+    // Benchmark 3: Real Wave-Blended Packets (wave_pkt) vs Direct Triangles & Nearest-Disc Point Splatting
+    uint64_t wavePktBytes = static_cast<uint64_t>(nWavePkts) * sizeof(WavePacketRaw);
+    uint64_t waveUvBytes = static_cast<uint64_t>(nWavePkts) * sizeof(WavePktUv);
+    uint64_t waveEvalBytes = static_cast<uint64_t>(nWavePkts) * 48ull;
+    uint64_t waveClipBytes = static_cast<uint64_t>(nWavePkts) * 32ull;
+    uint64_t waveBoundsBytes = static_cast<uint64_t>(nWavePkts) * 16ull;
+    uint64_t waveTileCountsBytes = static_cast<uint64_t>(MAX_TILE_SLOTS) * 4ull;
+    uint64_t waveTileOffsetsBytes = static_cast<uint64_t>(MAX_TILE_SLOTS + 1u) * 4ull;
+    uint64_t waveTileCursorsBytes = static_cast<uint64_t>(MAX_TILE_SLOTS) * 4ull;
+    uint64_t waveTilePktsBytes = static_cast<uint64_t>(MAX_TILE_REFS) * 4ull;
+    uint64_t wavePersistentBytes = wavePktBytes + waveUvBytes;
+    uint64_t waveProjWorkingBytes = waveEvalBytes + waveClipBytes + waveBoundsBytes;
+    uint64_t waveTileAllocBytes = waveTileCountsBytes + waveTileOffsetsBytes + waveTileCursorsBytes + waveTilePktsBytes + 2048ull;
+
+    j << "  \"benchmark3_wave_pkt\": {\n";
+    j << "    \"shaderVariant\": \"SHADER_SPONZA_PKT_SHADOW + SHADER_SPONZA_PROJECT + SHADER_SPONZA_SCAN + SHADER_SPONZA_BIN + SHADER_SPONZA_RESOLVE_DB (csMainDB)\",\n";
+    j << "    \"switches\": {\"adaptive\":true,\"clipSeed\":true,\"depthBuckets\":true,\"dsFix\":false,\"tileSize\":16,\"discMul\":" << waveSet.hdr.discMul
+      << ",\"footMul\":" << waveSet.hdr.footMul << ",\"nearP\":" << waveSet.hdr.nearP << ",\"K\":" << waveSet.hdr.K << ",\"directLightOnly\":true,\"giEnabled\":false,\"lanternsEnabled\":false},\n";
+    j << "    \"packetCount\": " << nWavePkts << ",\n";
+    j << "    \"gate1AllViewsPass99Pct\": " << (allGate1Pass ? "true" : "false") << ",\n";
+    j << "    \"vramBytes\": {\n";
+    j << "      \"wavePacketsRaw112B\": " << wavePktBytes << ",\n";
+    j << "      \"wavePacketUv64B\": " << waveUvBytes << ",\n";
+    j << "      \"wavePersistentTotal\": " << wavePersistentBytes << ",\n";
+    j << "      \"waveProjEval16_48B\": " << waveEvalBytes << ",\n";
+    j << "      \"waveProjClip16_32B\": " << waveClipBytes << ",\n";
+    j << "      \"waveProjBounds_16B\": " << waveBoundsBytes << ",\n";
+    j << "      \"waveProjWorkingTotal\": " << waveProjWorkingBytes << ",\n";
+    j << "      \"tileListsAllocated\": " << waveTileAllocBytes << ",\n";
+    j << "      \"wavePktGrandTotalAllocated\": " << (wavePersistentBytes + waveProjWorkingBytes + waveTileAllocBytes) << "\n";
+    j << "    },\n";
+    j << "    \"gate5Views1280x800\": [\n";
+    for (size_t i = 0; i < gateScores.size(); i++) {
+        const auto& g = gateScores[i];
+        j << "      {\n";
+        j << "        \"view\": \"" << g.view << "\",\n";
+        j << "        \"gate1VsBrowserPktDepth\": {\"available\":" << (g.hasBrowserRef ? "true" : "false")
+          << ",\"within1cmPct\":" << g.gate1Within1cmPct << ",\"within1mmPct\":" << g.gate1Within1mmPct
+          << ",\"hitDisagreePct\":" << g.gate1HitDisagreePct << ",\"rmsMm\":" << g.gate1RmsMm << "},\n";
+        j << "        \"wave_pkt_vs_hw_tri\": {\"matchPct\":" << g.waveMatchPct << ",\"holePct\":" << g.waveHolePct
+          << ",\"overhangPct\":" << g.waveOverhangPct << ",\"skyPct\":" << g.waveSkyPct
+          << ",\"depthRmsMatchedM\":" << g.waveDepthRmsMatchedM << ",\"depthRmsMutM\":" << g.waveDepthRmsMutM
+          << ",\"gt10cmMutPct\":" << g.waveGt10cmMutPct << ",\"gt10cmAllPct\":" << g.waveGt10cmAllPct << "},\n";
+        j << "        \"tile_point_splat_vs_hw_tri\": {\"matchPct\":" << g.tileMatchPct << ",\"holePct\":" << g.tileHolePct
+          << ",\"overhangPct\":" << g.tileOverhangPct << ",\"skyPct\":" << g.tileSkyPct
+          << ",\"depthRmsMatchedM\":" << g.tileDepthRmsMatchedM << ",\"depthRmsMutM\":" << g.tileDepthRmsMutM
+          << ",\"gt10cmMutPct\":" << g.tileGt10cmMutPct << ",\"gt10cmAllPct\":" << g.tileGt10cmAllPct << "}\n";
+        j << "      }" << (i + 1 < gateScores.size() ? "," : "") << "\n";
+    }
+    j << "    ],\n";
+    j << "    \"directLightTimings\": [\n";
+    for (size_t i = 0; i < b3Cases.size(); i++) {
+        const auto& c = b3Cases[i];
+        j << "      {\n";
+        j << "        \"camera\": \"" << c.cam << "\",\n";
+        j << "        \"width\": " << c.W << ",\n";
+        j << "        \"height\": " << c.H << ",\n";
+        j << "        \"wavePacketStats\": {\"visible\":" << c.waveVisPkts << ",\"tileRefs\":" << c.waveTileRefs
+          << ",\"tileListUsedBytes\":" << (static_cast<uint64_t>(c.waveTileRefs) * 4ull) << "},\n";
+        j << "        \"tilePointSplatStats\": {\"visible\":" << c.tileVisPkts << ",\"tileRefs\":" << c.tileTileRefs << "},\n";
+        j << "        \"hw_tri_direct\": {\n";
+        j << "          \"shadow\": "; writeStatsJson(j, c.triSh); j << ",\n";
+        j << "          \"raster\": "; writeStatsJson(j, c.triRas); j << ",\n";
+        j << "          \"total\": "; writeStatsJson(j, c.triTot); j << "\n";
+        j << "        },\n";
+        j << "        \"tile_point_splat_direct\": {\n";
+        j << "          \"shadow\": "; writeStatsJson(j, c.tileSh); j << ",\n";
+        j << "          \"bin\": "; writeStatsJson(j, c.tileBin); j << ",\n";
+        j << "          \"resolve\": "; writeStatsJson(j, c.tileRes); j << ",\n";
+        j << "          \"primaryOnly\": "; writeStatsJson(j, c.tilePrim); j << ",\n";
+        j << "          \"total\": "; writeStatsJson(j, c.tileTot); j << "\n";
+        j << "        },\n";
+        j << "        \"wave_pkt\": {\n";
+        j << "          \"shadow\": "; writeStatsJson(j, c.waveSh); j << ",\n";
+        j << "          \"bin\": "; writeStatsJson(j, c.waveBin); j << ",\n";
+        j << "          \"resolve\": "; writeStatsJson(j, c.waveRes); j << ",\n";
+        j << "          \"primaryOnly\": "; writeStatsJson(j, c.wavePrim); j << ",\n";
+        j << "          \"total\": "; writeStatsJson(j, c.waveTot); j << "\n";
+        j << "        },\n";
+        j << "        \"ratios\": {\"waveOverTriTotal\":" << (c.waveTot.median / std::max(c.triTot.median, 1e-6))
+          << ",\"waveOverTriPrimaryOnly\":" << (c.wavePrim.median / std::max(c.triRas.median, 1e-6))
+          << ",\"tilePointSplatOverTriTotal\":" << (c.tileTot.median / std::max(c.triTot.median, 1e-6)) << "}\n";
+        j << "      }" << (i + 1 < b3Cases.size() ? "," : "") << "\n";
+    }
+    j << "    ]\n";
+    j << "  }\n";
     j << "}\n";
     j.close();
 

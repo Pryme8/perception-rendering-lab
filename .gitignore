@@ -19,3 +19,5 @@ native/**/*.ppm
 native/**/dxil/
 native/godot_baseline/.godot/
 native/godot_baseline/*.png
+native/dxr_bench/sponza_default_packets.bin
+native/dxr_bench/browser_ref/
