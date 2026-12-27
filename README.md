@@ -342,6 +342,34 @@ One run each on one machine unless the notes say otherwise; details and settings
   liquid and mist, with bounced light, 0.7 to 2.0 ms a frame. Against a marching-cubes mesh rebuilt every frame
   and given the same bounced light, the mesh costs the same on the solid and is 1.8 to 2.4 times faster and more
   accurate on the liquid. What the page shows is one buffer and one renderer for all four states, mist included.
+- **Bounced light on Sponza, second version** ([`resonant/sponza-gi-v2.html`](resonant/sponza-gi-v2.html), second
+  agent, audited): the light is traced through a fine grid of 232,945 small oriented surface elements built once
+  from the triangle mesh, relit every frame. Lighting error against a path-traced reference falls from 0.137 to
+  0.044, level with triangle rays through a 16,000-triangle proxy (0.040) and about twice that of triangle rays
+  through the full mesh (0.019 to 0.025). With the same 32 rays a point, the frame costs 0.79 / 0.98 ms against
+  1.11 / 1.38 ms and 1.44 / 1.64 ms for those two (1280 by 800 / 1080p, courtyard). The grid is static and is
+  not made of packets; all ray tracing is in software.
+- **Sub-pixel geometry** ([`resonant/subpixel-wall.html`](resonant/subpixel-wall.html), second agent, audited): a
+  four-level tree of pre-filtered packets against 1 to 12 million triangles. At 12 million the packet tree
+  costs 0.98 / 1.51 ms, all triangles 1.57 / 1.64 ms, and triangles with four levels of detail and 4x MSAA
+  0.26 / 0.33 ms with a slightly lower still-picture error. Under sub-pixel camera motion the packet picture
+  changes about 0.8 times as much as a supersampled reference, the triangle rows 1.4 to 3.8 times as much; no
+  temporal antialiasing on the triangle side was tested.
+- **Translucent and fuzzy matter** ([`resonant/fuzzy-matter.html`](resonant/fuzzy-matter.html), second agent,
+  audited): 72,138 packets of stone, moss, spray and mist, up to 113 layers a pixel, resolved in order in one
+  pass at 1.1 to 2.3 ms; more accurate than weighted blended transparency and 8-layer depth peeling on the same
+  cards. Not a win over triangles: the same cards sorted back to front and blended (the orchestrator's variant,
+  sort time not included) are more accurate on every measure and about three times cheaper to draw.
+- **Unique morphing bodies** ([`wild/unique-morph.html`](wild/unique-morph.html), second agent, audited): 65,536
+  colliding bodies, each with its own convex shape changing every frame, no spheres and no shared mesh. Support
+  maps cost 6.3 / 6.9 ms a frame, 3.3 ms of it physics; unique triangle meshes re-made every frame cost 4.8 ms
+  at 80 triangles for most bodies, 5.4 ms at 320 each and 11.7 ms at 1,280 each, with depth error 53, 19 and 8
+  times higher. Shape memory is 4 MB against an 86 MB vertex arena. Below about 16,000 bodies the triangles are
+  faster at every tier. The reference is the shapes' own mathematical definition.
+- **Curved anisotropic packets** ([`resonant/curved-aniso.html`](resonant/curved-aniso.html), second agent,
+  audited): on an exact curved scene, packets that store two curvatures and an elongated footprint match about
+  4.5 times as many flat round packets, at more GPU time; triangles at the same memory are better on every
+  measure and 12 to 53 times faster.
 - **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and
   surface RMS error is 0.09% of model size, across five animation poses.
 - **Resonant surfaces, files:** the showcase scene is 41.7 KB as a compact `.rsi` file (14-bit positions,

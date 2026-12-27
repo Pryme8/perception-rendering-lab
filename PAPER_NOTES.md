@@ -1398,3 +1398,80 @@ No hand-off was written for this page and its two files changed at 17:45 while t
 Close-up of the knot, same order: outline mismatch 1.95 / 5.75 / 16.4 / 4.81 / 0.64 / 0.11 / 0.06 %; depth RMS 0.49 / 1.35 / 9.79 / 0.87 / 4.44 / 0.97 / 0.25 mm; RGB RMSE 0.029 / 0.049 / 0.103 / 0.047 / 0.020 / 0.008 / 0.006; ms at 1280 by 800 3.47 / 3.54 / 2.23 / 2.23 / 0.07 / 0.13 / 0.13.
 
 Reading, provisional: curved anisotropic packets match or pass 4.5 times as many flat ones on outline, depth and colour (not on normals), in line with the earlier engine result, but cost 1.1 to 1.6 times the GPU time of the larger flat set, unlike the engine result. Against triangles at about equal memory (250,554 triangles, 9.1 MB against 8.2 MB) the triangles are better on every measure and 12 to 27 times faster; 50,000 triangles at a quarter of the memory are level on outline, normals and colour and three to nine times worse on depth.
+
+## Audit of hand-offs 44 to 48, 2026-12-26 (second agent's pages; every harness re-run once by the orchestrator, plus three temporary variants, all deleted)
+
+All figures: one run, GPU timestamp queries, timer step 0.066 ms, times at 1280 by 800 / 1920 by 1080 unless said. Every handed-off table reproduces within one or two timer steps; accuracy figures are identical. The corrections below are to what the tables are taken to show.
+
+### 44, curved anisotropic packets (`resonant/curved-aniso.html`)
+
+The provisional table above stands: the files have not changed since that run and it equals the hand-off table. Reading unchanged: about 4.5 times fewer packets than flat ones for similar error, at more GPU time than the dense flat set; triangles at equal memory are better on every measure and 12 to 53 times faster. A result inside the packet method, not against triangles.
+
+### 46, bounced light on Sponza, second version (`resonant/sponza-gi-v2.html?bench=1&hideui=1`)
+
+The light is now traced through a 128 by 64 by 96 grid of 232,945 small oriented surface elements with a coarse skip mask, relit every frame, lanterns shadowed from the shadow maps. The grid is built on the CPU from the triangle mesh in 0.24 s; it is not made of packets, and it is static. Surfel RMS is against a path-traced reference with textures (512 rays, 4 bounces, noise 0.005) at 7,340 points; "GI picture" is the 320 by 200 picture error with direct shadows held equal, courtyard / colonnade. Temporal blending 0.14 on every row, scored after 32 steps with the lights still.
+
+| Stack | Rays a point | Bounce step, ms | Courtyard, ms | Colonnade, ms | Surfel RMS (r) | GI picture RMS | Memory |
+|---|---|---|---|---|---|---|---|
+| Triangle rays, full tree, ray-traced lantern shadows | 32 | 1.70 | 2.23 / 2.49 | 2.16 / 2.23 | 0.019 (0.998) | 0.008 / 0.012 | 70.9 MB |
+| Triangle rays, full tree, lantern shadow maps | 32 | 0.85 to 0.92 | 1.44 / 1.64 | 1.31 / 1.44 | 0.025 (0.996) | 0.010 / 0.013 | 70.9 MB |
+| Triangle rays, 16,174-triangle proxy, shadow maps | 32 | 0.59 | 1.11 / 1.38 | 1.05 / 1.18 | 0.040 (0.991) | 0.018 / 0.017 | 51.4 MB |
+| First version (packet surfels, coarse grid) | 32 | 0.20 | 0.79 / 1.18 | 0.59 / 0.72 | 0.137 (0.887) | 0.104 / 0.046 | 48.2 MB |
+| Second version as handed off | 16 | 0.20 | 0.72 / 0.98 | 0.59 / 0.72 | 0.044 (0.988) | 0.020 / 0.015 | 62.1 MB |
+| Second version, 32 rays (orchestrator's variant) | 32 | 0.20 to 0.26 | 0.79 / 0.98 | 0.66 / 0.79 | 0.043 (0.989) | 0.019 / 0.016 | 62.1 MB |
+| Second version, 32 rays twice | 64 | 0.46 | 0.98 / 1.25 | 0.92 / 0.98 | 0.043 (0.989) | 0.019 / 0.015 | 62.1 MB |
+
+Correction: the handed-off row traces 16 rays a point where the triangle rows trace 32. At 32 rays the frame costs 1.4 to 1.6 times less than the proxy-tree stack and 1.7 to 2.0 times less than the full-tree stack with shadow maps (hand-off: 1.4 to 1.7 and 1.7 to 2.1), and the bounce step alone 2.3 to 3 and 3.2 to 4.7 times less (hand-off: 2.7 to 4 and 4 to 6; three or four timer steps, so coarse). Accuracy does not depend on the ray count here because of the temporal blending. So: lighting error falls from 0.137 to 0.044, level with the proxy-tree triangle light (0.040) and about 1.8 to 2.3 times the full-tree triangle light (0.019 to 0.025), at the lowest frame time of the seven stacks. This closes most of the gap recorded after hand-off 41. Not shown: moving or changing geometry (the grid is built once), any scene but Sponza, a hardware ray-tracing baseline. Grids of surface elements for bounced light exist in shipping engines (said from memory; no search made).
+
+### 45, sub-pixel geometry (`resonant/subpixel-wall.html?bench=1`)
+
+A four-level tree of packets with widened roughness and partial coverage at the coarse levels, against the same alpine scene as 1, 4 and 12 million triangles. Error at 640 by 400 against 16 times supersampling; "frame change" is the RMS change between frames over ten camera steps of 0.15 pixel, to be read against the reference's own change.
+
+| 12 million triangles | Drawn | ms | RGB RMSE | Frame change (reference 0.0202) |
+|---|---|---|---|---|
+| Packet tree | 185,952 | 0.98 / 1.51 | 0.041 | 0.0168 |
+| All triangles | 11,961,600 | 1.57 / 1.64 | 0.033 | 0.0713 |
+| All triangles, 4x MSAA | 11,961,600 | 2.82 / 3.02 | 0.019 | 0.0410 |
+| Triangle LOD | 593,570 | 0.20 / 0.26 | 0.048 | 0.0544 |
+| Triangle LOD, 4x MSAA | 593,570 | 0.26 / 0.33 | 0.038 | 0.0291 |
+
+At 1 and 4 million the order is the same (packet tree 0.39 / 0.59 and 0.52 / 0.92 ms; triangle LOD with MSAA 0.07 / 0.13 and 0.13 / 0.20 ms; RGB RMSE 0.014 and 0.025 against 0.013 and 0.023).
+
+Corrections. (1) "Zero excess shimmer" is a clamp: the page reports max(0, frame change minus the reference's). The packet picture changes 15% to 20% less than the reference does, that is, it is smoother than the truth; a picture that never changed would also score zero. What the numbers support: the packet tree's frame change is the closest to the reference (0.80 to 0.85 times it; triangle LOD with MSAA 1.4 to 1.5 times, all triangles with MSAA 2 times). A per-pixel comparison of the change is not made. (2) Triangles with levels of detail and MSAA are 3.8 to 5.6 times faster and slightly more accurate on the still picture. The packet tree is 1.6 to 2.9 times faster than drawing all 12 million triangles. (3) Checked and not confirmed: the orchestrator suspected the triangle shimmer came from glossy coarse cards, and re-ran with the coarse triangle levels fully rough (temporary variant). Excess change went from 0.0080 / 0.0074 / 0.0090 to 0.0080 / 0.0068 / 0.0081, so it is coverage aliasing, not highlights. Not tested: temporal antialiasing on the triangle side, which is the usual cure; alpha-to-coverage cards.
+
+### 47, translucent and fuzzy matter (`resonant/fuzzy-matter.html?bench=1&hideui=1`)
+
+72,138 packets (10,138 opaque, 35,000 moss fibres, 15,000 spray, 12,000 mist), up to 113 layers a pixel; reference is 32-layer depth peeling at 4 times supersampling, 640 by 400. The triangle side draws each packet as a two-triangle card with the same falloff.
+
+| Method | Overview: RGB RMSE, 10+ layers, ms | Dense canopy: RGB RMSE, 10+ layers, ms | Memory at 1080p |
+|---|---|---|---|
+| Packets, tile lists | 0.0101, 0.0088, 1.11 / 1.51 | 0.0081, 0.0065, 1.51 / 2.26 | 66.8 MB |
+| Cards, alpha test + unsorted blend | 0.0431, 0.0549, 0.26 / 0.39 | 0.0647, 0.0735, 0.39 / 0.66 | 46.5 MB |
+| Cards, weighted blended | 0.0245, 0.0459, 0.33 / 0.46 | 0.0388, 0.0495, 0.46 / 0.79 | 82.0 MB |
+| Cards, 8-layer peeling | 0.0232, 0.0485, 1.25 / 1.83 | 0.0447, 0.0639, 1.83 / 3.02 | 109.7 MB |
+| Cards, 16-layer peeling | 0.0099, 0.0116, 2.23 / 3.28 | 0.0099, 0.0118, 3.34 / 5.64 | 109.7 MB |
+| Cards sorted back to front, plain blending (orchestrator's variant) | 0.0093, 0.0088, 0.33 / 0.46 | 0.0069, 0.0053, 0.46 / 0.79 | 46.5 MB |
+
+Correction, and it changes the headline. The page has no sorted alpha blending, which is what a triangle renderer normally uses for cards like these. With the 62,000 translucent cards sorted back to front for the camera and drawn in one blended pass (temporary variant; all else unchanged), the triangle side is more accurate than the packets on every measure (also frame change: 0.0030 / 0.0013 against 0.0032 / 0.0016) and 2.9 to 3.4 times cheaper to draw. The sort is not in that time: it took 20 to 36 ms on the CPU in JavaScript with a comparison sort; a GPU sort of 62,000 keys was not built or timed, so the full cost of that row is unknown, though the packets' own depth ordering is inside their 1.1 to 2.3 ms. So the hand-off's "beats exact triangle transparency on speed, memory and accuracy" holds only against depth peeling. Allowed: packets resolve up to 113 layers in order inside one pass at 1.1 to 2.3 ms, more accurately than weighted blended transparency and 8-layer peeling. Not allowed: more accurate or faster than triangle transparency.
+
+### 48, unique morphing bodies (`wild/unique-morph.html?bench=1&hideui=1`)
+
+Every body has its own eight-parameter convex shape that changes each frame; no spheres, no shared mesh. Physics (support-map GJK and EPA on the GPU) is the same on every row. Reference: the support function itself, ray traced. 65,536 bodies, overview camera:
+
+| Row | Physics, ms | Tessellate + draw, ms | Total, ms | Depth RMS | Normal mean | RGB RMSE |
+|---|---|---|---|---|---|---|
+| Support maps | 3.34 | 2.95 | 6.29 / 6.95 | 0.57 mm | 0.25 deg | 0.020 |
+| Triangles, 80 to 1,280 by size (99.9% at 80) | 3.34 | 1.57 | 4.78 / 4.78 | 30.1 mm | 7.7 deg | 0.042 |
+| Triangles, 320 each | 3.34 | 2.29 | 5.37 / 5.37 | 10.8 mm | 3.1 deg | 0.028 |
+| Triangles, 1,280 each | 3.34 | 9.44 | 11.73 / 11.73 | 4.3 mm | 0.94 deg | 0.023 |
+
+Close-up at 65,536: support maps 5.70 / 6.29 ms; triangles by size 4.78 / 5.24; 320 each 4.59 / 4.72; 1,280 each 7.21 / 7.54. At 4,096 and 16,384 bodies every triangle row is faster than support maps except 1,280 each at 16,384 (3.21 against 3.02 ms).
+
+Reading. In the overview a body is a few pixels across, so 1,280 triangles a body (83.6 million) is not a tier a renderer would choose; the hand-off's "1.7 to 1.9 times faster on every metric" is against that row. Fairer: at 65,536 bodies support maps cost 1.2 to 1.3 times the 320-triangle row and 1.2 to 1.45 times the by-size row, with 19 to 53 times lower depth error and 1.4 to 2 times lower picture error; and the triangle side needs somewhere between 320 and 1,280 triangles a body to match the picture, where it costs 0.85 to 1.9 times support maps. Memory: 4.2 MB of shape data against an 86.4 MB vertex arena as built; the 671 MB and 1 GB figures are for a design the baseline does not use. A triangle baseline that evaluates the support function in the vertex shader from a shared direction table (the normal of a support point is its direction) would need no arena and no tessellation pass; not built. The reference is the support maps' own definition, so their accuracy lead is by construction; shapes authored as meshes would reverse it.
+
+### What changes in the claims
+
+- Hybrid Sponza: with the second-version light, triangles for visibility plus a surfel grid for bounced light is the fastest of seven stacks at a lighting error (0.044) level with a proxy-tree triangle light and about twice that of the full-tree triangle light. The old sentence "fastest at lower lighting accuracy" becomes "fastest, at accuracy between the two triangle lights".
+- Translucent matter: no win over triangles; sorted blending is better.
+- Sub-pixel geometry: smoother than the reference in motion, slower and slightly less accurate than triangles with levels of detail and MSAA on the still picture.
+- Unique morphing bodies: cost level with a mid-detail triangle tier, far lower geometric error, 20 times less shape memory as built.

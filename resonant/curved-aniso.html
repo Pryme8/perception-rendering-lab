@@ -1,0 +1,1910 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bet 3 · Curved Anisotropic Principal-Curvature Wave Packets vs Triangles (WebGPU)</title>
+<style>
+  :root { color-scheme: dark; --ink:#ece8df; --dim:#9d9890; --line:#ffffff24; --hot:#e8b366; --ok:#74d680; --warn:#f2a65a; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#090b0f; color:var(--ink); font:13px/1.4 "Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+  canvas:active { cursor:grabbing; }
+  #panel {
+    position:fixed; left:14px; top:14px; width:344px; max-height:calc(100vh - 28px); overflow-y:auto;
+    background:#11141ce8; border:1px solid var(--line); border-radius:9px; padding:12px 14px;
+    display:grid; gap:7px; backdrop-filter:blur(8px); z-index:10;
+  }
+  label { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  label.check { justify-content:flex-start; }
+  select, button { font:inherit; color:inherit; background:#1f2430; border:1px solid var(--line); border-radius:6px; padding:5px 8px; cursor:pointer; }
+  select { flex:1; min-width:0; }
+  button:hover { background:#2a3142; }
+  .row { display:flex; gap:6px; }
+  .row button { flex:1; }
+  input[type=range] { flex:1; accent-color:var(--hot); }
+  input[type=checkbox] { accent-color:var(--hot); }
+  .val { width:44px; text-align:right; color:var(--hot); font-variant-numeric:tabular-nums; font-size:12px; }
+  .note { color:var(--warn); font-size:10.8px; line-height:1.35; border:1px solid #f2a65a40; background:#f2a65a12; border-radius:6px; padding:6px 8px; }
+  #stats { color:var(--dim); font-size:11.3px; font-variant-numeric:tabular-nums; white-space:pre-line; border-top:1px solid var(--line); padding-top:8px; }
+  #error { position:fixed; inset:0; display:none; place-content:center; padding:24px; text-align:center; background:#090b0f; color:#f88; font-size:15px; z-index:30; }
+  body.hideui #panel { display:none; }
+  #splitBadge {
+    display:none; position:fixed; bottom:14px; left:50%; transform:translateX(-50%);
+    background:#11141ce0; border:1px solid var(--line); border-radius:999px; padding:5px 14px;
+    font-size:12px; color:var(--ink); pointer-events:none; z-index:12;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <strong>Bet 3 · Curved Anisotropic Wave Packets</strong>
+  <div style="color:var(--dim);font-size:11px">
+    Principal-frame Weingarten <code>(k1, k2, t1, t2)</code> curved ellipses fitted directly to an exact analytical Cathedral Rotunda &amp; 3-2 Torus Knot — zero coarse mesh source.
+  </div>
+  <div class="note">
+    All renderers share identical lighting, 2048² sun shadows, and exact analytical ground-truth scoring (<code>&lt; 1e-5 m</code>).
+  </div>
+  <label>Renderer<select id="mode">
+    <option value="0" selected>Curved Aniso Packets (Med)</option>
+    <option value="1">Curved Aniso Packets (Low)</option>
+    <option value="2">Flat Iso Packets (~30k Match)</option>
+    <option value="3">Flat Iso Packets (~150k Dense)</option>
+    <option value="4">Triangles (50k)</option>
+    <option value="5">Triangles (250k)</option>
+    <option value="6">Triangles (1M)</option>
+    <option value="7">Exact Analytical Ref (Ground Truth)</option>
+    <option value="8">Split: Curved Aniso Med | Tri 50k</option>
+    <option value="9">Normal Error Heatmap (vs Exact Ref)</option>
+  </select></label>
+  <label>Heatmap Target<select id="hmTarget">
+    <option value="0" selected>Curved Aniso (Med)</option>
+    <option value="1">Curved Aniso (Low)</option>
+    <option value="2">Flat Iso (~30k)</option>
+    <option value="3">Flat Iso (~150k)</option>
+    <option value="4">Triangles (50k)</option>
+    <option value="5">Triangles (250k)</option>
+    <option value="6">Triangles (1M)</option>
+  </select></label>
+  <label>Camera<select id="preset">
+    <option value="overview" selected>Overview (Curved Rotunda + Knot)</option>
+    <option value="closeup">Silhouette Close-Up (Knot + Rings)</option>
+    <option value="dome">Dome Vault &amp; Sunlit Oculus</option>
+  </select></label>
+  <label>Split X<input type="range" id="splitX" min="0.05" max="0.95" step="0.01" value="0.50"><span class="val" id="splitXV">50%</span></label>
+  <label>Sun Elev<input type="range" id="sunElev" min="25" max="82" step="1" value="54"><span class="val" id="sunElevV">54°</span></label>
+  <label>Sun Azim<input type="range" id="sunAzim" min="-180" max="180" step="1" value="34"><span class="val" id="sunAzimV">34°</span></label>
+  <label class="check"><input type="checkbox" id="shadowsOn" checked>2048² Sun Shadow Map / Exact Shadow</label>
+  <div class="row">
+    <button id="scoreBtn">Score Current View</button>
+    <button id="benchBtn">Run 3-Round Bench</button>
+  </div>
+  <div style="color:var(--dim);font-size:10.5px">Drag: orbit/look · Scroll: zoom · WASD/QE: fly · 1–0: switch mode</div>
+  <div id="stats">Building exact analytical surfaces, packets &amp; triangle baselines…</div>
+</div>
+<div id="splitBadge">Left: Curved Aniso Med · Right: Triangles 50k</div>
+<div id="error" role="alert"></div>
+<pre id="benchOut" style="display:none;position:fixed;right:12px;top:12px;max-width:60vw;max-height:calc(100vh - 24px);overflow:auto;margin:0;padding:10px 12px;background:#0e1118f2;border:1px solid #ffffff2a;border-radius:8px;color:#e8f0e8;font:11px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap;z-index:20"></pre>
+
+<script type="module">
+import {
+  SHADER_PKT_SHADOW, makeShaderPktProject, SHADER_PKT_SCAN, SHADER_PKT_BIN,
+  makeShaderPktResolve, SHADER_TRI_SHADOW, SHADER_TRI_RENDER,
+  SHADER_EXACT_REF, SHADER_SCORE, SHADER_BLIT,
+} from './curved-aniso-shaders.js';
+
+const $ = id => document.getElementById(id);
+const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; console.error(m); };
+const qs = new URLSearchParams(location.search);
+if (qs.get('hideui') === '1') document.body.classList.add('hideui');
+
+// ============================================================ Vector Math Helpers
+const v3 = (x, y, z) => [x, y, z];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+// ============================================================ Camera Presets & Math
+const PRESETS = {
+  overview: { pos: [0.0, 2.58, 6.85], target: [0.0, 2.95, 0.0], fovY: 1.00 },
+  closeup:  { pos: [1.05, 2.78, 2.42], target: [0.02, 2.52, -0.02], fovY: 0.90 },
+  dome:     { pos: [0.0, 1.38, 3.85], target: [0.0, 6.20, -0.60], fovY: 1.06 },
+};
+const cam = { pos: [0, 2.58, 6.85], yaw: -Math.PI * 0.5, pitch: 0.05, fovY: 1.00 };
+function lookAtPreset(name) {
+  const p = PRESETS[name] || PRESETS.overview;
+  cam.pos = [...p.pos];
+  cam.fovY = p.fovY;
+  const d = norm(sub(p.target, p.pos));
+  cam.pitch = Math.asin(Math.max(-0.99, Math.min(0.99, d[1])));
+  cam.yaw = Math.atan2(d[2], d[0]);
+  $('preset').value = name;
+}
+lookAtPreset(qs.get('preset') || 'overview');
+if (qs.get('mode') !== null) $('mode').value = qs.get('mode');
+
+function camBasis() {
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+  const fwd = [cp * cy, sp, cp * sy];
+  const right = norm(cross(fwd, [0, 1, 0]));
+  const up = cross(right, fwd);
+  return { pos: cam.pos, fwd, right, up, fovY: cam.fovY };
+}
+
+function perspectiveVP(basis, aspect, near = 0.08, far = 60.0) {
+  const f = 1 / Math.tan(basis.fovY * 0.5);
+  const { pos: p, right: r, up: u, fwd: z } = basis;
+  const rx = -dot(r, p), uy = -dot(u, p), zz = -dot(z, p);
+  const a = far / (far - near), b = -(far * near) / (far - near);
+  return new Float32Array([
+    r[0] * f / aspect, u[0] * f, z[0] * a, z[0],
+    r[1] * f / aspect, u[1] * f, z[1] * a, z[1],
+    r[2] * f / aspect, u[2] * f, z[2] * a, z[2],
+    rx * f / aspect,   uy * f,   zz * a + b, zz,
+  ]);
+}
+
+function getSunFrame() {
+  const elev = (+$('sunElev').value) * Math.PI / 180;
+  const azim = (+$('sunAzim').value) * Math.PI / 180;
+  const sunDir = norm([Math.cos(elev) * Math.sin(azim), Math.sin(elev), Math.cos(elev) * Math.cos(azim)]);
+  const shFwd = mul(sunDir, -1);
+  const upHint = Math.abs(shFwd[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0];
+  const shRight = norm(cross(upHint, shFwd));
+  const shUp = cross(shFwd, shRight);
+  const shOrigin = [0.0, 4.8, 0.0];
+  const halfE = 11.4;
+  const depthSpan = 26.0;
+  // Column-major ortho VP mapping world p -> (sx, sy, sz) matching sampleShadowPCF exactly:
+  // sx = dot(p - O, R)/halfE, sy = dot(p - O, U)/halfE, sz = dot(p - O, F)/depthSpan * 0.5 + 0.5
+  const ox = -dot(shOrigin, shRight) / halfE;
+  const oy = -dot(shOrigin, shUp) / halfE;
+  const oz = (-dot(shOrigin, shFwd) / depthSpan) * 0.5 + 0.5;
+  const shVp = new Float32Array([
+    shRight[0] / halfE, shUp[0] / halfE, shFwd[0] / (2 * depthSpan), 0,
+    shRight[1] / halfE, shUp[1] / halfE, shFwd[1] / (2 * depthSpan), 0,
+    shRight[2] / halfE, shUp[2] / halfE, shFwd[2] / (2 * depthSpan), 0,
+    ox,                 oy,              oz,                         1,
+  ]);
+  return { sunDir, shFwd, shRight, shUp, shOrigin, halfE, depthSpan, shVp };
+}
+
+// ============================================================ Exact Analytical Scene Definition
+// Single source of truth shared by SHADER_EXACT_REF, all Wave-Packet tiers, and all Triangle tiers!
+const KNOT = { R0: 1.05, R1: 0.42, YS: 1.20, Y0: 2.55, rTube: 0.21, bRad: 1.78 };
+const DOME = { a: 5.55, b: 4.65, y0: 5.85, yMin: 7.45, yMax: 10.05, col: [0.84, 0.79, 0.72], rough: 0.62, matId: 0 };
+const HYP  = { r0: 0.68, yMid: 0.62, hS: 0.72, yMin: 0.0, yMax: 1.15, col: [0.42, 0.40, 0.44], rough: 0.36, matId: 4 };
+const ORB  = { c: [0.0, 1.46, 0.0], r: 0.25, col: [0.76, 0.80, 0.86], rough: 0.22, matId: 3 };
+const FLOOR = { r: 9.6, col: [0.76, 0.72, 0.65], rough: 0.42, matId: 1 };
+
+function rotEulerXZ(rx, rz) {
+  const cx = Math.cos(rx), sx = Math.sin(rx), cz = Math.cos(rz), sz = Math.sin(rz);
+  // Apply X then Z
+  const axX = [cz, sz, 0];
+  const axY = [-sz * cx, cz * cx, sx];
+  const axZ = [sz * sx, -cz * sx, cx];
+  return { axX, axY, axZ };
+}
+
+function buildScenePrimitives() {
+  const R_RING = 5.6;
+  const cols = [];
+  const tori = [];
+
+  for (let i = 0; i < 8; i++) {
+    const th = (i + 0.5) * Math.PI / 4;
+    const cx = R_RING * Math.cos(th), cz = R_RING * Math.sin(th);
+    cols.push({ cx, cz, r: 0.44, y0: 0.0, y1: 5.20, col: [0.85, 0.81, 0.74], rough: 0.56, matId: 0 });
+    // Column base collar torus
+    tori.push({
+      center: [cx, 0.13, cz], R: 0.49, r: 0.13,
+      axX: [1, 0, 0], axY: [0, 1, 0], axZ: [0, 0, 1], half: 0,
+      col: [0.79, 0.75, 0.68], rough: 0.52, matId: 0,
+    });
+    // Column capital collar torus
+    tori.push({
+      center: [cx, 5.18, cz], R: 0.51, r: 0.15,
+      axX: [1, 0, 0], axY: [0, 1, 0], axZ: [0, 0, 1], half: 0,
+      col: [0.84, 0.79, 0.70], rough: 0.48, matId: 0,
+    });
+  }
+
+  // 8 Semicircular Toroidal Arch Ribs spanning between adjacent columns (halfOnly = 1, localZ = worldY >= 5.20)
+  for (let i = 0; i < 8; i++) {
+    const c0 = cols[i], c1 = cols[(i + 1) % 8];
+    const mid = [(c0.cx + c1.cx) * 0.5, 5.20, (c0.cz + c1.cz) * 0.5];
+    const chord = [c1.cx - c0.cx, 0, c1.cz - c0.cz];
+    const halfSpan = len(chord) * 0.5;
+    const axX = norm(chord);
+    const axZ = [0, 1, 0];
+    const axY = norm(cross(axZ, axX)); // right-handed: cross(axX, axY) = axZ
+    tori.push({
+      center: mid, R: halfSpan, r: 0.27,
+      axX, axY, axZ, half: 1,
+      col: [0.86, 0.82, 0.75], rough: 0.55, matId: 0,
+    });
+  }
+
+  // Crown ring torus at dome base (y = 7.45)
+  tori.push({
+    center: [0, 7.45, 0], R: 5.21, r: 0.25,
+    axX: [1, 0, 0], axY: [0, 1, 0], axZ: [0, 0, 1], half: 0,
+    col: [0.87, 0.81, 0.70], rough: 0.48, matId: 0,
+  });
+
+  // Sunlit Oculus Rim Torus at dome top (y = 10.05)
+  const rOculus = DOME.a * Math.sqrt(1 - ((DOME.yMax - DOME.y0) / DOME.b) ** 2);
+  tori.push({
+    center: [0, DOME.yMax, 0], R: rOculus, r: 0.20,
+    axX: [1, 0, 0], axY: [0, 1, 0], axZ: [0, 0, 1], half: 0,
+    col: [0.90, 0.82, 0.64], rough: 0.36, matId: 3,
+  });
+
+  // Pedestal lip collar torus (y = 1.15)
+  const rPedTop = HYP.r0 * Math.sqrt(1 + ((HYP.yMax - HYP.yMid) / HYP.hS) ** 2);
+  tori.push({
+    center: [0, HYP.yMax, 0], R: rPedTop, r: 0.085,
+    axX: [1, 0, 0], axY: [0, 1, 0], axZ: [0, 0, 1], half: 0,
+    col: [0.58, 0.54, 0.50], rough: 0.30, matId: 3,
+  });
+
+  // 2 Tilted Nested Smooth Toroidal Sculpture Rings around the 3-2 Torus Knot
+  const r1Rot = rotEulerXZ(0.49, 0.14);
+  tori.push({
+    center: [0, KNOT.Y0, 0], R: 2.02, r: 0.115,
+    axX: r1Rot.axX, axY: r1Rot.axY, axZ: r1Rot.axZ, half: 0,
+    col: [0.78, 0.82, 0.88], rough: 0.22, matId: 3,
+  });
+  const r2Rot = rotEulerXZ(-0.34, -0.58);
+  tori.push({
+    center: [0, KNOT.Y0, 0], R: 2.38, r: 0.095,
+    axX: r2Rot.axX, axY: r2Rot.axY, axZ: r2Rot.axZ, half: 0,
+    col: [0.82, 0.48, 0.34], rough: 0.24, matId: 3,
+  });
+
+  return { cols, tori };
+}
+
+const SCENE = buildScenePrimitives();
+
+// Exact analytical 3-2 Torus Knot curve & derivatives
+function knotC(t) {
+  const c3 = Math.cos(3 * t), s3 = Math.sin(3 * t), c2 = Math.cos(2 * t), s2 = Math.sin(2 * t);
+  const r = KNOT.R0 + KNOT.R1 * c3;
+  return [r * c2, KNOT.Y0 + KNOT.R1 * KNOT.YS * s3, r * s2];
+}
+function knotCp(t) {
+  const c3 = Math.cos(3 * t), s3 = Math.sin(3 * t), c2 = Math.cos(2 * t), s2 = Math.sin(2 * t);
+  const r = KNOT.R0 + KNOT.R1 * c3, rp = -3 * KNOT.R1 * s3;
+  return [rp * c2 - 2 * r * s2, 3 * KNOT.R1 * KNOT.YS * c3, rp * s2 + 2 * r * c2];
+}
+function knotCpp(t) {
+  const c3 = Math.cos(3 * t), s3 = Math.sin(3 * t), c2 = Math.cos(2 * t), s2 = Math.sin(2 * t);
+  const r = KNOT.R0 + KNOT.R1 * c3, rp = -3 * KNOT.R1 * s3, rpp = -9 * KNOT.R1 * c3;
+  return [rpp * c2 - 4 * rp * s2 - 4 * r * c2, -9 * KNOT.R1 * KNOT.YS * s3, rpp * s2 + 4 * rp * c2 - 4 * r * s2];
+}
+function knotFrame(t) {
+  const c = knotC(t), dp = knotCp(t), ddp = knotCpp(t);
+  const sp = len(dp), T = mul(dp, 1 / sp);
+  const cr = cross(dp, ddp), crL = len(cr);
+  const Bf = mul(cr, 1 / crL);
+  const Nf = cross(Bf, T);
+  const kappa = crL / (sp * sp * sp);
+  return { c, sp, T, Nf, Bf, kappa };
+}
+
+// ============================================================ Exact Curved Anisotropic & Flat Isotropic Wave-Packet Builder
+// Stores Packet = 32 floats (128 bytes = 8 vec4f) matching curved-aniso-shaders.js exactly!
+const PKT_FLOATS = 32;
+
+function emitPacket(list, p, n, tA, kA, tB, kB, hA, hB, col, rough, matId, clipA, clipB, aniso, curved, maxAsp) {
+  // Orient principal axes so |k1| <= |k2| (t1 is the minimum-curvature / long axis!)
+  let t1, k1, k2, st1, st2;
+  if (aniso) {
+    if (Math.abs(kA) <= Math.abs(kB)) {
+      t1 = tA; k1 = kA; k2 = kB; st1 = hA; st2 = hB;
+    } else {
+      t1 = tB; k1 = kB; k2 = kA; st1 = hB; st2 = hA;
+    }
+    // Enforce aspect cap st1 / st2 <= maxAsp and st1 >= st2
+    if (st1 < st2) {
+      const tmpT = cross(n, t1);
+      const tmpK = k1; k1 = k2; k2 = tmpK;
+      const tmpS = st1; st1 = st2; st2 = tmpS;
+      t1 = norm(tmpT);
+    }
+    st1 = Math.min(st1, st2 * maxAsp);
+  } else {
+    t1 = tA; k1 = 0; k2 = 0;
+    const sIso = Math.sqrt(hA * hB);
+    st1 = sIso; st2 = sIso;
+  }
+  if (!curved) { k1 = 0; k2 = 0; }
+  // Ensure t1 is strictly orthogonal to n
+  const dtn = dot(t1, n);
+  t1 = norm([t1[0] - dtn * n[0], t1[1] - dtn * n[1], t1[2] - dtn * n[2]]);
+
+  const sig1 = 1.16 * st1;
+  const sig2 = 1.16 * st2;
+  const sn = Math.max(0.006, 0.22 * Math.min(sig1, sig2));
+
+  list.push(
+    p[0], p[1], p[2], sig1,
+    n[0], n[1], n[2], sn,
+    t1[0], t1[1], t1[2], sig2,
+    k1, k2, 0.0, 1.0,
+    col[0], col[1], col[2], rough,
+    clipA[0], clipA[1], clipA[2], clipA[3],
+    clipB[0], clipB[1], clipB[2], clipB[3],
+    matId, 0.0, curved ? 1.0 : 0.0, 0.0
+  );
+}
+
+// Fast 2-pass Jacobi phase locking per smooth primitive (exact same locking for both curvedAniso and flatIso!)
+function lockPrimitiveRange(arr, startPkt, endPkt, curved) {
+  const n = endPkt - startPkt;
+  if (n <= 1) return;
+  let maxSt = 0;
+  for (let i = 0; i < n; i++) {
+    const o = (startPkt + i) * PKT_FLOATS;
+    if (arr[o + 3] > maxSt) maxSt = arr[o + 3];
+  }
+  const cellSz = Math.max(2.6 * maxSt, 0.04);
+  const invC = 1 / cellSz;
+  const grid = new Map();
+  const hkey = (x, y, z) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) | 0;
+  for (let i = 0; i < n; i++) {
+    const o = (startPkt + i) * PKT_FLOATS;
+    const k = hkey(Math.floor(arr[o] * invC), Math.floor(arr[o + 1] * invC), Math.floor(arr[o + 2] * invC));
+    let bucket = grid.get(k);
+    if (!bucket) { bucket = []; grid.set(k, bucket); }
+    bucket.push(i);
+  }
+
+  let ph = new Float32Array(n);
+  const nextPh = new Float32Array(n);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < n; i++) {
+      const oi = (startPkt + i) * PKT_FLOATS;
+      const px = arr[oi], py = arr[oi + 1], pz = arr[oi + 2];
+      const nix = arr[oi + 4], niy = arr[oi + 5], niz = arr[oi + 6];
+      const snI = arr[oi + 7];
+      const kLocI = 1.55 / snI;
+      const cx = Math.floor(px * invC), cy = Math.floor(py * invC), cz = Math.floor(pz * invC);
+
+      let re = 0, im = 0, wSum = 0;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const bucket = grid.get(hkey(cx + dx, cy + dy, cz + dz));
+            if (!bucket) continue;
+            for (let bi = 0; bi < bucket.length; bi++) {
+              const j = bucket[bi];
+              const oj = (startPkt + j) * PKT_FLOATS;
+              const qx = px - arr[oj], qy = py - arr[oj + 1], qz = pz - arr[oj + 2];
+              const st1 = arr[oj + 3], st2 = arr[oj + 11], sn = arr[oj + 7];
+              const rCut = 2.75 * st1;
+              const d2 = qx * qx + qy * qy + qz * qz;
+              if (d2 > rCut * rCut) continue;
+
+              const nx = arr[oj + 4], ny = arr[oj + 5], nz = arr[oj + 6];
+              if (nx * nix + ny * niy + nz * niz < 0.30) continue;
+
+              const t1x = arr[oj + 8], t1y = arr[oj + 9], t1z = arr[oj + 10];
+              const t2x = ny * t1z - nz * t1y;
+              const t2y = nz * t1x - nx * t1z;
+              const t2z = nx * t1y - ny * t1x;
+              const u = qx * t1x + qy * t1y + qz * t1z;
+              const v = qx * t2x + qy * t2y + qz * t2z;
+              const dn = qx * nx + qy * ny + qz * nz;
+              const k1 = curved ? arr[oj + 12] : 0;
+              const k2 = curved ? arr[oj + 13] : 0;
+              const dc = dn - 0.5 * (k1 * u * u + k2 * v * v);
+              const arg = -0.5 * ((u / st1) ** 2 + (v / st2) ** 2 + (dc / sn) ** 2);
+              if (arg < -10.5) continue;
+              const w = Math.exp(arg);
+              const kLoc = 1.55 / sn;
+              const ang = kLoc * dc + ph[j];
+              re += w * Math.cos(ang);
+              im += w * Math.sin(ang);
+              wSum += w;
+            }
+          }
+        }
+      }
+      if (wSum > 1e-8) {
+        const err = Math.atan2(im, re);
+        // Clamp locked phase to prevent wraparound artifacts
+        nextPh[i] = Math.max(-1.25, Math.min(1.25, ph[i] - err));
+      } else {
+        nextPh[i] = ph[i];
+      }
+    }
+    ph.set(nextPh);
+  }
+  for (let i = 0; i < n; i++) {
+    arr[(startPkt + i) * PKT_FLOATS + 14] = ph[i];
+  }
+}
+
+function buildPacketTier({ name, curved, aniso, density, maxAsp = 4.0 }) {
+  const t0 = performance.now();
+  const list = [];
+  const primRanges = [];
+  const ZERO4 = [0, 0, 0, 0];
+  const markStart = () => list.length / PKT_FLOATS;
+  let curPrimId = 0;
+  const markEnd = (s) => {
+    const e = list.length / PKT_FLOATS;
+    for (let k = s; k < e; k++) list[k * PKT_FLOATS + 31] = curPrimId;
+    primRanges.push([s, e]);
+    curPrimId++;
+  };
+
+  // Helper: curvature-adaptive spacing along one principal direction
+  // Curved packets: O(h^3) sagitta -> spacing scales as 1 / (|k| + kFloor)^0.58
+  // Flat isotropic packets: isotropic h determined by max(|k1|, |k2|)
+  const hForCurv = (kAbs, baseH, minH, maxH) => {
+    const h = baseH / Math.pow(Math.max(kAbs, 0.08), curved ? 0.56 : 0.62);
+    return Math.max(minH, Math.min(maxH, h));
+  };
+
+  // 1. Flat Rotunda Floor (r <= 9.6, flat -> large packets!)
+  {
+    const s0 = markStart();
+    const hBase = aniso ? (0.82 / density) : (0.62 / density);
+    const nR = Math.max(8, Math.round(FLOOR.r / hBase));
+    const dr = FLOOR.r / nR;
+    // Center packet
+    emitPacket(list, [0, 0, 0], [0, 1, 0], [1, 0, 0], 0, [0, 0, 1], 0, dr, dr,
+      FLOOR.col, FLOOR.rough, FLOOR.matId, ZERO4, ZERO4, aniso, curved, maxAsp);
+    for (let ir = 1; ir <= nR; ir++) {
+      const r = (ir - 0.15) * dr;
+      const nA = Math.max(6, Math.round((2 * Math.PI * r) / dr));
+      const dArc = (2 * Math.PI * r) / nA;
+      const nearEdge = ir >= nR - 1;
+      for (let ia = 0; ia < nA; ia++) {
+        const az = (ia + 0.5 * (ir & 1)) * (2 * Math.PI / nA);
+        const ca = Math.cos(az), sa = Math.sin(az);
+        const clipA = nearEdge ? [ca, 0, sa, FLOOR.r] : ZERO4;
+        emitPacket(list, [r * ca, 0, r * sa], [0, 1, 0], [-sa, 0, ca], 0, [ca, 0, sa], 0,
+          dArc, dr, FLOOR.col, FLOOR.rough, FLOOR.matId, clipA, ZERO4, aniso, curved, maxAsp);
+      }
+    }
+    markEnd(s0);
+  }
+
+  // 2. Concave Ellipsoid Dome (y in [7.45, 10.05], gentle K > 0 curvature)
+  {
+    const s0 = markStart();
+    const elMin = Math.asin((DOME.yMin - DOME.y0) / DOME.b);
+    const elMax = Math.asin((DOME.yMax - DOME.y0) / DOME.b);
+    const clipA = [0, -1, 0, -DOME.yMin];
+    const clipB = [0, 1, 0, DOME.yMax];
+    const hBase = (curved ? 0.44 : 0.30) / density;
+    const arcMer = (elMax - elMin) * 0.5 * (DOME.a + DOME.b);
+    const nEl = Math.max(8, Math.round(arcMer / hBase));
+    const dEl = (elMax - elMin) / nEl;
+    for (let ie = 0; ie < nEl; ie++) {
+      const el = elMin + (ie + 0.5) * dEl;
+      const ce = Math.cos(el), se = Math.sin(el);
+      const s = Math.hypot(DOME.a * se, DOME.b * ce);
+      const hMer = s * dEl;
+      const ringR = DOME.a * ce;
+      const nAz = Math.max(18, Math.round((2 * Math.PI * ringR) / hBase));
+      const hAz = (2 * Math.PI * ringR) / nAz;
+      const kAz = DOME.b / (DOME.a * s);
+      const kEl = (DOME.a * DOME.b) / (s * s * s);
+      for (let ia = 0; ia < nAz; ia++) {
+        const az = (ia + 0.5 * (ie & 1)) * (2 * Math.PI / nAz);
+        const ca = Math.cos(az), sa = Math.sin(az);
+        const p = [DOME.a * ce * ca, DOME.y0 + DOME.b * se, DOME.a * ce * sa];
+        const n = [-(DOME.b * ce / s) * ca, -(DOME.a * se / s), -(DOME.b * ce / s) * sa];
+        const tAz = [-sa, 0, ca];
+        const tEl = [-(DOME.a * se / s) * ca, (DOME.b * ce / s), -(DOME.a * se / s) * sa];
+        emitPacket(list, p, n, tAz, kAz, tEl, kEl, hAz, hMer,
+          DOME.col, DOME.rough, DOME.matId, clipA, clipB, aniso, curved, maxAsp);
+      }
+    }
+    markEnd(s0);
+  }
+
+  // 3. Concave One-Sheet Hyperboloid Pedestal (pure K < 0 hyperbolic saddle!) + Top Cap
+  {
+    const s0 = markStart();
+    const clipA = [0, -1, 0, -HYP.yMin];
+    const clipB = [0, 1, 0, HYP.yMax];
+    const hCircTarget = (curved ? 0.145 : 0.085) / density;
+    const hMerTarget = aniso ? Math.min(hCircTarget * 1.45, 0.22 / density) : hCircTarget;
+    const nY = Math.max(7, Math.round((HYP.yMax - HYP.yMin) * 1.15 / hMerTarget));
+    const dy = (HYP.yMax - HYP.yMin) / nY;
+    for (let iy = 0; iy < nY; iy++) {
+      const y = HYP.yMin + (iy + 0.5) * dy;
+      const s = (y - HYP.yMid) / HYP.hS, sq = Math.sqrt(1 + s * s);
+      const r = HYP.r0 * sq;
+      const rp = (HYP.r0 / HYP.hS) * s / sq;
+      const rpp = (HYP.r0 / (HYP.hS * HYP.hS)) / (sq * sq * sq);
+      const den = Math.sqrt(1 + rp * rp);
+      const hMer = dy * den;
+      const nAz = Math.max(16, Math.round((2 * Math.PI * r) / hCircTarget));
+      const hAz = (2 * Math.PI * r) / nAz;
+      const kAz = -1 / (r * den);
+      const kMer = rpp / (den * den * den);
+      for (let ia = 0; ia < nAz; ia++) {
+        const az = (ia + 0.5 * (iy & 1)) * (2 * Math.PI / nAz);
+        const ca = Math.cos(az), sa = Math.sin(az);
+        const p = [r * ca, y, r * sa];
+        const n = [ca / den, -rp / den, sa / den];
+        const tAz = [-sa, 0, ca];
+        const tMer = [(rp / den) * ca, 1 / den, (rp / den) * sa];
+        emitPacket(list, p, n, tMer, kMer, tAz, kAz, hMer, hAz,
+          HYP.col, HYP.rough, HYP.matId, clipA, clipB, aniso, curved, maxAsp);
+      }
+    }
+    markEnd(s0);
+
+    // Top flat cap of pedestal
+    const sCap = markStart();
+    const rTop = HYP.r0 * Math.sqrt(1 + ((HYP.yMax - HYP.yMid) / HYP.hS) ** 2);
+    const nRC = Math.max(4, Math.round(rTop / (0.18 / density)));
+    const drC = rTop / nRC;
+    emitPacket(list, [0, HYP.yMax, 0], [0, 1, 0], [1, 0, 0], 0, [0, 0, 1], 0, drC, drC,
+      HYP.col, HYP.rough, HYP.matId, ZERO4, ZERO4, aniso, curved, maxAsp);
+    for (let ir = 1; ir <= nRC; ir++) {
+      const r = (ir - 0.2) * drC;
+      const nA = Math.max(8, Math.round((2 * Math.PI * r) / drC));
+      const dArc = (2 * Math.PI * r) / nA;
+      for (let ia = 0; ia < nA; ia++) {
+        const az = (ia + 0.5 * (ir & 1)) * (2 * Math.PI / nA);
+        const ca = Math.cos(az), sa = Math.sin(az);
+        const clipR = ir >= nRC - 1 ? [ca, 0, sa, rTop] : ZERO4;
+        emitPacket(list, [r * ca, HYP.yMax, r * sa], [0, 1, 0], [-sa, 0, ca], 0, [ca, 0, sa], 0,
+          dArc, drC, HYP.col, HYP.rough, HYP.matId, clipR, ZERO4, aniso, curved, maxAsp);
+      }
+    }
+    markEnd(sCap);
+  }
+
+  // 4. Polished Central Orb Sphere (exact K > 0 elliptic sphere)
+  {
+    const s0 = markStart();
+    const hOrb = (curved ? 0.088 : 0.048) / density;
+    const nLat = Math.max(8, Math.round((Math.PI * ORB.r) / hOrb));
+    const dLat = Math.PI / nLat;
+    const kS = -1 / ORB.r;
+    for (let il = 0; il < nLat; il++) {
+      const th = (il + 0.5) * dLat; // 0..pi
+      const st = Math.sin(th), ct = Math.cos(th);
+      const nLon = Math.max(6, Math.round((2 * Math.PI * ORB.r * st) / hOrb));
+      const hLon = (2 * Math.PI * ORB.r * st) / nLon;
+      const hLat = ORB.r * dLat;
+      for (let io = 0; io < nLon; io++) {
+        const ph = (io + 0.5 * (il & 1)) * (2 * Math.PI / nLon);
+        const cp = Math.cos(ph), sp = Math.sin(ph);
+        const n = [st * cp, ct, st * sp];
+        const p = add(ORB.c, mul(n, ORB.r));
+        const t1 = [-sp, 0, cp];
+        const t2 = cross(n, t1);
+        emitPacket(list, p, n, t1, kS, t2, kS, hLon, hLat,
+          ORB.col, ORB.rough, ORB.matId, ZERO4, ZERO4, aniso, curved, maxAsp);
+      }
+    }
+    markEnd(s0);
+  }
+
+  // 5. 8 Smooth Cylindrical Columns (DEVELOPABLE K = 0 SHOWCASE! Stretched up to 4x vertically!)
+  for (const col of SCENE.cols) {
+    const s0 = markStart();
+    const clipA = [0, -1, 0, -col.y0];
+    const clipB = [0, 1, 0, col.y1];
+    const hCirc = (curved ? 0.145 : 0.082) / density;
+    const hVert = aniso ? Math.min(hCirc * maxAsp, 0.56 / density) : hCirc;
+    const nAz = Math.max(14, Math.round((2 * Math.PI * col.r) / hCirc));
+    const nY = Math.max(7, Math.round((col.y1 - col.y0) / hVert));
+    const dAz = (2 * Math.PI) / nAz, dy = (col.y1 - col.y0) / nY;
+    const hAz = col.r * dAz;
+    const kCirc = -1 / col.r;
+    for (let iy = 0; iy < nY; iy++) {
+      const y = col.y0 + (iy + 0.5) * dy;
+      for (let ia = 0; ia < nAz; ia++) {
+        const az = (ia + 0.5 * (iy & 1)) * dAz;
+        const ca = Math.cos(az), sa = Math.sin(az);
+        const p = [col.cx + col.r * ca, y, col.cz + col.r * sa];
+        const n = [ca, 0, sa];
+        const tVert = [0, 1, 0];
+        const tAz = [-sa, 0, ca];
+        emitPacket(list, p, n, tVert, 0.0, tAz, kCirc, dy, hAz,
+          col.col, col.rough, col.matId, clipA, clipB, aniso, curved, maxAsp);
+      }
+    }
+    markEnd(s0);
+  }
+
+  // 6. All 29 Tori (Arches, Crown, Oculus, Collars, Nested Sculpture Rings — big anisotropy along major R!)
+  for (const td of SCENE.tori) {
+    const s0 = markStart();
+    const kTube = 1 / td.r;
+    const hPh = hForCurv(kTube, curved ? 0.25 / density : 0.14 / density, 0.018, 0.18);
+    // Anisotropic curved packets stretch along major ring R, bounded by geodesic-curvature coupling sqrt(r*R)
+    const hGeoCap = Math.sqrt(td.r * td.R) * (curved ? 0.31 : 0.18) / Math.pow(density, 0.58);
+    const hMajTarget = aniso
+      ? Math.max(hPh, Math.min(hForCurv(1 / Math.max(td.R, 0.2), curved ? 0.34 / density : 0.18 / density, hPh, 0.55), hPh * maxAsp, hGeoCap))
+      : hPh;
+    const nPh = Math.max(10, Math.round((2 * Math.PI * td.r) / hPh));
+    const azSpan = td.half ? Math.PI : Math.PI * 2;
+    const clipA = td.half ? [0, -1, 0, -td.center[1]] : ZERO4;
+    const dPh = (2 * Math.PI) / nPh;
+    const hTube = td.r * dPh;
+
+    for (let ip = 0; ip < nPh; ip++) {
+      const ph = (ip + 0.5) * dPh;
+      const cp = Math.cos(ph), sp = Math.sin(ph);
+      const rad = td.R + td.r * cp;
+      const nAz = Math.max(td.half ? 12 : 16, Math.round((azSpan * rad) / hMajTarget));
+      const dAz = azSpan / nAz;
+      const hAz = rad * dAz;
+      const kPh = -1 / td.r;
+      const kAz = -cp / rad;
+      for (let ia = 0; ia < nAz; ia++) {
+        const az = (ia + 0.5) * dAz;
+        const ca = Math.cos(az), sa = Math.sin(az);
+        const lp = [rad * ca, td.r * sp, rad * sa];
+        const p = [
+          td.center[0] + lp[0] * td.axX[0] + lp[1] * td.axY[0] + lp[2] * td.axZ[0],
+          td.center[1] + lp[0] * td.axX[1] + lp[1] * td.axY[1] + lp[2] * td.axZ[1],
+          td.center[2] + lp[0] * td.axX[2] + lp[1] * td.axY[2] + lp[2] * td.axZ[2],
+        ];
+        const ln = [cp * ca, sp, cp * sa];
+        const n = norm([
+          ln[0] * td.axX[0] + ln[1] * td.axY[0] + ln[2] * td.axZ[0],
+          ln[0] * td.axX[1] + ln[1] * td.axY[1] + ln[2] * td.axZ[1],
+          ln[0] * td.axX[2] + ln[1] * td.axY[2] + ln[2] * td.axZ[2],
+        ]);
+        const ltAz = [-sa, 0, ca];
+        const tAz = norm([
+          ltAz[0] * td.axX[0] + ltAz[2] * td.axZ[0],
+          ltAz[0] * td.axX[1] + ltAz[2] * td.axZ[1],
+          ltAz[0] * td.axX[2] + ltAz[2] * td.axZ[2],
+        ]);
+        const ltPh = [-sp * ca, cp, -sp * sa];
+        const tPh = norm([
+          ltPh[0] * td.axX[0] + ltPh[1] * td.axY[0] + ltPh[2] * td.axZ[0],
+          ltPh[0] * td.axX[1] + ltPh[1] * td.axY[1] + ltPh[2] * td.axZ[1],
+          ltPh[0] * td.axX[2] + ltPh[1] * td.axY[2] + ltPh[2] * td.axZ[2],
+        ]);
+        emitPacket(list, p, n, tAz, kAz, tPh, kPh, hAz, hTube,
+          td.col, td.rough, td.matId, clipA, ZERO4, aniso, curved, maxAsp);
+      }
+    }
+    markEnd(s0);
+  }
+
+  // 7. Hero 3-2 Torus Knot Sculpture (exact tube Weingarten map: varying K > 0, K = 0, K < 0!)
+  {
+    const s0 = markStart();
+    // Pre-integrate arc length along t in [0, 2pi)
+    const M = 512;
+    const arcLen = new Float64Array(M + 1);
+    for (let i = 0; i < M; i++) {
+      const sp = len(knotCp((i + 0.5) * (2 * Math.PI / M)));
+      arcLen[i + 1] = arcLen[i] + sp * (2 * Math.PI / M);
+    }
+    const totalLen = arcLen[M];
+    const hTubeTarget = (curved ? 0.068 : 0.036) / density;
+    // On a twisted 3D space curve (nonzero torsion & dkappa/ds), cap stretch at 1.55x to suppress O(u^3) cubic twist error
+    const hAlongTarget = aniso ? Math.min(hTubeTarget * 1.55, 0.14 / density) : hTubeTarget;
+    const nPhi = Math.max(14, Math.round((2 * Math.PI * KNOT.rTube) / hTubeTarget));
+    const nSeg = Math.max(48, Math.round(totalLen / hAlongTarget));
+    const dPhi = (2 * Math.PI) / nPhi;
+    const hPhi = KNOT.rTube * dPhi;
+    const dsTarget = totalLen / nSeg;
+
+    // Sample uniform arc-length positions along the knot
+    let mIdx = 0;
+    for (let is = 0; is < nSeg; is++) {
+      const sWant = (is + 0.5) * dsTarget;
+      while (mIdx < M - 1 && arcLen[mIdx + 1] < sWant) mIdx++;
+      const frac = (sWant - arcLen[mIdx]) / Math.max(arcLen[mIdx + 1] - arcLen[mIdx], 1e-9);
+      const t = (mIdx + frac) * (2 * Math.PI / M);
+      const fr = knotFrame(t);
+      const kPhi = -1 / KNOT.rTube;
+      for (let ip = 0; ip < nPhi; ip++) {
+        const phi = (ip + 0.5 * (is & 1)) * dPhi;
+        const cp = Math.cos(phi), sp = Math.sin(phi);
+        const n = add(mul(fr.Nf, cp), mul(fr.Bf, sp));
+        const ePhi = add(mul(fr.Nf, -sp), mul(fr.Bf, cp));
+        const p = add(fr.c, mul(n, KNOT.rTube));
+        const scaleT = 1 - KNOT.rTube * fr.kappa * cp;
+        const kT = (fr.kappa * cp) / scaleT;
+        const hT = dsTarget * scaleT;
+        emitPacket(list, p, n, fr.T, kT, ePhi, kPhi, hT, hPhi,
+          [0.88, 0.68, 0.36], 0.20, 2, ZERO4, ZERO4, aniso, curved, maxAsp);
+      }
+    }
+    markEnd(s0);
+  }
+
+  const data = new Float32Array(list);
+  const count = data.length / PKT_FLOATS;
+  for (const [s, e] of primRanges) {
+    lockPrimitiveRange(data, s, e, curved);
+  }
+  const buildMs = +(performance.now() - t0).toFixed(1);
+  return { name, data, count, curved, aniso, buildMs };
+}
+
+// ============================================================ Fair Indexed Triangle Mesh Generator (50k / 250k / 1M)
+// Directly tessellates the EXACT same analytical parametrics with exact analytical vertex normals!
+// Vertex format: 12 floats = pos(3) + nor(3) + col(3) + rough(1) + matId(1) + pad(1) = 48 bytes/vert
+const TRI_VERT_FLOATS = 12;
+
+function buildTriangleTier(name, scale) {
+  const t0 = performance.now();
+  const verts = [];
+  const idxs = [];
+  const pushV = (p, n, col, rough, matId) => {
+    const id = verts.length / TRI_VERT_FLOATS;
+    verts.push(p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], rough, matId, 0);
+    return id;
+  };
+  // Push quad with guaranteed CCW winding relative to vertex normal nRef
+  const pushQuad = (a, b, c, d, pA, pB, pC, nRef) => {
+    const cr = cross(sub(pB, pA), sub(pC, pA));
+    if (dot(cr, nRef) >= 0) {
+      idxs.push(a, b, c, a, c, d);
+    } else {
+      idxs.push(a, c, b, a, d, c);
+    }
+  };
+  const emitGrid = (nu, nv, closedU, closedV, evalFn, col, rough, matId) => {
+    const colsN = closedU ? nu : nu + 1;
+    const rowsN = closedV ? nv : nv + 1;
+    const base = verts.length / TRI_VERT_FLOATS;
+    const pts = [];
+    const nrms = [];
+    for (let j = 0; j < rowsN; j++) {
+      const v = j / nv;
+      for (let i = 0; i < colsN; i++) {
+        const u = i / nu;
+        const { p, n } = evalFn(u, v);
+        pushV(p, n, col, rough, matId);
+        pts.push(p); nrms.push(n);
+      }
+    }
+    for (let j = 0; j < nv; j++) {
+      const j1 = closedV ? ((j + 1) % nv) : (j + 1);
+      for (let i = 0; i < nu; i++) {
+        const i1 = closedU ? ((i + 1) % nu) : (i + 1);
+        const i00 = j * colsN + i, i10 = j * colsN + i1;
+        const i11 = j1 * colsN + i1, i01 = j1 * colsN + i;
+        pushQuad(base + i00, base + i10, base + i11, base + i01, pts[i00], pts[i10], pts[i11], nrms[i00]);
+      }
+    }
+  };
+
+  // 1. Floor disc
+  {
+    const nR = Math.max(8, Math.round(14 * scale));
+    const nA = Math.max(32, Math.round(64 * scale));
+    const cIdx = pushV([0, 0, 0], [0, 1, 0], FLOOR.col, FLOOR.rough, FLOOR.matId);
+    const ringStart = verts.length / TRI_VERT_FLOATS;
+    for (let ir = 1; ir <= nR; ir++) {
+      const r = (ir / nR) * FLOOR.r;
+      for (let ia = 0; ia < nA; ia++) {
+        const az = (ia / nA) * Math.PI * 2;
+        pushV([r * Math.cos(az), 0, r * Math.sin(az)], [0, 1, 0], FLOOR.col, FLOOR.rough, FLOOR.matId);
+      }
+    }
+    for (let ia = 0; ia < nA; ia++) {
+      const i1 = (ia + 1) % nA;
+      // Check CCW from +Y: (cos0, sin0) x (cos1, sin1) has Y = sin0*cos1 - cos0*sin1 < 0, so reverse!
+      idxs.push(cIdx, ringStart + i1, ringStart + ia);
+    }
+    for (let ir = 1; ir < nR; ir++) {
+      const r0 = ringStart + (ir - 1) * nA, r1 = ringStart + ir * nA;
+      for (let ia = 0; ia < nA; ia++) {
+        const i1 = (ia + 1) % nA;
+        idxs.push(r0 + ia, r0 + i1, r1 + i1, r0 + ia, r1 + i1, r1 + ia);
+      }
+    }
+  }
+
+  // 2. Concave Ellipsoid Dome
+  {
+    const elMin = Math.asin((DOME.yMin - DOME.y0) / DOME.b);
+    const elMax = Math.asin((DOME.yMax - DOME.y0) / DOME.b);
+    const nu = Math.max(32, Math.round(64 * scale));
+    const nv = Math.max(12, Math.round(24 * scale));
+    emitGrid(nu, nv, true, false, (u, v) => {
+      const az = u * Math.PI * 2, el = elMin + v * (elMax - elMin);
+      const ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az);
+      const s = Math.hypot(DOME.a * se, DOME.b * ce);
+      return {
+        p: [DOME.a * ce * ca, DOME.y0 + DOME.b * se, DOME.a * ce * sa],
+        n: [-(DOME.b * ce / s) * ca, -(DOME.a * se / s), -(DOME.b * ce / s) * sa],
+      };
+    }, DOME.col, DOME.rough, DOME.matId);
+  }
+
+  // 3. Hyperboloid Pedestal + Top Cap
+  {
+    const nu = Math.max(24, Math.round(48 * scale));
+    const nv = Math.max(12, Math.round(22 * scale));
+    emitGrid(nu, nv, true, false, (u, v) => {
+      const az = u * Math.PI * 2, y = HYP.yMin + v * (HYP.yMax - HYP.yMin);
+      const s = (y - HYP.yMid) / HYP.hS, sq = Math.sqrt(1 + s * s);
+      const r = HYP.r0 * sq, rp = (HYP.r0 / HYP.hS) * s / sq, den = Math.sqrt(1 + rp * rp);
+      const ca = Math.cos(az), sa = Math.sin(az);
+      return { p: [r * ca, y, r * sa], n: [ca / den, -rp / den, sa / den] };
+    }, HYP.col, HYP.rough, HYP.matId);
+
+    const rTop = HYP.r0 * Math.sqrt(1 + ((HYP.yMax - HYP.yMid) / HYP.hS) ** 2);
+    const cIdx = pushV([0, HYP.yMax, 0], [0, 1, 0], HYP.col, HYP.rough, HYP.matId);
+    const rStart = verts.length / TRI_VERT_FLOATS;
+    for (let i = 0; i < nu; i++) {
+      const az = (i / nu) * Math.PI * 2;
+      pushV([rTop * Math.cos(az), HYP.yMax, rTop * Math.sin(az)], [0, 1, 0], HYP.col, HYP.rough, HYP.matId);
+    }
+    for (let i = 0; i < nu; i++) {
+      idxs.push(cIdx, rStart + ((i + 1) % nu), rStart + i);
+    }
+  }
+
+  // 4. Central Orb Sphere
+  {
+    const nu = Math.max(20, Math.round(36 * scale));
+    const nv = Math.max(12, Math.round(22 * scale));
+    emitGrid(nu, nv, true, false, (u, v) => {
+      const ph = u * Math.PI * 2, th = 0.002 + v * (Math.PI - 0.004);
+      const st = Math.sin(th), ct = Math.cos(th);
+      const n = [st * Math.cos(ph), ct, st * Math.sin(ph)];
+      return { p: add(ORB.c, mul(n, ORB.r)), n };
+    }, ORB.col, ORB.rough, ORB.matId);
+  }
+
+  // 5. 8 Cylindrical Columns
+  {
+    const nu = Math.max(16, Math.round(28 * scale));
+    const nv = Math.max(4, Math.round(8 * scale));
+    for (const col of SCENE.cols) {
+      emitGrid(nu, nv, true, false, (u, v) => {
+        const az = u * Math.PI * 2, y = col.y0 + v * (col.y1 - col.y0);
+        const ca = Math.cos(az), sa = Math.sin(az);
+        return { p: [col.cx + col.r * ca, y, col.cz + col.r * sa], n: [ca, 0, sa] };
+      }, col.col, col.rough, col.matId);
+    }
+  }
+
+  // 6. All 29 Tori (proportional tessellation matching curvature & visual size)
+  for (const td of SCENE.tori) {
+    const isHeroRing = td.matId === 3 && td.R > 1.5;
+    const isBigRing = td.R > 2.0;
+    const baseNu = td.half ? 26 : (isHeroRing ? 58 : (isBigRing ? 48 : 22));
+    const baseNv = isHeroRing ? 18 : (td.half ? 14 : 12);
+    const nu = Math.max(14, Math.round(baseNu * scale));
+    const nv = Math.max(10, Math.round(baseNv * scale));
+    const azSpan = td.half ? Math.PI : Math.PI * 2;
+    emitGrid(nu, nv, !td.half, true, (u, v) => {
+      const az = u * azSpan, ph = v * Math.PI * 2;
+      const cp = Math.cos(ph), sp = Math.sin(ph), ca = Math.cos(az), sa = Math.sin(az);
+      const rad = td.R + td.r * cp;
+      const lp = [rad * ca, td.r * sp, rad * sa];
+      const ln = [cp * ca, sp, cp * sa];
+      return {
+        p: [
+          td.center[0] + lp[0] * td.axX[0] + lp[1] * td.axY[0] + lp[2] * td.axZ[0],
+          td.center[1] + lp[0] * td.axX[1] + lp[1] * td.axY[1] + lp[2] * td.axZ[1],
+          td.center[2] + lp[0] * td.axX[2] + lp[1] * td.axY[2] + lp[2] * td.axZ[2],
+        ],
+        n: norm([
+          ln[0] * td.axX[0] + ln[1] * td.axY[0] + ln[2] * td.axZ[0],
+          ln[0] * td.axX[1] + ln[1] * td.axY[1] + ln[2] * td.axZ[1],
+          ln[0] * td.axX[2] + ln[1] * td.axY[2] + ln[2] * td.axZ[2],
+        ]),
+      };
+    }, td.col, td.rough, td.matId);
+  }
+
+  // 7. Hero 3-2 Torus Knot (generous share ~26% of scene triangles for a fair high-quality baseline!)
+  {
+    const nu = Math.max(72, Math.round(168 * scale));
+    const nv = Math.max(16, Math.round(32 * scale));
+    const frames = [];
+    for (let i = 0; i < nu; i++) frames.push(knotFrame((i / nu) * Math.PI * 2));
+    emitGrid(nu, nv, true, true, (u, v) => {
+      const idx = Math.min(nu - 1, Math.round(u * nu) % nu);
+      const fr = frames[idx];
+      const phi = v * Math.PI * 2;
+      const cp = Math.cos(phi), sp = Math.sin(phi);
+      const n = add(mul(fr.Nf, cp), mul(fr.Bf, sp));
+      return { p: add(fr.c, mul(n, KNOT.rTube)), n };
+    }, [0.88, 0.68, 0.36], 0.20, 2);
+  }
+
+  const vData = new Float32Array(verts);
+  const iData = new Uint32Array(idxs);
+  const triCount = iData.length / 3;
+  const buildMs = +(performance.now() - t0).toFixed(1);
+  return { name, vData, iData, vertCount: vData.length / TRI_VERT_FLOATS, triCount, buildMs };
+}
+
+// ============================================================ Main WebGPU Application
+async function start() {
+  if (!navigator.gpu) return fail('WebGPU is not supported in this browser.');
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) return fail('No WebGPU adapter found.');
+
+  const hasTs = adapter.features.has('timestamp-query');
+  const hasF16 = adapter.features.has('shader-f16');
+  const reqFeatures = [];
+  if (hasTs) reqFeatures.push('timestamp-query');
+  if (hasF16) reqFeatures.push('shader-f16');
+
+  const device = await adapter.requestDevice({
+    requiredFeatures: reqFeatures,
+    requiredLimits: {
+      maxStorageBufferBindingSize: Math.min(adapter.limits.maxStorageBufferBindingSize, 256 * 1024 * 1024),
+      maxBufferSize: Math.min(adapter.limits.maxBufferSize, 256 * 1024 * 1024),
+    },
+  });
+  device.lost.then(info => fail('WebGPU device lost: ' + info.message));
+
+  const canvas = $('c');
+  const ctx = canvas.getContext('webgpu');
+  const presentFmt = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format: presentFmt, alphaMode: 'opaque' });
+
+  const setStatus = txt => { $('stats').textContent = txt; };
+
+  // Build all 4 Wave-Packet tiers & 3 Triangle tiers directly from the exact analytical scene
+  setStatus('Building curved anisotropic & flat isotropic wave packets…');
+  await new Promise(r => setTimeout(r, 10));
+
+  const pktTiers = [
+    buildPacketTier({ name: 'curvedAniso_med', curved: true,  aniso: true,  density: 1.38, maxAsp: 4.0 }), // ~35k
+    buildPacketTier({ name: 'curvedAniso_low', curved: true,  aniso: true,  density: 0.82, maxAsp: 4.0 }), // ~14k
+    buildPacketTier({ name: 'flatIso_30k',     curved: false, aniso: false, density: 0.50, maxAsp: 1.0 }), // ~32k match
+    buildPacketTier({ name: 'flatIso_150k',    curved: false, aniso: false, density: 1.10, maxAsp: 1.0 }), // ~152k dense
+  ];
+
+  setStatus('Building fair indexed triangle baselines (50k / 250k / 1M)…');
+  await new Promise(r => setTimeout(r, 10));
+
+  const triTiers = [
+    buildTriangleTier('tri_50k',  1.05), // ~50k tris
+    buildTriangleTier('tri_250k', 2.36), // ~250k tris
+    buildTriangleTier('tri_1M',   4.72), // ~1M tris
+  ];
+
+  // Upload Packet GPU Buffers
+  const pktGpu = pktTiers.map(t => {
+    const buf = device.createBuffer({
+      size: t.data.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(buf, 0, t.data);
+    return { ...t, buf, vramBytes: t.data.byteLength };
+  });
+
+  // Upload Triangle GPU Buffers
+  const triGpu = triTiers.map(t => {
+    const vBuf = device.createBuffer({
+      size: t.vData.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
+    const iBuf = device.createBuffer({
+      size: t.iData.byteLength,
+      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(vBuf, 0, t.vData);
+    device.queue.writeBuffer(iBuf, 0, t.iData);
+    return { ...t, vBuf, iBuf, vramBytes: t.vData.byteLength + t.iData.byteLength };
+  });
+
+  // Upload Exact Analytical Reference Scene Buffers (single source of truth!)
+  const toriArr = new Float32Array(SCENE.tori.length * 24);
+  SCENE.tori.forEach((td, i) => {
+    const o = i * 24;
+    const bRad = td.R + td.r + 0.04;
+    toriArr.set([
+      td.center[0], td.center[1], td.center[2], td.R,
+      td.axX[0], td.axX[1], td.axX[2], td.r,
+      td.axY[0], td.axY[1], td.axY[2], td.half,
+      td.axZ[0], td.axZ[1], td.axZ[2], bRad,
+      td.col[0], td.col[1], td.col[2], td.rough,
+      td.matId, 0, 0, 0,
+    ], o);
+  });
+  const toriBuf = device.createBuffer({ size: toriArr.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(toriBuf, 0, toriArr);
+
+  const colsArr = new Float32Array(SCENE.cols.length * 12);
+  SCENE.cols.forEach((c, i) => {
+    colsArr.set([c.cx, c.cz, c.r, c.y0, c.y1, c.rough, c.matId, 0, c.col[0], c.col[1], c.col[2], 0], i * 12);
+  });
+  const colsBuf = device.createBuffer({ size: colsArr.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(colsBuf, 0, colsArr);
+
+  const knotTblArr = new Float32Array(64 * 4);
+  for (let i = 0; i < 64; i++) {
+    const t = (i + 0.5) * (Math.PI * 2 / 64);
+    const p = knotC(t);
+    knotTblArr.set([p[0], p[1], p[2], t], i * 4);
+  }
+  const knotTblBuf = device.createBuffer({ size: knotTblArr.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(knotTblBuf, 0, knotTblArr);
+
+  // Compile Pipelines
+  setStatus('Compiling WebGPU pipelines…');
+  const mkMod = code => device.createShaderModule({ code });
+
+  const modPktSh   = mkMod(SHADER_PKT_SHADOW);
+  const modPktProj = mkMod(makeShaderPktProject(hasF16));
+  const modPktScan = mkMod(SHADER_PKT_SCAN);
+  const modPktBin  = mkMod(SHADER_PKT_BIN);
+  const modPktRes  = mkMod(makeShaderPktResolve(hasF16));
+  const modTriSh   = mkMod(SHADER_TRI_SHADOW);
+  const modTriRen  = mkMod(SHADER_TRI_RENDER);
+  const modExact   = mkMod(SHADER_EXACT_REF);
+  const modScore   = mkMod(SHADER_SCORE);
+  const modBlit    = mkMod(SHADER_BLIT);
+
+  const [
+    pipePktSh, pipePktProj, pipePktScan, pipePktBin, pipePktRes,
+    pipeTriSh, pipeTriMain, pipeTriScore, pipeSkyMain, pipeSkyScore,
+    pipeExact, pipeScore, pipeBlit,
+  ] = await Promise.all([
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modPktSh, entryPoint: 'vsPktSh' },
+      fragment: { module: modPktSh, entryPoint: 'fsPktSh', targets: [] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modPktProj, entryPoint: 'csProject' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modPktScan, entryPoint: 'csScan' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modPktBin, entryPoint: 'csBin' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modPktRes, entryPoint: 'csResolve' } }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: {
+        module: modTriSh, entryPoint: 'vsTriSh',
+        buffers: [{ arrayStride: TRI_VERT_FLOATS * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: {
+        module: modTriRen, entryPoint: 'vsTri',
+        buffers: [{
+          arrayStride: TRI_VERT_FLOATS * 4,
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'float32x3' },
+            { shaderLocation: 1, offset: 12, format: 'float32x3' },
+            { shaderLocation: 2, offset: 24, format: 'float32x4' },
+            { shaderLocation: 3, offset: 40, format: 'float32x2' },
+          ],
+        }],
+      },
+      fragment: { module: modTriRen, entryPoint: 'fsTriMain', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: {
+        module: modTriRen, entryPoint: 'vsTri',
+        buffers: [{
+          arrayStride: TRI_VERT_FLOATS * 4,
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'float32x3' },
+            { shaderLocation: 1, offset: 12, format: 'float32x3' },
+            { shaderLocation: 2, offset: 24, format: 'float32x4' },
+            { shaderLocation: 3, offset: 40, format: 'float32x2' },
+          ],
+        }],
+      },
+      fragment: {
+        module: modTriRen, entryPoint: 'fsTriScore',
+        targets: [{ format: 'rgba16float' }, { format: 'rgba32float' }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modTriRen, entryPoint: 'vsSky' },
+      fragment: { module: modTriRen, entryPoint: 'fsSky', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modTriRen, entryPoint: 'vsSky' },
+      fragment: {
+        module: modTriRen, entryPoint: 'fsSkyScore',
+        targets: [{ format: 'rgba16float' }, { format: 'rgba32float' }],
+      },
+      primitive: { topology: 'triangle-list' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
+    }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modExact, entryPoint: 'csExactRef' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modScore, entryPoint: 'csScore' } }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modBlit, entryPoint: 'vsBlit' },
+      fragment: { module: modBlit, entryPoint: 'fsBlit', targets: [{ format: presentFmt }] },
+      primitive: { topology: 'triangle-list' },
+    }),
+  ]);
+
+  // Shared GPU Resources (separate uniform buffers per pass family so multi-pass single-encoder frames like Split never clobber uniforms!)
+  const CAM_U_FLOATS = 23 * 4;
+  const pktUBuf  = device.createBuffer({ size: CAM_U_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const triUBuf  = device.createBuffer({ size: CAM_U_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const blitUBuf = device.createBuffer({ size: CAM_U_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const camUArr  = new Float32Array(CAM_U_FLOATS);
+
+  const SH_RES = 2048;
+  const shadowTex = device.createTexture({
+    size: [SH_RES, SH_RES], format: 'depth32float',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const shadowView = shadowTex.createView();
+  const shadowSmp = device.createSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' });
+
+  // Packet Transient Tile Buffers (sized for largest packet tier & 1080p)
+  const maxPkts = Math.max(...pktGpu.map(p => p.count));
+  const evalStride = hasF16 ? 48 : 80; // ProjEval: 16 + 4*8 = 48B (f16) or 80B (f32)
+  const auxStride = 48;                // ProjAux: 3*16 = 48B
+  const MAX_TILES = 256 * 160;         // 40960 tiles (covers up to 4096x2560)
+  const MAX_TILE_REFS = 8_000_000;     // 32 MB safe ceiling
+
+  const projEvalBuf   = device.createBuffer({ size: maxPkts * evalStride, usage: GPUBufferUsage.STORAGE });
+  const projAuxBuf    = device.createBuffer({ size: maxPkts * auxStride,  usage: GPUBufferUsage.STORAGE });
+  const projBoundsBuf = device.createBuffer({ size: maxPkts * 16,         usage: GPUBufferUsage.STORAGE });
+  const visCountBuf   = device.createBuffer({ size: 16,                   usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const tileCountsBuf = device.createBuffer({ size: MAX_TILES * 4,        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const tileOffsetsBuf= device.createBuffer({ size: MAX_TILES * 8,        usage: GPUBufferUsage.STORAGE });
+  const tileCursorsBuf= device.createBuffer({ size: MAX_TILES * 4,        usage: GPUBufferUsage.STORAGE });
+  const tileRefsBuf   = device.createBuffer({ size: MAX_TILE_REFS * 4,    usage: GPUBufferUsage.STORAGE });
+
+  // Score Readback Buffers
+  const tileScoreBytes = MAX_TILES * 64;
+  const tileScoreBuf = device.createBuffer({ size: tileScoreBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const tileScoreRead = device.createBuffer({ size: tileScoreBytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const normHistBuf = device.createBuffer({ size: 2048 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+  const normHistRead = device.createBuffer({ size: 2048 * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const zeroHist = new Uint32Array(2048);
+
+  // Timestamp Query Set (12 timestamps = 6 pass pairs: shadow, proj/scan/bin, resolve/raster, blit)
+  const tsSet = hasTs ? device.createQuerySet({ type: 'timestamp', count: 12 }) : null;
+  const tsResolve = hasTs ? device.createBuffer({ size: 12 * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) : null;
+  const tsRead = hasTs ? device.createBuffer({ size: 12 * 8, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : null;
+
+  // Screen-sized render targets
+  let curW = 0, curH = 0;
+  let colorTexA, colorTexB, refColorTex, candGeomTex, refGeomTex, triDepthTex;
+  let bgExact, bgScore, bgResolveA, bgResolveB, bgBlitCache = null;
+
+  function ensureScreen(w, h) {
+    if (w === curW && h === curH) return;
+    curW = w; curH = h;
+    canvas.width = w; canvas.height = h;
+    for (const t of [colorTexA, colorTexB, refColorTex, candGeomTex, refGeomTex, triDepthTex]) {
+      if (t) t.destroy();
+    }
+    const mkCol = () => device.createTexture({
+      size: [w, h], format: 'rgba16float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const mkGeom = () => device.createTexture({
+      size: [w, h], format: 'rgba32float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    colorTexA   = mkCol();
+    colorTexB   = mkCol();
+    refColorTex = mkCol();
+    candGeomTex = mkGeom();
+    refGeomTex  = mkGeom();
+    triDepthTex = device.createTexture({
+      size: [w, h], format: 'depth32float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+
+    bgExact = device.createBindGroup({
+      layout: pipeExact.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: triUBuf } },
+        { binding: 1, resource: { buffer: toriBuf } },
+        { binding: 2, resource: { buffer: colsBuf } },
+        { binding: 3, resource: { buffer: knotTblBuf } },
+        { binding: 4, resource: refColorTex.createView() },
+        { binding: 5, resource: refGeomTex.createView() },
+      ],
+    });
+    bgScore = device.createBindGroup({
+      layout: pipeScore.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: triUBuf } },
+        { binding: 1, resource: refColorTex.createView() },
+        { binding: 2, resource: refGeomTex.createView() },
+        { binding: 3, resource: colorTexA.createView() },
+        { binding: 4, resource: candGeomTex.createView() },
+        { binding: 5, resource: { buffer: tileScoreBuf } },
+        { binding: 6, resource: { buffer: normHistBuf } },
+      ],
+    });
+    bgBlitCache = {
+      singleA: device.createBindGroup({
+        layout: pipeBlit.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: blitUBuf } },
+          { binding: 1, resource: colorTexA.createView() },
+          { binding: 2, resource: colorTexB.createView() },
+          { binding: 3, resource: refGeomTex.createView() },
+          { binding: 4, resource: candGeomTex.createView() },
+        ],
+      }),
+      singleRef: device.createBindGroup({
+        layout: pipeBlit.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: blitUBuf } },
+          { binding: 1, resource: refColorTex.createView() },
+          { binding: 2, resource: colorTexB.createView() },
+          { binding: 3, resource: refGeomTex.createView() },
+          { binding: 4, resource: candGeomTex.createView() },
+        ],
+      }),
+    };
+    const mkResBG = (outTex) => device.createBindGroup({
+      layout: pipePktRes.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: pktUBuf } },
+        { binding: 1, resource: { buffer: projEvalBuf } },
+        { binding: 2, resource: { buffer: projAuxBuf } },
+        { binding: 3, resource: { buffer: tileOffsetsBuf } },
+        { binding: 4, resource: { buffer: tileRefsBuf } },
+        { binding: 5, resource: shadowView },
+        { binding: 6, resource: shadowSmp },
+        { binding: 7, resource: outTex.createView() },
+        { binding: 8, resource: candGeomTex.createView() },
+      ],
+    });
+    bgResolveA = mkResBG(colorTexA);
+    bgResolveB = mkResBG(colorTexB);
+    refDirty = true;
+  }
+
+  // Static bind groups for packet & triangle passes
+  const bgPktSh = pktGpu.map(p => device.createBindGroup({
+    layout: pipePktSh.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: pktUBuf } },
+      { binding: 1, resource: { buffer: p.buf } },
+    ],
+  }));
+  const bgPktProj = pktGpu.map(p => device.createBindGroup({
+    layout: pipePktProj.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: pktUBuf } },
+      { binding: 1, resource: { buffer: p.buf } },
+      { binding: 2, resource: { buffer: projEvalBuf } },
+      { binding: 3, resource: { buffer: projAuxBuf } },
+      { binding: 4, resource: { buffer: projBoundsBuf } },
+      { binding: 5, resource: { buffer: visCountBuf } },
+      { binding: 6, resource: { buffer: tileCountsBuf } },
+    ],
+  }));
+  const bgPktScan = device.createBindGroup({
+    layout: pipePktScan.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: pktUBuf } },
+      { binding: 1, resource: { buffer: tileCountsBuf } },
+      { binding: 2, resource: { buffer: tileOffsetsBuf } },
+      { binding: 3, resource: { buffer: tileCursorsBuf } },
+    ],
+  });
+  const bgPktBin = device.createBindGroup({
+    layout: pipePktBin.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: pktUBuf } },
+      { binding: 1, resource: { buffer: projBoundsBuf } },
+      { binding: 2, resource: { buffer: visCountBuf } },
+      { binding: 3, resource: { buffer: tileCursorsBuf } },
+      { binding: 4, resource: { buffer: tileRefsBuf } },
+    ],
+  });
+  const bgTriSh = device.createBindGroup({
+    layout: pipeTriSh.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: triUBuf } }],
+  });
+  const bgTriRen = device.createBindGroup({
+    layout: pipeTriMain.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: triUBuf } },
+      { binding: 1, resource: shadowView },
+      { binding: 2, resource: shadowSmp },
+    ],
+  });
+  const bgTriScoreRen = device.createBindGroup({
+    layout: pipeTriScore.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: triUBuf } },
+      { binding: 1, resource: shadowView },
+      { binding: 2, resource: shadowSmp },
+    ],
+  });
+  const bgSkyMain = device.createBindGroup({
+    layout: pipeSkyMain.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: triUBuf } }],
+  });
+  const bgSkyScore = device.createBindGroup({
+    layout: pipeSkyScore.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: triUBuf } }],
+  });
+
+  function writeCamUniforms(targetBuf, w, h, { curvedOn = true, writeGeom = false, nPkts = 0, blitParam = 0.0 }) {
+    const b = camBasis();
+    const aspect = w / h;
+    const tanY = Math.tan(b.fovY * 0.5), tanX = tanY * aspect;
+    const tilesX = (w + 15) >> 4, tilesY = (h + 15) >> 4;
+    const vp = perspectiveVP(b, aspect, 0.08, 60.0);
+    const sf = getSunFrame();
+    const shadowOn = $('shadowsOn').checked ? 1.0 : 0.0;
+
+    camUArr.set([
+      b.pos[0], b.pos[1], b.pos[2], tanX,
+      b.right[0], b.right[1], b.right[2], tanY,
+      b.up[0], b.up[1], b.up[2], 0.08,
+      b.fwd[0], b.fwd[1], b.fwd[2], 60.0,
+      w, h, tilesX, tilesY,
+      curvedOn ? 1.0 : 0.0, 1.38, 2.75, writeGeom ? 1.0 : 0.0,
+      nPkts, MAX_TILE_REFS, SCENE.tori.length, SCENE.cols.length,
+      sf.sunDir[0], sf.sunDir[1], sf.sunDir[2], 2.75,
+      1.0, 0.94, 0.84, 0.0014,
+      sf.shOrigin[0], sf.shOrigin[1], sf.shOrigin[2], sf.halfE,
+      sf.shRight[0], sf.shRight[1], sf.shRight[2], sf.depthSpan,
+      sf.shUp[0], sf.shUp[1], sf.shUp[2], SH_RES,
+      sf.shFwd[0], sf.shFwd[1], sf.shFwd[2], 1.08,
+      vp[0], vp[1], vp[2], vp[3],
+      vp[4], vp[5], vp[6], vp[7],
+      vp[8], vp[9], vp[10], vp[11],
+      vp[12], vp[13], vp[14], vp[15],
+      sf.shVp[0], sf.shVp[1], sf.shVp[2], sf.shVp[3],
+      sf.shVp[4], sf.shVp[5], sf.shVp[6], sf.shVp[7],
+      sf.shVp[8], sf.shVp[9], sf.shVp[10], sf.shVp[11],
+      sf.shVp[12], sf.shVp[13], sf.shVp[14], sf.shVp[15],
+      KNOT.R0, KNOT.R1, KNOT.YS, KNOT.Y0,
+      KNOT.rTube, KNOT.bRad, shadowOn, blitParam,
+    ]);
+    device.queue.writeBuffer(targetBuf, 0, camUArr);
+  }
+
+  function tsWrites(timed, idx) {
+    return (timed && hasTs) ? { querySet: tsSet, beginningOfPassWriteIndex: idx * 2, endOfPassWriteIndex: idx * 2 + 1 } : undefined;
+  }
+
+  // Encode a single packet tier render into outTex (+ optional candGeomTex)
+  function encodePackets(enc, tierIdx, w, h, outTex, writeGeom, timed) {
+    const tier = pktGpu[tierIdx];
+    const tilesX = (w + 15) >> 4, tilesY = (h + 15) >> 4;
+    const nTiles = tilesX * tilesY;
+    writeCamUniforms(pktUBuf, w, h, { curvedOn: tier.curved, writeGeom, nPkts: tier.count, blitParam: 0.0 });
+    enc.clearBuffer(visCountBuf, 0, 16);
+    enc.clearBuffer(tileCountsBuf, 0, nTiles * 4);
+
+    // Pass 0: 2048^2 Packet Shadow Map
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        timestampWrites: tsWrites(timed, 0),
+      });
+      if ($('shadowsOn').checked) {
+        rp.setPipeline(pipePktSh);
+        rp.setBindGroup(0, bgPktSh[tierIdx]);
+        rp.draw(6, tier.count);
+      }
+      rp.end();
+    }
+    // Pass 1: Project + Scan + Bin (timed together as binMs)
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsWrites(timed, 1) });
+      cp.setPipeline(pipePktProj);
+      cp.setBindGroup(0, bgPktProj[tierIdx]);
+      cp.dispatchWorkgroups((tier.count + 63) >> 6);
+
+      cp.setPipeline(pipePktScan);
+      cp.setBindGroup(0, bgPktScan);
+      cp.dispatchWorkgroups(1);
+
+      cp.setPipeline(pipePktBin);
+      cp.setBindGroup(0, bgPktBin);
+      cp.dispatchWorkgroups((tier.count + 63) >> 6);
+      cp.end();
+    }
+    // Pass 2: 16x16 Tile Compute Resolve (timed as resolveMs)
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsWrites(timed, 2) });
+      cp.setPipeline(pipePktRes);
+      cp.setBindGroup(0, outTex === colorTexA ? bgResolveA : bgResolveB);
+      cp.dispatchWorkgroups(tilesX, tilesY);
+      cp.end();
+    }
+  }
+
+  // Encode a single triangle tier render into outTex (+ optional candGeomTex)
+  function encodeTriangles(enc, triIdx, w, h, outTex, writeGeom, timed) {
+    const tier = triGpu[triIdx];
+    writeCamUniforms(triUBuf, w, h, { curvedOn: false, writeGeom, nPkts: 0, blitParam: 0.0 });
+
+    // Pass 0: 2048^2 Triangle Shadow Map
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        timestampWrites: tsWrites(timed, 0),
+      });
+      if ($('shadowsOn').checked) {
+        rp.setPipeline(pipeTriSh);
+        rp.setBindGroup(0, bgTriSh);
+        rp.setVertexBuffer(0, tier.vBuf);
+        rp.setIndexBuffer(tier.iBuf, 'uint32');
+        rp.drawIndexed(tier.iData.length);
+      }
+      rp.end();
+    }
+    // Pass 2: Hardware Triangle Rasterization (sky + indexed triangles; slot 1 unused so binMs = 0)
+    {
+      const colorAttachments = writeGeom
+        ? [
+            { view: outTex.createView(), clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' },
+            { view: candGeomTex.createView(), clearValue: [0, 0, 0, -1], loadOp: 'clear', storeOp: 'store' },
+          ]
+        : [{ view: outTex.createView(), clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' }];
+      const rp = enc.beginRenderPass({
+        colorAttachments,
+        depthStencilAttachment: { view: triDepthTex.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        timestampWrites: tsWrites(timed, 2),
+      });
+      rp.setPipeline(writeGeom ? pipeSkyScore : pipeSkyMain);
+      rp.setBindGroup(0, writeGeom ? bgSkyScore : bgSkyMain);
+      rp.draw(3);
+
+      rp.setPipeline(writeGeom ? pipeTriScore : pipeTriMain);
+      rp.setBindGroup(0, writeGeom ? bgTriScoreRen : bgTriRen);
+      rp.setVertexBuffer(0, tier.vBuf);
+      rp.setIndexBuffer(tier.iBuf, 'uint32');
+      rp.drawIndexed(tier.iData.length);
+      rp.end();
+    }
+  }
+
+  function encodeExactRef(w, h) {
+    writeCamUniforms(triUBuf, w, h, { curvedOn: false, writeGeom: true, nPkts: 0, blitParam: 0.0 });
+    const enc = device.createCommandEncoder();
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pipeExact);
+    cp.setBindGroup(0, bgExact);
+    cp.dispatchWorkgroups((w + 7) >> 3, (h + 7) >> 3);
+    cp.end();
+    device.queue.submit([enc.finish()]);
+  }
+
+  function encodeBlitToCanvas(enc, bg, blitParam, w, h, timed) {
+    writeCamUniforms(blitUBuf, w, h, { curvedOn: false, writeGeom: false, nPkts: 0, blitParam });
+    const rp = enc.beginRenderPass({
+      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+      timestampWrites: tsWrites(timed, 3),
+    });
+    rp.setPipeline(pipeBlit);
+    rp.setBindGroup(0, bg);
+    rp.draw(3);
+    rp.end();
+  }
+
+  // Exact Pixel-for-Pixel Scoring Against SHADER_EXACT_REF
+  async function scoreMethodAgainstRef(methodIdx, w, h, reuseRef = false) {
+    ensureScreen(w, h);
+    if (!reuseRef) {
+      encodeExactRef(w, h);
+      await device.queue.onSubmittedWorkDone();
+    }
+    const enc = device.createCommandEncoder();
+    if (methodIdx <= 3) {
+      encodePackets(enc, methodIdx, w, h, colorTexA, true, false);
+    } else {
+      encodeTriangles(enc, methodIdx - 4, w, h, colorTexA, true, false);
+    }
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+
+    const tilesX = (w + 15) >> 4, tilesY = (h + 15) >> 4, nTiles = tilesX * tilesY;
+    device.queue.writeBuffer(normHistBuf, 0, zeroHist);
+    writeCamUniforms(triUBuf, w, h, { curvedOn: false, writeGeom: false, nPkts: 0, blitParam: 0.0 });
+
+    const sEnc = device.createCommandEncoder();
+    const cp = sEnc.beginComputePass();
+    cp.setPipeline(pipeScore);
+    cp.setBindGroup(0, bgScore);
+    cp.dispatchWorkgroups(tilesX, tilesY);
+    cp.end();
+    sEnc.copyBufferToBuffer(tileScoreBuf, 0, tileScoreRead, 0, nTiles * 64);
+    sEnc.copyBufferToBuffer(normHistBuf, 0, normHistRead, 0, 2048 * 4);
+    device.queue.submit([sEnc.finish()]);
+
+    await tileScoreRead.mapAsync(GPUMapMode.READ, 0, nTiles * 64);
+    const rawBuf = tileScoreRead.getMappedRange(0, nTiles * 64).slice(0);
+    tileScoreRead.unmap();
+    await normHistRead.mapAsync(GPUMapMode.READ, 0, 2048 * 4);
+    const histArr = new Uint32Array(normHistRead.getMappedRange(0, 2048 * 4).slice(0));
+    normHistRead.unmap();
+
+    const u32v = new Uint32Array(rawBuf);
+    const f32v = new Float32Array(rawBuf);
+    let refHits = 0, bothHits = 0, holes = 0, overhang = 0, bgJump = 0, matched = 0, totalPx = 0;
+    let sumDepthSqM = 0, sumDepthSqA = 0, sumNormM = 0, sumNormA = 0, sumRgbSq = 0;
+    for (let i = 0; i < nTiles; i++) {
+      const o = i * 16;
+      refHits  += u32v[o + 0];
+      bothHits += u32v[o + 1];
+      holes    += u32v[o + 2];
+      overhang += u32v[o + 3];
+      bgJump   += u32v[o + 4];
+      matched  += u32v[o + 5];
+      totalPx  += u32v[o + 6];
+      sumDepthSqM += f32v[o + 8];
+      sumDepthSqA += f32v[o + 9];
+      sumNormM    += f32v[o + 10];
+      sumNormA    += f32v[o + 11];
+      sumRgbSq    += f32v[o + 12];
+    }
+
+    // Exact p95 normal angular error from 2048-bin histogram
+    const target95 = Math.floor(matched * 0.95);
+    let acc = 0, p95Bin = 0;
+    for (let b = 0; b < 2048; b++) {
+      acc += histArr[b];
+      if (acc >= target95) { p95Bin = b; break; }
+    }
+    const normalP95Deg = +((p95Bin + 0.5) * (90.0 / 2047.0)).toFixed(3);
+    const rgbRmse = Math.sqrt(sumRgbSq / Math.max(totalPx, 1));
+    const psnrDb = rgbRmse > 1e-7 ? +(20 * Math.log10(1 / rgbRmse)).toFixed(2) : 99.9;
+
+    return {
+      holesPct:       +(100 * holes / Math.max(totalPx, 1)).toFixed(4),
+      overhangPct:    +(100 * overhang / Math.max(totalPx, 1)).toFixed(4),
+      bgJumpPct:      +(100 * bgJump / Math.max(totalPx, 1)).toFixed(4),
+      silMismatchPct: +(100 * (holes + overhang + bgJump) / Math.max(totalPx, 1)).toFixed(4),
+      depthRmsMm:     +(Math.sqrt(sumDepthSqM / Math.max(matched, 1)) * 1000).toFixed(3),
+      depthRmsAllMm:  +(Math.sqrt(sumDepthSqA / Math.max(bothHits, 1)) * 1000).toFixed(2),
+      normalMeanDeg:  +(sumNormM / Math.max(matched, 1)).toFixed(3),
+      normalP95Deg,
+      rgbRmse:        +rgbRmse.toFixed(5),
+      psnrDb,
+    };
+  }
+
+  // GPU Timestamp Timing for a Single Method at (w, h)
+  async function timeMethod(methodIdx, w, h, nFrames = 20) {
+    ensureScreen(w, h);
+    const runOne = (timed) => {
+      const enc = device.createCommandEncoder();
+      if (methodIdx <= 3) {
+        encodePackets(enc, methodIdx, w, h, colorTexA, false, timed);
+      } else {
+        encodeTriangles(enc, methodIdx - 4, w, h, colorTexA, false, timed);
+      }
+      if (timed && hasTs) {
+        enc.resolveQuerySet(tsSet, 0, 6, tsResolve, 0);
+        enc.copyBufferToBuffer(tsResolve, 0, tsRead, 0, 6 * 8);
+      }
+      device.queue.submit([enc.finish()]);
+    };
+
+    for (let i = 0; i < 4; i++) runOne(false);
+    await device.queue.onSubmittedWorkDone();
+
+    const shArr = [], binArr = [], resArr = [], totArr = [];
+    for (let i = 0; i < nFrames; i++) {
+      runOne(true);
+      if (hasTs) {
+        await tsRead.mapAsync(GPUMapMode.READ, 0, 6 * 8);
+        const q = new BigInt64Array(tsRead.getMappedRange(0, 6 * 8).slice(0));
+        tsRead.unmap();
+        const ms = k => Math.max(0, Number(q[k * 2 + 1] - q[k * 2]) * 1e-6);
+        const sh = ms(0), bin = methodIdx <= 3 ? ms(1) : 0, res = ms(2);
+        shArr.push(sh); binArr.push(bin); resArr.push(res); totArr.push(sh + bin + res);
+      } else {
+        await device.queue.onSubmittedWorkDone();
+      }
+    }
+    const med = a => { const s = [...a].sort((x, y) => x - y); return +(s[s.length >> 1] || 0).toFixed(3); };
+    return {
+      shadowMs: med(shArr),
+      binMs:    med(binArr),
+      resolveOrRasterMs: med(resArr),
+      totalMs:  med(totArr),
+    };
+  }
+
+  const METHODS = [
+    { idx: 0, key: 'curvedAniso_med', kind: 'packet', prims: pktGpu[0].count, vramMB: +((pktGpu[0].vramBytes + pktGpu[0].count * (evalStride + auxStride + 16)) / 1e6).toFixed(2), buildMs: pktGpu[0].buildMs },
+    { idx: 1, key: 'curvedAniso_low', kind: 'packet', prims: pktGpu[1].count, vramMB: +((pktGpu[1].vramBytes + pktGpu[1].count * (evalStride + auxStride + 16)) / 1e6).toFixed(2), buildMs: pktGpu[1].buildMs },
+    { idx: 2, key: 'flatIso_30k',     kind: 'packet', prims: pktGpu[2].count, vramMB: +((pktGpu[2].vramBytes + pktGpu[2].count * (evalStride + auxStride + 16)) / 1e6).toFixed(2), buildMs: pktGpu[2].buildMs },
+    { idx: 3, key: 'flatIso_150k',    kind: 'packet', prims: pktGpu[3].count, vramMB: +((pktGpu[3].vramBytes + pktGpu[3].count * (evalStride + auxStride + 16)) / 1e6).toFixed(2), buildMs: pktGpu[3].buildMs },
+    { idx: 4, key: 'tri_50k',         kind: 'tri',    prims: triGpu[0].triCount, vramMB: +(triGpu[0].vramBytes / 1e6).toFixed(2), buildMs: triGpu[0].buildMs },
+    { idx: 5, key: 'tri_250k',        kind: 'tri',    prims: triGpu[1].triCount, vramMB: +(triGpu[1].vramBytes / 1e6).toFixed(2), buildMs: triGpu[1].buildMs },
+    { idx: 6, key: 'tri_1M',          kind: 'tri',    prims: triGpu[2].triCount, vramMB: +(triGpu[2].vramBytes / 1e6).toFixed(2), buildMs: triGpu[2].buildMs },
+  ];
+
+  // Full 3-Round Interleaved Benchmark (?bench=1)
+  async function runFullBenchmark() {
+    pausedLoop = true;
+    const outEl = $('benchOut');
+    outEl.style.display = 'block';
+    outEl.dataset.done = '0';
+    const nRounds = qs.get('quick') === '1' ? 1 : 3;
+    const nFrames = qs.get('quick') === '1' ? 10 : 20;
+    outEl.textContent = `Running Bet 3 Curved Anisotropic Wave Packets Benchmark (${nRounds} interleaved rounds, 800p & 1080p, Overview + Silhouette Close-Up)…`;
+
+    const prevPreset = $('preset').value;
+    try {
+      const benchCamera = async (camName) => {
+        lookAtPreset(camName);
+        outEl.textContent += `\n[${camName}] Rendering Exact Analytical Ground Truth (1280×800)…`;
+        ensureScreen(1280, 800);
+        encodeExactRef(1280, 800);
+        await device.queue.onSubmittedWorkDone();
+
+        const accuracy = {};
+        for (const m of METHODS) {
+          outEl.textContent += `\n[${camName}] Scoring ${m.key} vs Exact Analytical Ref…`;
+          accuracy[m.key] = await scoreMethodAgainstRef(m.idx, 1280, 800, true);
+        }
+
+        const rounds800 = {}, rounds1080 = {};
+        for (const m of METHODS) { rounds800[m.key] = []; rounds1080[m.key] = []; }
+        for (let r = 0; r < nRounds; r++) {
+          outEl.textContent += `\n[${camName}] Timing interleaved round ${r + 1}/${nRounds}…`;
+          for (const m of METHODS) {
+            rounds800[m.key].push(await timeMethod(m.idx, 1280, 800, nFrames));
+            rounds1080[m.key].push(await timeMethod(m.idx, 1920, 1080, nFrames));
+          }
+        }
+
+        const med = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+        const summarize = (rndMap) => {
+          const res = {};
+          for (const m of METHODS) {
+            const arr = rndMap[m.key];
+            const tots = arr.map(x => x.totalMs);
+            res[m.key] = {
+              totalMs: med(tots),
+              spreadMs: +(Math.max(...tots) - Math.min(...tots)).toFixed(3),
+              roundsMs: tots,
+              shadowMs: med(arr.map(x => x.shadowMs)),
+              binMs: med(arr.map(x => x.binMs)),
+              resolveOrRasterMs: med(arr.map(x => x.resolveOrRasterMs)),
+            };
+          }
+          return res;
+        };
+
+        return {
+          accuracy800p: accuracy,
+          timing800p: summarize(rounds800),
+          timing1080p: summarize(rounds1080),
+        };
+      };
+
+      const overview = await benchCamera('overview');
+      const closeup = await benchCamera('closeup');
+
+      const report = {
+        bet: 'Bet 3: Curved Anisotropic Principal-Curvature Wave Packets (Principal-Frame Weingarten B Tensor) vs Flat Isotropic Wave Packets vs Tessellated Triangles',
+        features: { timestampQuery: hasTs, shaderF16: hasF16 },
+        rounds: nRounds,
+        primitives: Object.fromEntries(METHODS.map(m => [m.key, { kind: m.kind, count: m.prims, vramMB: m.vramMB, buildMs: m.buildMs }])),
+        overview,
+        closeup,
+      };
+
+      // Pretty summary table + full JSON
+      const fmtCam = (title, c) => {
+        const lines = [
+          `\n=== ${title} (1280×800 Pixel-for-Pixel vs Exact Analytical Ref | GPU ms @ 800p / 1080p) ===`,
+          'Method             Prims    VRAM   SilMis%  DepthMM  NormAvg  NormP95  RGB_RMSE  800p_ms  1080p_ms',
+        ];
+        for (const m of METHODS) {
+          const a = c.accuracy800p[m.key];
+          const t8 = c.timing800p[m.key];
+          const t1 = c.timing1080p[m.key];
+          lines.push(
+            `${m.key.padEnd(17)} ${String(m.prims).padStart(7)} ${(m.vramMB.toFixed(1) + 'M').padStart(7)}` +
+            ` ${a.silMismatchPct.toFixed(3).padStart(8)} ${a.depthRmsMm.toFixed(2).padStart(8)}` +
+            ` ${a.normalMeanDeg.toFixed(3).padStart(8)} ${a.normalP95Deg.toFixed(2).padStart(8)}` +
+            ` ${a.rgbRmse.toFixed(4).padStart(9)} ${t8.totalMs.toFixed(2).padStart(8)} ${t1.totalMs.toFixed(2).padStart(9)}`
+          );
+        }
+        return lines.join('\n');
+      };
+
+      const text = fmtCam('OVERVIEW (Curved Rotunda + Torus Knot)', overview) +
+                   fmtCam('SILHOUETTE CLOSE-UP (Torus Knot + Nested Rings)', closeup) +
+                   '\n\n' + JSON.stringify(report, null, 2);
+      outEl.textContent = text;
+      outEl.dataset.done = '1';
+      window.__curvedAnisoBench = report;
+      console.log('CURVED_ANISO_BENCH:', JSON.stringify(report));
+      return report;
+    } catch (err) {
+      outEl.textContent = 'Benchmark error: ' + (err.stack || String(err));
+      outEl.dataset.done = 'error';
+      throw err;
+    } finally {
+      lookAtPreset(prevPreset);
+      refDirty = true;
+      pausedLoop = false;
+    }
+  }
+
+  // Interactive Controls
+  let pausedLoop = false, refDirty = true;
+  let dragging = false, lx = 0, ly = 0;
+  const keys = new Set();
+
+  canvas.addEventListener('pointerdown', e => {
+    dragging = true; lx = e.clientX; ly = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    cam.yaw += (e.clientX - lx) * 0.0045;
+    cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch - (e.clientY - ly) * 0.0045));
+    lx = e.clientX; ly = e.clientY;
+    refDirty = true;
+  });
+  canvas.addEventListener('wheel', e => {
+    const b = camBasis(), s = -e.deltaY * 0.0035;
+    cam.pos[0] += b.fwd[0] * s; cam.pos[1] += b.fwd[1] * s; cam.pos[2] += b.fwd[2] * s;
+    refDirty = true;
+  }, { passive: true });
+
+  window.addEventListener('keydown', e => {
+    keys.add(e.code);
+    if (e.key >= '1' && e.key <= '9') { $('mode').value = String(+e.key - 1); refDirty = true; }
+    else if (e.key === '0') { $('mode').value = '9'; refDirty = true; }
+  });
+  window.addEventListener('keyup', e => keys.delete(e.code));
+
+  $('preset').addEventListener('change', e => { lookAtPreset(e.target.value); refDirty = true; });
+  $('mode').addEventListener('change', () => { refDirty = true; });
+  $('hmTarget').addEventListener('change', () => { refDirty = true; });
+  $('splitX').addEventListener('input', e => { $('splitXV').textContent = Math.round(+e.target.value * 100) + '%'; });
+  $('sunElev').addEventListener('input', e => { $('sunElevV').textContent = e.target.value + '°'; refDirty = true; });
+  $('sunAzim').addEventListener('input', e => { $('sunAzimV').textContent = e.target.value + '°'; refDirty = true; });
+  $('shadowsOn').addEventListener('change', () => { refDirty = true; });
+  $('benchBtn').addEventListener('click', () => runFullBenchmark());
+  $('scoreBtn').addEventListener('click', async () => {
+    const mVal = +$('mode').value;
+    const mIdx = mVal <= 6 ? mVal : +$('hmTarget').value;
+    pausedLoop = true;
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = `Scoring ${METHODS[mIdx].key} at 1280×800 against Exact Analytical Ref…`;
+    try {
+      const sc = await scoreMethodAgainstRef(mIdx, 1280, 800, false);
+      const tm = await timeMethod(mIdx, 1280, 800, 12);
+      $('benchOut').textContent = JSON.stringify({ method: METHODS[mIdx], accuracy800p: sc, timing800p: tm }, null, 2);
+    } finally {
+      pausedLoop = false;
+      refDirty = true;
+    }
+  });
+
+  window.curvedAniso = {
+    ready: true,
+    methods: METHODS,
+    runFullBenchmark,
+    scoreMethodAgainstRef,
+    timeMethod,
+    setMode: m => { $('mode').value = String(m); refDirty = true; },
+    setPreset: p => { lookAtPreset(p); refDirty = true; },
+  };
+
+  let lastMs = performance.now(), fpsAcc = 0, fpsCnt = 0, fpsDisp = 0, frameIdx = 0;
+
+  function renderInteractiveFrame(w, h) {
+    ensureScreen(w, h);
+    const mode = +$('mode').value;
+    $('splitBadge').style.display = mode === 8 ? 'block' : 'none';
+
+    if ((mode === 7 || mode === 9) && refDirty) {
+      encodeExactRef(w, h);
+      refDirty = false;
+    }
+
+    const enc = device.createCommandEncoder();
+    if (mode <= 3) {
+      encodePackets(enc, mode, w, h, colorTexA, false, false);
+      encodeBlitToCanvas(enc, bgBlitCache.singleA, 0.0, w, h, false);
+    } else if (mode <= 6) {
+      encodeTriangles(enc, mode - 4, w, h, colorTexA, false, false);
+      encodeBlitToCanvas(enc, bgBlitCache.singleA, 0.0, w, h, false);
+    } else if (mode === 7) {
+      encodeBlitToCanvas(enc, bgBlitCache.singleRef, 0.0, w, h, false);
+    } else if (mode === 8) {
+      // Split: Left = Curved Aniso Med (0), Right = Triangles 50k (triIdx 0)
+      encodePackets(enc, 0, w, h, colorTexA, false, false);
+      encodeTriangles(enc, 0, w, h, colorTexB, false, false);
+      const sx = Math.max(0.05, Math.min(0.95, +$('splitX').value));
+      encodeBlitToCanvas(enc, bgBlitCache.singleA, 1.0 + sx, w, h, false);
+    } else if (mode === 9) {
+      // Normal Error Heatmap vs Exact Analytical Ref
+      const hm = +$('hmTarget').value;
+      if (hm <= 3) encodePackets(enc, hm, w, h, colorTexA, true, false);
+      else encodeTriangles(enc, hm - 4, w, h, colorTexA, true, false);
+      encodeBlitToCanvas(enc, bgBlitCache.singleA, 2.0, w, h, false);
+    }
+    device.queue.submit([enc.finish()]);
+  }
+
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (pausedLoop) return;
+    const dt = Math.min((now - lastMs) * 0.001, 0.05);
+    lastMs = now;
+    fpsAcc += dt; fpsCnt++;
+    if (fpsAcc >= 0.5) { fpsDisp = Math.round(fpsCnt / fpsAcc); fpsAcc = 0; fpsCnt = 0; }
+
+    const spd = 3.8 * dt, b = camBasis();
+    let moved = false;
+    if (keys.has('KeyW')) { for (let i = 0; i < 3; i++) cam.pos[i] += b.fwd[i] * spd; moved = true; }
+    if (keys.has('KeyS')) { for (let i = 0; i < 3; i++) cam.pos[i] -= b.fwd[i] * spd; moved = true; }
+    if (keys.has('KeyD')) { for (let i = 0; i < 3; i++) cam.pos[i] += b.right[i] * spd; moved = true; }
+    if (keys.has('KeyA')) { for (let i = 0; i < 3; i++) cam.pos[i] -= b.right[i] * spd; moved = true; }
+    if (keys.has('KeyE')) { cam.pos[1] += spd; moved = true; }
+    if (keys.has('KeyQ')) { cam.pos[1] -= spd; moved = true; }
+    if (moved) refDirty = true;
+
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    const w = Math.max(64, Math.min(2560, Math.floor(innerWidth * dpr)));
+    const h = Math.max(64, Math.min(1440, Math.floor(innerHeight * dpr)));
+    renderInteractiveFrame(w, h);
+
+    if (frameIdx % 15 === 0) {
+      const mLabel = $('mode').options[$('mode').selectedIndex].text;
+      setStatus(
+        `${mLabel} · ${fpsDisp} FPS (${w}×${h}, f16:${hasF16 ? 'on' : 'off'})\n` +
+        `Curved Aniso: ${pktGpu[1].count.toLocaleString()} (low) / ${pktGpu[0].count.toLocaleString()} (med)\n` +
+        `Flat Iso: ${pktGpu[2].count.toLocaleString()} / ${pktGpu[3].count.toLocaleString()}\n` +
+        `Triangles: ${triGpu[0].triCount.toLocaleString()} / ${triGpu[1].triCount.toLocaleString()} / ${triGpu[2].triCount.toLocaleString()}`
+      );
+    }
+    frameIdx++;
+  }
+
+  if (qs.get('bench') === '1') {
+    await runFullBenchmark();
+  }
+  requestAnimationFrame(loop);
+}
+
+start().catch(e => fail(e.stack || String(e)));
+</script>
+</body>
+</html>

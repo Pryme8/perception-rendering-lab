@@ -1,0 +1,2534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wall 1 · Sub-Pixel Geometric Complexity Benchmark: Hierarchical Pre-Filtered Wave Packets vs Triangles (WebGPU)</title>
+<style>
+  :root { color-scheme: dark; --ink:#ece8df; --dim:#9d9890; --line:#ffffff24; --hot:#e8b366; --ok:#74d680; --warn:#f2a65a; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#090b0f; color:var(--ink); font:13px/1.4 "Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+  canvas:active { cursor:grabbing; }
+  #panel {
+    position:fixed; left:14px; top:14px; width:356px; max-height:calc(100vh - 28px); overflow-y:auto;
+    background:#11141ce8; border:1px solid var(--line); border-radius:9px; padding:12px 14px;
+    display:grid; gap:7px; backdrop-filter:blur(8px); z-index:10;
+  }
+  label { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  label.check { justify-content:flex-start; }
+  select, button { font:inherit; color:inherit; background:#1f2430; border:1px solid var(--line); border-radius:6px; padding:5px 8px; cursor:pointer; }
+  select { flex:1; min-width:0; }
+  button:hover { background:#2a3142; }
+  .row { display:flex; gap:6px; }
+  .row button { flex:1; }
+  input[type=range] { flex:1; accent-color:var(--hot); }
+  input[type=checkbox] { accent-color:var(--hot); }
+  .val { width:48px; text-align:right; color:var(--hot); font-variant-numeric:tabular-nums; font-size:12px; }
+  .note { color:var(--warn); font-size:10.8px; line-height:1.35; border:1px solid #f2a65a40; background:#f2a65a12; border-radius:6px; padding:6px 8px; }
+  #stats { color:var(--dim); font-size:11.2px; font-variant-numeric:tabular-nums; white-space:pre-line; border-top:1px solid var(--line); padding-top:8px; }
+  #error { position:fixed; inset:0; display:none; place-content:center; padding:24px; text-align:center; background:#090b0f; color:#f88; font-size:15px; z-index:30; }
+  body.hideui #panel { display:none; }
+  #splitBadge {
+    display:none; position:fixed; bottom:14px; left:50%; transform:translateX(-50%);
+    background:#11141ce0; border:1px solid var(--line); border-radius:999px; padding:5px 14px;
+    font-size:12px; color:var(--ink); pointer-events:none; z-index:12;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <strong>Wall 1 · Sub-Pixel Complexity Benchmark</strong>
+  <div style="color:var(--dim);font-size:11px">
+    4-Level <b>Hierarchical Pre-Filtered Wave Packets</b> (Toksvig normal-variance + Beer-Lambert coverage) vs
+    <b>Raw Micro-Triangles</b>, <b>Fair 4-Level Tri LOD</b>, and <b>4× MSAA</b> on a <code>1M / 4M / 12M</code> sunlit alpine pine forest.
+  </div>
+  <div class="note">
+    Shared lighting, 2048² sun shadows, ACES HDR tonemap. Scored pixel-for-pixel &amp; 10-step temporal shimmer against <b>16× SSAA Ground Truth</b>.
+  </div>
+  <label>Renderer<select id="mode">
+    <option value="0" selected>Hierarchical Wave Packets (Pre-Filtered)</option>
+    <option value="1">Tri Raw 1× (Full Micro-Tris)</option>
+    <option value="2">Tri Raw 4× MSAA</option>
+    <option value="3">Tri LOD 1× (Fair 4-Level)</option>
+    <option value="4">Tri LOD 4× MSAA (Fair 4-Level)</option>
+    <option value="5">Flat Leaf Wave Packets (Ablation)</option>
+    <option value="6">Split: Hier WP | Tri Raw 1×</option>
+    <option value="7">Split: Hier WP | Tri LOD 4× MSAA</option>
+    <option value="8">LOD Level Heatmap (L0..L3)</option>
+    <option value="9">16× SSAA Ground Truth</option>
+  </select></label>
+  <label>Scene Scale<select id="scaleSel">
+    <option value="1M">1M Tris (1,000,000 exact)</option>
+    <option value="4M" selected>4M Tris (4,000,000 exact)</option>
+    <option value="12M">12M Tris (12,000,000 exact)</option>
+  </select></label>
+  <label>Camera<select id="preset">
+    <option value="valley" selected>Valley Vista (Heavy Sub-Pixel Distance)</option>
+    <option value="canopy">Canopy Mid (Sunlit Grove &amp; Meadow)</option>
+    <option value="closeup">Close-Up Needles (L0 Needles &amp; Grass)</option>
+  </select></label>
+  <label>LOD Cut (px)<input type="range" id="lodThresh" min="1.20" max="6.00" step="0.10" value="3.80"><span class="val" id="lodThreshV">3.80px</span></label>
+  <label>Split X<input type="range" id="splitX" min="0.05" max="0.95" step="0.01" value="0.50"><span class="val" id="splitXV">50%</span></label>
+  <label>Sun Elev<input type="range" id="sunElev" min="18" max="76" step="1" value="38"><span class="val" id="sunElevV">38°</span></label>
+  <label>Sun Azim<input type="range" id="sunAzim" min="-180" max="180" step="1" value="48"><span class="val" id="sunAzimV">48°</span></label>
+  <label class="check"><input type="checkbox" id="shadowsOn" checked>2048² Directional Sun Shadows</label>
+  <label class="check"><input type="checkbox" id="windOn">Subtle Alpine Wind Sway (Off in Bench)</label>
+  <div class="row">
+    <button id="scoreBtn">Score View vs 16× GT</button>
+    <button id="benchBtn">Run Full Bench</button>
+  </div>
+  <div style="color:var(--dim);font-size:10.5px">Drag: orbit/look · Scroll: zoom · WASD/QE: fly · 1–0: mode</div>
+  <div id="stats">Generating alpine micro-geometry, 4-level packet trees &amp; fair triangle LODs…</div>
+</div>
+<div id="splitBadge">Left: Hier WP · Right: Tri Raw 1×</div>
+<div id="error" role="alert"></div>
+<pre id="benchOut" style="display:none;position:fixed;right:12px;top:12px;max-width:64vw;max-height:calc(100vh - 24px);overflow:auto;margin:0;padding:10px 12px;background:#0e1118f2;border:1px solid #ffffff2a;border-radius:8px;color:#e8f0e8;font:11px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap;z-index:20"></pre>
+
+<script type="module">
+import {
+  SHADER_TRI_LOD_SELECT,
+  SHADER_TRI_SHADOW,
+  SHADER_TRI_RENDER,
+  SHADER_SKY_BG,
+  SHADER_WP_SHADOW,
+  SHADER_WP_INST_CUT,
+  SHADER_WP_NODE_CUT,
+  SHADER_WP_PREFIX,
+  SHADER_WP_BIN,
+  SHADER_WP_RESOLVE,
+  SHADER_ACCUM_SSAA,
+  SHADER_TONEMAP,
+  SHADER_SCORE,
+  SHADER_BLIT,
+} from './subpixel-wall-shaders.js';
+
+const $ = id => document.getElementById(id);
+const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; console.error(m); };
+const qs = new URLSearchParams(location.search);
+if (qs.get('hideui') === '1') document.body.classList.add('hideui');
+
+// ============================================================ Deterministic PRNG & Vector Math
+function makeRng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function pack4x8snorm(x, y, z, w) {
+  const b = v => (Math.round(clamp(v, -1, 1) * 127) & 0xFF);
+  return ((b(x)) | (b(y) << 8) | (b(z) << 16) | (b(w) << 24)) >>> 0;
+}
+function pack4x8unorm(x, y, z, w) {
+  const b = v => (Math.round(clamp(v, 0, 1) * 255) & 0xFF);
+  return ((b(x)) | (b(y) << 8) | (b(z) << 16) | (b(w) << 24)) >>> 0;
+}
+
+// ============================================================ Analytical Alpine Hillside Terrain
+const TERRAIN_X0 = -112, TERRAIN_X1 = 112;
+const TERRAIN_Z0 = -218, TERRAIN_Z1 = 36;
+const TERRAIN_NX = 10, TERRAIN_NZ = 10; // 100 terrain chunks x 16x10 quads x 2 tris = 32,000 exact tris!
+const CHUNK_QX = 16, CHUNK_QZ = 10;
+
+function terrainH(x, z) {
+  const valleyCenter = Math.sin(z * 0.022) * 11.0;
+  const dx = (x - valleyCenter) * 0.0155;
+  const sideRise = dx * dx * 18.5;
+  const farT = clamp((-z - 28.0) / 185.0, 0.0, 1.0);
+  const backSlope = farT * farT * 30.0 + farT * 6.0;
+  const undul =
+    Math.sin(x * 0.055 + 0.4) * Math.cos(z * 0.048 - 0.3) * 2.1 +
+    Math.sin(x * 0.13 - z * 0.09) * 0.65 +
+    Math.cos(x * 0.24 + z * 0.21) * 0.22;
+  return sideRise + backSlope + undul;
+}
+
+function terrainNormal(x, z) {
+  const e = 0.25;
+  const hx = (terrainH(x + e, z) - terrainH(x - e, z)) / (2 * e);
+  const hz = (terrainH(x, z + e) - terrainH(x, z - e)) / (2 * e);
+  return norm([-hx, 1.0, -hz]);
+}
+
+function terrainColor(x, y, z, ny) {
+  const rockMix = clamp((0.86 - ny) * 4.5 + (y - 24.0) * 0.03, 0, 1);
+  const meadowMix = 0.5 + 0.5 * Math.sin(x * 0.08 + z * 0.06);
+  const g0 = [0.09, 0.16, 0.045];
+  const g1 = [0.15, 0.21, 0.065];
+  const r0 = [0.22, 0.21, 0.19];
+  const mx = [
+    g0[0] * (1 - meadowMix) + g1[0] * meadowMix,
+    g0[1] * (1 - meadowMix) + g1[1] * meadowMix,
+    g0[2] * (1 - meadowMix) + g1[2] * meadowMix,
+  ];
+  return [
+    mx[0] * (1 - rockMix) + r0[0] * rockMix,
+    mx[1] * (1 - rockMix) + r0[1] * rockMix,
+    mx[2] * (1 - rockMix) + r0[2] * rockMix,
+  ];
+}
+
+// ============================================================ Camera Presets & Math
+const PRESETS = {
+  valley:  { pos: [0.0, 18.5, 22.0], target: [0.0, 11.2, -96.0], fovY: 0.96 },
+  canopy:  { pos: [-7.5, 9.8, 13.0], target: [1.5, 5.4, -36.0],  fovY: 0.92 },
+  closeup: { pos: [-3.4, 3.2, 11.8], target: [-1.1, 2.5, 3.2],   fovY: 0.88 },
+};
+const cam = { pos: [0, 18.5, 22], yaw: -Math.PI * 0.5, pitch: -0.06, fovY: 0.96 };
+function lookAtPreset(name) {
+  const p = PRESETS[name] || PRESETS.valley;
+  cam.pos = [...p.pos];
+  cam.fovY = p.fovY;
+  const d = norm(sub(p.target, p.pos));
+  cam.pitch = Math.asin(clamp(d[1], -0.99, 0.99));
+  cam.yaw = Math.atan2(d[2], d[0]);
+  $('preset').value = name;
+}
+lookAtPreset(qs.get('preset') || 'valley');
+if (qs.get('mode') !== null) $('mode').value = qs.get('mode');
+if (qs.get('scale') && ['1M', '4M', '12M'].includes(qs.get('scale'))) $('scaleSel').value = qs.get('scale');
+
+function camBasis(yawOffset = 0) {
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const yw = cam.yaw + yawOffset;
+  const cy = Math.cos(yw), sy = Math.sin(yw);
+  const fwd = [cp * cy, sp, cp * sy];
+  const right = norm(cross(fwd, [0, 1, 0]));
+  const up = cross(right, fwd);
+  return { pos: cam.pos, fwd, right, up, fovY: cam.fovY };
+}
+
+function perspectiveVP(basis, aspect, near = 0.25, far = 340.0, jitNdcX = 0, jitNdcY = 0) {
+  const f = 1 / Math.tan(basis.fovY * 0.5);
+  const { pos: p, right: r, up: u, fwd: z } = basis;
+  const rx = -dot(r, p), uy = -dot(u, p), zz = -dot(z, p);
+  const a = far / (far - near), b = -(far * near) / (far - near);
+  const vp = new Float32Array([
+    r[0] * f / aspect, u[0] * f, z[0] * a, z[0],
+    r[1] * f / aspect, u[1] * f, z[1] * a, z[1],
+    r[2] * f / aspect, u[2] * f, z[2] * a, z[2],
+    rx * f / aspect,   uy * f,   zz * a + b, zz,
+  ]);
+  if (jitNdcX !== 0 || jitNdcY !== 0) {
+    for (let c = 0; c < 4; c++) {
+      vp[c * 4 + 0] += jitNdcX * vp[c * 4 + 3];
+      vp[c * 4 + 1] += jitNdcY * vp[c * 4 + 3];
+    }
+  }
+  return vp;
+}
+
+function extractFrustumPlanes(vp) {
+  // Column-major vp -> rows r0..r3
+  const row = i => [vp[i], vp[4 + i], vp[8 + i], vp[12 + i]];
+  const r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
+  const raw = [
+    [r3[0] + r0[0], r3[1] + r0[1], r3[2] + r0[2], r3[3] + r0[3]], // left
+    [r3[0] - r0[0], r3[1] - r0[1], r3[2] - r0[2], r3[3] - r0[3]], // right
+    [r3[0] + r1[0], r3[1] + r1[1], r3[2] + r1[2], r3[3] + r1[3]], // bottom
+    [r3[0] - r1[0], r3[1] - r1[1], r3[2] - r1[2], r3[3] - r1[3]], // top
+    [r2[0],         r2[1],         r2[2],         r2[3]],         // near (WebGPU z >= 0)
+    [r3[0] - r2[0], r3[1] - r2[1], r3[2] - r2[2], r3[3] - r2[3]], // far  (WebGPU z <= w)
+  ];
+  return raw.map(pl => {
+    const l = Math.hypot(pl[0], pl[1], pl[2]) || 1;
+    return [pl[0] / l, pl[1] / l, pl[2] / l, pl[3] / l];
+  });
+}
+
+function getSunFrame() {
+  const elev = (+$('sunElev').value) * Math.PI / 180;
+  const azim = (+$('sunAzim').value) * Math.PI / 180;
+  const sunDir = norm([Math.cos(elev) * Math.sin(azim), Math.sin(elev), Math.cos(elev) * Math.cos(azim)]);
+  const shFwd = mul(sunDir, -1);
+  const upHint = Math.abs(shFwd[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0];
+  const shRight = norm(cross(upHint, shFwd));
+  const shUp = cross(shFwd, shRight);
+  const shOrigin = [0.0, 16.0, -90.0];
+  const halfE = 135.0;
+  const depthSpan = 210.0;
+  const ox = -dot(shOrigin, shRight) / halfE;
+  const oy = -dot(shOrigin, shUp) / halfE;
+  const oz = (-dot(shOrigin, shFwd) / depthSpan) * 0.5 + 0.5;
+  const shVp = new Float32Array([
+    shRight[0] / halfE, shUp[0] / halfE, shFwd[0] / (2 * depthSpan), 0,
+    shRight[1] / halfE, shUp[1] / halfE, shFwd[1] / (2 * depthSpan), 0,
+    shRight[2] / halfE, shUp[2] / halfE, shFwd[2] / (2 * depthSpan), 0,
+    ox,                 oy,              oz,                         1,
+  ]);
+  return { sunDir, shFwd, shRight, shUp, shOrigin, halfE, depthSpan, shVp };
+}
+
+// ============================================================ Mesh & Wave-Packet Builders
+function makeMeshCollector() {
+  const vF32 = []; // 6 slots per vert (24 bytes): px, py, pz, u32(nw), u32(ar), u32(mat)
+  const vU32 = [];
+  const idx = [];
+  let vCount = 0;
+  return {
+    addVert(p, n, windW, alb, rough, matId) {
+      const i = vCount++;
+      vF32.push(p[0], p[1], p[2]);
+      vU32.push(
+        pack4x8snorm(n[0], n[1], n[2], windW),
+        pack4x8unorm(Math.sqrt(clamp(alb[0], 0, 1)), Math.sqrt(clamp(alb[1], 0, 1)), Math.sqrt(clamp(alb[2], 0, 1)), rough),
+        matId >>> 0
+      );
+      return i;
+    },
+    addTri(a, b, c) { idx.push(a, b, c); },
+    addQuad(p0, p1, p2, p3, n, windW, alb, rough, matId) {
+      const i0 = this.addVert(p0, n, windW, alb, rough, matId);
+      const i1 = this.addVert(p1, n, windW, alb, rough, matId);
+      const i2 = this.addVert(p2, n, windW, alb, rough, matId);
+      const i3 = this.addVert(p3, n, windW, alb, rough, matId);
+      idx.push(i0, i1, i2, i0, i2, i3);
+    },
+    addBlade2Tri(base, tip, sideVec, n, windW, albBase, albTip, rough, matId) {
+      const mid = add(mul(base, 0.58), mul(tip, 0.42));
+      const pL = sub(mid, sideVec);
+      const pR = add(mid, sideVec);
+      const albM = [
+        albBase[0] * 0.55 + albTip[0] * 0.45,
+        albBase[1] * 0.55 + albTip[1] * 0.45,
+        albBase[2] * 0.55 + albTip[2] * 0.45,
+      ];
+      const i0 = this.addVert(base, n, windW * 0.5, albBase, rough, matId);
+      const i1 = this.addVert(pR, n, windW * 0.8, albM, rough, matId);
+      const i2 = this.addVert(tip, n, windW, albTip, rough, matId);
+      const i3 = this.addVert(pL, n, windW * 0.8, albM, rough, matId);
+      idx.push(i0, i1, i2, i0, i2, i3);
+    },
+    get triCount() { return idx.length / 3; },
+    get vertCount() { return vCount; },
+    vF32, vU32, idx,
+  };
+}
+
+function makeLeafPkt(p, n, st, area, alb, rough, matId, windW) {
+  const a = Math.max(area, 1e-6);
+  // Exact Beer-Lambert optical coverage calibrated to the C1 kernel integral (pi/3 * st^2)
+  const alphaCov = (matId === 0)
+    ? 1.0
+    : clamp(1.0 - Math.exp(-(0.58 * a) / Math.max((Math.PI / 3.0) * st * st, 1e-6)), 0.10, 0.96);
+  return {
+    p, n: norm(n), st, boundR: st, area: a,
+    alb, roughBase: rough, roughEff: rough, rLen: 1.0,
+    alphaCov, matId, windW, level: 0, parentLocal: 0xFFFF,
+  };
+}
+
+// Recursive longest-axis KD spatial partitioning into tight clusters of size `maxGroup` (8..16)
+function kdPartition(cur, indices, maxGroup, outGroups) {
+  if (indices.length <= maxGroup) {
+    if (indices.length > 0) outGroups.push(indices);
+    return;
+  }
+  let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+  for (let i = 0; i < indices.length; i++) {
+    const p = cur[indices[i]].p;
+    if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+    if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+    if (p[2] < minZ) minZ = p[2]; if (p[2] > maxZ) maxZ = p[2];
+  }
+  const ex = maxX - minX, ey = maxY - minY, ez = maxZ - minZ;
+  const ax = (ex >= ey && ex >= ez) ? 0 : (ey >= ez ? 1 : 2);
+  indices.sort((a, b) => cur[a].p[ax] - cur[b].p[ax]);
+  const mid = indices.length >> 1;
+  kdPartition(cur, indices.slice(0, mid), maxGroup, outGroups);
+  kdPartition(cur, indices.slice(mid), maxGroup, outGroups);
+}
+
+// Bottom-up 4-level Hierarchical Pre-Filtered Wave-Packet Builder (8-12:1 KD spatial clustering)
+// Exact Toksvig normal-variance roughness + Beer-Lambert optical coverage + strict enclosure!
+function buildHierarchy4Levels(leafPkts, isTerrainArch = false) {
+  const levels = [leafPkts];
+  const maxGroupPerLvl = [12, 12, 10]; // 8-12 children per parent (average ~9.5:1 per level)
+  for (let lvl = 0; lvl < 3; lvl++) {
+    const cur = levels[lvl];
+    if (cur.length === 0) { levels.push([]); continue; }
+
+    // Separate solid (matId == 0) from foliage (matId > 0) so trunks/rocks never blend with needles
+    const solid = [];
+    const foliage = [];
+    for (let i = 0; i < cur.length; i++) {
+      if (cur[i].matId === 0) solid.push(i);
+      else foliage.push(i);
+    }
+
+    const nextLvl = [];
+    const clusterPartition = (indices, isSolid) => {
+      if (indices.length === 0) return;
+      const groups = [];
+      kdPartition(cur, indices, maxGroupPerLvl[lvl], groups);
+
+      for (const grp of groups) {
+        let W = 0, px = 0, py = 0, pz = 0;
+        let rx = 0, ry = 0, rz = 0;
+        let ar = 0, ag = 0, ab = 0;
+        let roughBaseSum = 0, windSum = 0;
+        let maxChildSt = 0, sumSt2 = 0, sumSt3 = 0;
+        let matVotes = [0, 0, 0, 0];
+
+        for (let k = 0; k < grp.length; k++) {
+          const c = cur[grp[k]];
+          const w = c.area;
+          W += w;
+          px += w * c.p[0]; py += w * c.p[1]; pz += w * c.p[2];
+          // Propagate exact resultant normal sum (w * rLen * n) across all levels
+          rx += w * c.rLen * c.n[0];
+          ry += w * c.rLen * c.n[1];
+          rz += w * c.rLen * c.n[2];
+          ar += w * c.alb[0]; ag += w * c.alb[1]; ab += w * c.alb[2];
+          roughBaseSum += w * c.roughBase;
+          windSum += w * c.windW;
+          if (c.st > maxChildSt) maxChildSt = c.st;
+          sumSt2 += c.st * c.st;
+          sumSt3 += c.st * c.st * c.st;
+          matVotes[c.matId] += w;
+        }
+        W = Math.max(W, 1e-6);
+        const pP = [px / W, py / W, pz / W];
+        const rMag = Math.hypot(rx, ry, rz);
+        const rLen = clamp(rMag / W, 0.04, 1.0);
+        const nP = rMag > 1e-5 ? [rx / rMag, ry / rMag, rz / rMag] : [0, 1, 0];
+
+        // Exact Toksvig normal-variance pre-filtered roughness
+        const roughBase = roughBaseSum / W;
+        const toksvigVar = (1.0 - rLen) / Math.max(rLen, 0.15);
+        const roughEff = clamp(Math.sqrt(roughBase * roughBase + toksvigVar), 0.12, 0.96);
+
+        // Strict enclosing bounding sphere (guarantees monotonic cut proof) + tight volumetric/area stP
+        let boundR = 0;
+        let rmsSum = 0;
+        for (let k = 0; k < grp.length; k++) {
+          const c = cur[grp[k]];
+          const dx = c.p[0] - pP[0], dy = c.p[1] - pP[1], dz = c.p[2] - pP[2];
+          const d = Math.hypot(dx, dy, dz);
+          if (d + c.boundR > boundR) boundR = d + c.boundR;
+          rmsSum += c.area * (dx * dx + dy * dy + dz * dz + 0.5 * c.st * c.st);
+        }
+        const rRms = Math.sqrt(rmsSum / W);
+        const rArea = Math.sqrt(sumSt2) * 0.90;
+        const rVol = Math.cbrt(sumSt3) * 1.18;
+        const stRaw = isSolid ? Math.max(rRms * 1.05, rArea) : Math.min(Math.max(rRms * 0.85, rVol), rVol * 1.35);
+        // Strictly monotonic st_parent > st_child so cut test never ties
+        const stP = Math.max(stRaw, maxChildSt * 1.38 + 1e-4);
+        boundR = Math.max(boundR, stP);
+
+        // Beer-Lambert optical coverage calibrated to exact kernel integral (pi/3 * stP^2)
+        let alphaCov = 1.0;
+        if (!isSolid) {
+          const projFactor = 0.50 + 0.30 * rLen;
+          const aProjEff = projFactor * W;
+          const aDiscEff = (Math.PI / 3.0) * stP * stP;
+          alphaCov = clamp(1.0 - Math.exp(-aProjEff / Math.max(aDiscEff, 1e-6)), 0.10, 0.96);
+        } else if (!isTerrainArch) {
+          // Thin trunks/boughs/stems: conserve projected silhouette area at coarse L1..L3 levels
+          const aDiscEff = (Math.PI / 3.0) * stP * stP;
+          alphaCov = clamp(W / Math.max(aDiscEff * 1.15, 1e-6), 0.18, 1.0);
+        }
+
+        let bestMat = isSolid ? 0 : 1;
+        if (!isSolid) {
+          let bestV = -1;
+          for (let m = 1; m < 4; m++) {
+            if (matVotes[m] > bestV) { bestV = matVotes[m]; bestMat = m; }
+          }
+        }
+
+        const parentIdxInNext = nextLvl.length;
+        nextLvl.push({
+          p: pP, n: nP, st: stP, boundR, area: W,
+          alb: [ar / W, ag / W, ab / W],
+          roughBase, roughEff, rLen, alphaCov,
+          matId: bestMat, windW: windSum / W,
+          level: lvl + 1, parentLocal: 0xFFFF,
+        });
+        for (let k = 0; k < grp.length; k++) {
+          cur[grp[k]]._parInNext = parentIdxInNext;
+        }
+      }
+    };
+
+    clusterPartition(solid, true);
+    clusterPartition(foliage, false);
+    levels.push(nextLvl);
+  }
+
+  // Flatten L0..L3 consecutively and wire exact local parent indices (0..N-1 within archetype)
+  const offsets = [0, 0, 0, 0];
+  let cursor = 0;
+  for (let l = 0; l < 4; l++) {
+    offsets[l] = cursor;
+    cursor += levels[l].length;
+  }
+  const flat = [];
+  for (let l = 0; l < 4; l++) {
+    for (const nd of levels[l]) {
+      nd.parentLocal = (l < 3 && nd._parInNext !== undefined) ? (offsets[l + 1] + nd._parInNext) : 0xFFFF;
+      flat.push(nd);
+    }
+  }
+
+  const minErrR = [1e9, 1e9, 1e9, 1e9];
+  const maxParErrR = [0, 0, 0, 1e9];
+  const meanSt = [0, 0, 0, 0];
+  for (let l = 0; l < 4; l++) {
+    let sSum = 0;
+    for (const nd of levels[l]) {
+      if (nd.st < minErrR[l]) minErrR[l] = nd.st;
+      sSum += nd.st;
+      if (l < 3 && nd.parentLocal !== 0xFFFF) {
+        const pst = flat[nd.parentLocal].st;
+        if (pst > maxParErrR[l]) maxParErrR[l] = pst;
+      }
+    }
+    meanSt[l] = levels[l].length > 0 ? sSum / levels[l].length : 0.1;
+    if (minErrR[l] > 1e8) minErrR[l] = 0.01;
+  }
+  // Compute outer bounding radius from origin
+  let boundRad = 0.5;
+  for (const nd of levels[3]) {
+    const d = len(nd.p) + nd.boundR;
+    if (d > boundRad) boundRad = d;
+  }
+  return { flat, counts: levels.map(a => a.length), minErrR, maxParErrR, meanSt, boundRad };
+}
+
+// ============================================================ Procedural Archetype Generators
+function addCylinderQuads(mesh, leafPkts, p0, p1, r0, r1, sides, alb, rough, wind0, wind1, emitPkts) {
+  const axis = sub(p1, p0);
+  const segLen = len(axis);
+  if (segLen < 1e-5) return;
+  const dir = mul(axis, 1 / segLen);
+  const refU = Math.abs(dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const t1 = norm(cross(refU, dir));
+  const t2 = cross(dir, t1);
+
+  for (let s = 0; s < sides; s++) {
+    const a0 = (s / sides) * Math.PI * 2;
+    const a1 = ((s + 1) / sides) * Math.PI * 2;
+    const d0 = add(mul(t1, Math.cos(a0)), mul(t2, Math.sin(a0)));
+    const d1 = add(mul(t1, Math.cos(a1)), mul(t2, Math.sin(a1)));
+    const v0 = add(p0, mul(d0, r0));
+    const v1 = add(p0, mul(d1, r0));
+    const v2 = add(p1, mul(d1, r1));
+    const v3 = add(p1, mul(d0, r1));
+    const nm = norm(add(d0, d1));
+    mesh.addQuad(v0, v1, v2, v3, nm, 0.5 * (wind0 + wind1), alb, rough, 0);
+    if (emitPkts) {
+      // Subdivide elongated trunk/bough quads into roughly square patches so cylinders never bloat into spheres!
+      const wAvg = Math.max((r0 + r1) * Math.PI / sides, 0.025);
+      const nSub = clamp(Math.ceil(segLen / Math.max(wAvg * 1.4, 0.07)), 1, 8);
+      const subLen = segLen / nSub;
+      const subArea = wAvg * subLen;
+      const st = Math.max(Math.hypot(wAvg * 0.68, subLen * 0.68), 0.028);
+      const mid0 = mul(add(v0, v1), 0.5);
+      const mid1 = mul(add(v3, v2), 0.5);
+      for (let k = 0; k < nSub; k++) {
+        const f = (k + 0.5) / nSub;
+        const cen = add(mul(mid0, 1 - f), mul(mid1, f));
+        const ww = wind0 * (1 - f) + wind1 * f;
+        leafPkts.push(makeLeafPkt(cen, nm, st, subArea, alb, rough, 0, ww));
+      }
+    }
+  }
+}
+
+// Build Pine Tree Archetype (EXACT 12,000 L0 tris + Fair L1/L2/L3 triangle LODs + L0 leaf packets)
+function buildPineArchetype(seed) {
+  const rng = makeRng(seed);
+  const height = 6.2 + rng() * 2.4;
+  const crownStart = height * (0.20 + rng() * 0.06);
+  const baseRad = 0.16 + rng() * 0.05;
+  const maxCrownRad = 1.65 + rng() * 0.55;
+  const leanX = (rng() - 0.5) * 0.35;
+  const leanZ = (rng() - 0.5) * 0.35;
+
+  const barkCol = [0.14 + rng() * 0.04, 0.095 + rng() * 0.025, 0.065 + rng() * 0.02];
+  const darkPine = [0.028 + rng() * 0.015, 0.075 + rng() * 0.025, 0.024 + rng() * 0.012];
+  const tipPine  = [0.062 + rng() * 0.025, 0.145 + rng() * 0.035, 0.034 + rng() * 0.015];
+
+  const lodMeshes = [makeMeshCollector(), makeMeshCollector(), makeMeshCollector(), makeMeshCollector()];
+  const leafPkts = [];
+
+  // Build trunk & main boughs
+  const buildSkeleton = (mesh, emitPkts, trunkSegs, trunkSides, nBoughs, boughSegs, boughSides) => {
+    const trunkPos = t => [leanX * t * t, t * height, leanZ * t * t];
+    for (let i = 0; i < trunkSegs; i++) {
+      const t0 = i / trunkSegs, t1 = (i + 1) / trunkSegs;
+      const r0 = baseRad * (1 - 0.88 * t0);
+      const r1 = baseRad * (1 - 0.88 * t1);
+      addCylinderQuads(mesh, leafPkts, trunkPos(t0), trunkPos(t1), r0, r1, trunkSides, barkCol, 0.84, t0 * 0.15, t1 * 0.15, emitPkts);
+    }
+    const boughs = [];
+    for (let b = 0; b < nBoughs; b++) {
+      const u = b / Math.max(nBoughs - 1, 1);
+      const yFrac = (crownStart / height) + u * (0.94 - crownStart / height);
+      const az = b * 2.3999632 + rng() * 0.35;
+      const bLen = maxCrownRad * (1.0 - 0.78 * Math.pow(u, 0.92)) * (0.85 + 0.30 * rng());
+      const droop = -0.22 + 0.45 * u + (rng() - 0.5) * 0.12;
+      const pStart = trunkPos(yFrac);
+      const dir = norm([Math.cos(az), droop, Math.sin(az)]);
+      const pEnd = add(pStart, mul(dir, bLen));
+      if (boughSegs > 0 && boughSides > 0) {
+        for (let s = 0; s < boughSegs; s++) {
+          const s0 = s / boughSegs, s1 = (s + 1) / boughSegs;
+          const q0 = add(pStart, mul(sub(pEnd, pStart), s0));
+          const q1 = add(pStart, mul(sub(pEnd, pStart), s1));
+          q0[1] -= Math.sin(s0 * Math.PI) * 0.10 * bLen;
+          q1[1] -= Math.sin(s1 * Math.PI) * 0.10 * bLen;
+          const br0 = 0.045 * (1 - 0.5 * u) * (1 - 0.75 * s0);
+          const br1 = 0.045 * (1 - 0.5 * u) * (1 - 0.75 * s1);
+          addCylinderQuads(mesh, leafPkts, q0, q1, br0, br1, boughSides, barkCol, 0.86, yFrac * 0.4 + s0 * 0.4, yFrac * 0.4 + s1 * 0.4, emitPkts);
+        }
+      }
+      boughs.push({ pStart, pEnd, dir, bLen, u, yFrac });
+    }
+    return boughs;
+  };
+
+  // L0 skeleton: 10 segs x 8 sides (160 tris) + 28 boughs x 2 segs x 3 sides (336 tris) = 496 tris (248 solid pkts)
+  // Wait: add 2 cap quads at top = 4 tris -> EXACT 500 skeleton tris!
+  const boughsL0 = buildSkeleton(lodMeshes[0], true, 10, 8, 28, 2, 3);
+  {
+    const topP = [leanX, height, leanZ];
+    const pA = add(topP, [-0.02, -0.04, 0]), pB = add(topP, [0.02, -0.04, 0]), pC = add(topP, [0, 0.06, 0.02]), pD = add(topP, [0, 0.06, -0.02]);
+    lodMeshes[0].addQuad(pA, pB, pC, pD, [0, 1, 0], 0.9, barkCol, 0.85, 0);
+    lodMeshes[0].addQuad(pB, pA, pD, pC, [0, 1, 0], 0.9, barkCol, 0.85, 0);
+    leafPkts.push(makeLeafPkt(topP, [0, 1, 0], 0.04, 0.004, barkCol, 0.85, 0, 0.9));
+    leafPkts.push(makeLeafPkt(topP, [0, 1, 0], 0.04, 0.004, barkCol, 0.85, 0, 0.9));
+  }
+
+  // Fill exact remaining 11,500 tris with 5,750 individual 2-tri waxy pine needle blades!
+  const targetNeedlesL0 = (12000 - lodMeshes[0].triCount) / 2; // exactly 5,750
+  const boughWeights = boughsL0.map(b => b.bLen + 0.15);
+  const wTotal = boughWeights.reduce((a, b) => a + b, 0);
+  const cdf = [];
+  let acc = 0;
+  for (const w of boughWeights) { acc += w / wTotal; cdf.push(acc); }
+
+  const pickBough = r => {
+    let lo = 0, hi = cdf.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cdf[mid] < r) lo = mid + 1; else hi = mid;
+    }
+    return boughsL0[lo];
+  };
+
+  const emitNeedleSprays = (mesh, nBlades, lenScale, widScale, emitPkts, boughs) => {
+    for (let i = 0; i < nBlades; i++) {
+      const b = pickBough(rng());
+      const t = 0.10 + Math.pow(rng(), 0.78) * 0.94;
+      const along = add(b.pStart, mul(sub(b.pEnd, b.pStart), t));
+      along[1] -= Math.sin(clamp(t, 0, 1) * Math.PI) * 0.10 * b.bLen;
+
+      // Secondary twig offset perpendicular to bough
+      const side = norm(cross(b.dir, [0, 1, 0]));
+      const upB = cross(side, b.dir);
+      const twigSpread = (0.12 + 0.34 * (1 - b.u * 0.5)) * (0.35 + 0.65 * Math.sin(clamp(t, 0, 1) * Math.PI));
+      const offS = (rng() - 0.5) * 2.0 * twigSpread;
+      const offU = (rng() - 0.42) * 0.28 * twigSpread;
+      const base = add(add(along, mul(side, offS)), mul(upB, offU));
+
+      // Needle orientation: outward & slightly upward rosette
+      const nDir = norm([
+        b.dir[0] * 0.55 + side[0] * (offS >= 0 ? 0.55 : -0.55) + (rng() - 0.5) * 0.9,
+        0.22 + (rng() - 0.35) * 0.85,
+        b.dir[2] * 0.55 + side[2] * (offS >= 0 ? 0.55 : -0.55) + (rng() - 0.5) * 0.9,
+      ]);
+      const nLen = (0.095 + rng() * 0.065) * lenScale;
+      const nWid = (0.020 + rng() * 0.014) * widScale;
+      const tip = add(base, mul(nDir, nLen));
+      const tmp = Math.abs(nDir[1]) < 0.85 ? [0, 1, 0] : [1, 0, 0];
+      const lat = norm(cross(nDir, tmp));
+      const rotA = rng() * Math.PI * 2;
+      const lat2 = norm(cross(nDir, lat));
+      const sideV = mul(add(mul(lat, Math.cos(rotA)), mul(lat2, Math.sin(rotA))), nWid);
+      const nrm = norm(cross(nDir, sideV));
+
+      const sunMix = clamp(t * 0.65 + b.u * 0.35 + (rng() - 0.5) * 0.2, 0, 1);
+      const albBase = [
+        darkPine[0] * (1 - sunMix * 0.5) + tipPine[0] * (sunMix * 0.5),
+        darkPine[1] * (1 - sunMix * 0.5) + tipPine[1] * (sunMix * 0.5),
+        darkPine[2] * (1 - sunMix * 0.5) + tipPine[2] * (sunMix * 0.5),
+      ];
+      const albTip = [
+        darkPine[0] * (1 - sunMix) + tipPine[0] * sunMix,
+        darkPine[1] * (1 - sunMix) + tipPine[1] * sunMix,
+        darkPine[2] * (1 - sunMix) + tipPine[2] * sunMix,
+      ];
+      const windW = clamp(b.yFrac * 0.55 + t * 0.45, 0.05, 1.0);
+      const rough = 0.26 + rng() * 0.08; // Waxy pine needles!
+      mesh.addBlade2Tri(base, tip, sideV, nrm, windW, albBase, albTip, rough, 1);
+
+      if (emitPkts) {
+        const cen = mul(add(base, tip), 0.5);
+        const area = nLen * nWid; // diamond area = 2 * (0.5 * L * W) = L * W
+        const st = Math.max(0.32 * nLen, 0.026);
+        const albAvg = [
+          0.5 * (albBase[0] + albTip[0]),
+          0.5 * (albBase[1] + albTip[1]),
+          0.5 * (albBase[2] + albTip[2]),
+        ];
+        leafPkts.push(makeLeafPkt(cen, nrm, st, area, albAvg, rough, 1, windW));
+      }
+    }
+  };
+
+  emitNeedleSprays(lodMeshes[0], targetNeedlesL0, 1.0, 1.0, true, boughsL0);
+
+  // Fair Triangle LOD 1 (~2,000 tris): simplified trunk + boughs + 900 scaled needle-spray clusters
+  const boughsL1 = buildSkeleton(lodMeshes[1], false, 6, 6, 18, 1, 3);
+  emitNeedleSprays(lodMeshes[1], Math.max(100, Math.floor((2000 - lodMeshes[1].triCount) / 2)), 2.25, 2.75, false, boughsL0);
+
+  // Fair Triangle LOD 2 (~480 tris): trunk + 210 larger bough-tuft cards preserving silhouette & area
+  buildSkeleton(lodMeshes[2], false, 4, 5, 0, 0, 0);
+  emitNeedleSprays(lodMeshes[2], Math.max(40, Math.floor((480 - lodMeshes[2].triCount) / 2)), 4.2, 5.4, false, boughsL0);
+
+  // Fair Triangle LOD 3 (~120 tris): trunk + 48 large crossed crown cards
+  buildSkeleton(lodMeshes[3], false, 3, 4, 0, 0, 0);
+  emitNeedleSprays(lodMeshes[3], Math.max(16, Math.floor((120 - lodMeshes[3].triCount) / 2)), 7.8, 10.5, false, boughsL0);
+
+  const hier = buildHierarchy4Levels(leafPkts);
+  return { kind: 'pine', lodMeshes, hier };
+}
+
+// Build Flowering Alpine Shrub Archetype (EXACT 8,000 L0 tris + Fair L1/L2/L3 + L0 packets)
+function buildShrubArchetype(seed) {
+  const rng = makeRng(seed);
+  const radXZ = 0.72 + rng() * 0.42;
+  const hMax = 0.75 + rng() * 0.45;
+  const stemCol = [0.16, 0.11, 0.07];
+  const leafDark = [0.05 + rng() * 0.02, 0.13 + rng() * 0.03, 0.032 + rng() * 0.015];
+  const leafBright = [0.12 + rng() * 0.04, 0.24 + rng() * 0.05, 0.045 + rng() * 0.02];
+  const isGold = (seed & 1) === 0;
+  const flowerCol = isGold ? [0.74, 0.56, 0.09] : [0.46, 0.28, 0.68];
+
+  const lodMeshes = [makeMeshCollector(), makeMeshCollector(), makeMeshCollector(), makeMeshCollector()];
+  const leafPkts = [];
+
+  const emitStems = (mesh, nStems, sides, emitPkts) => {
+    for (let s = 0; s < nStems; s++) {
+      const a = (s / nStems) * Math.PI * 2 + rng() * 0.4;
+      const r = radXZ * (0.35 + rng() * 0.45);
+      const h = hMax * (0.45 + rng() * 0.45);
+      addCylinderQuads(mesh, leafPkts, [0, 0, 0], [Math.cos(a) * r, h, Math.sin(a) * r], 0.024, 0.008, sides, stemCol, 0.85, 0.0, 0.4, emitPkts);
+    }
+  };
+
+  const emitFoliage = (mesh, nBlades, lenS, widS, emitPkts) => {
+    for (let i = 0; i < nBlades; i++) {
+      const u = rng(), v = rng();
+      const theta = u * Math.PI * 2;
+      const phi = Math.acos(1 - v * 0.88);
+      const rr = (0.32 + 0.68 * Math.pow(rng(), 0.45));
+      const bx = Math.sin(phi) * Math.cos(theta) * radXZ * rr;
+      const by = Math.cos(phi) * hMax * rr + 0.08;
+      const bz = Math.sin(phi) * Math.sin(theta) * radXZ * rr;
+      const base = [bx, by, bz];
+      const outDir = norm([bx / radXZ + (rng() - 0.5) * 0.7, 0.45 + (rng() - 0.4) * 0.6, bz / radXZ + (rng() - 0.5) * 0.7]);
+      const isFlower = (rr > 0.78 && by > hMax * 0.45 && rng() < 0.09);
+      const lLen = (isFlower ? 0.065 : (0.08 + rng() * 0.055)) * lenS;
+      const lWid = (isFlower ? 0.032 : (0.026 + rng() * 0.016)) * widS;
+      const tip = add(base, mul(outDir, lLen));
+      const tmp = Math.abs(outDir[1]) < 0.85 ? [0, 1, 0] : [1, 0, 0];
+      const sideV = mul(norm(cross(outDir, tmp)), lWid);
+      const nrm = norm(cross(outDir, sideV));
+      const cA = isFlower ? flowerCol : leafDark;
+      const cB = isFlower ? [Math.min(1, flowerCol[0] * 1.2), Math.min(1, flowerCol[1] * 1.2), Math.min(1, flowerCol[2] * 1.2)] : leafBright;
+      const matId = isFlower ? 3 : 2;
+      const rough = isFlower ? 0.42 : 0.30;
+      const windW = clamp(by / hMax, 0.1, 1.0);
+      mesh.addBlade2Tri(base, tip, sideV, nrm, windW, cA, cB, rough, matId);
+      if (emitPkts) {
+        leafPkts.push(makeLeafPkt(
+          mul(add(base, tip), 0.5), nrm, Math.max(0.35 * lLen, 0.025),
+          lLen * lWid, [0.5 * (cA[0] + cB[0]), 0.5 * (cA[1] + cB[1]), 0.5 * (cA[2] + cB[2])],
+          rough, matId, windW
+        ));
+      }
+    }
+  };
+
+  emitStems(lodMeshes[0], 20, 4, true); // 20 x 4 x 2 = 160 tris
+  emitFoliage(lodMeshes[0], (8000 - lodMeshes[0].triCount) / 2, 1.0, 1.0, true); // exact 8,000 tris!
+
+  emitStems(lodMeshes[1], 8, 3, false);
+  emitFoliage(lodMeshes[1], Math.floor((1330 - lodMeshes[1].triCount) / 2), 2.2, 2.5, false);
+
+  emitFoliage(lodMeshes[2], 160, 4.2, 4.8, false); // 320 tris
+  emitFoliage(lodMeshes[3], 40, 7.6, 8.8, false);  // 80 tris
+
+  const hier = buildHierarchy4Levels(leafPkts);
+  return { kind: 'shrub', lodMeshes, hier };
+}
+
+// Build Grass Tuft + Faceted Alpine Boulder/Pebble Archetype (EXACT 8,000 L0 tris + Fair L1..L3)
+function buildGrassRockArchetype(seed) {
+  const rng = makeRng(seed);
+  const lodMeshes = [makeMeshCollector(), makeMeshCollector(), makeMeshCollector(), makeMeshCollector()];
+  const leafPkts = [];
+
+  const emitRock = (mesh, cx, cy, cz, rx, ry, rz, latS, lonS, rockCol, emitPkts) => {
+    const pts = [];
+    for (let i = 0; i <= latS; i++) {
+      const phi = (i / latS) * Math.PI;
+      const row = [];
+      for (let j = 0; j < lonS; j++) {
+        const th = (j / lonS) * Math.PI * 2;
+        const jtr = 0.82 + 0.34 * Math.sin(th * 3.0 + phi * 2.5 + cx * 7.0);
+        row.push([
+          cx + Math.sin(phi) * Math.cos(th) * rx * jtr,
+          cy + Math.cos(phi) * ry * jtr,
+          cz + Math.sin(phi) * Math.sin(th) * rz * jtr,
+        ]);
+      }
+      pts.push(row);
+    }
+    for (let i = 0; i < latS; i++) {
+      for (let j = 0; j < lonS; j++) {
+        const jn = (j + 1) % lonS;
+        const p0 = pts[i][j], p1 = pts[i][jn], p2 = pts[i + 1][jn], p3 = pts[i + 1][j];
+        const n = norm(cross(sub(p1, p0), sub(p3, p0)));
+        const moss = clamp(n[1] * 0.7 - 0.15, 0, 0.55);
+        const col = [
+          rockCol[0] * (1 - moss) + 0.08 * moss,
+          rockCol[1] * (1 - moss) + 0.16 * moss,
+          rockCol[2] * (1 - moss) + 0.05 * moss,
+        ];
+        mesh.addQuad(p0, p1, p2, p3, n, 0.0, col, 0.72, 0);
+        if (emitPkts) {
+          const cen = mul(add(add(p0, p1), add(p2, p3)), 0.25);
+          const area = 0.5 * (len(cross(sub(p1, p0), sub(p2, p0))) + len(cross(sub(p2, p0), sub(p3, p0))));
+          const st = Math.max(Math.sqrt(area / Math.PI) * 1.15, 0.03);
+          leafPkts.push(makeLeafPkt(cen, n, st, area, col, 0.72, 0, 0.0));
+        }
+      }
+    }
+  };
+
+  const rockCol = [0.24 + rng() * 0.06, 0.23 + rng() * 0.05, 0.22 + rng() * 0.05];
+  // Main alpine boulder + 14 faceted pebbles in L0 (~640 tris total)
+  const rocks = [{ cx: (rng() - 0.5) * 0.5, cy: 0.22, cz: (rng() - 0.5) * 0.5, rx: 0.48 + rng() * 0.22, ry: 0.34 + rng() * 0.16, rz: 0.42 + rng() * 0.20 }];
+  for (let p = 0; p < 14; p++) {
+    const a = rng() * Math.PI * 2, d = 0.55 + rng() * 1.15;
+    const pr = 0.07 + rng() * 0.11;
+    rocks.push({ cx: Math.cos(a) * d, cy: pr * 0.45, cz: Math.sin(a) * d, rx: pr * 1.2, ry: pr * 0.75, rz: pr });
+  }
+  emitRock(lodMeshes[0], rocks[0].cx, rocks[0].cy, rocks[0].cz, rocks[0].rx, rocks[0].ry, rocks[0].rz, 8, 12, rockCol, true); // 192 tris
+  for (let p = 1; p < rocks.length; p++) {
+    const r = rocks[p];
+    emitRock(lodMeshes[0], r.cx, r.cy, r.cz, r.rx, r.ry, r.rz, 4, 4, rockCol, true); // 14 * 32 = 448 tris
+  }
+  // L1..L3 boulders
+  emitRock(lodMeshes[1], rocks[0].cx, rocks[0].cy, rocks[0].cz, rocks[0].rx, rocks[0].ry, rocks[0].rz, 5, 6, rockCol, false);
+  emitRock(lodMeshes[2], rocks[0].cx, rocks[0].cy, rocks[0].cz, rocks[0].rx, rocks[0].ry, rocks[0].rz, 3, 4, rockCol, false);
+  emitRock(lodMeshes[3], rocks[0].cx, rocks[0].cy, rocks[0].cz, rocks[0].rx, rocks[0].ry, rocks[0].rz, 2, 4, rockCol, false);
+
+  const grassBase = [0.065 + rng() * 0.02, 0.13 + rng() * 0.03, 0.028 + rng() * 0.01];
+  const grassTip  = [0.18 + rng() * 0.05, 0.29 + rng() * 0.06, 0.055 + rng() * 0.02];
+
+  const emitGrass = (mesh, nBlades, lenS, widS, emitPkts) => {
+    const nTufts = 14;
+    const tufts = [];
+    for (let t = 0; t < nTufts; t++) {
+      const a = (t / nTufts) * Math.PI * 2 + rng() * 0.5;
+      const d = 0.25 + rng() * 1.45;
+      tufts.push([Math.cos(a) * d, Math.sin(a) * d]);
+    }
+    for (let i = 0; i < nBlades; i++) {
+      const tf = tufts[i % nTufts];
+      const bx = tf[0] + (rng() - 0.5) * 0.42;
+      const bz = tf[1] + (rng() - 0.5) * 0.42;
+      const base = [bx, 0.0, bz];
+      const ang = rng() * Math.PI * 2;
+      const lean = 0.22 + rng() * 0.55;
+      const bLen = (0.24 + rng() * 0.26) * lenS;
+      const bWid = (0.016 + rng() * 0.012) * widS;
+      const dir = norm([Math.cos(ang) * lean, 1.0, Math.sin(ang) * lean]);
+      const tip = add(base, mul(dir, bLen));
+      const sideV = [-Math.sin(ang) * bWid, 0, Math.cos(ang) * bWid];
+      const nrm = norm(cross(dir, sideV));
+      const rough = 0.30 + rng() * 0.08;
+      mesh.addBlade2Tri(base, tip, sideV, nrm, 0.85, grassBase, grassTip, rough, 2);
+      if (emitPkts) {
+        const area = bLen * bWid;
+        const st = Math.max(Math.sqrt(area / Math.PI) * 1.18, 0.025);
+        leafPkts.push(makeLeafPkt(
+          mul(add(base, tip), 0.5), nrm, st,
+          area, [0.5 * (grassBase[0] + grassTip[0]), 0.5 * (grassBase[1] + grassTip[1]), 0.5 * (grassBase[2] + grassTip[2])],
+          rough, 2, 0.85
+        ));
+      }
+    }
+  };
+
+  emitGrass(lodMeshes[0], (8000 - lodMeshes[0].triCount) / 2, 1.0, 1.0, true); // exact 8,000 tris!
+  emitGrass(lodMeshes[1], Math.floor((1330 - lodMeshes[1].triCount) / 2), 1.6, 2.8, false);
+  emitGrass(lodMeshes[2], Math.floor((320 - lodMeshes[2].triCount) / 2), 2.2, 5.5, false);
+  emitGrass(lodMeshes[3], Math.floor((80 - lodMeshes[3].triCount) / 2), 3.0, 10.0, false);
+
+  const hier = buildHierarchy4Levels(leafPkts);
+  return { kind: 'grass_rock', lodMeshes, hier };
+}
+
+// Build 100 Terrain Chunks (each 16x10 quads = 320 L0 tris -> EXACT 32,000 terrain tris!)
+function buildTerrainChunkArchetype(cx, cz) {
+  const x0 = TERRAIN_X0 + (cx / TERRAIN_NX) * (TERRAIN_X1 - TERRAIN_X0);
+  const x1 = TERRAIN_X0 + ((cx + 1) / TERRAIN_NX) * (TERRAIN_X1 - TERRAIN_X0);
+  const z0 = TERRAIN_Z0 + (cz / TERRAIN_NZ) * (TERRAIN_Z1 - TERRAIN_Z0);
+  const z1 = TERRAIN_Z0 + ((cz + 1) / TERRAIN_NZ) * (TERRAIN_Z1 - TERRAIN_Z0);
+
+  const lodMeshes = [makeMeshCollector(), makeMeshCollector(), makeMeshCollector(), makeMeshCollector()];
+  const leafPkts = [];
+  const resList = [[16, 10], [8, 5], [4, 3], [2, 2]];
+  const midX = 0.5 * (x0 + x1), midZ = 0.5 * (z0 + z1);
+  const midY = terrainH(midX, midZ);
+
+  for (let l = 0; l < 4; l++) {
+    const [nx, nz] = resList[l];
+    const mesh = lodMeshes[l];
+    const grid = [];
+    for (let iz = 0; iz <= nz; iz++) {
+      const row = [];
+      const tz = iz / nz;
+      const z = z0 + tz * (z1 - z0);
+      for (let ix = 0; ix <= nx; ix++) {
+        const tx = ix / nx;
+        const x = x0 + tx * (x1 - x0);
+        const y = terrainH(x, z);
+        const n = terrainNormal(x, z);
+        const col = terrainColor(x, y, z, n[1]);
+        const lp = [x - midX, y - midY, z - midZ];
+        const vi = mesh.addVert(lp, n, 0.0, col, 0.88, 0);
+        row.push({ p: lp, n, col, vi });
+      }
+      grid.push(row);
+    }
+    for (let iz = 0; iz < nz; iz++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const a = grid[iz][ix], b = grid[iz][ix + 1], c = grid[iz + 1][ix + 1], d = grid[iz + 1][ix];
+        mesh.addTri(a.vi, d.vi, c.vi);
+        mesh.addTri(a.vi, c.vi, b.vi);
+        if (l === 0) {
+          // Emit 2 nearly-square sub-packets along Z per 1.4m x 2.54m quad so terrain is 100% continuous & pinhole-free!
+          const dx = (x1 - x0) / nx, dz = (z1 - z0) / nz;
+          const xMid = x0 + (ix + 0.5) * dx;
+          for (let sz = 0; sz < 2; sz++) {
+            const zSub = z0 + (iz + 0.25 + 0.5 * sz) * dz;
+            const ySub = terrainH(xMid, zSub);
+            const nSub = terrainNormal(xMid, zSub);
+            const cSub = terrainColor(xMid, ySub, zSub, nSub[1]);
+            const area = (dx * (dz * 0.5)) / Math.max(nSub[1], 0.35);
+            const st = Math.hypot(dx * 0.5, dz * 0.25) * 1.45;
+            leafPkts.push(makeLeafPkt([xMid - midX, ySub - midY, zSub - midZ], nSub, st, area, cSub, 0.88, 0, 0.0));
+          }
+        }
+      }
+    }
+  }
+  const hier = buildHierarchy4Levels(leafPkts, true);
+  let bRad = 1.0;
+  for (const nd of hier.flat) {
+    const d = len(nd.p) + nd.boundR;
+    if (d > bRad) bRad = d;
+  }
+  return { kind: 'terrain', lodMeshes, hier, chunkCenter: [midX, midY, midZ], chunkRad: bRad };
+}
+
+// ============================================================ Scene Layout (1M / 4M / 12M Exact)
+const SCALE_SPECS = {
+  '1M':  { pines: 48,  shrubs: 25,  grassRocks: 24,  exactTris: 1000000 },
+  '4M':  { pines: 198, shrubs: 100, grassRocks: 99,  exactTris: 4000000 },
+  '12M': { pines: 598, shrubs: 300, grassRocks: 299, exactTris: 12000000 },
+};
+
+function buildScaleInstances(scaleKey, archetypes) {
+  const spec = SCALE_SPECS[scaleKey];
+  const rng = makeRng(scaleKey === '1M' ? 101 : scaleKey === '4M' ? 404 : 1212);
+  const instances = [];
+
+  // Hero foreground close-up anchors (always present so Close-Up Needles & Canopy presets look rich!)
+  const pushVeg = (archId, x, z, sc, yaw, tint) => {
+    const y = terrainH(x, z) - 0.05;
+    const bRad = archetypes[archId].hier.boundRad * sc;
+    instances.push({
+      pos: [x, y, z], scale: sc,
+      cosYaw: Math.cos(yaw), sinYaw: Math.sin(yaw),
+      boundRad: bRad, windPhase: rng() * Math.PI * 2,
+      tint, archId,
+    });
+  };
+
+  // Sample positions stratified inside the sweeping Valley Vista frustum (z from 8 down to -212!)
+  const sampleValleyXZ = (idx, total, isPine) => {
+    // Keep hero trees/shrubs/grass near the close-up preset (-1.1, 3.2)
+    if (idx === 0 && isPine) return [-1.4, 2.2];
+    if (idx === 1 && isPine) return [4.8, 1.5];
+    if (idx === 0 && !isPine) return [-0.6, 4.6];
+    if (idx === 1 && !isPine) return [-2.2, 5.2];
+
+    // Uniform spatial forest density across the widening perspective frustum (area ~ d => d ~ sqrt(u))
+    const u = (idx + rng()) / total;
+    const z = 8.0 - Math.sqrt(u) * 214.0; // spans [8, -206] with realistic uniform trees-per-hectare
+    const distFromCam = Math.max(22.0 - z, 12.0);
+    const halfSpanX = Math.min(distFromCam * 0.54, 102.0);
+    // Keep central viewing corridor near camera clear so camera never sits inside a trunk
+    let x = (rng() * 2.0 - 1.0) * halfSpanX;
+    if (z > -2.0 && Math.abs(x) < 2.8 && isPine) {
+      x = (x >= 0 ? 1 : -1) * (3.2 + rng() * 8.0);
+    }
+    return [x, z];
+  };
+
+  // Pines (archId 0..7)
+  for (let i = 0; i < spec.pines; i++) {
+    const [x, z] = sampleValleyXZ(i, spec.pines, true);
+    const sc = (i < 2) ? 0.95 : (0.76 + rng() * 0.58);
+    const yaw = rng() * Math.PI * 2;
+    const tint = [0.88 + rng() * 0.24, 0.90 + rng() * 0.20, 0.88 + rng() * 0.22];
+    pushVeg(i % 8, x, z, sc, yaw, tint);
+  }
+  // Shrubs (archId 8..11)
+  for (let i = 0; i < spec.shrubs; i++) {
+    const [x, z] = sampleValleyXZ(i, spec.shrubs, false);
+    const sc = 0.80 + rng() * 0.55;
+    const yaw = rng() * Math.PI * 2;
+    const tint = [0.90 + rng() * 0.20, 0.90 + rng() * 0.20, 0.90 + rng() * 0.20];
+    pushVeg(8 + (i % 4), x, z, sc, yaw, tint);
+  }
+  // Grass & Pebbles (archId 12..15)
+  for (let i = 0; i < spec.grassRocks; i++) {
+    const [x, z] = sampleValleyXZ(i, spec.grassRocks, false);
+    const sc = 0.85 + rng() * 0.50;
+    const yaw = rng() * Math.PI * 2;
+    const tint = [0.90 + rng() * 0.20, 0.90 + rng() * 0.20, 0.90 + rng() * 0.20];
+    pushVeg(12 + (i % 4), x, z, sc, yaw, tint);
+  }
+  // 100 Terrain chunks (archId 16..115, chunk-local vertices placed at chunkCenter)
+  for (let c = 0; c < TERRAIN_NX * TERRAIN_NZ; c++) {
+    const archId = 16 + c;
+    const a = archetypes[archId];
+    instances.push({
+      pos: a.chunkCenter, scale: 1.0,
+      cosYaw: 1.0, sinYaw: 0.0,
+      boundRad: a.chunkRad, windPhase: 0.0,
+      tint: [1, 1, 1], archId,
+    });
+  }
+  return instances;
+}
+
+// ============================================================ WebGPU Init & Pipeline Setup
+async function start() {
+  if (!navigator.gpu) return fail('WebGPU is not available in this browser.');
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) return fail('No WebGPU adapter found.');
+
+  const hasTs = adapter.features.has('timestamp-query');
+  const reqFeatures = [];
+  if (hasTs) reqFeatures.push('timestamp-query');
+  const device = await adapter.requestDevice({ requiredFeatures: reqFeatures });
+  device.lost.then(i => fail('WebGPU device lost: ' + i.message));
+
+  const canvas = $('c');
+  const ctx = canvas.getContext('webgpu');
+  const fmt = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format: fmt, alphaMode: 'opaque' });
+
+  const setStatus = t => { $('stats').textContent = t; };
+  const tBuild0 = performance.now();
+
+  // Build 16 distinct vegetation/rock archetypes + 100 terrain chunks
+  const archetypes = [];
+  for (let i = 0; i < 8; i++) archetypes.push(buildPineArchetype(1000 + i * 97));
+  for (let i = 0; i < 4; i++) archetypes.push(buildShrubArchetype(2000 + i * 131));
+  for (let i = 0; i < 4; i++) archetypes.push(buildGrassRockArchetype(3000 + i * 173));
+  for (let cz = 0; cz < TERRAIN_NZ; cz++) {
+    for (let cx = 0; cx < TERRAIN_NX; cx++) {
+      archetypes.push(buildTerrainChunkArchetype(cx, cz));
+    }
+  }
+  const nArch = archetypes.length; // 116
+
+  // Pack all archetype triangle meshes (24 B/vert) and wave-packet nodes (64 B/node)
+  let totalVerts = 0, totalIdx = 0, totalPktNodes = 0;
+  for (const a of archetypes) {
+    for (let l = 0; l < 4; l++) {
+      totalVerts += a.lodMeshes[l].vertCount;
+      totalIdx += a.lodMeshes[l].idx.length;
+    }
+    totalPktNodes += a.hier.flat.length;
+  }
+
+  const vertBufAB = new ArrayBuffer(totalVerts * 24);
+  const vertF32 = new Float32Array(vertBufAB);
+  const vertU32 = new Uint32Array(vertBufAB);
+  const idxU32 = new Uint32Array(totalIdx);
+
+  const pktBufAB = new ArrayBuffer(totalPktNodes * 64);
+  const pktF32 = new Float32Array(pktBufAB);
+  const pktU32 = new Uint32Array(pktBufAB);
+
+  const archMeta = [];
+  let vOff = 0, iOff = 0, pOff = 0;
+  for (let ai = 0; ai < nArch; ai++) {
+    const a = archetypes[ai];
+    const triIdxStart = [0, 0, 0, 0];
+    const triIdxCount = [0, 0, 0, 0];
+    const triBaseVert = [0, 0, 0, 0];
+    for (let l = 0; l < 4; l++) {
+      const m = a.lodMeshes[l];
+      triBaseVert[l] = vOff;
+      triIdxStart[l] = iOff;
+      triIdxCount[l] = m.idx.length;
+      const cmdIdx = (ai * 4 + l) >>> 0;
+      for (let v = 0; v < m.vertCount; v++) {
+        const dst = (vOff + v) * 6;
+        vertF32[dst + 0] = m.vF32[v * 3 + 0];
+        vertF32[dst + 1] = m.vF32[v * 3 + 1];
+        vertF32[dst + 2] = m.vF32[v * 3 + 2];
+        vertU32[dst + 3] = m.vU32[v * 3 + 0];
+        vertU32[dst + 4] = m.vU32[v * 3 + 1];
+        vertU32[dst + 5] = ((m.vU32[v * 3 + 2] & 0xF) | (cmdIdx << 4)) >>> 0;
+      }
+      for (let k = 0; k < m.idx.length; k++) {
+        idxU32[iOff + k] = m.idx[k];
+      }
+      vOff += m.vertCount;
+      iOff += m.idx.length;
+    }
+
+    const pktStart = [0, 0, 0, 0];
+    const pktCount = a.hier.counts;
+    let curP = pOff;
+    for (let l = 0; l < 4; l++) {
+      pktStart[l] = curP;
+      curP += pktCount[l];
+    }
+    for (let k = 0; k < a.hier.flat.length; k++) {
+      const nd = a.hier.flat[k];
+      const d = (pOff + k) * 16;
+      pktF32[d + 0] = nd.p[0]; pktF32[d + 1] = nd.p[1]; pktF32[d + 2] = nd.p[2]; pktF32[d + 3] = nd.st;
+      pktF32[d + 4] = nd.n[0]; pktF32[d + 5] = nd.n[1]; pktF32[d + 6] = nd.n[2]; pktF32[d + 7] = nd.boundR;
+      pktF32[d + 8] = nd.alb[0]; pktF32[d + 9] = nd.alb[1]; pktF32[d + 10] = nd.alb[2]; pktF32[d + 11] = nd.roughEff;
+      pktF32[d + 12] = nd.alphaCov; pktF32[d + 13] = nd.rLen; pktF32[d + 14] = nd.windW;
+      pktU32[d + 15] = ((nd.parentLocal & 0xFFFF) | ((nd.level & 3) << 16) | ((nd.matId & 3) << 18)) >>> 0;
+    }
+    pOff += a.hier.flat.length;
+
+    archMeta.push({
+      pktStart, pktCount,
+      minErrR: a.hier.minErrR,
+      maxParErrR: a.hier.maxParErrR,
+      triErrR: a.hier.meanSt,
+      triIdxStart, triIdxCount, triBaseVert,
+      l0TriCount: a.lodMeshes[0].triCount,
+      l0VertCount: a.lodMeshes[0].vertCount,
+      l0PktCount: a.hier.counts[0],
+      allPktCount: a.hier.flat.length,
+    });
+  }
+  const buildMs = performance.now() - tBuild0;
+
+  // Upload static archetype geometry & wave-packet trees
+  const makeBuf = (size, usage, data) => {
+    const b = device.createBuffer({ size: Math.max(size, 16), usage: usage | (data ? GPUBufferUsage.COPY_DST : 0) });
+    if (data) device.queue.writeBuffer(b, 0, data);
+    return b;
+  };
+  const triVertBuf = makeBuf(vertBufAB.byteLength, GPUBufferUsage.VERTEX, vertBufAB);
+  const triIdxBuf = makeBuf(idxU32.byteLength, GPUBufferUsage.INDEX, idxU32);
+  const pktNodeBuf = makeBuf(pktBufAB.byteLength, GPUBufferUsage.STORAGE, pktBufAB);
+
+  // Runtime buffers (every single buffer well below 128 MB!)
+  const MAX_INSTANCES = 1600;
+  const MAX_VIS_INSTS = MAX_INSTANCES * 4;
+  const MAX_WORK_ITEMS = 65535;
+  const MAX_ACTIVE_PKTS = 1048576; // 1M * 48 B = 50.3 MB (< 128 MB)
+  const MAX_TILES = 16384;         // covers up to 2560x1440
+  const MAX_TILE_REFS = 4194304;   // 4M * 4 B = 16 MB
+  const MAX_SHADOW_DISCS = 262144; // 256k * 8 B = 2 MB
+
+  const camBuf = makeBuf(464, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const instBuf = makeBuf(MAX_INSTANCES * 48, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const archInfoBuf = makeBuf(nArch * 144, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const visInstBuf = makeBuf(MAX_VIS_INSTS * 4, GPUBufferUsage.STORAGE);
+  const shVisInstRawBuf = makeBuf(MAX_VIS_INSTS * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const shVisInstLodBuf = makeBuf(MAX_VIS_INSTS * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const drawArgsTemplateBuf = makeBuf(nArch * 4 * 20, GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
+  const drawArgsBuf = makeBuf(nArch * 4 * 20, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+  const shDrawArgsRawBuf = makeBuf(nArch * 4 * 20, GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
+  const shDrawArgsLodBuf = makeBuf(nArch * 4 * 20, GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
+  const shDiscBuf = makeBuf(MAX_SHADOW_DISCS * 8, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+
+  const workItemsBuf = makeBuf(MAX_WORK_ITEMS * 16, GPUBufferUsage.STORAGE);
+  const projPktBuf = makeBuf(MAX_ACTIVE_PKTS * 48, GPUBufferUsage.STORAGE);
+  const tileCountsBuf = makeBuf(MAX_TILES * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const tileOffsetsBuf = makeBuf(MAX_TILES * 4, GPUBufferUsage.STORAGE);
+  const tileCursorBuf = makeBuf(MAX_TILES * 4, GPUBufferUsage.STORAGE);
+  const tileRefsBuf = makeBuf(MAX_TILE_REFS * 4, GPUBufferUsage.STORAGE);
+  const countersInitU32 = new Uint32Array([0, 0, 0, 0, 0, 0, 0, 0]);
+  const countersBuf = makeBuf(32, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+  const countersReadBuf = makeBuf(32, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+  const indirectDispInitU32 = new Uint32Array([0, 1, 1, 0, 1, 1, 1, 0]);
+  const indirectDispBuf = makeBuf(32, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
+  const wgScoreBuf = makeBuf(MAX_TILES * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const wgScoreReadBuf = makeBuf(MAX_TILES * 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+  const drawArgsReadBuf = makeBuf(nArch * 4 * 20, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+
+  // Shadow map (2048x2048 depth32float)
+  const SH_RES = 2048;
+  const shadowTex = device.createTexture({
+    size: [SH_RES, SH_RES],
+    format: 'depth32float',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const shadowView = shadowTex.createView();
+  const shadowSamp = device.createSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' });
+  const linSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+  // Active scale state
+  let curScaleKey = $('scaleSel').value;
+  let curScaleInfo = null;
+
+  function loadScale(scaleKey) {
+    curScaleKey = scaleKey;
+    const instances = buildScaleInstances(scaleKey, archetypes);
+    const nInst = instances.length;
+
+    // Count instances per archetype to lay out collision-free triInstBase slots
+    const archCounts = new Uint32Array(nArch);
+    for (const inst of instances) archCounts[inst.archId]++;
+    const archInstBase = [];
+    let visCursor = 0;
+    for (let a = 0; a < nArch; a++) {
+      const bases = [0, 0, 0, 0];
+      const c = Math.max(archCounts[a], 1);
+      for (let l = 0; l < 4; l++) {
+        bases[l] = visCursor;
+        visCursor += c;
+      }
+      archInstBase.push(bases);
+    }
+
+    // Write ArchInfo buffer (144 bytes = 36 u32/f32 per arch)
+    const archAB = new ArrayBuffer(nArch * 144);
+    const archU = new Uint32Array(archAB);
+    const archF = new Float32Array(archAB);
+    const drawTpl = new Uint32Array(nArch * 4 * 5);
+    for (let a = 0; a < nArch; a++) {
+      const m = archMeta[a];
+      const o = a * 36;
+      for (let l = 0; l < 4; l++) {
+        archU[o + 0 + l] = m.pktStart[l];
+        archU[o + 4 + l] = m.pktCount[l];
+        archF[o + 8 + l] = m.minErrR[l];
+        archF[o + 12 + l] = m.maxParErrR[l];
+        archU[o + 16 + l] = m.triIdxStart[l];
+        archU[o + 20 + l] = m.triIdxCount[l];
+        archU[o + 24 + l] = m.triBaseVert[l];
+        archU[o + 28 + l] = archInstBase[a][l];
+        archF[o + 32 + l] = m.triErrR[l];
+
+        const cmd = (a * 4 + l) * 5;
+        drawTpl[cmd + 0] = m.triIdxCount[l];
+        drawTpl[cmd + 1] = 0;
+        drawTpl[cmd + 2] = m.triIdxStart[l];
+        drawTpl[cmd + 3] = m.triBaseVert[l];
+        drawTpl[cmd + 4] = 0; // firstInstance=0 (portable WebGPU core without indirect-first-instance!)
+      }
+    }
+    device.queue.writeBuffer(archInfoBuf, 0, archAB);
+    device.queue.writeBuffer(drawArgsTemplateBuf, 0, drawTpl);
+
+    // Pre-build complete shadow-caster lists for ALL instances (never drop off-frustum shadow casters!)
+    const shDrawRaw = new Uint32Array(drawTpl);
+    const shDrawLod = new Uint32Array(drawTpl);
+    const shVisRaw = new Uint32Array(Math.max(visCursor, 1));
+    const shVisLod = new Uint32Array(Math.max(visCursor, 1));
+    const rawCurs = new Uint32Array(nArch * 4);
+    const lodCurs = new Uint32Array(nArch * 4);
+    for (let i = 0; i < nInst; i++) {
+      const it = instances[i];
+      const a = it.archId;
+      // Raw shadows: every instance at L0
+      const cRaw = a * 4 + 0;
+      shVisRaw[archInstBase[a][0] + rawCurs[cRaw]++] = i;
+      shDrawRaw[cRaw * 5 + 1] = rawCurs[cRaw];
+      // Fair LOD shadows: exact L0 terrain (no curved-hill shadow acne) + L1/L2 vegetation matching WP shadows
+      const isTerrain = a >= 16;
+      const shLvl = isTerrain ? 0 : (it.pos[2] > -35 && a < 8 ? 1 : 2);
+      const cLod = a * 4 + shLvl;
+      shVisLod[archInstBase[a][shLvl] + lodCurs[cLod]++] = i;
+      shDrawLod[cLod * 5 + 1] = lodCurs[cLod];
+    }
+    device.queue.writeBuffer(shDrawArgsRawBuf, 0, shDrawRaw);
+    device.queue.writeBuffer(shDrawArgsLodBuf, 0, shDrawLod);
+    device.queue.writeBuffer(shVisInstRawBuf, 0, shVisRaw);
+    device.queue.writeBuffer(shVisInstLodBuf, 0, shVisLod);
+
+    // Write InstanceData buffer (48 bytes = 12 f32/u32 per instance)
+    const instAB = new ArrayBuffer(nInst * 48);
+    const instF = new Float32Array(instAB);
+    const instU = new Uint32Array(instAB);
+    let exactTris = 0, uniqueVerts = 0, uniqueLeafPkts = 0, uniqueAllPkts = 0;
+
+    for (let i = 0; i < nInst; i++) {
+      const it = instances[i];
+      const o = i * 12;
+      instF[o + 0] = it.pos[0];
+      instF[o + 1] = it.pos[1];
+      instF[o + 2] = it.pos[2];
+      instF[o + 3] = it.scale;
+      instF[o + 4] = it.cosYaw;
+      instF[o + 5] = it.sinYaw;
+      instF[o + 6] = it.boundRad;
+      instF[o + 7] = it.windPhase;
+      instF[o + 8] = it.tint[0];
+      instF[o + 9] = it.tint[1];
+      instF[o + 10] = it.tint[2];
+      instU[o + 11] = it.archId;
+
+      const m = archMeta[it.archId];
+      exactTris += m.l0TriCount;
+      uniqueVerts += m.l0VertCount;
+      uniqueLeafPkts += m.l0PktCount;
+      uniqueAllPkts += m.allPktCount;
+    }
+    device.queue.writeBuffer(instBuf, 0, instAB);
+
+    // Build wave-packet shadow caster list (L2 for all trees/shrubs/grass + L1 for foreground trees)
+    const shList = [];
+    for (let i = 0; i < nInst; i++) {
+      const it = instances[i];
+      const m = archMeta[it.archId];
+      // Use L2 for distant instances & terrain, L1 for close/mid trees (sharp dappled canopy shadows!)
+      const isTerrain = it.archId >= 16;
+      const lvl = isTerrain ? 1 : (it.pos[2] > -35 && it.archId < 8 ? 1 : 2);
+      const start = m.pktStart[lvl];
+      const cnt = m.pktCount[lvl];
+      for (let k = 0; k < cnt; k++) {
+        if (shList.length / 2 < MAX_SHADOW_DISCS) {
+          shList.push(i, start + k);
+        }
+      }
+    }
+    const shU32 = new Uint32Array(shList);
+    if (shU32.length > 0) device.queue.writeBuffer(shDiscBuf, 0, shU32);
+
+    const triInstancedMB = (vertBufAB.byteLength + idxU32.byteLength + instAB.byteLength) / 1048576;
+    const wpInstancedMB = (pktBufAB.byteLength + instAB.byteLength) / 1048576;
+    const triUniqueEqMB = (uniqueVerts * 24 + exactTris * 3 * 4) / 1048576;
+    const wpUniqueEqMB = (uniqueAllPkts * 64) / 1048576;
+
+    curScaleInfo = {
+      scaleKey,
+      nInst,
+      vegInstances: nInst - TERRAIN_NX * TERRAIN_NZ,
+      exactTris,
+      uniqueLeafPkts,
+      uniqueAllPkts,
+      nShadowDiscs: shU32.length / 2,
+      vram: {
+        triInstancedMB: +triInstancedMB.toFixed(2),
+        triUniqueEquivalentMB: +triUniqueEqMB.toFixed(2),
+        wpInstancedMB: +wpInstancedMB.toFixed(2),
+        wpUniqueEquivalentMB: +wpUniqueEqMB.toFixed(2),
+        wpRuntimeWorkingMB: +((MAX_ACTIVE_PKTS * 48 + MAX_TILE_REFS * 4 + MAX_WORK_ITEMS * 16) / 1048576).toFixed(2),
+      },
+    };
+  }
+  loadScale(curScaleKey);
+
+  // ============================================================ Explicit Bind Group Layouts & Pipelines
+  const makeBGL = entries => device.createBindGroupLayout({ entries });
+  const makePL = bgl => device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+
+  const bglTriLod = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+  ]);
+  const bglTriShadow = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+  ]);
+  const bglTriRender = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
+    { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
+    { binding: 5, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+  ]);
+  const bglSky = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+  ]);
+  const bglWpShadow = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+  ]);
+  const bglWpInstCut = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+  ]);
+  const bglWpNodeCut = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+  ]);
+  const bglWpPrefix = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+  ]);
+  const bglWpBin = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+  ]);
+  const bglWpResolve = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+    { binding: 5, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'depth' } },
+    { binding: 6, visibility: GPUShaderStage.COMPUTE, sampler: { type: 'comparison' } },
+    { binding: 7, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'rgba16float' } },
+  ]);
+  const bglAccum = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'rgba16float' } },
+  ]);
+  const bglTonemap = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'rgba16float' } },
+  ]);
+  const bglScore = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } },
+    { binding: 2, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } },
+    { binding: 3, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'unfilterable-float' } },
+    { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+  ]);
+  const bglBlit = makeBGL([
+    { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+    { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+    { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+    { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+  ]);
+
+  const triVertLayout = [{
+    arrayStride: 24,
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x3' },
+      { shaderLocation: 1, offset: 12, format: 'uint32' },
+      { shaderLocation: 2, offset: 16, format: 'uint32' },
+      { shaderLocation: 3, offset: 20, format: 'uint32' },
+    ],
+  }];
+
+  const mod = code => device.createShaderModule({ code });
+  const [
+    pTriLod, pTriShadow, pTriRender1x, pTriRender4x, pSky1x, pSky4x,
+    pWpShadow, pWpInstCut, pWpNodeCut, pWpPrefix, pWpBin, pWpResolve,
+    pAccum, pTonemap, pScore, pBlit,
+  ] = await Promise.all([
+    device.createComputePipelineAsync({ layout: makePL(bglTriLod), compute: { module: mod(SHADER_TRI_LOD_SELECT), entryPoint: 'csTriLodSelect' } }),
+    device.createRenderPipelineAsync({
+      layout: makePL(bglTriShadow),
+      vertex: { module: mod(SHADER_TRI_SHADOW), entryPoint: 'vsTriShadow', buffers: triVertLayout },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: makePL(bglTriRender),
+      vertex: { module: mod(SHADER_TRI_RENDER), entryPoint: 'vsTriRender', buffers: triVertLayout },
+      fragment: { module: mod(SHADER_TRI_RENDER), entryPoint: 'fsTriRender', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' },
+      multisample: { count: 1 },
+    }),
+    device.createRenderPipelineAsync({
+      layout: makePL(bglTriRender),
+      vertex: { module: mod(SHADER_TRI_RENDER), entryPoint: 'vsTriRender', buffers: triVertLayout },
+      fragment: { module: mod(SHADER_TRI_RENDER), entryPoint: 'fsTriRender', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' },
+      multisample: { count: 4 },
+    }),
+    device.createRenderPipelineAsync({
+      layout: makePL(bglSky),
+      vertex: { module: mod(SHADER_SKY_BG), entryPoint: 'vsSkyBg' },
+      fragment: { module: mod(SHADER_SKY_BG), entryPoint: 'fsSkyBg', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
+      multisample: { count: 1 },
+    }),
+    device.createRenderPipelineAsync({
+      layout: makePL(bglSky),
+      vertex: { module: mod(SHADER_SKY_BG), entryPoint: 'vsSkyBg' },
+      fragment: { module: mod(SHADER_SKY_BG), entryPoint: 'fsSkyBg', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
+      multisample: { count: 4 },
+    }),
+    device.createRenderPipelineAsync({
+      layout: makePL(bglWpShadow),
+      vertex: { module: mod(SHADER_WP_SHADOW), entryPoint: 'vsWpShadow' },
+      fragment: { module: mod(SHADER_WP_SHADOW), entryPoint: 'fsWpShadow', targets: [] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' },
+    }),
+    device.createComputePipelineAsync({ layout: makePL(bglWpInstCut), compute: { module: mod(SHADER_WP_INST_CUT), entryPoint: 'csWpInstCut' } }),
+    device.createComputePipelineAsync({ layout: makePL(bglWpNodeCut), compute: { module: mod(SHADER_WP_NODE_CUT), entryPoint: 'csWpNodeCut' } }),
+    device.createComputePipelineAsync({ layout: makePL(bglWpPrefix), compute: { module: mod(SHADER_WP_PREFIX), entryPoint: 'csWpPrefix' } }),
+    device.createComputePipelineAsync({ layout: makePL(bglWpBin), compute: { module: mod(SHADER_WP_BIN), entryPoint: 'csWpBin' } }),
+    device.createComputePipelineAsync({ layout: makePL(bglWpResolve), compute: { module: mod(SHADER_WP_RESOLVE), entryPoint: 'csWpResolve' } }),
+    device.createComputePipelineAsync({ layout: makePL(bglAccum), compute: { module: mod(SHADER_ACCUM_SSAA), entryPoint: 'csAccumSsaa' } }),
+    device.createComputePipelineAsync({ layout: makePL(bglTonemap), compute: { module: mod(SHADER_TONEMAP), entryPoint: 'csTonemap' } }),
+    device.createComputePipelineAsync({ layout: makePL(bglScore), compute: { module: mod(SHADER_SCORE), entryPoint: 'csScore' } }),
+    device.createRenderPipelineAsync({
+      layout: makePL(bglBlit),
+      vertex: { module: mod(SHADER_BLIT), entryPoint: 'vsBlit' },
+      fragment: { module: mod(SHADER_BLIT), entryPoint: 'fsBlit', targets: [{ format: fmt }] },
+      primitive: { topology: 'triangle-list' },
+    }),
+  ]);
+
+  // Static bind groups
+  const bgTriLod = device.createBindGroup({
+    layout: bglTriLod,
+    entries: [
+      { binding: 0, resource: { buffer: camBuf } },
+      { binding: 1, resource: { buffer: instBuf } },
+      { binding: 2, resource: { buffer: archInfoBuf } },
+      { binding: 3, resource: { buffer: visInstBuf } },
+      { binding: 4, resource: { buffer: drawArgsBuf } },
+    ],
+  });
+  const bgTriShadowRaw = device.createBindGroup({
+    layout: bglTriShadow,
+    entries: [
+      { binding: 0, resource: { buffer: camBuf } },
+      { binding: 1, resource: { buffer: instBuf } },
+      { binding: 2, resource: { buffer: shVisInstRawBuf } },
+      { binding: 3, resource: { buffer: archInfoBuf } },
+    ],
+  });
+  const bgTriShadowLod = device.createBindGroup({
+    layout: bglTriShadow,
+    entries: [
+      { binding: 0, resource: { buffer: camBuf } },
+      { binding: 1, resource: { buffer: instBuf } },
+      { binding: 2, resource: { buffer: shVisInstLodBuf } },
+      { binding: 3, resource: { buffer: archInfoBuf } },
+    ],
+  });
+  const bgTriRender = device.createBindGroup({
+    layout: bglTriRender,
+    entries: [
+      { binding: 0, resource: { buffer: camBuf } },
+      { binding: 1, resource: { buffer: instBuf } },
+      { binding: 2, resource: { buffer: visInstBuf } },
+      { binding: 3, resource: shadowView },
+      { binding: 4, resource: shadowSamp },
+      { binding: 5, resource: { buffer: archInfoBuf } },
+    ],
+  });
+  const bgSky = device.createBindGroup({ layout: bglSky, entries: [{ binding: 0, resource: { buffer: camBuf } }] });
+  const bgWpShadow = device.createBindGroup({
+    layout: bglWpShadow,
+    entries: [
+      { binding: 0, resource: { buffer: camBuf } },
+      { binding: 1, resource: { buffer: instBuf } },
+      { binding: 2, resource: { buffer: pktNodeBuf } },
+      { binding: 3, resource: { buffer: shDiscBuf } },
+    ],
+  });
+  const bgWpInstCut = device.createBindGroup({
+    layout: bglWpInstCut,
+    entries: [
+      { binding: 0, resource: { buffer: camBuf } },
+      { binding: 1, resource: { buffer: instBuf } },
+      { binding: 2, resource: { buffer: archInfoBuf } },
+      { binding: 3, resource: { buffer: workItemsBuf } },
+      { binding: 4, resource: { buffer: countersBuf } },
+      { binding: 5, resource: { buffer: indirectDispBuf } },
+    ],
+  });
+  const bgWpNodeCut = device.createBindGroup({
+    layout: bglWpNodeCut,
+    entries: [
+      { binding: 0, resource: { buffer: camBuf } },
+      { binding: 1, resource: { buffer: instBuf } },
+      { binding: 2, resource: { buffer: pktNodeBuf } },
+      { binding: 3, resource: { buffer: workItemsBuf } },
+      { binding: 4, resource: { buffer: projPktBuf } },
+      { binding: 5, resource: { buffer: tileCountsBuf } },
+      { binding: 6, resource: { buffer: countersBuf } },
+    ],
+  });
+  const bgWpPrefix = device.createBindGroup({
+    layout: bglWpPrefix,
+    entries: [
+      { binding: 0, resource: { buffer: camBuf } },
+      { binding: 1, resource: { buffer: tileCountsBuf } },
+      { binding: 2, resource: { buffer: tileOffsetsBuf } },
+      { binding: 3, resource: { buffer: tileCursorBuf } },
+      { binding: 4, resource: { buffer: countersBuf } },
+      { binding: 5, resource: { buffer: indirectDispBuf } },
+    ],
+  });
+  const bgWpBin = device.createBindGroup({
+    layout: bglWpBin,
+    entries: [
+      { binding: 0, resource: { buffer: camBuf } },
+      { binding: 1, resource: { buffer: projPktBuf } },
+      { binding: 2, resource: { buffer: tileCursorBuf } },
+      { binding: 3, resource: { buffer: tileRefsBuf } },
+      { binding: 4, resource: { buffer: countersBuf } },
+    ],
+  });
+
+  // Dynamic resolution-dependent screen targets
+  let scrW = 0, scrH = 0;
+  let hdrTexA, hdrTexB, msaaColTex, depth1xTex, depth4xTex;
+  let srgbTexA, srgbTexB, srgbGtTex, ssaaAccumBuf;
+  let bgCache = {};
+
+  function ensureScreen(w, h) {
+    if (scrW === w && scrH === h) return;
+    scrW = w; scrH = h;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    for (const t of [hdrTexA, hdrTexB, msaaColTex, depth1xTex, depth4xTex, srgbTexA, srgbTexB, srgbGtTex]) {
+      if (t) t.destroy();
+    }
+    if (ssaaAccumBuf) ssaaAccumBuf.destroy();
+
+    const tex16 = usage => device.createTexture({ size: [w, h], format: 'rgba16float', usage });
+    const rwUsage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
+    hdrTexA = tex16(rwUsage);
+    hdrTexB = tex16(rwUsage);
+    srgbTexA = tex16(GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST);
+    srgbTexB = tex16(GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST);
+    srgbGtTex = tex16(GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST);
+    msaaColTex = device.createTexture({ size: [w, h], sampleCount: 4, format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    depth1xTex = device.createTexture({ size: [w, h], sampleCount: 1, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    depth4xTex = device.createTexture({ size: [w, h], sampleCount: 4, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    ssaaAccumBuf = makeBuf(w * h * 16, GPUBufferUsage.STORAGE);
+
+    const vHdrA = hdrTexA.createView(), vHdrB = hdrTexB.createView();
+    const vSrgbA = srgbTexA.createView(), vSrgbB = srgbTexB.createView(), vGt = srgbGtTex.createView();
+
+    bgCache = {
+      wpResolveA: device.createBindGroup({
+        layout: bglWpResolve,
+        entries: [
+          { binding: 0, resource: { buffer: camBuf } },
+          { binding: 1, resource: { buffer: projPktBuf } },
+          { binding: 2, resource: { buffer: tileOffsetsBuf } },
+          { binding: 3, resource: { buffer: tileCountsBuf } },
+          { binding: 4, resource: { buffer: tileRefsBuf } },
+          { binding: 5, resource: shadowView },
+          { binding: 6, resource: shadowSamp },
+          { binding: 7, resource: vHdrA },
+        ],
+      }),
+      wpResolveB: device.createBindGroup({
+        layout: bglWpResolve,
+        entries: [
+          { binding: 0, resource: { buffer: camBuf } },
+          { binding: 1, resource: { buffer: projPktBuf } },
+          { binding: 2, resource: { buffer: tileOffsetsBuf } },
+          { binding: 3, resource: { buffer: tileCountsBuf } },
+          { binding: 4, resource: { buffer: tileRefsBuf } },
+          { binding: 5, resource: shadowView },
+          { binding: 6, resource: shadowSamp },
+          { binding: 7, resource: vHdrB },
+        ],
+      }),
+      accum: device.createBindGroup({
+        layout: bglAccum,
+        entries: [
+          { binding: 0, resource: { buffer: camBuf } },
+          { binding: 1, resource: vHdrA },
+          { binding: 2, resource: { buffer: ssaaAccumBuf } },
+          { binding: 3, resource: vHdrB },
+        ],
+      }),
+      tonemapAtoA: device.createBindGroup({
+        layout: bglTonemap,
+        entries: [
+          { binding: 0, resource: { buffer: camBuf } },
+          { binding: 1, resource: vHdrA },
+          { binding: 2, resource: vSrgbA },
+        ],
+      }),
+      tonemapBtoB: device.createBindGroup({
+        layout: bglTonemap,
+        entries: [
+          { binding: 0, resource: { buffer: camBuf } },
+          { binding: 1, resource: vHdrB },
+          { binding: 2, resource: vSrgbB },
+        ],
+      }),
+      tonemapBtoGt: device.createBindGroup({
+        layout: bglTonemap,
+        entries: [
+          { binding: 0, resource: { buffer: camBuf } },
+          { binding: 1, resource: vHdrB },
+          { binding: 2, resource: vGt },
+        ],
+      }),
+      scoreAB: device.createBindGroup({
+        layout: bglScore,
+        entries: [
+          { binding: 0, resource: { buffer: camBuf } },
+          { binding: 1, resource: vSrgbA },
+          { binding: 2, resource: vSrgbB },
+          { binding: 3, resource: vGt },
+          { binding: 4, resource: { buffer: wgScoreBuf } },
+        ],
+      }),
+      blitSingleA: device.createBindGroup({
+        layout: bglBlit,
+        entries: [
+          { binding: 0, resource: { buffer: camBuf } },
+          { binding: 1, resource: vSrgbA },
+          { binding: 2, resource: vSrgbB },
+          { binding: 3, resource: linSamp },
+        ],
+      }),
+      blitSingleGt: device.createBindGroup({
+        layout: bglBlit,
+        entries: [
+          { binding: 0, resource: { buffer: camBuf } },
+          { binding: 1, resource: vGt },
+          { binding: 2, resource: vGt },
+          { binding: 3, resource: linSamp },
+        ],
+      }),
+    };
+  }
+
+  // GPU Timestamp Query Resources (20 frames x 6 timestamps = 120)
+  const MAX_BENCH_FRAMES = 20;
+  const TS_PER_FRAME = 6;
+  const tsQuerySet = hasTs ? device.createQuerySet({ type: 'timestamp', count: MAX_BENCH_FRAMES * TS_PER_FRAME }) : null;
+  const tsResolveBuf = hasTs ? makeBuf(MAX_BENCH_FRAMES * TS_PER_FRAME * 8, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC) : null;
+  const tsReadBuf = hasTs ? makeBuf(MAX_BENCH_FRAMES * TS_PER_FRAME * 8, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST) : null;
+
+  // ============================================================ Uniform Writer
+  const camF32 = new Float32Array(116);
+  function writeUniforms(w, h, opts = {}) {
+    const yawOff = opts.yawOff || 0;
+    const jitPxX = opts.jitPxX || 0;
+    const jitPxY = opts.jitPxY || 0;
+    const basis = camBasis(yawOff);
+    const aspect = w / h;
+    const tanY = Math.tan(basis.fovY * 0.5);
+    const tanX = tanY * aspect;
+    const near = 0.25, far = 340.0;
+    const jitNdcX = jitPxX * (2 / w);
+    const jitNdcY = -jitPxY * (2 / h);
+    const vp = perspectiveVP(basis, aspect, near, far, jitNdcX, jitNdcY);
+    const planes = extractFrustumPlanes(vp);
+    const sun = getSunFrame();
+    const tilesX = Math.ceil(w / 16);
+    const tilesY = Math.ceil(h / 16);
+    const focalPx = (h * 0.5) / tanY;
+
+    let k = 0;
+    const v4 = (a, b, c, d) => { camF32[k++] = a; camF32[k++] = b; camF32[k++] = c; camF32[k++] = d; };
+    v4(basis.pos[0], basis.pos[1], basis.pos[2], tanX);
+    v4(basis.right[0], basis.right[1], basis.right[2], tanY);
+    v4(basis.up[0], basis.up[1], basis.up[2], near);
+    v4(basis.fwd[0], basis.fwd[1], basis.fwd[2], far);
+    v4(w, h, tilesX, tilesY);
+    v4(opts.lodThresh ?? +$('lodThresh').value, focalPx, opts.forceLeaf ? 1 : 0, opts.heatmap ? 1 : 0);
+    v4(curScaleInfo.nInst, MAX_ACTIVE_PKTS, MAX_TILE_REFS, opts.windTime || 0);
+    v4(opts.windAmp || 0, $('shadowsOn').checked ? 1 : 0, 1.38, +$('splitX').value);
+    v4(sun.sunDir[0], sun.sunDir[1], sun.sunDir[2], 3.85);
+    v4(1.0, 0.94, 0.84, 0.00055);
+    v4(sun.shOrigin[0], sun.shOrigin[1], sun.shOrigin[2], sun.halfE);
+    v4(sun.shRight[0], sun.shRight[1], sun.shRight[2], sun.depthSpan);
+    v4(sun.shUp[0], sun.shUp[1], sun.shUp[2], SH_RES);
+    v4(sun.shFwd[0], sun.shFwd[1], sun.shFwd[2], opts.triForceL0 ? 1 : 0);
+    for (let i = 0; i < 16; i++) camF32[k++] = vp[i];
+    for (let i = 0; i < 16; i++) camF32[k++] = sun.shVp[i];
+    for (let p = 0; p < 6; p++) v4(planes[p][0], planes[p][1], planes[p][2], planes[p][3]);
+    v4(opts.ssaaStep || 0, opts.ssaaTotal || 16, opts.scoreMode || 0, opts.blitMode || 0);
+    device.queue.writeBuffer(camBuf, 0, camF32);
+  }
+
+  // ============================================================ Pass Encoders
+  function encodeTriangles(enc, w, h, opts) {
+    // opts: { forceL0, msaa, targetHdr ('A'|'B'), tsBase (-1 if none), skipShadow }
+    const tsBase = opts.tsBase ?? -1;
+    const tsPass = (i0, i1) => (hasTs && tsBase >= 0) ? { querySet: tsQuerySet, beginningOfPassWriteIndex: tsBase + i0, endOfPassWriteIndex: tsBase + i1 } : undefined;
+
+    // 1. GPU frustum cull & fair 4-level LOD select
+    enc.copyBufferToBuffer(drawArgsTemplateBuf, 0, drawArgsBuf, 0, nArch * 4 * 20);
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsPass(2, 3) });
+      cp.setPipeline(pTriLod);
+      cp.setBindGroup(0, bgTriLod);
+      cp.dispatchWorkgroups(Math.ceil(curScaleInfo.nInst / 64));
+      cp.end();
+    }
+
+    // 2. Shadow map pass (2048^2)
+    if (!opts.skipShadow && $('shadowsOn').checked) {
+      const sp = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        timestampWrites: tsPass(0, 1),
+      });
+      sp.setPipeline(pTriShadow);
+      sp.setBindGroup(0, opts.forceL0 ? bgTriShadowRaw : bgTriShadowLod);
+      sp.setVertexBuffer(0, triVertBuf);
+      sp.setIndexBuffer(triIdxBuf, 'uint32');
+      if (opts.forceL0) {
+        for (let a = 0; a < nArch; a++) sp.drawIndexedIndirect(shDrawArgsRawBuf, (a * 4) * 20);
+      } else {
+        for (let c = 0; c < nArch * 4; c++) sp.drawIndexedIndirect(shDrawArgsLodBuf, c * 20);
+      }
+      sp.end();
+    } else if (hasTs && tsBase >= 0) {
+      // Write dummy zero-cost shadow pass timestamps if skipped
+      const sp = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: shadowView, depthLoadOp: 'load', depthStoreOp: 'store' },
+        timestampWrites: tsPass(0, 1),
+      });
+      sp.end();
+    }
+
+    // 3. Main triangle raster pass (1x or 4x MSAA)
+    const hdrOut = (opts.targetHdr === 'B') ? hdrTexB : hdrTexA;
+    const colAtt = opts.msaa
+      ? { view: msaaColTex.createView(), resolveTarget: hdrOut.createView(), loadOp: 'clear', storeOp: 'discard', clearValue: { r: 0, g: 0, b: 0, a: 1 } }
+      : { view: hdrOut.createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } };
+    const rp = enc.beginRenderPass({
+      colorAttachments: [colAtt],
+      depthStencilAttachment: {
+        view: (opts.msaa ? depth4xTex : depth1xTex).createView(),
+        depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store',
+      },
+      timestampWrites: tsPass(4, 5),
+    });
+    // Sky background
+    rp.setPipeline(opts.msaa ? pSky4x : pSky1x);
+    rp.setBindGroup(0, bgSky);
+    rp.draw(3);
+    // Geometry
+    rp.setPipeline(opts.msaa ? pTriRender4x : pTriRender1x);
+    rp.setBindGroup(0, bgTriRender);
+    rp.setVertexBuffer(0, triVertBuf);
+    rp.setIndexBuffer(triIdxBuf, 'uint32');
+    if (opts.forceL0) {
+      for (let a = 0; a < nArch; a++) rp.drawIndexedIndirect(drawArgsBuf, (a * 4) * 20);
+    } else {
+      for (let c = 0; c < nArch * 4; c++) rp.drawIndexedIndirect(drawArgsBuf, c * 20);
+    }
+    rp.end();
+  }
+
+  function encodeWavePackets(enc, w, h, opts) {
+    // opts: { forceLeaf, targetHdr ('A'|'B'), tsBase (-1 if none), skipShadow }
+    const tsBase = opts.tsBase ?? -1;
+    const tsPass = (i0, i1) => (hasTs && tsBase >= 0) ? { querySet: tsQuerySet, beginningOfPassWriteIndex: tsBase + i0, endOfPassWriteIndex: tsBase + i1 } : undefined;
+    const tilesX = Math.ceil(w / 16), tilesY = Math.ceil(h / 16);
+    const nTiles = tilesX * tilesY;
+
+    // 1. Wave-packet shadow map pass
+    if (!opts.skipShadow && $('shadowsOn').checked) {
+      const sp = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        timestampWrites: tsPass(0, 1),
+      });
+      sp.setPipeline(pWpShadow);
+      sp.setBindGroup(0, bgWpShadow);
+      if (curScaleInfo.nShadowDiscs > 0) sp.draw(6, curScaleInfo.nShadowDiscs);
+      sp.end();
+    } else if (hasTs && tsBase >= 0) {
+      const sp = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: shadowView, depthLoadOp: 'load', depthStoreOp: 'store' },
+        timestampWrites: tsPass(0, 1),
+      });
+      sp.end();
+    }
+
+    // Reset counters & tileCounts
+    enc.clearBuffer(tileCountsBuf, 0, nTiles * 4);
+    // Note: countersBuf reset via queue.writeBuffer BEFORE enc starts!
+
+    // 2. LOD cut + projection + prefix sum + tile binning (timed together as lodAndBinMs)
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsPass(2, 3) });
+      cp.setPipeline(pWpInstCut);
+      cp.setBindGroup(0, bgWpInstCut);
+      cp.dispatchWorkgroups(Math.ceil(curScaleInfo.nInst / 64));
+
+      cp.setPipeline(pWpNodeCut);
+      cp.setBindGroup(0, bgWpNodeCut);
+      cp.dispatchWorkgroupsIndirect(indirectDispBuf, 0);
+
+      cp.setPipeline(pWpPrefix);
+      cp.setBindGroup(0, bgWpPrefix);
+      cp.dispatchWorkgroups(1);
+
+      cp.setPipeline(pWpBin);
+      cp.setBindGroup(0, bgWpBin);
+      cp.dispatchWorkgroupsIndirect(indirectDispBuf, 16);
+      cp.end();
+    }
+
+    // 3. Front-to-back analytic coverage tile resolve
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsPass(4, 5) });
+      cp.setPipeline(pWpResolve);
+      cp.setBindGroup(0, opts.targetHdr === 'B' ? bgCache.wpResolveB : bgCache.wpResolveA);
+      cp.dispatchWorkgroups(tilesX, tilesY);
+      cp.end();
+    }
+  }
+
+  function encodeTonemap(enc, w, h, which) {
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pTonemap);
+    cp.setBindGroup(0, which === 'B' ? bgCache.tonemapBtoB : which === 'GT' ? bgCache.tonemapBtoGt : bgCache.tonemapAtoA);
+    cp.dispatchWorkgroups(Math.ceil(w / 16), Math.ceil(h / 16));
+    cp.end();
+  }
+
+  function encodeBlitToCanvas(enc, bg) {
+    const rp = enc.beginRenderPass({
+      colorAttachments: [{
+        view: ctx.getCurrentTexture().createView(),
+        loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 },
+      }],
+    });
+    rp.setPipeline(pBlit);
+    rp.setBindGroup(0, bg);
+    rp.draw(3);
+    rp.end();
+  }
+
+  // 16x Stratified Sub-Pixel Jitter Offsets (4x4 R2/Halton grid in [-0.5, +0.5] px)
+  const JITTER_16 = [];
+  for (let jy = 0; jy < 4; jy++) {
+    for (let jx = 0; jx < 4; jx++) {
+      // Rotated 4x4 grid inside pixel for optimal 2D anti-aliasing
+      const u = (jx + (jy + 0.5) * 0.25) % 4;
+      const v = (jy + (jx + 0.5) * 0.25) % 4;
+      JITTER_16.push([(u + 0.5) / 4 - 0.5, (v + 0.5) / 4 - 0.5]);
+    }
+  }
+
+  // Render exact 16x Supersampled Ground Truth (tri_raw full detail at 16 sub-pixel jitters) into srgbGtTex (or srgbTexA/B)
+  function renderGt16xSSAA(w, h, yawOff = 0, outTarget = 'GT') {
+    ensureScreen(w, h);
+    for (let s = 0; s < 16; s++) {
+      writeUniforms(w, h, {
+        yawOff, jitPxX: JITTER_16[s][0], jitPxY: JITTER_16[s][1],
+        triForceL0: true, ssaaStep: s, ssaaTotal: 16, windAmp: 0,
+      });
+      const enc = device.createCommandEncoder();
+      encodeTriangles(enc, w, h, { forceL0: true, msaa: false, targetHdr: 'A', skipShadow: s > 0 });
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pAccum);
+      cp.setBindGroup(0, bgCache.accum);
+      cp.dispatchWorkgroups(Math.ceil(w / 16), Math.ceil(h / 16));
+      cp.end();
+      if (s === 15) {
+        encodeTonemap(enc, w, h, outTarget === 'GT' ? 'GT' : 'B');
+      }
+      device.queue.submit([enc.finish()]);
+    }
+  }
+
+  // ============================================================ Benchmark Methods & Telemetry
+  const METHODS = [
+    { key: 'wp_hier_prefilt', kind: 'wp',  forceLeaf: false, label: 'Hier WP Pre-Filt' },
+    { key: 'tri_raw_1x',      kind: 'tri', forceL0: true,  msaa: false, label: 'Tri Raw 1x' },
+    { key: 'tri_raw_4xMsaa',  kind: 'tri', forceL0: true,  msaa: true,  label: 'Tri Raw 4x MSAA' },
+    { key: 'tri_lod_1x',      kind: 'tri', forceL0: false, msaa: false, label: 'Tri LOD 1x' },
+    { key: 'tri_lod_4xMsaa',  kind: 'tri', forceL0: false, msaa: true,  label: 'Tri LOD 4x MSAA' },
+    { key: 'wp_flat_leaf',    kind: 'wp',  forceLeaf: true,  label: 'WP Flat Leaf' },
+  ];
+
+  async function renderMethodToSrgb(m, w, h, targetSrgb = 'A', yawOff = 0, skipShadow = false) {
+    ensureScreen(w, h);
+    if (m.kind === 'wp') {
+      device.queue.writeBuffer(countersBuf, 0, countersInitU32);
+      device.queue.writeBuffer(indirectDispBuf, 0, indirectDispInitU32);
+      writeUniforms(w, h, { yawOff, forceLeaf: m.forceLeaf, windAmp: 0 });
+      const enc = device.createCommandEncoder();
+      encodeWavePackets(enc, w, h, { forceLeaf: m.forceLeaf, targetHdr: targetSrgb, skipShadow });
+      encodeTonemap(enc, w, h, targetSrgb);
+      device.queue.submit([enc.finish()]);
+    } else {
+      writeUniforms(w, h, { yawOff, triForceL0: m.forceL0, windAmp: 0 });
+      const enc = device.createCommandEncoder();
+      encodeTriangles(enc, w, h, { forceL0: m.forceL0, msaa: m.msaa, targetHdr: targetSrgb, skipShadow });
+      encodeTonemap(enc, w, h, targetSrgb);
+      device.queue.submit([enc.finish()]);
+    }
+  }
+
+  async function readWgScore(w, h, scoreMode) {
+    const tilesX = Math.ceil(w / 16), tilesY = Math.ceil(h / 16);
+    const nTiles = tilesX * tilesY;
+    writeUniforms(w, h, { scoreMode, windAmp: 0 });
+    const enc = device.createCommandEncoder();
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pScore);
+    cp.setBindGroup(0, bgCache.scoreAB);
+    cp.dispatchWorkgroups(tilesX, tilesY);
+    cp.end();
+    enc.copyBufferToBuffer(wgScoreBuf, 0, wgScoreReadBuf, 0, nTiles * 16);
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    await wgScoreReadBuf.mapAsync(GPUMapMode.READ, 0, nTiles * 16);
+    const arr = new Float32Array(wgScoreReadBuf.getMappedRange(0, nTiles * 16));
+    let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+    for (let i = 0; i < nTiles; i++) {
+      s0 += arr[i * 4 + 0];
+      s1 += arr[i * 4 + 1];
+      s2 += arr[i * 4 + 2];
+      s3 += arr[i * 4 + 3];
+    }
+    wgScoreReadBuf.unmap();
+    return [s0, s1, s2, s3];
+  }
+
+  async function readActiveTelemetry(m) {
+    if (m.kind === 'wp') {
+      const enc = device.createCommandEncoder();
+      enc.copyBufferToBuffer(countersBuf, 0, countersReadBuf, 0, 32);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      await countersReadBuf.mapAsync(GPUMapMode.READ, 0, 32);
+      const u = new Uint32Array(countersReadBuf.getMappedRange(0, 32));
+      const res = {
+        activePrims: Math.min(u[1], MAX_ACTIVE_PKTS),
+        requestedPrims: u[1],
+        overflowPkts: u[2],
+        levels: [u[4], u[5], u[6], u[7]],
+      };
+      countersReadBuf.unmap();
+      return res;
+    } else {
+      const enc = device.createCommandEncoder();
+      enc.copyBufferToBuffer(drawArgsBuf, 0, drawArgsReadBuf, 0, nArch * 4 * 20);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      await drawArgsReadBuf.mapAsync(GPUMapMode.READ, 0, nArch * 4 * 20);
+      const u = new Uint32Array(drawArgsReadBuf.getMappedRange(0, nArch * 4 * 20));
+      let activeTris = 0;
+      const lvlTris = [0, 0, 0, 0];
+      for (let a = 0; a < nArch; a++) {
+        for (let l = 0; l < 4; l++) {
+          if (m.forceL0 && l > 0) continue;
+          const cmd = (a * 4 + l) * 5;
+          const t = (u[cmd + 0] / 3) * u[cmd + 1];
+          activeTris += t;
+          lvlTris[l] += t;
+        }
+      }
+      drawArgsReadBuf.unmap();
+      return { activePrims: activeTris, requestedPrims: activeTris, overflowPkts: 0, levels: lvlTris };
+    }
+  }
+
+  async function scoreAllMethods(w = 640, h = 400) {
+    const prevPaused = pausedLoop;
+    pausedLoop = true;
+    await telPromise;
+    try {
+      ensureScreen(w, h);
+      // 1. Render 16x SSAA Ground Truth at t = 0 into srgbGtTex
+      renderGt16xSSAA(w, h, 0, 'GT');
+      await device.queue.onSubmittedWorkDone();
+
+      // 2. Measure 10-step sub-pixel yaw-pan motion delta of 16x SSAA Ground Truth (0.15 px per step)
+      const basis = camBasis(0);
+      const tanX = Math.tan(basis.fovY * 0.5) * (w / h);
+      const stepYaw = 0.15 * (2.0 * tanX / w);
+      const N_STEPS = 10;
+
+      let gtSqSum = 0, gtEdgePx = 0, gtAbsSum = 0;
+      // Copy GT(t=0) into srgbTexA as previous frame
+      {
+        const enc = device.createCommandEncoder();
+        enc.copyTextureToTexture({ texture: srgbGtTex }, { texture: srgbTexA }, [w, h]);
+        device.queue.submit([enc.finish()]);
+      }
+      for (let st = 1; st <= N_STEPS; st++) {
+        renderGt16xSSAA(w, h, st * stepYaw, 'B'); // writes tonemapped GT(t=st) to srgbTexB
+        const [sqD, ePx, absD] = await readWgScore(w, h, 1);
+        gtSqSum += sqD; gtEdgePx += ePx; gtAbsSum += absD;
+        const enc = device.createCommandEncoder();
+        enc.copyTextureToTexture({ texture: srgbTexB }, { texture: srgbTexA }, [w, h]);
+        device.queue.submit([enc.finish()]);
+      }
+      const gtMotionDeltaRms = Math.sqrt(gtSqSum / Math.max(gtEdgePx, 1));
+
+      // 3. Score every method: static RGB/edge RMSE vs GT(t=0) AND 10-step temporal shimmer RMS
+      const scores = {};
+      for (const m of METHODS) {
+        await renderMethodToSrgb(m, w, h, 'A', 0, false);
+        const tel = await readActiveTelemetry(m);
+        const [sumSqAll, cntAll, sumSqEdge, cntEdge] = await readWgScore(w, h, 0);
+        const rgbRmse = Math.sqrt(sumSqAll / Math.max(cntAll, 1));
+        const psnrDb = -20 * Math.log10(Math.max(rgbRmse, 1e-6));
+        const highFreqEdgeRmse = Math.sqrt(sumSqEdge / Math.max(cntEdge, 1));
+
+        // 10-step sub-pixel camera pan shimmer (A holds t-1, B holds t)
+        let shSq = 0, shPx = 0, shAbs = 0;
+        for (let st = 1; st <= N_STEPS; st++) {
+          await renderMethodToSrgb(m, w, h, 'B', st * stepYaw, true);
+          const [sqD, ePx, absD] = await readWgScore(w, h, 1);
+          shSq += sqD; shPx += ePx; shAbs += absD;
+          const enc = device.createCommandEncoder();
+          enc.copyTextureToTexture({ texture: srgbTexB }, { texture: srgbTexA }, [w, h]);
+          device.queue.submit([enc.finish()]);
+        }
+        const rawFrameDeltaRms = Math.sqrt(shSq / Math.max(shPx, 1));
+        const shimmerRms = Math.max(0, rawFrameDeltaRms - gtMotionDeltaRms);
+
+        scores[m.key] = {
+          rgbRmse: +rgbRmse.toFixed(5),
+          psnrDb: +psnrDb.toFixed(2),
+          highFreqEdgeRmse: +highFreqEdgeRmse.toFixed(5),
+          rawFrameDeltaRms: +rawFrameDeltaRms.toFixed(5),
+          gtMotionDeltaRms: +gtMotionDeltaRms.toFixed(5),
+          shimmerRms: +shimmerRms.toFixed(5),
+          activePrims: tel.activePrims,
+          requestedPrims: tel.requestedPrims,
+          overflowPkts: tel.overflowPkts,
+          levelBreakdown: tel.levels,
+        };
+      }
+      return { resolution: `${w}x${h}`, gtMotionDeltaRms: +gtMotionDeltaRms.toFixed(5), scores };
+    } finally {
+      gtDirty = true;
+      pausedLoop = prevPaused;
+    }
+  }
+
+  const med = arr => {
+    const s = [...arr].sort((a, b) => a - b);
+    const mid = s.length >> 1;
+    return s.length & 1 ? s[mid] : 0.5 * (s[mid - 1] + s[mid]);
+  };
+
+  async function timeMethodRound(m, w, h, nFrames = 20) {
+    ensureScreen(w, h);
+    // 3 warmup frames
+    for (let f = 0; f < 3; f++) {
+      await renderMethodToSrgb(m, w, h, 'A', 0, false);
+    }
+    await device.queue.onSubmittedWorkDone();
+
+    const tCpu0 = performance.now();
+    for (let f = 0; f < nFrames; f++) {
+      if (m.kind === 'wp') {
+        device.queue.writeBuffer(countersBuf, 0, countersInitU32);
+        device.queue.writeBuffer(indirectDispBuf, 0, indirectDispInitU32);
+        writeUniforms(w, h, { forceLeaf: m.forceLeaf, windAmp: 0 });
+        const enc = device.createCommandEncoder();
+        encodeWavePackets(enc, w, h, { forceLeaf: m.forceLeaf, targetHdr: 'A', tsBase: hasTs ? f * TS_PER_FRAME : -1 });
+        device.queue.submit([enc.finish()]);
+      } else {
+        writeUniforms(w, h, { triForceL0: m.forceL0, windAmp: 0 });
+        const enc = device.createCommandEncoder();
+        encodeTriangles(enc, w, h, { forceL0: m.forceL0, msaa: m.msaa, targetHdr: 'A', tsBase: hasTs ? f * TS_PER_FRAME : -1 });
+        device.queue.submit([enc.finish()]);
+      }
+    }
+
+    if (hasTs) {
+      const enc = device.createCommandEncoder();
+      enc.resolveQuerySet(tsQuerySet, 0, nFrames * TS_PER_FRAME, tsResolveBuf, 0);
+      enc.copyBufferToBuffer(tsResolveBuf, 0, tsReadBuf, 0, nFrames * TS_PER_FRAME * 8);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      await tsReadBuf.mapAsync(GPUMapMode.READ, 0, nFrames * TS_PER_FRAME * 8);
+      const q = new BigUint64Array(tsReadBuf.getMappedRange(0, nFrames * TS_PER_FRAME * 8));
+      const shArr = [], lbArr = [], rrArr = [], totArr = [];
+      for (let f = 0; f < nFrames; f++) {
+        const b = f * TS_PER_FRAME;
+        const sh = Number(q[b + 1] - q[b + 0]) * 1e-6;
+        const lb = Number(q[b + 3] - q[b + 2]) * 1e-6;
+        const rr = Number(q[b + 5] - q[b + 4]) * 1e-6;
+        if (sh >= 0 && lb >= 0 && rr >= 0 && (sh + lb + rr) < 1000) {
+          shArr.push(sh); lbArr.push(lb); rrArr.push(rr); totArr.push(sh + lb + rr);
+        }
+      }
+      tsReadBuf.unmap();
+      const tel = await readActiveTelemetry(m);
+      return {
+        shadowMs: shArr, lodAndBinMs: lbArr, resolveOrRasterMs: rrArr, totalMs: totArr,
+        activePrims: tel.activePrims, overflowPkts: tel.overflowPkts,
+      };
+    } else {
+      await device.queue.onSubmittedWorkDone();
+      const avg = (performance.now() - tCpu0) / nFrames;
+      const tel = await readActiveTelemetry(m);
+      return {
+        shadowMs: [0], lodAndBinMs: [0], resolveOrRasterMs: [avg], totalMs: [avg],
+        activePrims: tel.activePrims, overflowPkts: tel.overflowPkts,
+      };
+    }
+  }
+
+  async function benchScale(scaleKey, nRounds = 3, nFrames = 20) {
+    loadScale(scaleKey);
+    $('scaleSel').value = scaleKey;
+    lookAtPreset('valley');
+
+    const acc = await scoreAllMethods(640, 400);
+
+    const runRes = async (w, h) => {
+      const bucket = Object.fromEntries(METHODS.map(m => [m.key, { sh: [], lb: [], rr: [], tot: [], activePrims: 0, overflowPkts: 0 }]));
+      for (let r = 0; r < nRounds; r++) {
+        const order = (r & 1) ? [...METHODS].reverse() : METHODS;
+        for (const m of order) {
+          const t = await timeMethodRound(m, w, h, nFrames);
+          const b = bucket[m.key];
+          b.sh.push(...t.shadowMs);
+          b.lb.push(...t.lodAndBinMs);
+          b.rr.push(...t.resolveOrRasterMs);
+          b.tot.push(...t.totalMs);
+          b.activePrims = t.activePrims;
+          b.overflowPkts = t.overflowPkts;
+        }
+      }
+      const out = {};
+      for (const m of METHODS) {
+        const b = bucket[m.key];
+        out[m.key] = {
+          shadowMs: +med(b.sh).toFixed(3),
+          lodAndBinMs: +med(b.lb).toFixed(3),
+          resolveOrRasterMs: +med(b.rr).toFixed(3),
+          totalMs: +med(b.tot).toFixed(3),
+          activePrims: b.activePrims,
+          overflowPkts: b.overflowPkts,
+        };
+      }
+      return out;
+    };
+
+    const timing800p = await runRes(1280, 800);
+    const timing1080p = await runRes(1920, 1080);
+
+    return {
+      scale: scaleKey,
+      exactTriangles: curScaleInfo.exactTris,
+      instances: curScaleInfo.nInst,
+      vram: curScaleInfo.vram,
+      accuracy640x400: acc,
+      timing800p,
+      timing1080p,
+    };
+  }
+
+  async function runFullBenchmark() {
+    pausedLoop = true;
+    await telPromise;
+    const outEl = $('benchOut');
+    outEl.style.display = 'block';
+    outEl.dataset.done = '0';
+    outEl.textContent = 'Running Wall 1 Sub-Pixel Complexity Benchmark (1M / 4M / 12M tris, 3 interleaved rounds x 20 frames, 16x SSAA GT + 10-step shimmer)…';
+    const prevScale = curScaleKey;
+    const prevPreset = $('preset').value;
+    try {
+      const onlyScale = qs.get('scale');
+      const scaleList = (onlyScale && SCALE_SPECS[onlyScale]) ? [onlyScale] : ['1M', '4M', '12M'];
+      const results = {};
+      for (const sk of scaleList) {
+        outEl.textContent = `Benchmarking scale ${sk} (${SCALE_SPECS[sk].exactTris.toLocaleString()} exact tris)…`;
+        results[sk] = await benchScale(sk, 3, 20);
+      }
+
+      const report = {
+        benchmark: 'Wall 1: Sub-Pixel Geometric Complexity — Hierarchical Pre-Filtered Wave Packets vs Raw/LOD/4xMSAA Triangles',
+        camera: 'valley',
+        lodThreshPx: +$('lodThresh').value,
+        features: { timestampQuery: hasTs },
+        archetypeBuildMs: +buildMs.toFixed(1),
+        rounds: 3,
+        framesPerRound: 20,
+        scales: results,
+      };
+
+      const lines = [];
+      for (const sk of scaleList) {
+        const s = results[sk];
+        lines.push(`\n=== SCALE ${sk} (${s.exactTriangles.toLocaleString()} exact tris | GT motion delta: ${s.accuracy640x400.gtMotionDeltaRms.toFixed(5)} | Inst VRAM: Tri ${s.vram.triInstancedMB}MB / WP ${s.vram.wpInstancedMB}MB | Un-inst Eq: Tri ${s.vram.triUniqueEquivalentMB}MB / WP ${s.vram.wpUniqueEquivalentMB}MB) ===`);
+        lines.push('Method             ActivePrims  RGB_RMSE  PSNR_dB  EdgeRMSE  RawDelta  ShimmerRMS  800p(sh/lb/rr/tot ms)      1080p_tot');
+        for (const m of METHODS) {
+          const a = s.accuracy640x400.scores[m.key];
+          const t8 = s.timing800p[m.key];
+          const t1 = s.timing1080p[m.key];
+          const ov = t8.overflowPkts > 0 ? '*' : ' ';
+          lines.push(
+            `${m.key.padEnd(17)} ${(t8.activePrims.toLocaleString() + ov).padStart(11)}` +
+            ` ${a.rgbRmse.toFixed(4).padStart(9)} ${a.psnrDb.toFixed(2).padStart(8)}` +
+            ` ${a.highFreqEdgeRmse.toFixed(4).padStart(9)} ${a.rawFrameDeltaRms.toFixed(5).padStart(9)} ${a.shimmerRms.toFixed(5).padStart(11)}` +
+            `  ${(t8.shadowMs.toFixed(2)+'/'+t8.lodAndBinMs.toFixed(2)+'/'+t8.resolveOrRasterMs.toFixed(2)+'/'+t8.totalMs.toFixed(2)).padStart(25)}` +
+            ` ${t1.totalMs.toFixed(2).padStart(9)}`
+          );
+        }
+      }
+      outEl.textContent = lines.join('\n') + '\n\n' + JSON.stringify(report, null, 2);
+      outEl.dataset.done = '1';
+      window.__subpixelWallBench = report;
+      console.log('SUBPIXEL_WALL_BENCH:', JSON.stringify(report));
+      return report;
+    } catch (err) {
+      outEl.textContent = 'Benchmark error: ' + (err.stack || String(err));
+      outEl.dataset.done = 'error';
+      throw err;
+    } finally {
+      loadScale(prevScale);
+      $('scaleSel').value = prevScale;
+      lookAtPreset(prevPreset);
+      gtDirty = true;
+      pausedLoop = false;
+    }
+  }
+
+  // ============================================================ Interactive Controls & Main Loop
+  let pausedLoop = false, gtDirty = true;
+  let dragging = false, lx = 0, ly = 0;
+  const keys = new Set();
+
+  canvas.addEventListener('pointerdown', e => {
+    dragging = true; lx = e.clientX; ly = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    cam.yaw += (e.clientX - lx) * 0.0045;
+    cam.pitch = clamp(cam.pitch - (e.clientY - ly) * 0.0045, -1.45, 1.45);
+    lx = e.clientX; ly = e.clientY;
+    gtDirty = true;
+  });
+  canvas.addEventListener('wheel', e => {
+    const b = camBasis(), s = -e.deltaY * 0.015;
+    cam.pos[0] += b.fwd[0] * s; cam.pos[1] += b.fwd[1] * s; cam.pos[2] += b.fwd[2] * s;
+    gtDirty = true;
+  }, { passive: true });
+
+  window.addEventListener('keydown', e => {
+    keys.add(e.code);
+    if (e.key >= '1' && e.key <= '9') { $('mode').value = String(+e.key - 1); gtDirty = true; }
+    else if (e.key === '0') { $('mode').value = '9'; gtDirty = true; }
+  });
+  window.addEventListener('keyup', e => keys.delete(e.code));
+
+  $('preset').addEventListener('change', e => { lookAtPreset(e.target.value); gtDirty = true; });
+  $('scaleSel').addEventListener('change', e => { loadScale(e.target.value); gtDirty = true; });
+  $('mode').addEventListener('change', () => { gtDirty = true; });
+  $('lodThresh').addEventListener('input', e => { $('lodThreshV').textContent = (+e.target.value).toFixed(2) + 'px'; });
+  $('splitX').addEventListener('input', e => { $('splitXV').textContent = Math.round(+e.target.value * 100) + '%'; });
+  $('sunElev').addEventListener('input', e => { $('sunElevV').textContent = e.target.value + '°'; gtDirty = true; });
+  $('sunAzim').addEventListener('input', e => { $('sunAzimV').textContent = e.target.value + '°'; gtDirty = true; });
+  $('shadowsOn').addEventListener('change', () => { gtDirty = true; });
+  $('benchBtn').addEventListener('click', () => runFullBenchmark());
+  $('scoreBtn').addEventListener('click', async () => {
+    pausedLoop = true;
+    const outEl = $('benchOut');
+    outEl.style.display = 'block';
+    outEl.textContent = `Scoring current view (${curScaleKey}) at 640×400 against 16× SSAA Ground Truth…`;
+    try {
+      const sc = await scoreAllMethods(640, 400);
+      outEl.textContent = JSON.stringify({ scale: curScaleKey, exactTris: curScaleInfo.exactTris, vram: curScaleInfo.vram, ...sc }, null, 2);
+    } finally {
+      gtDirty = true;
+      pausedLoop = false;
+    }
+  });
+
+  window.subpixelWall = {
+    ready: true,
+    scaleInfo: () => curScaleInfo,
+    loadScale: k => { loadScale(k); $('scaleSel').value = k; gtDirty = true; },
+    setMode: m => { $('mode').value = String(m); gtDirty = true; },
+    setPreset: p => { lookAtPreset(p); gtDirty = true; },
+    runFullBenchmark,
+    scoreAllMethods,
+  };
+
+  let lastMs = performance.now(), fpsAcc = 0, fpsCnt = 0, fpsDisp = 0, frameIdx = 0;
+  let lastActiveTxt = '';
+  let readingTel = false;
+  let telPromise = Promise.resolve();
+
+  function renderInteractiveFrame(w, h, windTime) {
+    ensureScreen(w, h);
+    const mode = +$('mode').value;
+    const windAmp = $('windOn').checked ? 0.085 : 0.0;
+    const badge = $('splitBadge');
+    if (mode === 6) { badge.textContent = 'Left: Hier Pre-Filtered WP · Right: Tri Raw 1×'; badge.style.display = 'block'; }
+    else if (mode === 7) { badge.textContent = 'Left: Hier Pre-Filtered WP · Right: Tri LOD 4× MSAA'; badge.style.display = 'block'; }
+    else { badge.style.display = 'none'; }
+
+    if (mode === 9) {
+      if (gtDirty) {
+        renderGt16xSSAA(w, h, 0, 'GT');
+        gtDirty = false;
+      }
+      writeUniforms(w, h, { blitMode: 0 });
+      const enc = device.createCommandEncoder();
+      encodeBlitToCanvas(enc, bgCache.blitSingleGt);
+      device.queue.submit([enc.finish()]);
+      return;
+    }
+
+    if (mode === 0 || mode === 5 || mode === 8) {
+      device.queue.writeBuffer(countersBuf, 0, countersInitU32);
+      device.queue.writeBuffer(indirectDispBuf, 0, indirectDispInitU32);
+      writeUniforms(w, h, { forceLeaf: mode === 5, heatmap: mode === 8, windAmp, windTime, blitMode: 0 });
+      const enc = device.createCommandEncoder();
+      encodeWavePackets(enc, w, h, { forceLeaf: mode === 5, targetHdr: 'A' });
+      encodeTonemap(enc, w, h, 'A');
+      encodeBlitToCanvas(enc, bgCache.blitSingleA);
+      device.queue.submit([enc.finish()]);
+    } else if (mode >= 1 && mode <= 4) {
+      const forceL0 = (mode === 1 || mode === 2);
+      const msaa = (mode === 2 || mode === 4);
+      writeUniforms(w, h, { triForceL0: forceL0, windAmp, windTime, blitMode: 0 });
+      const enc = device.createCommandEncoder();
+      encodeTriangles(enc, w, h, { forceL0, msaa, targetHdr: 'A' });
+      encodeTonemap(enc, w, h, 'A');
+      encodeBlitToCanvas(enc, bgCache.blitSingleA);
+      device.queue.submit([enc.finish()]);
+    } else if (mode === 6 || mode === 7) {
+      // Left: Hier WP -> srgbTexA; Right: Tri Raw 1x (mode 6) or Tri LOD 4x MSAA (mode 7) -> srgbTexB
+      device.queue.writeBuffer(countersBuf, 0, countersInitU32);
+      device.queue.writeBuffer(indirectDispBuf, 0, indirectDispInitU32);
+      writeUniforms(w, h, { forceLeaf: false, windAmp, windTime, blitMode: 1 });
+      const enc1 = device.createCommandEncoder();
+      encodeWavePackets(enc1, w, h, { forceLeaf: false, targetHdr: 'A' });
+      encodeTonemap(enc1, w, h, 'A');
+      device.queue.submit([enc1.finish()]);
+
+      const forceL0 = (mode === 6);
+      const msaa = (mode === 7);
+      writeUniforms(w, h, { triForceL0: forceL0, windAmp, windTime, blitMode: 1 });
+      const enc2 = device.createCommandEncoder();
+      encodeTriangles(enc2, w, h, { forceL0, msaa, targetHdr: 'B' });
+      encodeTonemap(enc2, w, h, 'B');
+      encodeBlitToCanvas(enc2, bgCache.blitSingleA);
+      device.queue.submit([enc2.finish()]);
+    }
+  }
+
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (pausedLoop) return;
+    const dt = Math.min((now - lastMs) * 0.001, 0.05);
+    lastMs = now;
+    fpsAcc += dt; fpsCnt++;
+    if (fpsAcc >= 0.5) { fpsDisp = Math.round(fpsCnt / fpsAcc); fpsAcc = 0; fpsCnt = 0; }
+
+    const spd = 16.0 * dt, b = camBasis();
+    let moved = false;
+    if (keys.has('KeyW')) { for (let i = 0; i < 3; i++) cam.pos[i] += b.fwd[i] * spd; moved = true; }
+    if (keys.has('KeyS')) { for (let i = 0; i < 3; i++) cam.pos[i] -= b.fwd[i] * spd; moved = true; }
+    if (keys.has('KeyD')) { for (let i = 0; i < 3; i++) cam.pos[i] += b.right[i] * spd; moved = true; }
+    if (keys.has('KeyA')) { for (let i = 0; i < 3; i++) cam.pos[i] -= b.right[i] * spd; moved = true; }
+    if (keys.has('KeyE')) { cam.pos[1] += spd; moved = true; }
+    if (keys.has('KeyQ')) { cam.pos[1] -= spd; moved = true; }
+    if (moved) gtDirty = true;
+
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    const w = Math.max(64, Math.min(2560, Math.floor(innerWidth * dpr)));
+    const h = Math.max(64, Math.min(1440, Math.floor(innerHeight * dpr)));
+    renderInteractiveFrame(w, h, now * 0.001);
+
+    if (frameIdx % 20 === 0 && !readingTel) {
+      const mode = +$('mode').value;
+      const mIdx = (mode === 0 || mode === 6 || mode === 7 || mode === 8) ? 0 : (mode === 5 ? 5 : Math.min(mode, 4));
+      if (mode !== 9) {
+        readingTel = true;
+        telPromise = readActiveTelemetry(METHODS[mIdx]).then(tel => {
+          lastActiveTxt = mIdx === 0 || mIdx === 5
+            ? `Active Packets: ${tel.activePrims.toLocaleString()} (L0:${tel.levels[0]} L1:${tel.levels[1]} L2:${tel.levels[2]} L3:${tel.levels[3]})`
+            : `Active Tris: ${tel.activePrims.toLocaleString()} (L0:${tel.levels[0]} L1:${tel.levels[1]} L2:${tel.levels[2]} L3:${tel.levels[3]})`;
+        }).catch(() => {}).finally(() => { readingTel = false; });
+      }
+      const mLabel = $('mode').options[$('mode').selectedIndex].text;
+      const v = curScaleInfo.vram;
+      setStatus(
+        `${mLabel} · ${fpsDisp} FPS (${w}×${h}, ts:${hasTs ? 'on' : 'off'})\n` +
+        `Scale ${curScaleKey}: ${curScaleInfo.exactTris.toLocaleString()} exact tris (${curScaleInfo.vegInstances} veg + 100 terrain)\n` +
+        `${lastActiveTxt}\n` +
+        `Inst VRAM: WP ${v.wpInstancedMB} MB / Tri ${v.triInstancedMB} MB (Unique eq: WP ${v.wpUniqueEquivalentMB} MB / Tri ${v.triUniqueEquivalentMB} MB)`
+      );
+    }
+    frameIdx++;
+  }
+
+  if (qs.get('bench') === '1') {
+    await runFullBenchmark();
+  }
+  requestAnimationFrame(loop);
+}
+
+start().catch(e => fail(e.stack || String(e)));
+</script>
+</body>
+</html>

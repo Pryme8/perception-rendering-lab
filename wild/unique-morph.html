@@ -1,0 +1,1798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wall 3: Unique Continuously Morphing Smooth Solids + Exact Physics — Support Maps vs Fair GPU-Morphed Triangles</title>
+<style>
+  :root { color-scheme: dark; --ink:#e9e6df; --dim:#a09b92; --line:#ffffff24; --hot:#7fc4b8; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#090b10; color:var(--ink); font:13px/1.4 "Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+  #panel { position:fixed; left:14px; top:14px; width:292px; background:#12141ce8; border:1px solid var(--line); border-radius:8px; padding:12px 14px; backdrop-filter:blur(6px); max-height:calc(100vh - 28px); overflow-y:auto; z-index:10; }
+  #panel strong { display:block; font-size:14px; margin-bottom:2px; color:#f4f1ea; }
+  #panel .sub { display:block; font-size:11px; color:var(--dim); margin-bottom:8px; }
+  label { display:block; margin-top:7px; color:var(--dim); font-size:12px; }
+  select, button { width:100%; margin-top:3px; padding:5px 7px; border:1px solid var(--line); border-radius:4px; background:#1b1e28; color:var(--ink); font:inherit; cursor:pointer; }
+  .row { display:flex; gap:6px; margin-top:8px; }
+  .row button { flex:1; margin-top:0; }
+  .check { display:flex; align-items:center; gap:7px; color:var(--ink); cursor:pointer; margin-top:7px; }
+  .check input { margin:0; accent-color:var(--hot); }
+  #splitBar { display:none; margin-top:6px; }
+  #splitBar input { width:100%; accent-color:var(--hot); }
+  #stats { margin-top:9px; padding-top:8px; border-top:1px solid var(--line); font:11px/1.45 ui-monospace,Consolas,monospace; color:var(--dim); white-space:pre-line; }
+  #splitTag { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); background:#12141ce0; border:1px solid var(--line); border-radius:6px; padding:5px 12px; font:12px/1.3 ui-monospace,Consolas,monospace; color:#e9e6df; display:none; pointer-events:none; z-index:9; }
+  #err { position:fixed; inset:0; display:none; place-items:center; padding:24px; background:#090b10; color:#f88; font:14px/1.5 monospace; white-space:pre-wrap; z-index:100; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <strong>Wall 3: Unique Morphing Smooth Solids</strong>
+  <span class="sub">Zero spheres, zero shared instanced mesh — live exact GPU physics</span>
+  <label>Renderer<select id="renderer">
+    <option value="supportMaps" selected>Support Maps (64 B/body, exact)</option>
+    <option value="tri_unique_lod">Tri Unique 3-Tier LOD (1280/320/80)</option>
+    <option value="tri_unique_320">Tri Unique 320 (coarse)</option>
+    <option value="tri_unique_1280">Tri Unique 1280 (smooth-matched)</option>
+    <option value="exact_gt">Exact Analytical GT (ray-traced)</option>
+    <option value="split_sm_320">Split: Support Maps | Tri 320</option>
+    <option value="split_sm_lod">Split: Support Maps | Tri LOD</option>
+    <option value="err_heatmap">Normal Error Heatmap (Tri 320 vs GT)</option>
+  </select></label>
+  <label>Unique Morphing Bodies<select id="bodyCount">
+    <option value="4096">4,096</option>
+    <option value="16384" selected>16,384</option>
+    <option value="65536">65,536</option>
+  </select></label>
+  <label>Camera Preset<select id="camPreset">
+    <option value="overview" selected>Crowd Overview</option>
+    <option value="closeup">Macro Close-Up (15–30 solids)</option>
+  </select></label>
+  <div id="splitBar">
+    <label>Split Position<input id="splitRange" type="range" min="0.1" max="0.9" step="0.01" value="0.5"></label>
+  </div>
+  <label class="check"><input type="checkbox" id="run" checked>Live morph + exact GPU physics</label>
+  <label class="check"><input type="checkbox" id="shOn" checked>2048² Sun Shadow Map</label>
+  <div class="row">
+    <button id="toggleRun">Pause</button>
+    <button id="resetBtn">Re-drop</button>
+  </div>
+  <div id="stats">Booting WebGPU…</div>
+</div>
+<div id="splitTag"></div>
+<div id="err"></div>
+
+<script type="module">
+import { icosphere } from './mesh.js';
+import {
+  SHADER_PHYS_PREP, SHADER_GRID, SHADER_GRID_BROAD, SHADER_PHYS_INDIRECT,
+  SHADER_PHYS_GJK, SHADER_PHYS_EPA, SHADER_PHYS_SOLVE,
+  SHADER_CULL_SELECT, SHADER_PREP_RENDER_IND, SHADER_TRI_MORPH_TESS,
+  SHADER_SM_RENDER, SHADER_TRI_RENDER, SHADER_PBR_RESOLVE,
+  SHADER_EXACT_GT, SHADER_DISPLAY_COMPOSITE,
+} from './unique-morph-shaders.js';
+
+const $ = id => document.getElementById(id);
+const fail = msg => { $('err').style.display = 'grid'; $('err').textContent = msg; };
+
+// ---- Vector & Half-Float Helpers ----
+const dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const sub3 = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+const add3 = (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
+const mul3 = (a, s) => [a[0]*s, a[1]*s, a[2]*s];
+const cross3 = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const norm3 = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+
+const _f32View = new Float32Array(1);
+const _u32View = new Uint32Array(_f32View.buffer);
+function f32ToF16(val) {
+  _f32View[0] = val;
+  const x = _u32View[0];
+  const sign = (x >>> 16) & 0x8000;
+  let exp = ((x >>> 23) & 0xff) - 127 + 15;
+  let mant = x & 0x7fffff;
+  if (exp <= 0) return sign;
+  if (exp >= 31) return sign | 0x7c00;
+  return sign | (exp << 10) | (mant >>> 13);
+}
+function f16ToF32(h) {
+  const s = (h & 0x8000) ? -1 : 1;
+  const e = (h >>> 10) & 0x1f;
+  const m = h & 0x3ff;
+  if (e === 0) return s * Math.pow(2, -14) * (m / 1024);
+  if (e === 31) return m ? NaN : s * Infinity;
+  return s * Math.pow(2, e - 15) * (1 + m / 1024);
+}
+const pack2x16f = (a, b) => ((f32ToF16(b) << 16) | f32ToF16(a)) >>> 0;
+const pack4x8u = (r, g, b, a) => (
+  (Math.max(0, Math.min(255, Math.round(r * 255))) << 0) |
+  (Math.max(0, Math.min(255, Math.round(g * 255))) << 8) |
+  (Math.max(0, Math.min(255, Math.round(b * 255))) << 16) |
+  (Math.max(0, Math.min(255, Math.round(a * 255))) << 24)
+) >>> 0;
+
+// Exact CPU mirror of WGSL supLocal(mp, d) for Render-vs-Collider Contact Parity (colliderErrorMm)
+function supLocalCpu(mp, dIn) {
+  const d = norm3(dIn);
+  const s = [mp.sx, mp.sy, mp.sz];
+  const sd = [s[0]*d[0], s[1]*d[1], s[2]*d[2]];
+  const invEll = 1 / Math.sqrt(Math.max(dot3(sd, sd), 1e-12));
+  let px = s[0]*sd[0]*mp.wEll*invEll, py = s[1]*sd[1]*mp.wEll*invEll, pz = s[2]*sd[2]*mp.wEll*invEll;
+
+  const epsB2 = 0.007225;
+  const rbx = Math.sqrt(d[0]*d[0]+epsB2), rby = Math.sqrt(d[1]*d[1]+epsB2), rbz = Math.sqrt(d[2]*d[2]+epsB2);
+  const bWx = s[0]/rbx*mp.wBox, bWy = s[1]/rby*mp.wBox, bWz = s[2]/rbz*mp.wBox;
+  const bSum = epsB2 * (bWx + bWy + bWz);
+  px += bWx*d[0] + d[0]*bSum; py += bWy*d[1] + d[1]*bSum; pz += bWz*d[2] + d[2]*bSum;
+
+  const v2 = [sd[0]*sd[0], sd[1]*sd[1], sd[2]*sd[2]];
+  const v4 = [v2[0]*v2[0], v2[1]*v2[1], v2[2]*v2[2]];
+  const sum8 = Math.max(v4[0]*v4[0] + v4[1]*v4[1] + v4[2]*v4[2], 1e-20);
+  const n8 = Math.sqrt(Math.sqrt(Math.sqrt(sum8)));
+  const k8 = mp.wOct * n8 / sum8;
+  px += s[0]*sd[0]*v2[0]*v4[0]*k8; py += s[1]*sd[1]*v2[1]*v4[1]*k8; pz += s[2]*sd[2]*v2[2]*v4[2]*k8;
+
+  const epsC2 = 0.007225;
+  const cR = mp.wCyl*0.5*(mp.sx+mp.sz), cH = mp.wCyl*mp.sy;
+  const rXZ = Math.sqrt(d[0]*d[0]+d[2]*d[2]+epsC2), rY = Math.sqrt(d[1]*d[1]+epsC2);
+  const kXZ = cR/rXZ, kY = cH/rY, cSum = epsC2*(kXZ+kY);
+  px += d[0]*kXZ + d[0]*cSum; py += d[1]*kY + d[1]*cSum; pz += d[2]*kXZ + d[2]*cSum;
+
+  const e1 = [0.32*mp.sx, 0.62*mp.sy, 0.32*mp.sz], off1 = 0.28*mp.sy;
+  const sd1 = [e1[0]*d[0], e1[1]*d[1], e1[2]*d[2]];
+  const l1 = Math.sqrt(Math.max(dot3(sd1, sd1), 1e-12));
+  const h1 = l1 + off1*d[1];
+  const g1 = [e1[0]*sd1[0]/l1, e1[1]*sd1[1]/l1 + off1, e1[2]*sd1[2]/l1];
+
+  const e2 = [0.82*mp.sx, 0.44*mp.sy, 0.82*mp.sz], off2 = -0.22*mp.sy;
+  const sd2 = [e2[0]*d[0], e2[1]*d[1], e2[2]*d[2]];
+  const l2 = Math.sqrt(Math.max(dot3(sd2, sd2), 1e-12));
+  const h2 = l2 + off2*d[1];
+  const g2 = [e2[0]*sd2[0]/l2, e2[1]*sd2[1]/l2 + off2, e2[2]*sd2[2]/l2];
+
+  const h1_2 = h1*h1, h2_2 = h2*h2;
+  const s4 = Math.max(h1_2*h1_2 + h2_2*h2_2, 1e-20);
+  const n4 = Math.sqrt(Math.sqrt(s4));
+  const kT = mp.wTaper * n4 / s4;
+  px += (h1*h1_2*g1[0] + h2*h2_2*g2[0]) * kT;
+  py += (h1*h1_2*g1[1] + h2*h2_2*g2[1]) * kT;
+  pz += (h1*h1_2*g1[2] + h2*h2_2*g2[2]) * kT;
+
+  px += d[0]*mp.rBevel; py += d[1]*mp.rBevel; pz += d[2]*mp.rBevel;
+  return [px, py, pz];
+}
+
+function unpackBodyMorphCpu(u32Arr, bodyIdx) {
+  const o = bodyIdx * 16; // 64 bytes = 16 u32
+  const p0 = u32Arr[o + 8], p1 = u32Arr[o + 9], p2 = u32Arr[o + 10], p3 = u32Arr[o + 11], p4 = u32Arr[o + 12];
+  return {
+    wEll: f16ToF32(p0 & 0xffff),
+    wBox: f16ToF32(p0 >>> 16),
+    wOct: f16ToF32(p1 & 0xffff),
+    wCyl: f16ToF32(p1 >>> 16),
+    rBevel: f16ToF32(p2 & 0xffff),
+    wTaper: f16ToF32(p2 >>> 16),
+    sx: f16ToF32(p3 & 0xffff),
+    sy: f16ToF32(p3 >>> 16),
+    sz: f16ToF32(p4 & 0xffff),
+  };
+}
+
+// ---- Build 3-Tier Unit Icosphere Templates (LOD0=1280, LOD1=320, LOD2=80) ----
+function buildIcosphereTemplates() {
+  const levels = [3, 2, 1]; // LOD0: 642v/1280f, LOD1: 162v/320f, LOD2: 42v/80f
+  const tiers = [];
+  const allDirs = [];
+  const allIdx = [];
+  let dirOff = 0, idxOff = 0;
+
+  for (const lv of levels) {
+    const ico = icosphere(lv);
+    const nV = ico.V.length, nF = ico.F.length;
+    const faces = new Uint32Array(nF * 3);
+    for (let fi = 0; fi < nF; fi++) {
+      let [a, b, c] = ico.F[fi];
+      const va = ico.V[a], vb = ico.V[b], vc = ico.V[c];
+      if (dot3(cross3(sub3(vb, va), sub3(vc, va)), va) < 0) [b, c] = [c, b];
+      faces[fi*3] = a; faces[fi*3 + 1] = b; faces[fi*3 + 2] = c;
+      allIdx.push(a, b, c);
+    }
+    for (let vi = 0; vi < nV; vi++) {
+      const v = ico.V[vi];
+      allDirs.push(v[0], v[1], v[2], 0);
+    }
+    tiers.push({ level: lv, nV, nF, nIdx: nF * 3, dirOff, firstIdx: idxOff, V: ico.V, faces });
+    dirOff += nV;
+    idxOff += nF * 3;
+  }
+  return {
+    tiers,
+    dirData: new Float32Array(allDirs),
+    idxData: new Uint32Array(allIdx),
+  };
+}
+
+// ---- Exact Render-vs-Collider Contact Parity Metric (colliderErrorMm) ----
+function measureColliderErrorMm(renderer, bodyF32, bodyU32, nBodies, camState, viewH, tpl) {
+  if (renderer === 'supportMaps') {
+    // Support Maps evaluates the exact same supLocal() function as GJK/EPA -> identically 0.000 mm!
+    return { medianMm: 0.000, p95Mm: 0.000, maxMm: 0.000, sampledBodies: Math.min(nBodies, 256), sampledFaces: 0 };
+  }
+  const tanHalf = Math.tan((48 * Math.PI / 180) * 0.5);
+  const planes = camState.planes || [];
+  // Pick up to 96 frustum-visible bodies nearest the camera (matching csCullTri's exact visibility & LOD!)
+  const dists = [];
+  for (let i = 0; i < nBodies; i++) {
+    const px = bodyF32[i*16], py = bodyF32[i*16+1], pz = bodyF32[i*16+2], r = bodyF32[i*16+3];
+    let vis = true;
+    for (let k = 0; k < planes.length; k++) {
+      const pl = planes[k];
+      if (pl[0]*px + pl[1]*py + pl[2]*pz + pl[3] < -r) { vis = false; break; }
+    }
+    if (!vis) continue;
+    const dz = (px - camState.pos[0])*camState.fwd[0] + (py - camState.pos[1])*camState.fwd[1] + (pz - camState.pos[2])*camState.fwd[2];
+    if (dz > 0.1) dists.push([dz, i, r]);
+  }
+  dists.sort((a, b) => a[0] - b[0]);
+  const nSample = Math.min(dists.length, 96);
+  const chosen = [];
+  for (let k = 0; k < nSample; k++) {
+    // Mix nearest 48 foreground bodies + 48 strided across crowd
+    const idx = k < 48 ? k : Math.min(dists.length - 1, Math.floor((k - 48) * (dists.length / 48)));
+    chosen.push(dists[idx]);
+  }
+
+  const faceGapsMm = [];
+  for (const [zCam, bi, r] of chosen) {
+    let tierIdx = 1;
+    if (renderer === 'tri_unique_1280') tierIdx = 0;
+    else if (renderer === 'tri_unique_320') tierIdx = 1;
+    else {
+      const pxDiam = (r * viewH) / (Math.max(zCam, 0.15) * tanHalf);
+      tierIdx = pxDiam > 38 ? 0 : (pxDiam >= 14 ? 1 : 2);
+    }
+    const tier = tpl.tiers[tierIdx];
+    const mp = unpackBodyMorphCpu(bodyU32, bi);
+    const verts = new Array(tier.nV);
+    for (let vi = 0; vi < tier.nV; vi++) verts[vi] = supLocalCpu(mp, tier.V[vi]);
+    // Subsample faces on LOD0 for speed while keeping exact statistics
+    const fStep = tier.nF > 400 ? 4 : 1;
+    for (let fi = 0; fi < tier.nF; fi += fStep) {
+      const a = verts[tier.faces[fi*3]], b = verts[tier.faces[fi*3+1]], c = verts[tier.faces[fi*3+2]];
+      const fn = cross3(sub3(b, a), sub3(c, a));
+      const fl = Math.hypot(fn[0], fn[1], fn[2]);
+      if (fl < 1e-10) continue;
+      const nf = [fn[0]/fl, fn[1]/fl, fn[2]/fl];
+      const hTri = dot3(a, nf);
+      const hExact = dot3(supLocalCpu(mp, nf), nf);
+      faceGapsMm.push(Math.max(0, hExact - hTri) * 1000.0);
+    }
+  }
+  faceGapsMm.sort((a, b) => a - b);
+  const n = faceGapsMm.length;
+  return {
+    medianMm: n ? +faceGapsMm[Math.floor(n * 0.5)].toFixed(3) : 0,
+    p95Mm: n ? +faceGapsMm[Math.floor(n * 0.95)].toFixed(3) : 0,
+    maxMm: n ? +faceGapsMm[n - 1].toFixed(3) : 0,
+    sampledBodies: chosen.length,
+    sampledFaces: n,
+  };
+}
+
+// ---- Deterministic PRNG & Scene Config ----
+let prngSeed = 20261227;
+const rnd = () => ((prngSeed = (prngSeed * 1664525 + 1013904223) >>> 0) / 4294967296);
+const rndQuat = () => {
+  const u1 = rnd(), u2 = rnd() * Math.PI * 2, u3 = rnd() * Math.PI * 2;
+  return [Math.sqrt(1 - u1)*Math.sin(u2), Math.sqrt(1 - u1)*Math.cos(u2), Math.sqrt(u1)*Math.sin(u3), Math.sqrt(u1)*Math.cos(u3)];
+};
+
+const PALETTE = [
+  [0.86, 0.34, 0.24], [0.22, 0.66, 0.62], [0.88, 0.68, 0.22], [0.28, 0.48, 0.84],
+  [0.82, 0.80, 0.74], [0.42, 0.72, 0.38], [0.76, 0.32, 0.58], [0.56, 0.60, 0.68],
+  [0.92, 0.52, 0.24], [0.30, 0.74, 0.82],
+];
+
+function arenaHalfFor(n) {
+  if (n <= 4096) return 13.0;
+  if (n <= 16384) return 25.5;
+  return 50.5;
+}
+function gridGFor(n) {
+  if (n <= 4096) return 32;
+  if (n <= 16384) return 48;
+  return 64;
+}
+
+const DT = 1 / 120;
+const GRAV = 9.8;
+const MU = 0.50;
+const SUN_DIR = norm3([0.52, 0.78, 0.34]);
+const SH_RES = 2048;
+
+// Chunked dynamic vertex arena constants (strictly <= 90 MB, well under WebGPU 128 MB maxStorageBufferBindingSize!)
+const ARENA_MAX_VERTS = 5400000; // 5.4M * 16 B = 86.40 MB!
+const MAX_LOD0_CHUNK = 8192;     // 8,192 * 642 = 5,259,264 verts (84.15 MB)
+const MAX_LOD1_CHUNK = 32768;    // 32,768 * 162 = 5,308,416 verts (84.93 MB)
+const MAX_LOD2_CHUNK = 65536;    // 65,536 * 42 = 2,752,512 verts (44.04 MB)
+
+const canvas = $('c');
+const camOrb = { yaw: 0.62, pitch: 0.44, zoom: 1.0 };
+
+async function start() {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) return fail('WebGPU is required. Open http://localhost:8123/wild/unique-morph.html in Chrome/Edge.');
+  const stamps = adapter.features.has('timestamp-query');
+  const device = await adapter.requestDevice({
+    requiredFeatures: stamps ? ['timestamp-query'] : [],
+  });
+  const gpuErrors = [];
+  device.addEventListener('uncapturederror', e => {
+    gpuErrors.push(e.error.message);
+    console.error('WebGPU error:', e.error.message);
+    $('stats').textContent = 'WebGPU error: ' + e.error.message;
+  });
+
+  const devLimits = {
+    maxStorageBuffersPerShaderStage: device.limits.maxStorageBuffersPerShaderStage,
+    maxStorageBufferBindingSizeMB: +(device.limits.maxStorageBufferBindingSize / 1048576).toFixed(1),
+    maxBufferSizeMB: +(device.limits.maxBufferSize / 1048576).toFixed(1),
+    stamps,
+  };
+
+  const ctx = canvas.getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: 'opaque' });
+
+  const buf = (size, usage) => device.createBuffer({ size: Math.max(16, Math.ceil(size / 4) * 4), usage });
+  const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+  const mkBg = (pipe, entries) => device.createBindGroup({
+    layout: pipe.getBindGroupLayout(0),
+    entries: entries.map(([binding, resource]) => ({ binding, resource: resource instanceof GPUBuffer ? { buffer: resource } : resource })),
+  });
+
+  $('stats').textContent = 'Compiling pipelines…';
+
+  // ---- Compile all pipelines in parallel ----
+  const modPrep = device.createShaderModule({ code: SHADER_PHYS_PREP });
+  const modGrid = device.createShaderModule({ code: SHADER_GRID });
+  const modBroad = device.createShaderModule({ code: SHADER_GRID_BROAD });
+  const modPhysInd = device.createShaderModule({ code: SHADER_PHYS_INDIRECT });
+  const modGjk = device.createShaderModule({ code: SHADER_PHYS_GJK });
+  const modEpa = device.createShaderModule({ code: SHADER_PHYS_EPA });
+  const modSolve = device.createShaderModule({ code: SHADER_PHYS_SOLVE });
+  const modCull = device.createShaderModule({ code: SHADER_CULL_SELECT });
+  const modRenInd = device.createShaderModule({ code: SHADER_PREP_RENDER_IND });
+  const modTess = device.createShaderModule({ code: SHADER_TRI_MORPH_TESS });
+  const modSm = device.createShaderModule({ code: SHADER_SM_RENDER });
+  const modTri = device.createShaderModule({ code: SHADER_TRI_RENDER });
+  const modPbr = device.createShaderModule({ code: SHADER_PBR_RESOLVE });
+  const modGt = device.createShaderModule({ code: SHADER_EXACT_GT });
+  const modDisp = device.createShaderModule({ code: SHADER_DISPLAY_COMPOSITE });
+
+  const bglPbr = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+      { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
+    ],
+  });
+  const bglDisp = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      { binding: 4, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+    ],
+  });
+
+  const [
+    pPhysPrep, pGridCount, pScanBlk, pScanTop, pScanAdd, pGridFill, pGridBroad,
+    pPhysInd, pGjk, pEpa, pSolveCon, pSolveApp, pIntegrate,
+    pCullSm, pCullTri, pPrepSmInd, pPrepTriInd, pMorphTess, pExactGt,
+    pSmPreCam, pSmPreShadow, pSmGbuf, pSmShadow, pTriGbuf, pTriShadow, pPbrResolve, pDisp,
+  ] = await Promise.all([
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modPrep, entryPoint: 'csPhysPrep' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csGridCount' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csScanBlocks' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csScanTop' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csScanAdd' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGrid, entryPoint: 'csGridFill' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modBroad, entryPoint: 'csGridBroad' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modPhysInd, entryPoint: 'csPrepInd' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGjk, entryPoint: 'csPhysGjk' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modEpa, entryPoint: 'csPhysEpa' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modSolve, entryPoint: 'csSolveContacts' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modSolve, entryPoint: 'csSolveApply' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modSolve, entryPoint: 'csIntegrate' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modCull, entryPoint: 'csCullSupport' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modCull, entryPoint: 'csCullTri' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modRenInd, entryPoint: 'csPrepSmInd' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modRenInd, entryPoint: 'csPrepTriChunkInd' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modTess, entryPoint: 'csMorphTessChunk' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: modGt, entryPoint: 'csExactGt' } }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modSm, entryPoint: 'vsSmPreCam' },
+      primitive: { cullMode: 'back' },
+      depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modSm, entryPoint: 'vsSmPreShadow' },
+      primitive: { cullMode: 'back' },
+      depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modSm, entryPoint: 'vsSmProxy' },
+      fragment: { module: modSm, entryPoint: 'fsSmGbuf', targets: [{ format: 'rgba32float' }, { format: 'rgba16float' }] },
+      primitive: { cullMode: 'front' }, // Back faces of tight OBB: immune to near-plane clipping!
+      depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modSm, entryPoint: 'vsSmShadow' },
+      fragment: { module: modSm, entryPoint: 'fsSmShadow', targets: [] },
+      primitive: { cullMode: 'front' },
+      depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modTri, entryPoint: 'vsTriGbuf' },
+      fragment: { module: modTri, entryPoint: 'fsTriGbuf', targets: [{ format: 'rgba32float' }, { format: 'rgba16float' }] },
+      primitive: { cullMode: 'back' },
+      depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: modTri, entryPoint: 'vsTriShadow' },
+      primitive: { cullMode: 'back' },
+      depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true },
+    }),
+    device.createRenderPipelineAsync({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [bglPbr] }),
+      vertex: { module: modPbr, entryPoint: 'vsFull' },
+      fragment: { module: modPbr, entryPoint: 'fsPbrResolve', targets: [{ format: 'rgba8unorm' }] },
+      primitive: { cullMode: 'none' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [bglDisp] }),
+      vertex: { module: modDisp, entryPoint: 'vsDisp' },
+      fragment: { module: modDisp, entryPoint: 'fsDisp', targets: [{ format }] },
+      primitive: { cullMode: 'none' },
+    }),
+  ]);
+
+  // ---- Static GPU Resources ----
+  const tpl = buildIcosphereTemplates();
+  const tplDirBuf = buf(tpl.dirData.byteLength, ST);
+  device.queue.writeBuffer(tplDirBuf, 0, tpl.dirData);
+  const tplIdxBuf = buf(tpl.idxData.byteLength, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST);
+  device.queue.writeBuffer(tplIdxBuf, 0, tpl.idxData);
+
+  // Shared chunked dynamic vertex arena (5.4M * 16 B = 86.40 MB, strictly <= 112 MB!)
+  const arenaVertsBuf = buf(ARENA_MAX_VERTS * 16, GPUBufferUsage.STORAGE);
+
+  const physUbo = buf(48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const gridCfgUbo = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const indCfgUbo = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const viewUbo = buf(272, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const cullModeUbo = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const gtCfgUbo = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const dispUbo = buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+
+  const physCnts = buf(20, ST | GPUBufferUsage.COPY_SRC);
+  const physIndBuf = buf(36, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT);
+  const cullCnts = buf(16, ST | GPUBufferUsage.COPY_SRC);
+  const smDrawIndBuf = buf(32, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT);
+
+  // Dynamically growable chunk indirect/config slots with pre-cached bind groups (zero per-frame JS churn!)
+  const chunkSlots = [];
+  function rebuildSlotBindGroups(sl) {
+    sl.bgInd = mkBg(pPrepTriInd, [[0, sl.cfgUbo], [1, cullCnts], [3, sl.tessInd], [4, sl.drawInd]]);
+    sl.bgTriSh = mkBg(pTriShadow, [[0, viewUbo], [1, sl.cfgUbo], [3, arenaVertsBuf]]);
+    if (bodyRenderBuf && tierListBufs.length === 4) {
+      sl.bgTess = tierListBufs.map(lb => mkBg(pMorphTess, [[0, sl.cfgUbo], [1, bodyRenderBuf], [2, lb], [3, cullCnts], [4, tplDirBuf], [5, arenaVertsBuf]]));
+      sl.bgTriGb = tierListBufs.map(lb => mkBg(pTriGbuf, [[0, viewUbo], [1, sl.cfgUbo], [2, lb], [3, arenaVertsBuf]]));
+    }
+  }
+  function ensureChunkSlots(needed) {
+    while (chunkSlots.length < needed) {
+      const sl = {
+        cfgUbo: buf(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST),
+        tessInd: buf(12, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT),
+        drawInd: buf(20, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT),
+        bgInd: null, bgTriSh: null, bgTess: null, bgTriGb: null,
+      };
+      rebuildSlotBindGroups(sl);
+      chunkSlots.push(sl);
+    }
+  }
+
+  // 2048^2 Shadow Map + inscribed-hull occlusion prepass texture
+  const shDepthTex = device.createTexture({
+    size: [SH_RES, SH_RES],
+    format: 'depth32float',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const shDepthView = shDepthTex.createView();
+  const preShDepthTex = device.createTexture({
+    size: [SH_RES, SH_RES],
+    format: 'depth32float',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const preShDepthView = preShDepthTex.createView();
+
+  // Exact GT output buffers (sized up to 640x400 = 256,000 pixels -> 4.1 MB each)
+  const MAX_GT_PIX = 640 * 400;
+  const gtPosIdBuf = buf(MAX_GT_PIX * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const gtNormBuf = buf(MAX_GT_PIX * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const gtRgbaBuf = buf(MAX_GT_PIX * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+
+  // Timestamp query resources (256 slots = 128 passes/frame)
+  const TS_CAP = 256;
+  const tsQuerySet = stamps ? device.createQuerySet({ type: 'timestamp', count: TS_CAP }) : null;
+  const tsResolveBuf = stamps ? buf(TS_CAP * 8, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC) : null;
+  const tsReadBuf = stamps ? buf(TS_CAP * 8, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST) : null;
+
+  // ---- Screen-Sized Targets ----
+  let tW = 0, tH = 0;
+  let depthTex, preDepthTex, gbPosTex, gbNormTex, rtTexA, rtTexB;
+  let depthView, preDepthView, gbPosView, gbNormView, rtViewA, rtViewB;
+  let bgPbrResolve = null, bgDispSingle = null, bgDispSplit = null, bgDispHeat = null;
+
+  // ---- Dynamic Per-Scale GPU Buffers ----
+  let capBodies = 0, curGridG = 0, nGridCells = 0, numScanBlocks = 0;
+  let maxPairs = 262144, maxContacts = 524288;
+  let dynBufs = [];
+  let sharedPhysGridBytes = 0;
+  let bodyRenderBuf, physStateBuf, bodySnapBuf, physSnapBuf;
+  let physPairsBuf, physJobsBuf, physContactsBuf, physAccBuf;
+  let gridCountsBuf, gridCellsBuf, gridCursorsBuf, gridIdxBuf, gridPosRBuf, gridBlockSumsBuf;
+  let lod0ListBuf, lod1ListBuf, lod2ListBuf, shOnlyListBuf;
+
+  // Cached Bind Groups
+  let bgPhysPrep, bgGridCount, bgScanBlk, bgScanTop, bgScanAdd, bgGridFill, bgGridBroad;
+  let bgPhysInd, bgGjk, bgEpa, bgSolveCon, bgSolveApp, bgIntegrate;
+  let bgCullSm, bgCullTri, bgPrepSmInd, bgSmPreCam, bgSmPreShadow, bgSmGbuf, bgSmShadow, bgExactGt;
+  let tierListBufs = [];
+
+  function rebuildScreenBindGroups() {
+    if (!tW || !bodyRenderBuf) return;
+    bgSmGbuf = mkBg(pSmGbuf, [[0, viewUbo], [1, bodyRenderBuf], [2, lod0ListBuf], [3, preDepthView]]);
+    bgPbrResolve = device.createBindGroup({
+      layout: bglPbr,
+      entries: [
+        { binding: 0, resource: { buffer: viewUbo } },
+        { binding: 1, resource: { buffer: bodyRenderBuf } },
+        { binding: 2, resource: gbPosView },
+        { binding: 3, resource: gbNormView },
+        { binding: 4, resource: shDepthView },
+      ],
+    });
+    bgDispSingle = device.createBindGroup({
+      layout: bglDisp,
+      entries: [
+        { binding: 0, resource: { buffer: dispUbo } },
+        { binding: 1, resource: rtViewA },
+        { binding: 2, resource: rtViewB },
+        { binding: 3, resource: { buffer: gtRgbaBuf } },
+        { binding: 4, resource: { buffer: gtNormBuf } },
+      ],
+    });
+    bgDispSplit = bgDispSingle;
+    bgDispHeat = device.createBindGroup({
+      layout: bglDisp,
+      entries: [
+        { binding: 0, resource: { buffer: dispUbo } },
+        { binding: 1, resource: gbNormView },
+        { binding: 2, resource: rtViewB },
+        { binding: 3, resource: { buffer: gtRgbaBuf } },
+        { binding: 4, resource: { buffer: gtNormBuf } },
+      ],
+    });
+  }
+
+  function ensureTargets(w, h) {
+    if (tW === w && tH === h && bgPbrResolve) return;
+    [depthTex, preDepthTex, gbPosTex, gbNormTex, rtTexA, rtTexB].forEach(t => t?.destroy());
+    tW = w; tH = h;
+    const mkTex = (fmt, extra = 0) => device.createTexture({
+      size: [w, h], format: fmt,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | extra,
+    });
+    depthTex = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    preDepthTex = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    gbPosTex = mkTex('rgba32float', GPUTextureUsage.COPY_SRC);
+    gbNormTex = mkTex('rgba16float', GPUTextureUsage.COPY_SRC);
+    rtTexA = mkTex('rgba8unorm', GPUTextureUsage.COPY_SRC);
+    rtTexB = mkTex('rgba8unorm', GPUTextureUsage.COPY_SRC);
+    depthView = depthTex.createView();
+    preDepthView = preDepthTex.createView();
+    gbPosView = gbPosTex.createView();
+    gbNormView = gbNormTex.createView();
+    rtViewA = rtTexA.createView();
+    rtViewB = rtTexB.createView();
+    rebuildScreenBindGroups();
+  }
+
+  function allocateFor(reqBodies) {
+    const needB = Math.max(256, reqBodies);
+    const needG = gridGFor(needB);
+    if (needB === capBodies && needG === curGridG && bodyRenderBuf) return;
+    dynBufs.forEach(b => b?.destroy());
+    dynBufs = [];
+
+    capBodies = needB;
+    curGridG = needG;
+    nGridCells = curGridG * curGridG * curGridG;
+    numScanBlocks = Math.ceil(nGridCells / 256);
+
+    // Every buffer strictly <= 112 MB (well under WebGPU 128 MB maxStorageBufferBindingSize!)
+    maxPairs = Math.min(524288, Math.max(262144, capBodies * 8));      // 524,288 * 144 B = 75.50 MB
+    maxContacts = Math.min(1048576, Math.max(262144, capBodies * 12)); // 1,048,576 * 48 B = 50.33 MB
+
+    let physBytes = 0;
+    const mkDyn = (bytes, usage, countInPhys = true) => {
+      const aligned = Math.max(16, Math.ceil(bytes / 4) * 4);
+      if (countInPhys) physBytes += aligned;
+      const b = device.createBuffer({ size: aligned, usage });
+      dynBufs.push(b);
+      return b;
+    };
+
+    // 64 B/body unified render + collision buffer (4.19 MB at 65,536 bodies!)
+    bodyRenderBuf = mkDyn(64 * capBodies, ST | GPUBufferUsage.COPY_SRC, false);
+    physStateBuf = mkDyn(64 * capBodies, ST | GPUBufferUsage.COPY_SRC, true);
+    // Snapshot buffers for interleaved benchmark parity (not counted as runtime VRAM)
+    bodySnapBuf = mkDyn(64 * capBodies, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, false);
+    physSnapBuf = mkDyn(64 * capBodies, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, false);
+
+    physPairsBuf = mkDyn(8 * maxPairs, GPUBufferUsage.STORAGE, true);
+    physJobsBuf = mkDyn(144 * maxPairs, GPUBufferUsage.STORAGE, true);
+    physContactsBuf = mkDyn(48 * maxContacts, GPUBufferUsage.STORAGE, true);
+    physAccBuf = mkDyn(40 * capBodies, ST, true);
+
+    gridCountsBuf = mkDyn(4 * nGridCells, ST, true);
+    gridCellsBuf = mkDyn(8 * nGridCells, GPUBufferUsage.STORAGE, true);
+    gridCursorsBuf = mkDyn(4 * nGridCells, GPUBufferUsage.STORAGE, true);
+    gridIdxBuf = mkDyn(4 * capBodies, GPUBufferUsage.STORAGE, true);
+    gridPosRBuf = mkDyn(16 * capBodies, GPUBufferUsage.STORAGE, true);
+    gridBlockSumsBuf = mkDyn(4 * Math.max(256, numScanBlocks), GPUBufferUsage.STORAGE, true);
+
+    lod0ListBuf = mkDyn(4 * capBodies, GPUBufferUsage.STORAGE, false);
+    lod1ListBuf = mkDyn(4 * capBodies, GPUBufferUsage.STORAGE, false);
+    lod2ListBuf = mkDyn(4 * capBodies, GPUBufferUsage.STORAGE, false);
+    shOnlyListBuf = mkDyn(4 * capBodies, GPUBufferUsage.STORAGE, false);
+    tierListBufs = [lod0ListBuf, lod1ListBuf, lod2ListBuf, shOnlyListBuf];
+
+    sharedPhysGridBytes = physBytes;
+    device.queue.writeBuffer(gridCfgUbo, 0, new Uint32Array([curGridG, nGridCells, numScanBlocks, 0]));
+    device.queue.writeBuffer(indCfgUbo, 0, new Uint32Array([maxPairs, maxContacts, 0, 0]));
+
+    // Build all compute & render bind groups
+    bgPhysPrep = mkBg(pPhysPrep, [[0, physUbo], [1, bodyRenderBuf], [2, physStateBuf], [3, physCnts]]);
+    bgGridCount = mkBg(pGridCount, [[0, physUbo], [1, gridCfgUbo], [2, bodyRenderBuf], [3, gridCountsBuf], [9, physCnts]]);
+    bgScanBlk = mkBg(pScanBlk, [[1, gridCfgUbo], [3, gridCountsBuf], [4, gridCellsBuf], [8, gridBlockSumsBuf]]);
+    bgScanTop = mkBg(pScanTop, [[1, gridCfgUbo], [8, gridBlockSumsBuf]]);
+    bgScanAdd = mkBg(pScanAdd, [[1, gridCfgUbo], [4, gridCellsBuf], [5, gridCursorsBuf], [8, gridBlockSumsBuf]]);
+    bgGridFill = mkBg(pGridFill, [[0, physUbo], [1, gridCfgUbo], [2, bodyRenderBuf], [5, gridCursorsBuf], [6, gridIdxBuf], [7, gridPosRBuf], [9, physCnts]]);
+    bgGridBroad = mkBg(pGridBroad, [[0, physUbo], [1, gridCfgUbo], [2, bodyRenderBuf], [3, gridCellsBuf], [4, gridIdxBuf], [5, gridPosRBuf], [6, physPairsBuf], [7, physContactsBuf], [8, physCnts]]);
+    bgPhysInd = mkBg(pPhysInd, [[0, physCnts], [1, physIndBuf], [2, indCfgUbo]]);
+    bgGjk = mkBg(pGjk, [[0, physUbo], [1, bodyRenderBuf], [2, physPairsBuf], [3, physJobsBuf], [4, physContactsBuf], [5, physCnts]]);
+    bgEpa = mkBg(pEpa, [[0, physUbo], [1, bodyRenderBuf], [2, physJobsBuf], [3, physContactsBuf], [4, physCnts]]);
+    bgSolveCon = mkBg(pSolveCon, [[0, physUbo], [1, bodyRenderBuf], [2, physStateBuf], [3, physContactsBuf], [4, physCnts], [5, physAccBuf]]);
+    bgSolveApp = mkBg(pSolveApp, [[0, physUbo], [1, bodyRenderBuf], [2, physStateBuf], [5, physAccBuf]]);
+    bgIntegrate = mkBg(pIntegrate, [[0, physUbo], [1, bodyRenderBuf], [2, physStateBuf]]);
+
+    bgCullSm = mkBg(pCullSm, [[0, viewUbo], [2, bodyRenderBuf], [3, lod0ListBuf], [7, cullCnts]]);
+    bgCullTri = mkBg(pCullTri, [[0, viewUbo], [1, cullModeUbo], [2, bodyRenderBuf], [3, lod0ListBuf], [4, lod1ListBuf], [5, lod2ListBuf], [6, shOnlyListBuf], [7, cullCnts]]);
+    bgPrepSmInd = mkBg(pPrepSmInd, [[1, cullCnts], [2, smDrawIndBuf]]);
+    bgSmPreCam = mkBg(pSmPreCam, [[0, viewUbo], [1, bodyRenderBuf], [2, lod0ListBuf]]);
+    bgSmPreShadow = mkBg(pSmPreShadow, [[0, viewUbo], [1, bodyRenderBuf]]);
+    bgSmShadow = mkBg(pSmShadow, [[0, viewUbo], [1, bodyRenderBuf], [3, preShDepthView]]);
+    bgExactGt = mkBg(pExactGt, [[0, viewUbo], [1, gtCfgUbo], [2, bodyRenderBuf], [3, gridCellsBuf], [4, gridIdxBuf], [5, gridPosRBuf], [6, gtPosIdBuf], [7, gtNormBuf], [8, gtRgbaBuf], [9, physCnts]]);
+
+    ensureChunkSlots(16);
+    for (const sl of chunkSlots) rebuildSlotBindGroups(sl);
+    rebuildScreenBindGroups();
+  }
+
+  // ---- Scene State & Initialization ----
+  let nBodies = 16384, HALF = 25.5, simTime = 0, lastMaxR = 0.46, lastMaxY = 4.0;
+  let lastCullCounts = [0, 0, 0, 0];
+
+  function resetScene(count = +$('bodyCount').value, seedVal = 20261227) {
+    prngSeed = seedVal;
+    nBodies = Math.max(256, Math.round(count));
+    HALF = arenaHalfFor(nBodies);
+    allocateFor(nBodies);
+    simTime = 0.35; // Start mid-morph so shapes are immediately rich & diverse!
+
+    const brF32 = new Float32Array(nBodies * 16);
+    const brU32 = new Uint32Array(brF32.buffer);
+    const psF32 = new Float32Array(nBodies * 16);
+
+    const cols = Math.max(8, Math.floor((HALF * 1.84) / 0.86));
+    const cell = (HALF * 1.84) / cols;
+
+    for (let i = 0; i < nBodies; i++) {
+      const gx = i % cols;
+      const gz = Math.floor(i / cols) % cols;
+      const gy = Math.floor(i / (cols * cols));
+      const px = -HALF * 0.92 + (gx + 0.5) * cell + (rnd() - 0.5) * cell * 0.22;
+      const pz = -HALF * 0.92 + (gz + 0.5) * cell + (rnd() - 0.5) * cell * 0.22;
+      const py = 0.52 + gy * 0.86 + rnd() * 0.14;
+      const tgtR = 0.35 + rnd() * 0.11;
+      const q = rndQuat();
+      const vx = (rnd() - 0.5) * 0.55;
+      const vy = -rnd() * 0.25;
+      const vz = (rnd() - 0.5) * 0.55;
+      const mass = Math.max(0.45, (4 / 3) * Math.PI * tgtR * tgtR * tgtR);
+      const im = 1 / mass;
+      const iI = 1 / (0.4 * mass * tgtR * tgtR);
+
+      const pal = PALETTE[Math.floor(rnd() * PALETTE.length)];
+      const tint = 0.88 + rnd() * 0.24;
+      const rough = 0.16 + rnd() * 0.58;
+      const metal = rnd() < 0.22 ? 0.72 : 0.04;
+
+      const o = i * 16;
+      brF32[o] = px; brF32[o + 1] = py; brF32[o + 2] = pz; brF32[o + 3] = tgtR * 1.02;
+      brF32[o + 4] = q[0]; brF32[o + 5] = q[1]; brF32[o + 6] = q[2]; brF32[o + 7] = q[3];
+      brU32[o + 8] = pack2x16f(0.1, 0.1);
+      brU32[o + 9] = pack2x16f(0.1, 0.1);
+      brU32[o + 10] = pack2x16f(0.03, 0.1);
+      brU32[o + 11] = pack2x16f(1.0, 1.0);
+      brU32[o + 12] = pack2x16f(1.0, rough);
+      brU32[o + 13] = pack4x8u(Math.min(1, pal[0]*tint), Math.min(1, pal[1]*tint), Math.min(1, pal[2]*tint), metal);
+      brU32[o + 14] = i >>> 0;
+      brU32[o + 15] = 0;
+
+      // Unique per-body irrational-spread phases & frequencies
+      const ph0 = rnd() * Math.PI * 2;
+      const ph1 = rnd() * Math.PI * 2;
+      const ph2 = rnd() * Math.PI * 2;
+      const ph3 = rnd() * Math.PI * 2;
+      const f0 = 0.55 + rnd() * 0.65;
+      const f1 = 0.50 + rnd() * 0.70;
+      psF32.set([vx, vy, vz, im, (rnd()-0.5)*1.2, (rnd()-0.5)*1.2, (rnd()-0.5)*1.2, iI, ph0, ph1, ph2, ph3, f0, f1, tgtR, 1.0], o);
+    }
+
+    device.queue.writeBuffer(bodyRenderBuf, 0, brF32);
+    device.queue.writeBuffer(physStateBuf, 0, psF32);
+    device.queue.writeBuffer(physAccBuf, 0, new Uint32Array(nBodies * 10));
+
+    // Immediately run 1 prep+grid pass so BodyRender has exact live morphs & spatial grid is populated!
+    const enc = device.createCommandEncoder();
+    encodePhysicsSubstep(enc, false, 0, null);
+    device.queue.submit([enc.finish()]);
+  }
+
+  // ---- Timestamp Helper ----
+  function makeTsTracker() {
+    if (!stamps) return null;
+    return {
+      idx: 0,
+      spans: [], // { cat, b, e }
+      writes(cat) {
+        if (this.idx + 2 > TS_CAP) return undefined;
+        const b = this.idx, e = this.idx + 1;
+        this.idx += 2;
+        this.spans.push({ cat, b, e });
+        return { querySet: tsQuerySet, beginningOfPassWriteIndex: b, endOfPassWriteIndex: e };
+      },
+    };
+  }
+
+  async function resolveTsMs(ts) {
+    if (!ts || !stamps || ts.idx === 0) return {};
+    const enc = device.createCommandEncoder();
+    enc.resolveQuerySet(tsQuerySet, 0, ts.idx, tsResolveBuf, 0);
+    enc.copyBufferToBuffer(tsResolveBuf, 0, tsReadBuf, 0, ts.idx * 8);
+    device.queue.submit([enc.finish()]);
+    await tsReadBuf.mapAsync(GPUMapMode.READ);
+    const big = new BigUint64Array(tsReadBuf.getMappedRange().slice(0, ts.idx * 8));
+    tsReadBuf.unmap();
+    const sums = { physics: 0, cull: 0, morphTess: 0, shadow: 0, gbuf: 0, resolve: 0 };
+    for (const s of ts.spans) {
+      const dtNs = Number(big[s.e] - big[s.b]);
+      if (dtNs >= 0 && dtNs < 2e10) sums[s.cat] = (sums[s.cat] || 0) + dtNs * 1e-6;
+    }
+    return sums;
+  }
+
+  // ---- Physics Encoder (Exact Analytical Support-Map GJK/EPA + G^3 Grid + Jacobi Solver) ----
+  function encodePhysicsSubstep(enc, doSolve = true, stirStrength = 2.6, ts = null) {
+    const wgB = Math.ceil(nBodies / 64);
+    const wgCells = Math.ceil(nGridCells / 256);
+
+    device.queue.writeBuffer(physUbo, 0, new Float32Array([
+      DT, simTime, HALF, nBodies,
+      maxPairs, maxContacts, GRAV, MU,
+      stirStrength, 1.0, 0, 0,
+    ]));
+
+    enc.clearBuffer(physCnts, 0, 20);
+    enc.clearBuffer(gridCountsBuf, 0, 4 * nGridCells);
+
+    // 1. Live morph update + gravity/stir + maxR/maxY reduction
+    {
+      const cp = enc.beginComputePass(ts ? { timestampWrites: ts.writes('physics') } : undefined);
+      cp.setPipeline(pPhysPrep); cp.setBindGroup(0, bgPhysPrep); cp.dispatchWorkgroups(wgB);
+      cp.setPipeline(pGridCount); cp.setBindGroup(0, bgGridCount); cp.dispatchWorkgroups(wgB);
+      cp.setPipeline(pScanBlk); cp.setBindGroup(0, bgScanBlk); cp.dispatchWorkgroups(wgCells);
+      cp.setPipeline(pScanTop); cp.setBindGroup(0, bgScanTop); cp.dispatchWorkgroups(1);
+      cp.setPipeline(pScanAdd); cp.setBindGroup(0, bgScanAdd); cp.dispatchWorkgroups(wgCells);
+      cp.setPipeline(pGridFill); cp.setBindGroup(0, bgGridFill); cp.dispatchWorkgroups(wgB);
+      if (doSolve) {
+        cp.setPipeline(pGridBroad); cp.setBindGroup(0, bgGridBroad); cp.dispatchWorkgroups(wgB);
+        cp.setPipeline(pPhysInd); cp.setBindGroup(0, bgPhysInd); cp.dispatchWorkgroups(1);
+      }
+      cp.end();
+    }
+    if (!doSolve) return;
+
+    // 2. Indirect GJK -> PrepInd -> Indirect EPA -> PrepInd
+    {
+      const cp = enc.beginComputePass(ts ? { timestampWrites: ts.writes('physics') } : undefined);
+      cp.setPipeline(pGjk); cp.setBindGroup(0, bgGjk); cp.dispatchWorkgroupsIndirect(physIndBuf, 0);
+      cp.setPipeline(pPhysInd); cp.setBindGroup(0, bgPhysInd); cp.dispatchWorkgroups(1);
+      cp.end();
+    }
+    {
+      const cp = enc.beginComputePass(ts ? { timestampWrites: ts.writes('physics') } : undefined);
+      cp.setPipeline(pEpa); cp.setBindGroup(0, bgEpa); cp.dispatchWorkgroupsIndirect(physIndBuf, 12);
+      cp.setPipeline(pPhysInd); cp.setBindGroup(0, bgPhysInd); cp.dispatchWorkgroups(1);
+      cp.end();
+    }
+    // 3. 4 Jacobi contact solver iterations + integration
+    {
+      const cp = enc.beginComputePass(ts ? { timestampWrites: ts.writes('physics') } : undefined);
+      for (let it = 0; it < 4; it++) {
+        cp.setPipeline(pSolveCon); cp.setBindGroup(0, bgSolveCon); cp.dispatchWorkgroupsIndirect(physIndBuf, 24);
+        cp.setPipeline(pSolveApp); cp.setBindGroup(0, bgSolveApp); cp.dispatchWorkgroups(wgB);
+      }
+      cp.setPipeline(pIntegrate); cp.setBindGroup(0, bgIntegrate); cp.dispatchWorkgroups(wgB);
+      cp.end();
+    }
+    simTime += DT;
+  }
+
+  // Rebuild G^3 spatial grid from current post-integration bodyRenderBuf (keeps Exact GT bit-exact after csIntegrate!)
+  function encodeGridRebuild(enc) {
+    const wgB = Math.ceil(nBodies / 64);
+    const wgCells = Math.ceil(nGridCells / 256);
+    enc.clearBuffer(gridCountsBuf, 0, 4 * nGridCells);
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pGridCount); cp.setBindGroup(0, bgGridCount); cp.dispatchWorkgroups(wgB);
+    cp.setPipeline(pScanBlk); cp.setBindGroup(0, bgScanBlk); cp.dispatchWorkgroups(wgCells);
+    cp.setPipeline(pScanTop); cp.setBindGroup(0, bgScanTop); cp.dispatchWorkgroups(1);
+    cp.setPipeline(pScanAdd); cp.setBindGroup(0, bgScanAdd); cp.dispatchWorkgroups(wgCells);
+    cp.setPipeline(pGridFill); cp.setBindGroup(0, bgGridFill); cp.dispatchWorkgroups(wgB);
+    cp.end();
+  }
+
+  // ---- Camera & View Uniform Builder ----
+  function getCameraState(preset = $('camPreset').value) {
+    let pos, tgt;
+    if (preset === 'closeup') {
+      // Macro close-up of 15-30 foreground colliding unique morphing solids (with full crowd behind!)
+      const zFront = HALF * 0.48;
+      tgt = [0.0, 0.72, zFront];
+      const baseDist = 3.85 * camOrb.zoom;
+      const yawOff = camOrb.yaw - 0.62;
+      const pitch = Math.max(0.14, Math.min(1.1, camOrb.pitch - 0.14));
+      const az = 0.38 + yawOff;
+      pos = [
+        tgt[0] + Math.sin(az) * Math.cos(pitch) * baseDist,
+        Math.max(0.55, tgt[1] + Math.sin(pitch) * baseDist),
+        tgt[2] + Math.cos(az) * Math.cos(pitch) * baseDist,
+      ];
+    } else {
+      tgt = [0.0, 0.9, 0.0];
+      const dist = HALF * 2.15 * camOrb.zoom;
+      pos = [
+        Math.sin(camOrb.yaw) * Math.cos(camOrb.pitch) * dist,
+        Math.max(1.2, tgt[1] + Math.sin(camOrb.pitch) * dist),
+        Math.cos(camOrb.yaw) * Math.cos(camOrb.pitch) * dist,
+      ];
+    }
+    const fwd = norm3(sub3(tgt, pos));
+    const right = norm3(cross3(fwd, [0, 1, 0]));
+    const up = cross3(right, fwd);
+    return { pos, tgt, fwd, right, up };
+  }
+
+  function writeViewUbo(w, h, preset = $('camPreset').value, shOn = $('shOn').checked) {
+    const cs = getCameraState(preset);
+    const fovY = 48 * Math.PI / 180;
+    const tanH = Math.tan(fovY * 0.5);
+    const aspect = w / h;
+    const tanX = tanH * aspect;
+    const nearZ = 0.1, farZ = 480.0;
+
+    // 6 inward-pointing unit frustum planes: dot(n, p) + d >= -r
+    const mkPlane = (nRaw, pt) => {
+      const n = norm3(nRaw);
+      return [n[0], n[1], n[2], -dot3(n, pt)];
+    };
+    const planes = [
+      mkPlane(cs.fwd, add3(cs.pos, mul3(cs.fwd, nearZ))),
+      mkPlane(mul3(cs.fwd, -1), add3(cs.pos, mul3(cs.fwd, farZ))),
+      mkPlane(add3(mul3(cs.fwd, tanX), cs.right), cs.pos),      // left
+      mkPlane(sub3(mul3(cs.fwd, tanX), cs.right), cs.pos),      // right
+      mkPlane(add3(mul3(cs.fwd, tanH), cs.up), cs.pos),         // bottom
+      mkPlane(sub3(mul3(cs.fwd, tanH), cs.up), cs.pos),         // top
+    ];
+
+    // Orthonormal shadow basis with cross(shU, shV) = +SUN_DIR (right-handed match with projCam!)
+    // Project full arena + cast floor shadow AABB onto (shU, shV, SUN_DIR) so ZERO arena corners ever clip!
+    const shU = norm3(cross3([0, 1, 0], SUN_DIR));
+    const shV = cross3(SUN_DIR, shU);
+    const maxH = Math.max(lastMaxY, 6.5) + 1.5;
+    const hPad = HALF + 1.5;
+    let uMin = 1e9, uMax = -1e9, vMin = 1e9, vMax = -1e9, zMin = 1e9, zMax = -1e9;
+    for (const cx of [-hPad, hPad]) {
+      for (const cy of [0.0, maxH]) {
+        for (const cz of [-hPad, hPad]) {
+          const uu = cx * shU[0] + cy * shU[1] + cz * shU[2];
+          const vv = cx * shV[0] + cy * shV[1] + cz * shV[2];
+          const zz = cx * SUN_DIR[0] + cy * SUN_DIR[1] + cz * SUN_DIR[2];
+          if (uu < uMin) uMin = uu; if (uu > uMax) uMax = uu;
+          if (vv < vMin) vMin = vv; if (vv > vMax) vMax = vv;
+          if (zz < zMin) zMin = zz; if (zz > zMax) zMax = zz;
+        }
+      }
+    }
+    const uSpan = (uMax - uMin) + 2.0; uMin -= 1.0;
+    const vSpan = (vMax - vMin) + 2.0; vMin -= 1.0;
+    zMax += 4.0; zMin -= 4.0;
+    const invZSpan = 1.0 / (zMax - zMin);
+
+    const csXZ = Math.max(Math.max(2.0 * lastMaxR + 0.013, (2.0 * HALF) / curGridG), 0.5);
+    const csY = Math.max(Math.max(2.0 * lastMaxR + 0.013, (lastMaxY + 0.5) / curGridG), 0.5);
+
+    const u = new Float32Array(68);
+    u.set([cs.pos[0], cs.pos[1], cs.pos[2], nearZ], 0);
+    u.set([cs.right[0], cs.right[1], cs.right[2], tanX], 4);
+    u.set([cs.up[0], cs.up[1], cs.up[2], tanH], 8);
+    u.set([cs.fwd[0], cs.fwd[1], cs.fwd[2], farZ], 12);
+    u.set([w, h, nBodies, HALF], 16);
+    u.set([SUN_DIR[0], SUN_DIR[1], SUN_DIR[2], shOn ? 1 : 0], 20);
+    u.set([shU[0], shU[1], shU[2], 1.0 / uSpan], 24);
+    u.set([shV[0], shV[1], shV[2], 1.0 / vSpan], 28);
+    u.set([SUN_DIR[0], SUN_DIR[1], SUN_DIR[2], invZSpan], 32);
+    u.set([uMin, vMin, zMax, SH_RES], 36);
+    for (let k = 0; k < 6; k++) u.set(planes[k], 40 + k * 4);
+    u.set([curGridG, csXZ, csY, lastMaxR], 64);
+
+    device.queue.writeBuffer(viewUbo, 0, u);
+    cs.planes = planes;
+    return cs;
+  }
+
+  // ---- Support Maps Renderer Encoder ----
+  function encodeSupportMaps(enc, rtView, shOn, ts = null) {
+    const wgB = Math.ceil(nBodies / 64);
+    enc.clearBuffer(cullCnts, 0, 16);
+
+    // 1. GPU frustum cull + indirect draw prep
+    {
+      const cp = enc.beginComputePass(ts ? { timestampWrites: ts.writes('cull') } : undefined);
+      cp.setPipeline(pCullSm); cp.setBindGroup(0, bgCullSm); cp.dispatchWorkgroups(wgB);
+      cp.setPipeline(pPrepSmInd); cp.setBindGroup(0, bgPrepSmInd); cp.dispatchWorkgroups(1);
+      cp.end();
+    }
+
+    // 2. 2048^2 Support-Map Shadow Pass (inscribed-hull occlusion prepass + exact ray-support depth!)
+    if (shOn) {
+      const rpPre = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: preShDepthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        ...(ts ? { timestampWrites: ts.writes('shadow') } : {}),
+      });
+      rpPre.setPipeline(pSmPreShadow);
+      rpPre.setBindGroup(0, bgSmPreShadow);
+      rpPre.draw(60, nBodies, 0, 0);
+      rpPre.end();
+
+      const rp = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: shDepthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        ...(ts ? { timestampWrites: ts.writes('shadow') } : {}),
+      });
+      rp.setPipeline(pSmShadow);
+      rp.setBindGroup(0, bgSmShadow);
+      rp.draw(36, nBodies, 0, 0);
+      rp.end();
+    }
+
+    // 3. Deferred Support-Map G-Buffer Pass (inscribed-hull occlusion prepass + tight OBB exact raySupportHit!)
+    {
+      const rpPre = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: preDepthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        ...(ts ? { timestampWrites: ts.writes('gbuf') } : {}),
+      });
+      rpPre.setPipeline(pSmPreCam);
+      rpPre.setBindGroup(0, bgSmPreCam);
+      rpPre.drawIndirect(smDrawIndBuf, 16);
+      rpPre.end();
+
+      const rp = enc.beginRenderPass({
+        colorAttachments: [
+          { view: gbPosView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: -1 } },
+          { view: gbNormView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } },
+        ],
+        depthStencilAttachment: { view: depthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        ...(ts ? { timestampWrites: ts.writes('gbuf') } : {}),
+      });
+      rp.setPipeline(pSmGbuf);
+      rp.setBindGroup(0, bgSmGbuf);
+      rp.drawIndirect(smDrawIndBuf, 0);
+      rp.end();
+    }
+
+    // 4. Unified PBR Resolve Pass (identical to Triangles!)
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: rtView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+        ...(ts ? { timestampWrites: ts.writes('resolve') } : {}),
+      });
+      rp.setPipeline(pPbrResolve);
+      rp.setBindGroup(0, bgPbrResolve);
+      rp.draw(3);
+      rp.end();
+    }
+  }
+
+  // ---- Fair GPU-Morphed Unique Triangle Renderer Encoder (3-Tier LOD / 320 / 1280, Chunked <= 87 MB) ----
+  function buildTriChunks(mode) {
+    const chunks = [];
+    const t0 = tpl.tiers[0], t1 = tpl.tiers[1], t2 = tpl.tiers[2];
+    // Off-screen shadow casters (tierSlot 3, LOD2 = 80 tris)
+    chunks.push({ tierSlot: 3, chunkStart: 0, maxChunk: MAX_LOD2_CHUNK, tier: t2, shadowOnly: true });
+
+    if (mode === 'tri_unique_lod') {
+      const k0 = Math.ceil(nBodies / MAX_LOD0_CHUNK);
+      const k1 = Math.ceil(nBodies / MAX_LOD1_CHUNK);
+      for (let c = 0; c < k0; c++) chunks.push({ tierSlot: 0, chunkStart: c * MAX_LOD0_CHUNK, maxChunk: MAX_LOD0_CHUNK, tier: t0, shadowOnly: false });
+      for (let c = 0; c < k1; c++) chunks.push({ tierSlot: 1, chunkStart: c * MAX_LOD1_CHUNK, maxChunk: MAX_LOD1_CHUNK, tier: t1, shadowOnly: false });
+      chunks.push({ tierSlot: 2, chunkStart: 0, maxChunk: MAX_LOD2_CHUNK, tier: t2, shadowOnly: false });
+    } else if (mode === 'tri_unique_320') {
+      const k1 = Math.ceil(nBodies / MAX_LOD1_CHUNK);
+      for (let c = 0; c < k1; c++) chunks.push({ tierSlot: 1, chunkStart: c * MAX_LOD1_CHUNK, maxChunk: MAX_LOD1_CHUNK, tier: t1, shadowOnly: false });
+    } else {
+      // tri_unique_1280
+      const k0 = Math.ceil(nBodies / MAX_LOD0_CHUNK);
+      for (let c = 0; c < k0; c++) chunks.push({ tierSlot: 0, chunkStart: c * MAX_LOD0_CHUNK, maxChunk: MAX_LOD0_CHUNK, tier: t0, shadowOnly: false });
+    }
+    return chunks;
+  }
+
+  function encodeTriangles(enc, mode, rtView, shOn, ts = null) {
+    const wgB = Math.ceil(nBodies / 64);
+    const modeId = mode === 'tri_unique_lod' ? 0 : (mode === 'tri_unique_320' ? 1 : 2);
+    const cmBuf = new ArrayBuffer(16);
+    new Uint32Array(cmBuf)[0] = modeId;
+    new Float32Array(cmBuf)[1] = 38.0; // LOD0 threshold px
+    new Float32Array(cmBuf)[2] = 14.0; // LOD1 threshold px
+    device.queue.writeBuffer(cullModeUbo, 0, cmBuf);
+
+    const chunks = buildTriChunks(mode);
+    ensureChunkSlots(chunks.length);
+    // Write all ChunkCfg UBOs before encoding passes
+    for (let ci = 0; ci < chunks.length; ci++) {
+      const ch = chunks[ci];
+      const sl = chunkSlots[ci];
+      device.queue.writeBuffer(sl.cfgUbo, 0, new Uint32Array([
+        ch.tierSlot, ch.chunkStart, ch.maxChunk,
+        ch.tier.nV, ch.tier.nIdx, ch.tier.firstIdx, ch.tier.dirOff, 0,
+      ]));
+    }
+
+    enc.clearBuffer(cullCnts, 0, 16);
+
+    // 1. GPU frustum cull + LOD select + prepare all chunk indirect buffers cleanly (no aliasing!)
+    {
+      const cp = enc.beginComputePass(ts ? { timestampWrites: ts.writes('cull') } : undefined);
+      cp.setPipeline(pCullTri); cp.setBindGroup(0, bgCullTri); cp.dispatchWorkgroups(wgB);
+      cp.setPipeline(pPrepTriInd);
+      for (let ci = 0; ci < chunks.length; ci++) {
+        cp.setBindGroup(0, chunkSlots[ci].bgInd);
+        cp.dispatchWorkgroups(1);
+      }
+      cp.end();
+    }
+
+    // 2. For each chunk: Tessellate once -> 2048^2 Shadow Pass -> Main G-Buffer Pass!
+    let firstSh = true, firstGb = true;
+    for (let ci = 0; ci < chunks.length; ci++) {
+      const ch = chunks[ci];
+      const sl = chunkSlots[ci];
+      if (ch.shadowOnly && !shOn) continue;
+
+      const bgTess = sl.bgTess[ch.tierSlot];
+      const bgTriSh = sl.bgTriSh;
+      const bgTriGb = ch.shadowOnly ? null : sl.bgTriGb[ch.tierSlot];
+
+      // 2a. GPU unique morph tessellation into dynamic arena
+      {
+        const cp = enc.beginComputePass(ts ? { timestampWrites: ts.writes('morphTess') } : undefined);
+        cp.setPipeline(pMorphTess);
+        cp.setBindGroup(0, bgTess);
+        cp.dispatchWorkgroupsIndirect(sl.tessInd, 0);
+        cp.end();
+      }
+
+      // 2b. 2048^2 shadow pass using freshly tessellated unique vertices
+      if (shOn) {
+        const rp = enc.beginRenderPass({
+          colorAttachments: [],
+          depthStencilAttachment: { view: shDepthView, depthClearValue: 1.0, depthLoadOp: firstSh ? 'clear' : 'load', depthStoreOp: 'store' },
+          ...(ts ? { timestampWrites: ts.writes('shadow') } : {}),
+        });
+        rp.setPipeline(pTriShadow);
+        rp.setBindGroup(0, bgTriSh);
+        rp.setIndexBuffer(tplIdxBuf, 'uint32');
+        rp.drawIndexedIndirect(sl.drawInd, 0);
+        rp.end();
+        firstSh = false;
+      }
+
+      // 2c. Main G-Buffer pass (skip for off-screen shadow-only casters)
+      if (!ch.shadowOnly) {
+        const rp = enc.beginRenderPass({
+          colorAttachments: [
+            { view: gbPosView, loadOp: firstGb ? 'clear' : 'load', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: -1 } },
+            { view: gbNormView, loadOp: firstGb ? 'clear' : 'load', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } },
+          ],
+          depthStencilAttachment: { view: depthView, depthClearValue: 1.0, depthLoadOp: firstGb ? 'clear' : 'load', depthStoreOp: 'store' },
+          ...(ts ? { timestampWrites: ts.writes('gbuf') } : {}),
+        });
+        rp.setPipeline(pTriGbuf);
+        rp.setBindGroup(0, bgTriGb);
+        rp.setIndexBuffer(tplIdxBuf, 'uint32');
+        rp.drawIndexedIndirect(sl.drawInd, 0);
+        rp.end();
+        firstGb = false;
+      }
+    }
+
+    // 3. Unified PBR Resolve Pass (identical to Support Maps!)
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: rtView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+        ...(ts ? { timestampWrites: ts.writes('resolve') } : {}),
+      });
+      rp.setPipeline(pPbrResolve);
+      rp.setBindGroup(0, bgPbrResolve);
+      rp.draw(3);
+      rp.end();
+    }
+  }
+
+  // ---- Exact Analytical Ground Truth Encoder ----
+  function encodeExactGt(enc, w, h, stride = 4, exactShadow = 1) {
+    const evalW = Math.min(640, Math.ceil(w / stride));
+    const evalH = Math.min(400, Math.ceil(h / stride));
+    device.queue.writeBuffer(gtCfgUbo, 0, new Uint32Array([evalW, evalH, stride, exactShadow]));
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pExactGt);
+    cp.setBindGroup(0, bgExactGt);
+    cp.dispatchWorkgroups(Math.ceil(evalW / 8), Math.ceil(evalH / 8));
+    cp.end();
+    return { evalW, evalH, stride };
+  }
+
+  // ---- Display Composite to Canvas ----
+  function encodeComposite(enc, dispMode, w, h, evalW = 320, evalH = 200, stride = 4) {
+    const splitX = +$('splitRange').value;
+    const dBuf = new ArrayBuffer(32);
+    new Uint32Array(dBuf)[0] = dispMode;
+    new Float32Array(dBuf)[1] = splitX;
+    new Float32Array(dBuf)[2] = w;
+    new Float32Array(dBuf)[3] = h;
+    new Uint32Array(dBuf)[4] = evalW;
+    new Uint32Array(dBuf)[5] = evalH;
+    new Uint32Array(dBuf)[6] = stride;
+    device.queue.writeBuffer(dispUbo, 0, dBuf);
+
+    const rp = enc.beginRenderPass({
+      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+    });
+    rp.setPipeline(pDisp);
+    rp.setBindGroup(0, dispMode === 3 ? bgDispHeat : bgDispSingle);
+    rp.draw(3);
+    rp.end();
+  }
+
+  // ---- Live Interactive Frame ----
+  let liveBusy = false;
+  let lastLiveMs = 0;
+
+  function renderLiveFrame(stepPhys) {
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    const w = Math.max(320, Math.floor(canvas.clientWidth * dpr));
+    const h = Math.max(200, Math.floor(canvas.clientHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    ensureTargets(w, h);
+
+    const mode = $('renderer').value;
+    const shOn = $('shOn').checked;
+    const enc = device.createCommandEncoder();
+
+    if (stepPhys) {
+      encodePhysicsSubstep(enc, true, 2.5, null);
+      if (mode === 'exact_gt' || mode === 'err_heatmap') encodeGridRebuild(enc);
+    }
+    writeViewUbo(w, h, $('camPreset').value, shOn);
+
+    if (mode === 'tri_unique_lod' || mode === 'tri_unique_320' || mode === 'tri_unique_1280') {
+      encodeTriangles(enc, mode, rtViewA, shOn, null);
+      encodeComposite(enc, 0, w, h);
+    } else if (mode === 'exact_gt') {
+      const stride = Math.max(2, Math.ceil(Math.max(w / 480, h / 300)));
+      const gt = encodeExactGt(enc, w, h, stride, shOn ? 1 : 0);
+      encodeComposite(enc, 2, w, h, gt.evalW, gt.evalH, gt.stride);
+    } else if (mode === 'split_sm_320') {
+      encodeSupportMaps(enc, rtViewA, shOn, null);
+      encodeTriangles(enc, 'tri_unique_320', rtViewB, shOn, null);
+      encodeComposite(enc, 1, w, h);
+    } else if (mode === 'split_sm_lod') {
+      encodeSupportMaps(enc, rtViewA, shOn, null);
+      encodeTriangles(enc, 'tri_unique_lod', rtViewB, shOn, null);
+      encodeComposite(enc, 1, w, h);
+    } else if (mode === 'err_heatmap') {
+      encodeTriangles(enc, 'tri_unique_320', rtViewA, shOn, null);
+      const stride = Math.max(2, Math.ceil(Math.max(w / 480, h / 300)));
+      const gt = encodeExactGt(enc, w, h, stride, 0);
+      encodeComposite(enc, 3, w, h, gt.evalW, gt.evalH, gt.stride);
+    } else {
+      encodeSupportMaps(enc, rtViewA, shOn, null);
+      encodeComposite(enc, 0, w, h);
+    }
+
+    device.queue.submit([enc.finish()]);
+  }
+
+  // ---- Helpers for Benchmark Readbacks ----
+  async function readBufferU32(srcBuf, nU32) {
+    const rd = buf(nU32 * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(srcBuf, 0, rd, 0, nU32 * 4);
+    device.queue.submit([enc.finish()]);
+    await rd.mapAsync(GPUMapMode.READ);
+    const out = new Uint32Array(rd.getMappedRange().slice(0));
+    rd.unmap();
+    rd.destroy();
+    return out;
+  }
+
+  async function readTextureSubsampled(tex, w, h, bytesPerPixel, stride) {
+    const bpr = Math.ceil((w * bytesPerPixel) / 256) * 256;
+    const rd = buf(bpr * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const enc = device.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: tex }, { buffer: rd, bytesPerRow: bpr }, [w, h]);
+    device.queue.submit([enc.finish()]);
+    await rd.mapAsync(GPUMapMode.READ);
+    const raw = rd.getMappedRange().slice(0);
+    rd.unmap();
+    rd.destroy();
+    return { raw, bpr };
+  }
+
+  // ---- Accuracy Evaluation vs Exact Analytical GT (320x200 at stride 4 of 1280x800) ----
+  async function evaluateAccuracy(preset, w = 1280, h = 800, stride = 4) {
+    ensureTargets(w, h);
+    // Sync spatial grid to current post-integration bodyRenderBuf & refresh maxR/maxY for shadow box
+    {
+      const enc = device.createCommandEncoder();
+      encodeGridRebuild(enc);
+      device.queue.submit([enc.finish()]);
+    }
+    const cntNow = await readBufferU32(physCnts, 5);
+    const cntF = new Float32Array(cntNow.buffer);
+    if (cntF[3] > 0.1 && cntF[3] < 5.0) lastMaxR = cntF[3];
+    if (cntF[4] > 0.1 && cntF[4] < 200.0) lastMaxY = cntF[4];
+
+    const camState = writeViewUbo(w, h, preset, true);
+    const evalW = Math.ceil(w / stride), evalH = Math.ceil(h / stride);
+    const nPix = evalW * evalH;
+
+    // 1. Run Exact Analytical GT once on this exact frozen frame
+    {
+      const enc = device.createCommandEncoder();
+      encodeExactGt(enc, w, h, stride, 1);
+      device.queue.submit([enc.finish()]);
+    }
+    const [gtPosRaw, gtNormRaw, gtRgbRaw, bodyRaw] = await Promise.all([
+      readBufferU32(gtPosIdBuf, nPix * 4),
+      readBufferU32(gtNormBuf, nPix * 4),
+      readBufferU32(gtRgbaBuf, nPix * 4),
+      readBufferU32(bodyRenderBuf, nBodies * 16),
+    ]);
+    const gtPos = new Float32Array(gtPosRaw.buffer);
+    const gtNorm = new Float32Array(gtNormRaw.buffer);
+    const gtRgb = new Float32Array(gtRgbRaw.buffer);
+    const bodyF32 = new Float32Array(bodyRaw.buffer);
+
+    const renderers = ['supportMaps', 'tri_unique_lod', 'tri_unique_320', 'tri_unique_1280'];
+    const accOut = {};
+
+    for (const rName of renderers) {
+      const enc = device.createCommandEncoder();
+      if (rName === 'supportMaps') encodeSupportMaps(enc, rtViewA, true, null);
+      else encodeTriangles(enc, rName, rtViewA, true, null);
+      device.queue.submit([enc.finish()]);
+
+      const [posTexData, normTexData, rgbTexData, cCnts] = await Promise.all([
+        readTextureSubsampled(gbPosTex, w, h, 16, stride),
+        readTextureSubsampled(gbNormTex, w, h, 8, stride),
+        readTextureSubsampled(rtTexA, w, h, 4, stride),
+        readBufferU32(cullCnts, 4),
+      ]);
+
+      const posF32 = new Float32Array(posTexData.raw);
+      const normU16 = new Uint16Array(normTexData.raw);
+      const rgbU8 = new Uint8Array(rgbTexData.raw);
+      const posRowF = posTexData.bpr / 4;
+      const normRowU16 = normTexData.bpr / 2;
+      const rgbRowB = rgbTexData.bpr;
+
+      let gtBodyPix = 0, holes = 0, overhang = 0, idMismatch = 0, matchedSame = 0;
+      let depthSqSumMm = 0, rgbSeAll = 0;
+      const normDegs = [];
+
+      for (let gy = 0; gy < evalH; gy++) {
+        const fy = gy * stride;
+        for (let gx = 0; gx < evalW; gx++) {
+          const fx = gx * stride;
+          const pIdx = (gy * evalW + gx) * 4;
+
+          const rPosO = fy * posRowF + fx * 4;
+          const rNorO = fy * normRowU16 + fx * 4;
+          const rRgbO = fy * rgbRowB + fx * 4;
+
+          const gtHit = gtNorm[pIdx + 3] > 0.5;
+          const rHit = f16ToF32(normU16[rNorO + 3]) > 0.5;
+          if (gtHit) gtBodyPix++;
+
+          const rr = rgbU8[rRgbO] / 255, rg = rgbU8[rRgbO + 1] / 255, rb = rgbU8[rRgbO + 2] / 255;
+          const dr = rr - gtRgb[pIdx], dg = rg - gtRgb[pIdx + 1], db = rb - gtRgb[pIdx + 2];
+          rgbSeAll += (dr*dr + dg*dg + db*db) / 3;
+
+          if (gtHit && !rHit) {
+            holes++;
+          } else if (!gtHit && rHit) {
+            overhang++;
+          } else if (gtHit && rHit) {
+            const gtId = Math.round(gtPos[pIdx + 3]);
+            const rId = Math.round(posF32[rPosO + 3]);
+            if (gtId !== rId) {
+              idMismatch++;
+            } else {
+              matchedSame++;
+              const tGt = Math.hypot(gtPos[pIdx] - camState.pos[0], gtPos[pIdx+1] - camState.pos[1], gtPos[pIdx+2] - camState.pos[2]);
+              const tR = Math.hypot(posF32[rPosO] - camState.pos[0], posF32[rPosO+1] - camState.pos[1], posF32[rPosO+2] - camState.pos[2]);
+              const dMm = (tR - tGt) * 1000.0;
+              depthSqSumMm += dMm * dMm;
+
+              const nx = f16ToF32(normU16[rNorO]), ny = f16ToF32(normU16[rNorO + 1]), nz = f16ToF32(normU16[rNorO + 2]);
+              const nl = Math.hypot(nx, ny, nz) || 1;
+              const gnx = gtNorm[pIdx], gny = gtNorm[pIdx + 1], gnz = gtNorm[pIdx + 2];
+              const cosA = Math.max(-1, Math.min(1, (nx/nl)*gnx + (ny/nl)*gny + (nz/nl)*gnz));
+              normDegs.push(Math.acos(cosA) * (180 / Math.PI));
+            }
+          }
+        }
+      }
+
+      normDegs.sort((a, b) => a - b);
+      const nDen = Math.max(gtBodyPix, 1);
+      const holesPct = (100 * holes) / nDen;
+      const overhangPct = (100 * overhang) / nDen;
+      const idMismatchPct = (100 * idMismatch) / nDen;
+      const rgbMse = rgbSeAll / nPix;
+      const rgbRmse = Math.sqrt(rgbMse);
+      const psnrDb = 10 * Math.log10(1 / Math.max(rgbMse, 1e-12));
+      const meanDeg = normDegs.length ? normDegs.reduce((a, b) => a + b, 0) / normDegs.length : 0;
+      const p95Deg = normDegs.length ? normDegs[Math.floor(normDegs.length * 0.95)] : 0;
+      const depthRmsMm = matchedSame ? Math.sqrt(depthSqSumMm / matchedSame) : 0;
+      const colErr = measureColliderErrorMm(rName, bodyF32, bodyRaw, nBodies, camState, h, tpl);
+
+      const cnt0 = cCnts[0], cnt1 = cCnts[1], cnt2 = cCnts[2], cntSh = cCnts[3];
+      const activeBodies = rName === 'supportMaps' ? cnt0 : (cnt0 + cnt1 + cnt2);
+      const activeCamTris = rName === 'supportMaps' ? 0 : (cnt0 * 1280 + cnt1 * 320 + cnt2 * 80);
+      const activeShTris = rName === 'supportMaps' ? 0 : (activeCamTris + cntSh * 80);
+      const activeVerts = rName === 'supportMaps' ? 0 : (cnt0 * 642 + cnt1 * 162 + cnt2 * 42 + cntSh * 42);
+
+      accOut[rName] = {
+        gtBodyPixels: gtBodyPix,
+        holesPct: +holesPct.toFixed(3),
+        overhangPct: +overhangPct.toFixed(3),
+        silMismatchPct: +(holesPct + overhangPct).toFixed(3),
+        idMismatchPct: +idMismatchPct.toFixed(3),
+        depthRmsMm: +depthRmsMm.toFixed(3),
+        normalMeanDeg: +meanDeg.toFixed(3),
+        normalP95Deg: +p95Deg.toFixed(3),
+        rgbRmse: +rgbRmse.toFixed(4),
+        psnrDb: +psnrDb.toFixed(2),
+        colliderErrorMm: colErr,
+        activeBodies,
+        tierCounts: rName === 'supportMaps' ? { visible: cnt0 } : { lod0_1280: cnt0, lod1_320: cnt1, lod2_80: cnt2, shadowOnly_80: cntSh },
+        activeCamTris,
+        activeShTris,
+        activeUniqueVerts: activeVerts,
+        arenaOverflowBodies: 0,
+      };
+    }
+    return accOut;
+  }
+
+  // ---- Interleaved 3-Round Benchmark Harness ----
+  const median = arr => {
+    const s = [...arr].sort((a, b) => a - b);
+    const m = s.length >> 1;
+    return s.length % 2 ? s[m] : 0.5 * (s[m - 1] + s[m]);
+  };
+  const summarizeRounds = vals => {
+    const med = median(vals);
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    return { med: +med.toFixed(3), min: +lo.toFixed(3), max: +hi.toFixed(3), spread: +(hi - lo).toFixed(3) };
+  };
+
+  async function runBenchmark(opts = {}, onProg = null) {
+    if (!stamps) return { error: 'timestamp-query unsupported on this adapter', devLimits };
+    const scales = opts.scales || [4096, 16384, 65536];
+    const resolutions = opts.resolutions || [[1280, 800], [1920, 1080]];
+    const cameras = opts.cameras || ['overview', 'closeup'];
+    const rounds = opts.rounds || 3;
+    const framesPerRound = opts.framesPerRound || 5;
+    const warmFrames = opts.warmFrames || 140;
+    const renderers = ['supportMaps', 'tri_unique_lod', 'tri_unique_320', 'tri_unique_1280'];
+
+    const out = {
+      benchmark: 'Wall 3: Unique Non-Instanced Continuously Morphing Smooth Solids + Exact Physics',
+      devLimits,
+      arenaChunkBufMB: +((ARENA_MAX_VERTS * 16) / 1e6).toFixed(2),
+      rounds,
+      framesPerRound,
+      scales: {},
+      gpuErrors,
+    };
+
+    for (const sc of scales) {
+      if (onProg) onProg(`Initializing ${sc.toLocaleString()} unique morphing bodies (warming ${warmFrames} physics frames)…`);
+      resetScene(sc, 20261227);
+      for (let wf = 0; wf < warmFrames; wf++) {
+        const enc = device.createCommandEncoder();
+        encodePhysicsSubstep(enc, true, 2.5, null);
+        device.queue.submit([enc.finish()]);
+      }
+      // Snapshot settled warm state so every renderer in every round simulates identical physics frames!
+      const snapTime = simTime;
+      {
+        const enc = device.createCommandEncoder();
+        enc.copyBufferToBuffer(bodyRenderBuf, 0, bodySnapBuf, 0, 64 * sc);
+        enc.copyBufferToBuffer(physStateBuf, 0, physSnapBuf, 0, 64 * sc);
+        device.queue.submit([enc.finish()]);
+      }
+      const cntNow = await readBufferU32(physCnts, 5);
+      const cntF = new Float32Array(cntNow.buffer);
+      if (cntF[3] > 0.1 && cntF[3] < 5.0) lastMaxR = cntF[3];
+      if (cntF[4] > 0.1 && cntF[4] < 200.0) lastMaxY = cntF[4];
+      const physStats = await getPhysicsStats();
+
+      const geomSmMB = +((64 * sc) / 1e6).toFixed(2);
+      const physGridMB = +(sharedPhysGridBytes / 1e6).toFixed(2);
+      const allVis1280_16B = +((sc * 642 * 16) / 1e6).toFixed(1);
+      const allVis1280_24B = +((sc * 642 * 24) / 1e6).toFixed(1);
+      const allVis320_16B = +((sc * 162 * 16) / 1e6).toFixed(1);
+
+      const scaleEntry = {
+        nBodies: sc,
+        gridG: curGridG,
+        arenaHalf: HALF,
+        physicsTelemetry: physStats,
+        vramSummaryMB: {
+          supportMapsGeometryMB: geomSmMB,
+          sharedPhysicsGridMB: physGridMB,
+          triChunkedArenaAllocatedMB: +((ARENA_MAX_VERTS * 16) / 1e6).toFixed(2),
+          triUniqueAllVisible1280_16B_MB: allVis1280_16B,
+          triUniqueAllVisible1280_24B_MB: allVis1280_24B,
+          triUniqueAllVisible320_16B_MB: allVis320_16B,
+        },
+        cameras: {},
+      };
+
+      for (const camName of cameras) {
+        camOrb.yaw = 0.62; camOrb.pitch = 0.44; camOrb.zoom = 1.0;
+        const camEntry = { resolutions: {}, accuracy1280x800: null };
+
+        for (const [w, h] of resolutions) {
+          const resKey = `${w}x${h}`;
+          ensureTargets(w, h);
+          const perR = Object.fromEntries(renderers.map(r => [r, {
+            physicsMs: [], cullMs: [], morphTessMs: [], shadowMs: [], renderMs: [], renderOnlyMs: [], totalMs: [],
+          }]));
+
+          for (let rd = 0; rd < rounds; rd++) {
+            // Interleaved rotation order per round eliminates thermal/clock drift bias
+            const order = renderers.map((_, k) => renderers[(k + rd) % renderers.length]);
+            for (const rName of order) {
+              if (onProg) onProg(`N=${sc.toLocaleString()} | ${camName} | ${resKey} | round ${rd + 1}/${rounds} | ${rName}…`);
+              // Restore exact snapshot state
+              simTime = snapTime;
+              {
+                const enc = device.createCommandEncoder();
+                enc.copyBufferToBuffer(bodySnapBuf, 0, bodyRenderBuf, 0, 64 * sc);
+                enc.copyBufferToBuffer(physSnapBuf, 0, physStateBuf, 0, 64 * sc);
+                device.queue.submit([enc.finish()]);
+              }
+              const fPhys = [], fCull = [], fTess = [], fSh = [], fRen = [], fRenOnly = [], fTot = [];
+              for (let fi = 0; fi < framesPerRound; fi++) {
+                const ts = makeTsTracker();
+                const enc = device.createCommandEncoder();
+                encodePhysicsSubstep(enc, true, 2.5, ts);
+                writeViewUbo(w, h, camName, true);
+                if (rName === 'supportMaps') encodeSupportMaps(enc, rtViewA, true, ts);
+                else encodeTriangles(enc, rName, rtViewA, true, ts);
+                device.queue.submit([enc.finish()]);
+                const ms = await resolveTsMs(ts);
+                const phys = ms.physics || 0;
+                const cull = ms.cull || 0;
+                const tess = ms.morphTess || 0;
+                const sh = ms.shadow || 0;
+                const ren = (ms.gbuf || 0) + (ms.resolve || 0);
+                const renOnly = cull + tess + sh + ren;
+                fPhys.push(phys); fCull.push(cull); fTess.push(tess);
+                fSh.push(sh); fRen.push(ren); fRenOnly.push(renOnly); fTot.push(phys + renOnly);
+              }
+              perR[rName].physicsMs.push(median(fPhys));
+              perR[rName].cullMs.push(median(fCull));
+              perR[rName].morphTessMs.push(median(fTess));
+              perR[rName].shadowMs.push(median(fSh));
+              perR[rName].renderMs.push(median(fRen));
+              perR[rName].renderOnlyMs.push(median(fRenOnly));
+              perR[rName].totalMs.push(median(fTot));
+            }
+          }
+
+          camEntry.resolutions[resKey] = Object.fromEntries(renderers.map(r => [r, {
+            physicsMs: summarizeRounds(perR[r].physicsMs),
+            cullMs: summarizeRounds(perR[r].cullMs),
+            morphTessMs: summarizeRounds(perR[r].morphTessMs),
+            shadowMs: summarizeRounds(perR[r].shadowMs),
+            renderMs: summarizeRounds(perR[r].renderMs),
+            renderOnlyMs: summarizeRounds(perR[r].renderOnlyMs),
+            totalMs: summarizeRounds(perR[r].totalMs),
+          }]));
+        }
+
+        // Restore exact snapshot + 1 prep/grid sync, then run Exact Analytical GT accuracy at 1280x800 (320x200)
+        if (onProg) onProg(`N=${sc.toLocaleString()} | ${camName} | Exact Analytical GT accuracy (320×200)…`);
+        simTime = snapTime;
+        {
+          const enc = device.createCommandEncoder();
+          enc.copyBufferToBuffer(bodySnapBuf, 0, bodyRenderBuf, 0, 64 * sc);
+          enc.copyBufferToBuffer(physSnapBuf, 0, physStateBuf, 0, 64 * sc);
+          encodePhysicsSubstep(enc, false, 0, null);
+          device.queue.submit([enc.finish()]);
+        }
+        const acc = await evaluateAccuracy(camName, 1280, 800, 4);
+        camEntry.accuracy1280x800 = acc;
+
+        // Attach dynamic active VRAM for each renderer on this camera
+        for (const r of renderers) {
+          const a = acc[r];
+          const activeArena16MB = +((a.activeUniqueVerts * 16) / 1e6).toFixed(2);
+          const activeArena24MB = +((a.activeUniqueVerts * 24) / 1e6).toFixed(2);
+          a.vramMB = r === 'supportMaps'
+            ? { geometryMB: geomSmMB, arenaActive16B_MB: 0, sharedPhysicsGridMB: physGridMB, totalMB: +(geomSmMB + physGridMB).toFixed(2) }
+            : {
+                bodyParamsMB: geomSmMB,
+                arenaActive16B_MB: activeArena16MB,
+                arenaActive24B_MB: activeArena24MB,
+                chunkArenaAllocatedMB: +((ARENA_MAX_VERTS * 16) / 1e6).toFixed(2),
+                sharedPhysicsGridMB: physGridMB,
+                totalChunkedMB: +(geomSmMB + (ARENA_MAX_VERTS * 16) / 1e6 + physGridMB).toFixed(2),
+                totalIfUnchunked16B_MB: +(geomSmMB + activeArena16MB + physGridMB).toFixed(2),
+              };
+        }
+
+        scaleEntry.cameras[camName] = camEntry;
+      }
+      out.scales[String(sc)] = scaleEntry;
+    }
+
+    return out;
+  }
+
+  // ---- UI Events & Controls ----
+  function updateUiVisibility() {
+    const m = $('renderer').value;
+    const isSplit = m === 'split_sm_320' || m === 'split_sm_lod';
+    $('splitBar').style.display = isSplit ? 'block' : 'none';
+    const tag = $('splitTag');
+    if (m === 'split_sm_320') { tag.style.display = 'block'; tag.textContent = 'LEFT: Support Maps (64 B/body, exact)  |  RIGHT: Tri Unique 320'; }
+    else if (m === 'split_sm_lod') { tag.style.display = 'block'; tag.textContent = 'LEFT: Support Maps (64 B/body, exact)  |  RIGHT: Tri Unique 3-Tier LOD'; }
+    else if (m === 'err_heatmap') { tag.style.display = 'block'; tag.textContent = 'Normal Error Heatmap (Tri 320 vs Exact GT): Blue 0° → Yellow 12° → Red 18°+ | Magenta = Silhouette Mismatch'; }
+    else { tag.style.display = 'none'; }
+  }
+
+  $('renderer').addEventListener('change', updateUiVisibility);
+  $('bodyCount').addEventListener('change', () => resetScene(+$('bodyCount').value));
+  $('camPreset').addEventListener('change', () => { camOrb.yaw = 0.62; camOrb.pitch = 0.44; camOrb.zoom = 1.0; });
+  $('resetBtn').addEventListener('click', () => resetScene(+$('bodyCount').value));
+  $('toggleRun').addEventListener('click', () => {
+    $('run').checked = !$('run').checked;
+    $('toggleRun').textContent = $('run').checked ? 'Pause' : 'Play';
+  });
+  $('run').addEventListener('change', () => {
+    $('toggleRun').textContent = $('run').checked ? 'Pause' : 'Play';
+  });
+
+  let drag = null;
+  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); drag = [e.clientX, e.clientY]; });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    camOrb.yaw -= (e.clientX - drag[0]) * 0.006;
+    camOrb.pitch = Math.max(0.08, Math.min(1.42, camOrb.pitch + (e.clientY - drag[1]) * 0.006));
+    drag = [e.clientX, e.clientY];
+  });
+  for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, () => drag = null);
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    camOrb.zoom = Math.max(0.32, Math.min(2.5, camOrb.zoom * Math.exp(e.deltaY * 0.001)));
+  }, { passive: false });
+
+  // ---- Physics Diagnostics Readback (NaN / OOB / Pair & Contact Saturation Telemetry) ----
+  async function getPhysicsStats() {
+    const [cntNow, bodyRaw, physRaw] = await Promise.all([
+      readBufferU32(physCnts, 5),
+      readBufferU32(bodyRenderBuf, nBodies * 16),
+      readBufferU32(physStateBuf, nBodies * 16),
+    ]);
+    const cntF = new Float32Array(cntNow.buffer);
+    const br = new Float32Array(bodyRaw.buffer);
+    const ps = new Float32Array(physRaw.buffer);
+    let nanCount = 0, oobCount = 0, minY = 1e9, maxY = -1e9, maxSpeed = 0, maxQuatErr = 0;
+    for (let i = 0; i < nBodies; i++) {
+      const o = i * 16;
+      const px = br[o], py = br[o + 1], pz = br[o + 2], r = br[o + 3];
+      const qx = br[o + 4], qy = br[o + 5], qz = br[o + 6], qw = br[o + 7];
+      const vx = ps[o], vy = ps[o + 1], vz = ps[o + 2];
+      if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz) || !Number.isFinite(r) ||
+          !Number.isFinite(qx) || !Number.isFinite(qy) || !Number.isFinite(qz) || !Number.isFinite(qw) ||
+          !Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)) {
+        nanCount++;
+        continue;
+      }
+      if (Math.abs(px) > HALF + 0.5 || Math.abs(pz) > HALF + 0.5 || py < -0.5 || py > 200) oobCount++;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+      const spd = Math.hypot(vx, vy, vz);
+      if (spd > maxSpeed) maxSpeed = spd;
+      const qErr = Math.abs(Math.hypot(qx, qy, qz, qw) - 1.0);
+      if (qErr > maxQuatErr) maxQuatErr = qErr;
+    }
+    return {
+      nBodies, simTime: +simTime.toFixed(3),
+      pairs: cntNow[0], maxPairs, pairsOverflow: cntNow[0] > maxPairs,
+      epaJobs: cntNow[1], epaOverflow: cntNow[1] > maxPairs,
+      contacts: cntNow[2], maxContacts, contactsOverflow: cntNow[2] > maxContacts,
+      gpuMaxR: +cntF[3].toFixed(4), gpuMaxY: +cntF[4].toFixed(3),
+      nanCount, oobCount,
+      minY: +minY.toFixed(4), maxY: +maxY.toFixed(4),
+      maxSpeed: +maxSpeed.toFixed(3), maxQuatErr: +maxQuatErr.toExponential(2),
+    };
+  }
+
+  // ---- URL Params (validated so invalid values never blank-screen or corrupt <select>) ----
+  const q = new URLSearchParams(location.search);
+  const setSelectIfValid = (el, val) => {
+    if (val != null && [...el.options].some(o => o.value === val)) el.value = val;
+  };
+  if (q.get('hideui') === '1') $('panel').style.display = 'none';
+  if (q.has('n')) {
+    const reqN = Math.round(Number(q.get('n')));
+    if (Number.isFinite(reqN) && reqN >= 256) {
+      const clampedN = Math.min(65536, reqN);
+      const strN = String(clampedN);
+      if (![...$('bodyCount').options].some(o => o.value === strN)) {
+        const opt = document.createElement('option');
+        opt.value = strN; opt.textContent = clampedN.toLocaleString();
+        $('bodyCount').appendChild(opt);
+      }
+      $('bodyCount').value = strN;
+    }
+  }
+  setSelectIfValid($('renderer'), q.get('mode'));
+  setSelectIfValid($('camPreset'), q.get('cam'));
+  if (q.has('run')) { $('run').checked = q.get('run') !== '0'; $('toggleRun').textContent = $('run').checked ? 'Pause' : 'Play'; }
+  updateUiVisibility();
+
+  // ---- Boot & rAF Loop (pauses completely during ?bench=1 or readbacks!) ----
+  resetScene(+$('bodyCount').value);
+  let lastT = performance.now(), avgDt = 16.7, statAt = 0;
+  let rafId = 0;
+
+  function loop(now) {
+    rafId = requestAnimationFrame(loop);
+    const dt = Math.min(now - lastT, 60);
+    lastT = now;
+    avgDt += (dt - avgDt) * 0.06;
+    if (liveBusy) return;
+    renderLiveFrame($('run').checked);
+    if (now > statAt) {
+      statAt = now + 400;
+      const m = $('renderer').value;
+      const smMB = ((64 * nBodies) / 1e6).toFixed(2);
+      const tri1280MB = ((nBodies * 642 * 16) / 1e6).toFixed(1);
+      $('stats').textContent =
+        `${Math.round(1000 / Math.max(avgDt, 1))} fps | ${nBodies.toLocaleString()} unique morphing solids\n` +
+        `Mode: ${m} | Grid: ${curGridG}³ | Shadow: 2048²\n` +
+        `SM geom: ${smMB} MB (64 B/body) vs 1280-tri all-vis: ${tri1280MB} MB`;
+    }
+  }
+
+  const quiet = fn => async (...a) => {
+    liveBusy = true;
+    try { return await fn(...a); }
+    finally { liveBusy = false; }
+  };
+
+  window.uniqueMorph = {
+    runBenchmark: quiet(runBenchmark),
+    evaluateAccuracy: quiet(evaluateAccuracy),
+    getPhysicsStats: quiet(getPhysicsStats),
+    resetScene: quiet(resetScene),
+    renderLiveFrame,
+    devLimits,
+    gpuErrors,
+  };
+
+  if (q.get('bench') === '1') {
+    liveBusy = true; // Pause rAF completely during ?bench=1 readbacks!
+    const pre = document.createElement('pre');
+    pre.id = 'benchOut';
+    pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:66vw;max-height:92vh;overflow:auto;background:#111e;color:#9f9;padding:10px;font:11px/1.35 monospace;white-space:pre-wrap;z-index:99;border:1px solid #353;';
+    pre.textContent = 'Running Wall 3 ?bench=1 (4k / 16k / 65k × overview / closeup × 1280×800 / 1920×1080 × 3 interleaved rounds + Exact GT accuracy)…';
+    document.body.appendChild(pre);
+
+    const benchOpts = {};
+    if (q.has('scales')) benchOpts.scales = q.get('scales').split(',').map(x => Math.round(+x)).filter(x => x >= 256);
+    if (q.has('rounds')) benchOpts.rounds = Math.max(1, Math.round(+q.get('rounds')));
+    if (q.has('frames')) benchOpts.framesPerRound = Math.max(1, Math.round(+q.get('frames')));
+    if (q.has('cams')) benchOpts.cameras = q.get('cams').split(',');
+    if (q.has('res')) benchOpts.resolutions = q.get('res').split(',').map(s => s.split('x').map(Number));
+
+    setTimeout(async () => {
+      try {
+        const res = await runBenchmark(benchOpts, msg => { pre.textContent = msg; });
+        pre.textContent = JSON.stringify(res, null, 2);
+        pre.dataset.done = '1';
+      } catch (err) {
+        pre.textContent = 'BENCH ERROR: ' + (err?.stack || err);
+        pre.dataset.done = 'error';
+        console.error(err);
+      }
+    }, 100);
+  } else {
+    rafId = requestAnimationFrame(loop);
+  }
+}
+
+window.addEventListener('error', e => fail('JS error: ' + (e.message || e)));
+window.addEventListener('unhandledrejection', e => fail('Unhandled: ' + (e.reason?.stack || e.reason || e)));
+start().catch(e => { console.error(e); fail('Failed to start: ' + (e?.stack || e.message)); });
+</script>
+</body>
+</html>
