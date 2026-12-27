@@ -42,7 +42,7 @@
       <option value="torus">Torus, split by code</option>
       <option value="test">Accuracy shapes</option>
       <option value="bench">100 shapes</option></select></label>
-    <label>Draw with<select id="renderer"><option value="proxy">Support maps</option><option value="support">Support maps, every pixel asks every part</option><option value="tri">Triangle meshes</option></select></label>
+    <label>Draw with<select id="renderer"><option value="proxy">Support maps</option><option value="support">Support maps, every pixel asks every part</option><option value="grid">Support maps, as a mesh</option><option value="tri">Triangle meshes</option></select></label>
     <label>Triangle detail<select id="detail"><option value="2">320 per curved shape</option><option value="3">1,280</option><option value="4" selected>5,120</option><option value="5">20,480</option></select></label>
     <label>View<select id="mode">
       <option value="0">Lit</option><option value="1">Normals</option>
@@ -214,6 +214,46 @@ fn surface(v: V, n: vec3f) -> vec4f {
     col = select(lit(p, n, groundAlb(p), .1, rd, max(dot(n, normalize(u.sun.xyz)), 0.)), n * .5 + .5, u.opt.x == 1.); }
   return tone(col, frag.xy);
 }`;
+// The map drawn directly: the gradient of the support function is the support point, so the Legendre transform that gives depth is
+// reached by putting every texel's point on the screen, i.e. drawing the texel grid as a mesh. Blending two maps per texel still works.
+const GRID = RASTER.replace('inv: vec4f };', 'inv: vec4f, lay: vec4f };') + /* wgsl */`
+@group(0) @binding(2) var maps: texture_2d_array<f32>;
+@vertex fn vsGrid(@builtin(vertex_index) vi: u32, @builtin(instance_index) k: u32) -> V {
+  let S = textureDimensions(maps).x; let ij = vec2u(vi % S, vi / S); let I = inst[k];
+  var x = textureLoad(maps, ij, i32(I.lay.x), 0).xyz;
+  if (I.inv.w > 0.) { x = mix(x, textureLoad(maps, ij, i32(I.lay.y), 0).xyz, I.inv.w); }
+  let q = vec2f(ij) / f32(S - 1u) * 2. - 1.; var n = vec3f(q, 1. - abs(q.x) - abs(q.y));
+  if (n.z < 0.) { n = vec3f((1. - abs(q.yx)) * vec2f(select(-1., 1., q.x >= 0.), select(-1., 1., q.y >= 0.)), n.z); }
+  return place(k, x, normalize(n));
+}
+// The interpolated texel direction is the normal on curved parts; where it leaves the triangle's own normal by more than a texel, the surface is flat.
+fn gridNormal(v: V) -> vec3f {
+  var g = normalize(cross(dpdx(v.p), dpdy(v.p))); if (dot(g, v.p - u.pos.xyz) > 0.) { g = -g; }
+  let i = normalize(v.n); let a = 2. * u.opt.z; return select(g, i, dot(g, i) > 1. - .5 * a * a);
+}
+@fragment fn fsGrid(v: V) -> @location(0) vec4f { return surface(v, gridNormal(v)); }
+@fragment fn fsGridMeas(v: V) -> @location(0) vec4f { return vec4f(length(v.p - u.pos.xyz), gridNormal(v)); }
+@fragment fn fsMeshMeas(v: V) -> @location(0) vec4f { return vec4f(length(v.p - u.pos.xyz), normalize(v.n)); }`;
+// Raw hits (distance along the ray, normal) of one part on the measuring camera: the search, the exact shape, and the transform done
+// literally (the largest plane distance over all texels, tried one by one).
+const MEASURE_RAW = /* wgsl */`
+@group(0) @binding(4) var<storage, read_write> outb: array<vec4f>;
+override EXACT: bool = false;
+@compute @workgroup_size(8, 8) fn cs(@builtin(global_invocation_id) id: vec3u) {
+  let rd = camRay((vec2f(id.xy) + .5) / 128. - 1.); let h = partHit(i32(u.opt.w), u.pos.xyz, rd, false, EXACT);
+  outb[id.y * 256u + id.x] = select(vec4f(-1.), vec4f(h.t, h.n), h.ok);
+}
+@compute @workgroup_size(8, 8) fn planes(@builtin(global_invocation_id) id: vec3u) {
+  let rd = camRay((vec2f(id.xy) + .5) / 128. - 1.); let S = textureDimensions(maps).x; let layer = i32(u.dbg.w);
+  var tin = -1e9; var tout = 1e9; var best = vec3f(0.); var miss = false;
+  for (var j = 0u; j < S; j++) { for (var i = 0u; i < S; i++) {
+    let q = vec2f(f32(i), f32(j)) / f32(S - 1u) * 2. - 1.; var n = vec3f(q, 1. - abs(q.x) - abs(q.y));
+    if (n.z < 0.) { n = vec3f((1. - abs(q.yx)) * vec2f(select(-1., 1., q.x >= 0.), select(-1., 1., q.y >= 0.)), n.z); }
+    n = normalize(n); let a = dot(n, textureLoad(maps, vec2u(i, j), layer, 0).xyz - u.pos.xyz); let b = dot(n, rd);
+    if (b < 0.) { let t = a / b; if (t > tin) { tin = t; best = n; } } else if (b > 0.) { tout = min(tout, a / b); } else if (a < 0.) { miss = true; }
+  } }
+  outb[id.y * 256u + id.x] = select(vec4f(tin, best), vec4f(-1.), miss || tin > tout);
+}`;
 // Proxy shader is imported from ./support-shaders.js.
 // Fires a 256x256 grid of camera rays at one part and writes: depth error along the ray, normal error (radians),
 // which method hit, and the same error measured square to the surface (so grazing rays are not over-counted).
@@ -345,6 +385,28 @@ async function start() {
   const rstaticP = rpipe('vsStatic', 'fsStatic', [{ arrayStride: 24, attributes: [attr(0, 0), attr(1, 12)] }], 'less', true);
   const rmorphP = rpipe('vsMorph', 'fsMorph', [{ arrayStride: 12, attributes: [attr(0, 0)] }, { arrayStride: 12, attributes: [attr(1, 0)] }], 'less', true);
   const rbackP = rpipe('vsBack', 'fsBack', [], 'less-equal', false);
+  // ---- the map's own texel grid, one index buffer for every shape and one instanced draw for the whole scene
+  const gmod = device.createShaderModule({ code: GRID });
+  const gbgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} }, { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    { binding: 2, visibility: GPUShaderStage.VERTEX, texture: { viewDimension: '2d-array', sampleType: 'unfilterable-float' } }] });
+  const gpipe = (vs, fsName, fmt, buffers = []) => device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [gbgl] }), vertex: { module: gmod, entryPoint: vs, buffers }, fragment: { module: gmod, entryPoint: fsName, targets: [{ format: fmt }] },
+    primitive: { cullMode: 'back' }, depthStencil: { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true } });
+  const gbuf = device.createBuffer({ size: 128 * 96, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }), gmbuf = device.createBuffer({ size: 128 * 96, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  let rgrid, gidx, gridBind, gridMeas;
+  function gridIndex() {
+    if (gidx?.S === S) return gidx; gidx?.b.destroy(); const x = new Uint32Array((S - 1) ** 2 * 6); let o = 0;
+    for (let j = 0; j < S - 1; j++) for (let i = 0; i < S - 1; i++) { const a = j * S + i, b = a + 1, c = a + S, d = c + 1;      // diagonals run along the octahedron's creases
+      x.set((2 * i + 2 - S) * (2 * j + 2 - S) >= 0 ? [a, b, c, b, d, c] : [a, b, d, a, d, c], o); o += 6; }
+    return gidx = { S, b: buffer(x, GPUBufferUsage.INDEX), n: x.length };
+  }
+  function packGrid(list) {
+    const d = new Float32Array(128 * 24);
+    list.forEach((p, o) => { const s = Array.isArray(p.s) ? p.s : [p.s, p.s, p.s];
+      for (let r = 0; r < 3; r++) d.set([p.R[r][0] * s[0], p.R[r][1] * s[1], p.R[r][2] * s[2], p.c[r]], o * 24 + r * 4);
+      d.set([...p.col, p.gloss, 1 / s[0] ** 2, 1 / s[1] ** 2, 1 / s[2] ** 2, p.to ? p.blend : 0, LAYER[p.shape], LAYER[p.to ?? p.shape]], o * 24 + 12); });
+    return d;
+  }
+  const gridBinding = (ub, ib) => device.createBindGroup({ layout: gbgl, entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: ib } }, { binding: 2, resource: tex.createView({ dimension: '2d-array' }) }] });
   const ibuf = device.createBuffer({ size: 128 * 80, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const rbind = device.createBindGroup({ layout: rbgl, entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: ibuf } }] });
   const buffer = (data, usage) => { const g = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(g, 0, data); return g; };
@@ -471,7 +533,7 @@ async function start() {
     return outer.every(n => dot3(l, n) <= (dot3(f(n), n) * (1 - p.blend) + dot3(g(n), n) * p.blend) - dot3(x.mid, n) + .24 / Math.min(...s));
   }
   function upload() {
-    meshes = {}; proxies = {}; inners = {}; proxyBind = null;
+    meshes = {}; proxies = {}; inners = {}; proxyBind = null; gridBind = null;
     bake(); tex?.destroy();
     tex = device.createTexture({ size: [S, S, NAMES.length], format: 'rgba32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: tex }, maps, { bytesPerRow: S * 16, rowsPerImage: S }, [S, S, NAMES.length]);
@@ -490,12 +552,12 @@ async function start() {
   function frame(timed = false, repeat = 1) {
     const w = Math.max(1, Math.round(innerWidth * Math.min(devicePixelRatio, 1.5))), h = Math.max(1, Math.round(innerHeight * Math.min(devicePixelRatio, 1.5)));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    const tri = useTris(); let draws;
+    const grid = $('renderer').value === 'grid', tri = useTris() || grid; let draws;
     const prox = $('renderer').value === 'proxy' && +$('mode').value < 2, cm = camera(), shOn = $('shadows').checked;
     if (!tri && !prox && !draw) return;          // the every-pixel pipeline is still compiling
     if (!tri && shOn) updateShadowTiles(scene.parts, +$('soft').value);
     if (prox) { device.queue.writeBuffer(pbo, 0, packParts(scene.parts)); proxyTargets(w, h); proxyBind ??= proxyGroups(proxyPipes); }
-    else if (tri) { draws = drawList(); if (!depth || depth.width !== w || depth.height !== h) { depth?.destroy(); depth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); } }
+    else if (tri) { if (grid) { const list = scene.parts.filter(p => !p.kind); device.queue.writeBuffer(gbuf, 0, packGrid(list)); draws = list.length; tris = gridIndex().n / 3 * draws; gridBind ??= gridBinding(ubo, gbuf); } else { draws = drawList(); } if (!depth || depth.width !== w || depth.height !== h) { depth?.destroy(); depth = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); } }
     else { device.queue.writeBuffer(pbo, 0, packParts(scene.parts)); drawBind ??= device.createBindGroup({ layout: draw.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: { buffer: pbo } }, { binding: 2, resource: tex.createView({ dimension: '2d-array' }) }, ...(filterable ? [{ binding: 3, resource: smp }] : []), { binding: 6, resource: { buffer: shGridBuf } }, { binding: 7, resource: { buffer: shListBuf } }] }); }
     device.queue.writeBuffer(ubo, 0, uni(cm, w, h, scene.parts.length, +$('iters').value, +$('mode').value, shOn ? 1 : 0));
     const enc = device.createCommandEncoder(), view = ctx.getCurrentTexture().createView();
@@ -507,8 +569,9 @@ async function start() {
       const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], ...stamp,
         ...(tri ? { depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } } : {}) });
       if (tri) {
+        if (grid) { p.setPipeline(rgrid); p.setBindGroup(0, gridBind); p.setIndexBuffer(gidx.b, 'uint32'); p.drawIndexed(gidx.n, draws); }
         p.setBindGroup(0, rbind);
-        for (const d of draws) {
+        if (!grid) for (const d of draws) {
           p.setPipeline(d.morph ? rmorph : rstatic); p.setIndexBuffer(d.m.i, 'uint32');
           if (d.morph) { p.setVertexBuffer(0, d.m.a); p.setVertexBuffer(1, d.m.b); } else p.setVertexBuffer(0, d.m.v);
           p.drawIndexed(d.m.n, d.count, 0, 0, d.first);
@@ -549,6 +612,48 @@ async function start() {
     ang.sort((a, b) => a - b);
     return { surfRms: Math.sqrt(s2 / n) * 100, surfMax: smax * 100, depthRms: Math.sqrt(e2 / n) * 100, depthMax: emax * 100, normalMedian: ang[ang.length >> 1], normalP95: ang[Math.floor(ang.length * .95)],
       extra: extra / either * 100, missing: missing / either * 100, rays: either };
+  }
+  // The same eight views and score as accuracy(), for several ways of drawing one shape: the search, the texel grid, the literal
+  // transform over all texels, and ordinary meshes of 1,280 / 5,120 / 20,480 triangles (levels 3 to 5).
+  async function dualAccuracy(shape, ways = ['search', 'grid', 'planes', 3, 4, 5]) {
+    await late;
+    gridMeas ??= await (async () => { const m = device.createShaderModule({ code: common + MEASURE_RAW }), cp = (entryPoint, constants = {}) => device.createComputePipelineAsync({ layout: 'auto', compute: { module: m, entryPoint, constants } });
+      return { search: await cp('cs'), exact: await cp('cs', { EXACT: 1 }), planes: await cp('planes'), grid: await gpipe('vsGrid', 'fsGridMeas', 'rgba32float'), mesh: await gpipe('vsStatic', 'fsMeshMeas', 'rgba32float', [{ arrayStride: 24, attributes: [attr(0, 0), attr(1, 12)] }]),
+        col: device.createTexture({ size: [256, 256], format: 'rgba32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC }), dep: device.createTexture({ size: [256, 256], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }) }; })();
+    const G = gridMeas, sc = { parts: [part(shape, [0, 0, 0], [1, 1, 1])], target: [0, 0, 0], dist: 4.6 }, view = tex.createView({ dimension: '2d-array' });
+    device.queue.writeBuffer(mpbo, 0, packParts(sc.parts)); device.queue.writeBuffer(gmbuf, 0, packGrid(sc.parts));
+    const E = { 0: { binding: 0, resource: { buffer: mubo } }, 1: { binding: 1, resource: { buffer: mpbo } }, 2: { binding: 2, resource: view }, 3: { binding: 3, resource: smp }, 4: { binding: 4, resource: { buffer: outb } } };
+    const run = async way => {
+      const enc = device.createCommandEncoder();
+      if (way === 'grid' || typeof way === 'number') {
+        const p = enc.beginRenderPass({ colorAttachments: [{ view: G.col.createView(), loadOp: 'clear', clearValue: [-1, 0, 0, 0], storeOp: 'store' }], depthStencilAttachment: { view: G.dep.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' } });
+        p.setBindGroup(0, gridBinding(mubo, gmbuf));
+        if (way === 'grid') { p.setPipeline(G.grid); p.setIndexBuffer(gridIndex().b, 'uint32'); p.drawIndexed(gidx.n); }
+        else { const m = mesh(shape, way); p.setPipeline(G.mesh); p.setVertexBuffer(0, m.v); p.setIndexBuffer(m.i, 'uint32'); p.drawIndexed(m.n); }
+        p.end(); enc.copyTextureToBuffer({ texture: G.col }, { buffer: readb, bytesPerRow: 4096 }, [256, 256]);
+      } else {
+        const p = enc.beginComputePass(); p.setPipeline(G[way]);
+        p.setBindGroup(0, device.createBindGroup({ layout: G[way].getBindGroupLayout(0), entries: (way === 'planes' ? [0, 2, 4] : filterable ? [0, 1, 2, 3, 4] : [0, 1, 2, 4]).map(k => E[k]) }));
+        p.dispatchWorkgroups(32, 32); p.end(); enc.copyBufferToBuffer(outb, 0, readb, 0, 65536 * 16);
+      }
+      device.queue.submit([enc.finish()]); await readb.mapAsync(GPUMapMode.READ); const d = new Float32Array(readb.getMappedRange().slice(0)); readb.unmap();
+      if (way !== 'grid' && typeof way !== 'number') return d;
+      const f = new Float32Array(d.length); for (let y = 0; y < 256; y++) f.set(d.subarray(y * 1024, y * 1024 + 1024), (255 - y) * 1024); return f;      // the picture is stored top row first
+    };
+    const acc = Object.fromEntries(ways.map(w => [w, { n: 0, s2: 0, smax: 0, bias: 0, extra: 0, missing: 0, either: 0, ang: [] }]));
+    for (let v = 0; v < 8; v++) {
+      const y = 1 - 2 * (v + .5) / 8, c = { ...camera({ yaw: v * 2.4 + .3, pitch: Math.asin(y) * .95, zoom: 1 }, sc, 0), aspect: 1, tan: .3 }, U = uni(c, 256, 256, 1, +$('iters').value, 0, 0, 0);
+      U[31] = LAYER[shape]; device.queue.writeBuffer(mubo, 0, U);
+      const ex = await run('exact');
+      for (const w of ways) { const d = await run(w), A = acc[w];
+        for (let i = 0; i < 65536; i++) { const e = ex[i * 4] > 0, h = d[i * 4] > 0; if (!e && !h) continue; A.either++; if (!e) { A.extra++; continue; } if (!h) { A.missing++; continue; }
+          const a = (i % 256 + .5) / 128 - 1, b = ((i >> 8) + .5) / 128 - 1, rd = norm(c.fwd.map((f, k) => f + a * c.tan * c.right[k] + b * c.tan * c.up[k])), n = [ex[i * 4 + 1], ex[i * 4 + 2], ex[i * 4 + 3]];
+          const s = (d[i * 4] - ex[i * 4]) * Math.abs(dot3(n, rd)); A.n++; A.s2 += s * s; A.bias += s; A.smax = Math.max(A.smax, Math.abs(s));
+          A.ang.push(Math.acos(Math.min(1, n[0] * d[i * 4 + 1] + n[1] * d[i * 4 + 2] + n[2] * d[i * 4 + 3])) * 180 / Math.PI); } }
+    }
+    return Object.fromEntries(ways.map(w => { const A = acc[w]; A.ang.sort((a, b) => a - b); const f = x => +x.toPrecision(3);
+      return [w, { surfRms: f(Math.sqrt(A.s2 / A.n) * 100), bias: f(A.bias / A.n * 100), surfMax: f(A.smax * 100), normalMedian: f(A.ang[A.ang.length >> 1]), normalP95: f(A.ang[Math.floor(A.ang.length * .95)]),
+        extra: f(A.extra / A.either * 100), missing: f(A.missing / A.either * 100), triangles: w === 'grid' ? gidx.n / 3 : typeof w === 'number' ? mesh(shape, w).n / 3 : 0 }]; }));
   }
   async function profile() {
     await late;
@@ -599,8 +704,8 @@ async function start() {
   canvas.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(.4, Math.min(2.5, cam.zoom * Math.exp(e.deltaY * .001))); }, { passive: false });
 
   const pipeAt = performance.now();
-  const [rstatic, rmorph, rback, pp0] = await Promise.all([timed('triStatic', rstaticP), timed('triMorph', rmorphP), timed('triBack', rbackP), makeProxyPipes(false, true)]);
-  proxyPipes = pp0; const pipeMs = performance.now() - pipeAt;
+  const [rg, rstatic, rmorph, rback, pp0] = await Promise.all([timed('grid', gpipe('vsGrid', 'fsGrid', format)), timed('triStatic', rstaticP), timed('triMorph', rmorphP), timed('triBack', rbackP), makeProxyPipes(false, true)]);
+  rgrid = rg; proxyPipes = pp0; const pipeMs = performance.now() - pipeAt;
   const drawMod = device.createShaderModule({ code: commonSh + DRAW });
   const late = Promise.all([
     pp0.startNoSh(),
@@ -619,7 +724,7 @@ async function start() {
     }
     frame();
     if (ms > statAt) { statAt = ms + 500; if (!$('stats').innerHTML.includes('<table')) { const sp = SPLITS[$('scene').value];
-      $('stats').textContent = `${Math.round(1000 / avg)} frames per second` + (useTris() ? `\n${tris.toLocaleString()} triangles, no shadows, no wheel-well cuts` : '') +
+      $('stats').textContent = `${Math.round(1000 / avg)} frames per second` + (useTris() || $('renderer').value === 'grid' ? `\n${tris.toLocaleString()} triangles, no shadows, no wheel-well cuts` : '') +
         (sp ? `\nSplit into ${sp.points.length} convex parts; they add ${sp.excess.toFixed(1)}% volume to the true solid and miss ${sp.missing.toFixed(1)}%` : ''); } }
   }
   async function shadowAccuracy(sceneName = 'car', amp = 0.06, rays = 64) {
@@ -658,7 +763,7 @@ async function start() {
       penumbraMae: +(pAbs / Math.max(pn, 1)).toFixed(4), penumbraRmse: +Math.sqrt(pSq / Math.max(pn, 1)).toFixed(4),
       penumbraBias: +(pBias / Math.max(pn, 1)).toFixed(4), penumbraP95: +(pErrs[Math.floor(pErrs.length * .95)] ?? 0).toFixed(4) };
   }
-  window.wild = { pipeT, pipeMs, late, frame, profile, profileProxy, opts, meshError, splits: SPLITS, splitMs, get triangles() { return tris; }, names: NAMES, dbg, stamps, bench, accuracy, shadowAccuracy, measure, setScene, setSize, cam, filterable, get scene() { return scene; }, device, adapter };
+  window.wild = { pipeT, pipeMs, late, frame, profile, profileProxy, opts, meshError, splits: SPLITS, splitMs, get triangles() { return tris; }, names: NAMES, dbg, stamps, bench, accuracy, dualAccuracy, shadowAccuracy, measure, setScene, setSize, cam, filterable, get scene() { return scene; }, device, adapter };
   requestAnimationFrame(loop);
   if (new URLSearchParams(location.search).get('bench') === '1') {
     const pre = document.createElement('pre'); pre.id = 'benchOut';

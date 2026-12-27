@@ -895,6 +895,18 @@ classical convex duality and may well be known. In practice it means drawing a s
 already computes a first bound on the depth: with 42 directions that bound is off by up to 7% of the
 radius on a ball, so it starts the search and does not replace it.
 
+**The transform as a drawing method (added 2026-12-27).** The supremum is attained where
+$`\nabla\tilde h(u,v)=(a,b)`$, and the gradient of a support function is the support point, which is what each
+texel of the map stores. The transform can therefore be evaluated for a whole image by projecting every
+texel's point to the screen and filling between neighbours, that is, by drawing the map's own grid as a mesh.
+On three shapes with exact answers this is as accurate as the per-pixel search at the same map size or more so
+(RMS at 128 by 128: ellipsoid 0.011% against 0.015%, cylinder 0.003% against 0.062%). At 1280 by 800
+without shadows it is 2.8 to 7 times faster on scenes of up to 17 parts (car 0.026 against 0.072 ms), level on
+100 shapes, and 2.3 times slower when those are small on screen; a 64 by 64 grid is faster on every scene tried, at three times the
+error on the ellipsoid. This closes a question we had left open, and in favour of triangles: the fast transform of a support
+map is a triangle mesh whose vertices are the map. It keeps the blending of shapes with nothing rebuilt. The search below
+remains for soft shadows, reflections, cut-outs and single rays. The duality is classical; we have not searched for this use of it.
+
 ### 4.2 Drawing and colliding
 
 Each part is drawn through a 42-plane proxy after a depth pre-pass. Per pixel a 2D outline test proves a
@@ -1587,10 +1599,9 @@ bottlenecks (**unbuilt**):
    silhouette/rim tiles (where neighboring triangle normals or depths diverge)—or running 1 portal solve per
    `2×2` pixel quad and warm-starting the other 3 pixels from the converged `(A, B, C)` simplex—would cut per-pixel
    support reads by `3–4×` on interiors while preserving exact curved silhouettes.
-3. **Separable 2D discrete Legendre transform for orthographic shadows (Support Maps) and GPU-side shadow binning.**
-   By Proposition 10, the entry depth of a convex body along parallel rays is the 2D convex conjugate
-   (Legendre–Fenchel transform) of its support function, separable into two 1D $O(M)$ lower-envelope passes
-   (Lucet's algorithm). In parallel, moving `buildShadowTiles` to a compute shader would bring the `4×` shadow
+3. **GPU-side shadow binning for support maps.** (The separable discrete Legendre transform proposed here
+   earlier is superseded: Section 4.1 evaluates the transform by drawing the map's grid, which would also
+   serve for orthographic shadow maps. Not built for shadows.) Moving `buildShadowTiles` to a compute shader would bring the `4×` shadow
    speedup of Section 4.3 to GPU-resident physics worlds (`wild/collide.html` at 256 bodies).
 4. **LBVH / ReSTIR reuse for packet global illumination (Resonant).** `csGiGather` currently tests 64 rays
    against 384 discs linearly (`0.122 ms` in compute, `0.34 ms` in Babylon). Indexing the coarse discs in a 2-level

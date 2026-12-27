@@ -50,7 +50,7 @@ A consequence I had not seen stated: for parallel rays along `d`, **the depth im
 
     depth(a, b) = max over (u, v) of [ a·u + b·v − h(−d + u·e1 + v·e2) ]
 
-I checked this numerically for an ellipsoid at five ray positions (worst difference 3.6e-6, the grid step of the brute-force search). The demo does not use it to compute whole frames; that is an open direction.
+I checked this numerically for an ellipsoid at five ray positions (worst difference 3.6e-6, the grid step of the brute-force search). Built on 2026-12-27: see "The Legendre transform, built" near the end.
 
 ## How the demo finds a hit
 
@@ -264,7 +264,6 @@ About 3 to 9 times triangles on these scenes. The proxy is itself a small triang
 - The triangle comparison is on one very fast GPU; the gap on integrated or mobile GPUs is unknown. No shadowed or anti-aliased comparison.
 - Morph accuracy is checked by eye only; there is no exact reference for blended shapes.
 - Shadows ignore the wheel-well cutters.
-- The whole-frame Legendre-transform idea is derived and spot-checked. Only its coarse form (drawing the proxy) is implemented.
 - The proxy path on a GPU without filterable float textures, and with 32², 64² or 256² maps for accuracy.
 
 ## Is it worth pursuing?
@@ -273,7 +272,35 @@ As a general renderer, no: the convex-only limit is fundamental, and triangles s
 
 As a specialised tool, plausibly yes. It is strongest where other methods are weakest: shapes defined by Minkowski sums and blends, which are awkward for meshes and inexact for distance fields. Candidate uses are stylised worlds built from rounded, morphing solids, tool-path and clearance visualisation (offsets and swept shapes are Minkowski sums), and drawing exactly what a physics engine collides against, since it would share the same support maps.
 
-The most interesting loose end is the Legendre-transform view. If a whole depth image can be produced by a fast transform of the map instead of a per-pixel search, that would be a different rendering algorithm, not just a different shape format.
+The loose end recorded here earlier, a depth image from a fast transform of the map in place of a per-pixel search, is now closed (next section): it works, and it is a triangle mesh.
+
+## The Legendre transform, built (2026-12-27)
+
+The maximum in the depth formula is reached where the gradient of `h` meets the ray, and the gradient of `h` is the support point, which each texel already stores. So the transform is computed by drawing the map's own texel grid as triangles ("Draw with: Support maps, as a mesh"). Surface error, RMS, percent (in brackets: outline pixels missing, percent):
+
+| Shape, map size | Search (what the pages do) | Texel grid drawn as a mesh | Literal transform over all texels |
+|---|---:|---:|---:|
+| Ellipsoid, 64 | 0.057 (0.14) | 0.046 (0.09) | 0.028 (0.11 extra) |
+| Ellipsoid, 128 | 0.015 (0.035) | 0.011 (0.028) | 0.007 (0.025 extra) |
+| Ellipsoid, 256 | 0.005 (0.013) | 0.003 (0.008) | 0.002 (0.008 extra) |
+| Box, 128 | 0.001 (0.023) | 0.0005 (0) | 0.35 (0.66 extra) |
+| Cylinder, 64 | 0.131 (0.31) | 0.013 (0.012) | 0.57 (0.43 extra) |
+| Cylinder, 128 | 0.062 (0.090) | 0.003 (0.005) | 0.28 (0.22 extra) |
+| Cylinder, 256 | 0.030 (0.030) | 0.001 (0.001) | 0.14 (0.11 extra) |
+
+GPU ms, 1280×800, no shadows, no cuts, map or triangle count as given:
+
+| Scene (parts) | Search, 128 | Grid, 128 | Grid, 64 | Meshes, 5,120 / 20,480 |
+|---|---:|---:|---:|---:|
+| Car (17 drawn) | 0.072 | 0.026 | 0.013 | 0.013 / 0.023 |
+| Blend of two shapes (1) | 0.072 | 0.010 | 0.010 | 0.010 / 0.010 |
+| 3 large shapes | 0.046 | 0.013 | 0.010 | 0.010 / 0.010 |
+| Torus (16) | 0.072 | 0.026 | 0.013 | 0.010 / 0.010 |
+| 100 shapes | 0.128 | 0.128 | 0.036 | 0.023 / 0.056 |
+| 100 shapes, camera twice as near | 0.164 | 0.128 | 0.033 | 0.020 / 0.052 |
+| 100 shapes, camera 2.5 times as far | 0.056 | 0.131 | 0.036 | 0.020 / 0.062 |
+
+At equal map size the grid is as accurate as the search or better, and 2.8 to 7 times faster on scenes of up to 17 parts; on 100 shapes at 128² it is level, and slower when they are small on screen. It is a mesh fed by the map, not a new kind of renderer, and ordinary meshes of similar accuracy are level or faster. It still blends shapes with nothing rebuilt. The search remains for soft shadows, reflections, cutters and single rays. Reproduce with `wild.dualAccuracy('tCyl')` and `wild.bench(7, 20)`; settings and limits in PAPER_NOTES.md.
 
 ## Soft shadows from the outline (2026-12-24)
 

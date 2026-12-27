@@ -1850,3 +1850,62 @@ not measured. One scene, one GPU. Godot's lighting methods are named from its 4.
 Claim allowed: on Sponza on one GPU, our grid's bounced light costs about the same per frame as Godot 4.8's VoxelGI and
 about half its SDFGI, and unlike VoxelGI it needs no re-bake when geometry changes. Not allowed: faster than Godot, more
 accurate than Godot, anything about engines in general.
+
+## The Legendre transform of a support map, built (orchestrator, 2026-12-27)
+
+The loose end of `wild/CONCEPT.md`: can a whole depth image come from a fast transform of the map in place of a per-pixel
+search? Yes, and it is a mesh. Depth is the convex conjugate of the support function (Proposition 10). The maximum is reached
+where the gradient of the support function meets the ray, and that gradient is the support point, which is what each texel
+stores. So the transform is computed by putting every texel's point on the screen: draw the map's own grid as triangles. No
+search, no prebuilt mesh; two maps still blend per texel in the vertex shader; one index buffer and one draw serve all parts.
+
+`wild/index.html`, "Draw with: Support maps, as a mesh" (off by default); scores from `wild.dualAccuracy(shape)`, times from
+`wild.bench(7, 20)`. RTX 5080, app's browser pane, one session.
+
+Surface error, RMS, % of a unit-radius shape (in brackets: outline pixels missing, %), exact intersection as reference, eight
+views of 256 by 256 rays. The search column reproduces `wild.accuracy()`:
+
+| Shape, map size | Search (what the pages do) | Texel grid drawn as a mesh | Literal transform over all texels |
+|---|---:|---:|---:|
+| Ellipsoid, 64 | 0.057 (0.14) | 0.046 (0.09) | 0.028 (0.11 extra) |
+| Ellipsoid, 128 | 0.015 (0.035) | 0.011 (0.028) | 0.007 (0.025 extra) |
+| Ellipsoid, 256 | 0.005 (0.013) | 0.003 (0.008) | 0.002 (0.008 extra) |
+| Box, 128 | 0.001 (0.023) | 0.0005 (0) | 0.35 (0.66 extra) |
+| Cylinder, 64 | 0.131 (0.31) | 0.013 (0.012) | 0.57 (0.43 extra) |
+| Cylinder, 128 | 0.062 (0.090) | 0.003 (0.005) | 0.28 (0.22 extra) |
+| Cylinder, 256 | 0.030 (0.030) | 0.001 (0.001) | 0.14 (0.11 extra) |
+
+"Literal transform" takes the largest plane distance over all texels, one by one. It bounds the shape from outside and is poor
+on flat faces, because no texel points exactly along a face's normal; the grid bounds it from inside and gets faces right.
+
+GPU ms, 1280 by 800, no shadows, no wheel-well cuts, median of 5 interleaved rounds, 20 passes a sample (step 0.0033 ms; an
+empty scene costs about 0.010):
+
+| Scene (parts) | Search, 128 | Grid, 128 | Grid, 64 | Meshes, 5,120 / 20,480 |
+|---|---:|---:|---:|---:|
+| Car (17 drawn) | 0.072 | 0.026 | 0.013 | 0.013 / 0.023 |
+| Blend of two shapes (1) | 0.072 | 0.010 | 0.010 | 0.010 / 0.010 |
+| 3 large shapes | 0.046 | 0.013 | 0.010 | 0.010 / 0.010 |
+| Torus (16) | 0.072 | 0.026 | 0.013 | 0.010 / 0.010 |
+| 100 shapes | 0.128 | 0.128 | 0.036 | 0.023 / 0.056 |
+| 100 shapes, camera twice as near | 0.164 | 0.128 | 0.033 | 0.020 / 0.052 |
+| 100 shapes, camera 2.5 times as far | 0.056 | 0.131 | 0.036 | 0.020 / 0.062 |
+
+Pictures at 128 agree: grid against search at most 0.044% of pixels differ by more than 25 of 255 on five scenes, and the grid is
+nearer to the 20,480-triangle meshes than the search is on four of the five (all but the L-block).
+
+Reading. At the same map size the grid is as accurate or more (20 times on the cylinder, whose rim the search blurs) and 2.8 to
+7 times faster on scenes of up to 17 parts. On 100 shapes at 128 it is level, and 2.3 times slower when they are small on screen,
+because it draws 32,258 triangles a part whatever its size; at 64 it is 1.6 to 5 times faster there, with 3 times the
+search's 128 error on the ellipsoid and less on the box and cylinder. So for first visibility the per-pixel search has little left to
+recommend it on these scenes: a smaller map drawn as a mesh does the job. It is not a new kind of renderer: it is a triangle mesh whose vertices are the map.
+Ordinary meshes of similar accuracy are level to 2.7 times faster, since many of the grid's triangles are empty on flat or
+sharp shapes. What the grid adds over them is that nothing is built when shapes blend.
+
+What the search still does alone: soft shadows from the outline, reflections and any other single-ray question, cutters, and
+the bracket on its own error.
+
+Limits. Three exact shapes; one GPU; no shadows; shading normals on flat faces are off by up to a texel (box: median 0.44 degrees at
+128 against 0.02). Not tried: choosing the map size by size on screen, dropping empty triangles, the ball scene or crowd
+pages. The duality is classical (from memory, not searched); computing extreme points by drawing them is what the crowd page's
+vertex-shader triangles already do with a closed-form function.
