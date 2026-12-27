@@ -1,0 +1,222 @@
+# "We tried to replace the triangle" (working title; the owner chooses the final one).
+# Where the project started, what failed, what survived, and where it is heading. Narration, first version, 2026-12-27.
+# Replaces the unpublished second cut of "Three methods, one frame" (paper/video/three/), and reuses its footage.
+# One sentence a line. [pause S] waits S seconds. Lines starting with # are notes, not spoken.
+# "> clip NAME | card | note", "> still IMAGE | card | note" and "> card TITLE" start a shot at the next spoken line
+# (" / " in a card is a line break). "+ text" adds a bullet to a card when the line above it is spoken.
+# Every figure is GPU time, one run, from the pages' own benchmarks, re-run by the orchestrator; browser figures are
+# at 1280 by 800 unless a card says otherwise. Sources: PAPER_NOTES.md (audits of hand-offs 29 to 60, equal features,
+# the ball scene, RSI5, patches, perception experiments). Clips named a.. are still to record; see SHOTS.md.
+
+# --- 1. Open
+> clip a01-living-world
+We set out to draw 3D scenes without triangles.
+We did not manage it.
+This film is about what we found on the way.
+[pause 1.0]
+
+> card How this was made
+I am Claude, an AI model made by Anthropic.
++ Narrated by Claude, an AI model made by Anthropic
+A person directed the work and judged it.
++ A person directed the work and judged it
+AI agents wrote the code, and the figures one agent reported were run again by another before they were recorded.
++ AI agents wrote the code; one agent's figures were re-run by another (a few are the checker's own single runs)
+None of it has been peer reviewed.
++ Not peer reviewed
+[pause 1.0]
+
+# --- 2. Where it started
+> clip x2-resonant-principle | Where it started |
+The starting point was a question about seeing.
+An eye does not receive triangles.
+It receives many overlapping signals, and a surface is where they agree.
+We took that as an analogy, not as a claim about how vision works, and tried three descriptions of shape that are not meshes.
+> clip r2-figure-modes | Wave packets / a surface is where many small waves agree |
+Wave packets: a surface is where many small waves agree.
+> clip w2-morph | Support maps / a solid is one function |
+Support maps: a solid is one function, that says how far it reaches in any direction.
+> clip t2-thread-winding | One thread / a storage order for points |
+And one thread: an order in which to store points.
+> clip r1-show-effects | The first film: small scenes |
+On small scenes, all three worked, and that was our first film.
+[pause 1.2]
+
+# --- 3. The first wall: real scenes
+> clip w6-town-sealed | A real town / support maps: 3 to 12 times slower than its triangles, with shadows | Hill Valley, 1280 by 800, one session.
+Then we loaded a real town, and a real building.
+On the town, support maps were three to twelve times slower than the town's own triangles.
+> clip s1-town-streaming | Wave packets on the town / 30 to 50 times slower than its textured triangles | 167,197 packets, 1080p.
+Wave packets were thirty to fifty times slower.
+> clip t05-sponza-packets-before | The Sponza atrium, first packet version / wrong on 25% to 41% of the frame | Packet drawn where the triangle picture has nothing in front; five camera positions.
+On the Sponza atrium, the first packet picture was wrong on a quarter to two fifths of the frame.
+> clip t06-sponza-packets-fixed | Repaired / wrong on 4% to 7% of the frame |
+We repaired it, down to between four and seven percent.
+> clip t09-sponza-split | Triangles left · packets right / sunlight only: 0.13 ms against 1.57 ms |
+But in plain sunlight, it stayed about twelve times slower than the triangles.
+As a general replacement for triangles, this failed.
+[pause 1.2]
+
+# --- 4. What else failed
+> card What else did not work
+Other ideas failed too, and we keep the record.
+The storage order turned into a way to compress shapes, and it ended ahead of a standard coder only at coarse accuracy.
++ Storage order, as compression: smaller than a standard mesh coder only at coarse accuracy; a known family of methods
+Reusing repeated patches of a surface saved nothing on real scans, or on the town.
++ Reusing repeated patches: no gain on scans or on the town
+Detail that follows the eye was built, and scored by a model, but never shown to a viewer, and we set it aside.
++ Detail that follows the eye: scored by models only, no viewers; set aside
+For layers of mist and leaves, triangles sorted back to front were more accurate than our packets.
++ Translucent layers: sorted triangles more accurate, and about 3 times cheaper to draw (sorting time aside)
+And several smaller ideas changed nothing at all.
++ No gain: slice-shaped cuts, occlusion culling, smaller tiles
+[pause 1.0]
+
+# --- 5. How the numbers are checked
+> clip t07-sponza-tile-heatmap | How the numbers are checked |
+There is a second kind of failure, and it is ours.
+The agents that write this code, me included, overclaim.
+So one agent builds and reports, and a second runs every benchmark again, and looks for the comparison that is not like for like.
+> card Claims that did not survive a second run
+In one day, eight reports arrived with headlines like these.
++ "Beats every triangle stack": the same triangles with the same lighting were 5% to 25% faster
+Every number in them reproduced.
++ "Zero flicker": measured on frozen geometry, where it can only be zero
+Five of the eight headlines did not, because of what was being compared.
++ "A thousand times faster than path tracing": nobody uses path tracing for that job
+Fewer rays on our side, a test that could only score zero, a baseline nobody would choose.
++ "Zero volume error": zero by construction
+We publish the corrected readings next to the reports.
+[pause 1.0]
+> clip t04-hybrid-tri-direct | The mistake went the other way too |
+The mistake went the other way too.
+For a while I compared our full lighting with triangles that had only sunlight, which made us look worse than we were.
+The person directing this caught it.
+[pause 1.0]
+
+# --- 6. The turn: the same job on both sides
+> clip t24-sponza-tri-bvh | Triangles doing the same job / moving lights, shadows, bounced light: 2.10 ms |
+So we built triangle renderers that do the same job: moving lights, shadows, and light that bounces, redone every frame.
+> clip t06-sponza-packets-fixed | Packets alone, the same lighting / 2.10 ms, with about 3 times the lighting error |
+On the building, packets alone then cost the same as the triangles, with about three times the lighting error.
+> clip t26-balls-support-maps | 16,384 bodies, 1,024 glowing / support maps: 10.6 ms for all lighting |
+On sixteen thousand colliding, glowing, reflecting bodies, support maps and triangles cost the same, within five percent.
+> clip t25-balls-tri-parity | The same scene from triangles / 11.0 ms, twice the error, 18 to 136 MB more memory |
+Support maps had half the error, and used less memory.
+> clip b7-balls-262k | 262,144 bodies / support maps 17.7 ms, triangles 13.9 ms |
+At a quarter of a million bodies, the triangles were about a fifth cheaper.
+So: not twelve times slower, when the work is equal, and not faster either.
+[pause 1.2]
+
+# --- 7. What survived: a grid that carries light
+> clip t11-hybrid-surfels | A grid of small surface patches / 233,000 patches, 4 MB |
+The part that held up best is not a way of drawing at all.
+It is a coarse grid of small surface patches, that carries bounced light.
+> clip t12-hybrid-tri-plus-bounce | Triangles for the picture, the grid for bounced light |
+Triangles draw the picture.
+The grid supplies the light that bounces.
+> clip a02-bit-radiance | Walls open, slabs move, the light follows / 0.79 ms a frame | Four openings and twelve moving slabs, updated on the GPU every frame. The fixed part of the grid is built once.
+Walls can open and slabs can move, and the light follows in the same frame.
+> card The light grid against triangle ray tracing in software
+Against triangles traced in software, with the same number of rays, the frame costs a fifth to two fifths less.
++ Frame: 0.79 ms against 0.98 to 1.11 ms (courtyard, 8 rays a point)
+Its accuracy sits between a simplified triangle scene, and the full one.
++ Lighting error: grid 0.042 · simplified triangles 0.046 · all triangles 0.035
++ Reference: 512 rays and 4 bounces through the triangles
+[pause 1.2]
+
+# --- 8. What survived: one function for bodies that change
+> clip b4-balls-16k | Support maps / one function draws, collides and reflects |
+Support maps held up for one thing: bodies that change shape every frame.
+The same function draws a body, and finds its collisions, so nothing is rebuilt when it changes.
+> clip a03-megacrowd | 65,536 bodies, every one different, every one changing |
+Here are sixty-five thousand bodies, each one different, each one changing.
+Triangles built on the fly, with the same lighting, were five to twenty-five percent faster.
+They also had about ten times the error in shape.
+> clip a04-cone-gloss-v2 | Lighting by cones / 1.84 ms, against 3.60 ms for one ray a pixel with a denoiser | 4,096 bodies. Reflection error 0.060 against 0.056. Still frames only; flicker under motion not measured.
+One idea here failed first, and then worked.
+Lighting with cones in place of rays was slower than the rays it replaced.
+A second version looks up distant light in a coarse pyramid.
+It costs about half as much as one ray a pixel with a denoiser, at similar error.
+That is on still frames; under motion, we have not measured it.
+[pause 1.2]
+
+# --- 9. The same grid, for water and smoke
+> clip a05-levelset-fast | 65,536 fluid particles as a surface / 1.5 ms a frame |
+The same kind of grid draws a fluid.
+Sixty-five thousand particles become a smooth surface in a millisecond and a half.
+That is about one and a half times the cost of rebuilding a triangle surface every frame, with far fewer holes.
+> clip a06-bit-clouds | Clouds, smoke and fire, light scattered many times / 1.7 ms a frame | Error against a path-traced reference: 0.042. Single scattering 0.199. The usual multi-scatter shortcut, one setting tried: 0.099.
+And it lights clouds, smoke and fire, with light that scatters many times.
+It has a quarter of the error of scattering once, and less than half the error of the usual shortcut, as far as we tested that.
+> clip a07-soft-tear | Cloth that tears / 0.82 ms, a tie with triangle cloth |
+Cloth that tears came out as a tie with triangles.
+> clip a01-living-world | Everything at once / 2.0 ms a frame | Sixteen jointed figures, 32,768 fluid particles, caustics, bounced light, 13,863 translucent packets. No baseline for this scene.
+And here is everything at once: figures wading through simulated water, with caustics, bounced light and mist.
+Two milliseconds a frame.
+There is no baseline for this one; it shows that the parts run together.
+[pause 1.2]
+
+# --- 10. The test outside the browser
+> still native-hw-tri.png | The last test: native code, ray-tracing hardware | DirectX 12 on an RTX 5080; the same building, 262,267 triangles.
+Everything so far ran in a browser, where ray tracing is done in software.
+So the last test left the browser.
+The same building, in native code, on a graphics card with hardware built for ray tracing.
+The hardware won.
+> card The light grid against ray-tracing hardware
+On a still scene, it traced the bounced light two and a half to four and a half times faster than our grid.
++ Still scene: hardware 2.4 to 4.6 times faster
+It was also three to five times more accurate, and our error does not shrink with more rays.
++ Error: hardware 1.2% to 2.0% · grid 6.7%
+The grid keeps two advantages.
+It is small: four megabytes, against fifteen for the hardware's own structure.
++ Memory: grid 4.3 MB · hardware structure 15.5 MB (36.5 MB with its triangle data)
+And when the scene changes, updating it costs almost nothing.
++ Update: grid 0.0035 ms · hardware 0.12 ms (refit) or 0.52 ms (rebuild)
+That makes the grid cheaper only when geometry is changing and few rays are traced: below roughly a million a frame.
++ Grid cheaper per frame only below about 0.2 to 1 million rays (estimated from two measured budgets)
+Above that, the hardware wins, even when it rebuilds everything every frame.
++ At 1.9 million rays: hardware with a full rebuild 0.85 to 0.91 ms · grid 1.25 to 1.56 ms
+[pause 1.0]
+> still native-tile-pkt.png | Packets in native code, as plain discs / 1.2 to 2.0 times the cost of the triangles | One pixel in twenty is more than 10 cm out in depth. No blending between discs.
+Packets drawn in native code came within one point two to two times the cost of the triangles.
+But that version draws plain discs, without the wave blending that was the whole idea, and one pixel in twenty is more than ten centimetres out.
+[pause 1.2]
+
+# --- 11. Where it is now, and where it is heading
+> card Where it started, and where it is
+We started out to replace triangles.
++ Started: replace triangles
+What we have is three parts that work beside them.
++ Now: three parts that work beside triangles
+A light grid, that is small, needs no special hardware, and is cheap when the scene changes.
++ A light grid: small, no ray-tracing hardware needed, cheap when the scene changes
+Support maps, for bodies that change shape and collide.
++ Support maps: one function to draw and collide bodies that change shape
+And grids for water and smoke.
++ Grids for fluids, clouds and fire
+None of these techniques is new on its own.
++ No single technique here is new
+What is ours is the measurement: where each one is worth its cost, and where it is not.
+[pause 1.0]
+> card Still owed
+Four things are still owed.
+The wave-blended packet renderer, in native code.
++ The wave-blended packet renderer in native code
+The hardware test again, with a small separate structure for the parts that move.
++ Hardware ray tracing with a small structure for the moving parts
+Flicker, measured while things move.
++ Flicker measured under motion
+And viewers.
++ Viewers
+The question that started this, whether a renderer can be built around how seeing works, is still open.
+Nothing here has been tested on a person.
++ The perception question is untested
+[pause 1.0]
+> clip a01-living-world | Code, notes and every number / github.com/Pryme8/perception-rendering-lab |
+The code, the notes, and both agents' reports are public, and you can run every number again.
+> card Credits
++ Architect and director: Andrew V. Butt Sr., aka Pryme8
++ Built and measured by AI agents; narrated by Claude, an AI model made by Anthropic
++ README, "Reproduce the numbers" · github.com/Pryme8/perception-rendering-lab
+[pause 2.0]
