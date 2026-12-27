@@ -1,0 +1,2154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Advancement 2 · Implicit Zero-Level-Set (F(t)=0) MLS Curved Wave Packets (WebGPU)</title>
+<style>
+  :root { color-scheme: dark; --ink:#ece8df; --dim:#9d9890; --line:#ffffff24; --hot:#e8b366; --ok:#74d680; --warn:#f2a65a; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#090b0f; color:var(--ink); font:13px/1.4 "Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+  canvas:active { cursor:grabbing; }
+  #panel {
+    position:fixed; left:14px; top:14px; width:354px; max-height:calc(100vh - 28px); overflow-y:auto;
+    background:#11141ce8; border:1px solid var(--line); border-radius:9px; padding:12px 14px;
+    display:grid; gap:7px; backdrop-filter:blur(8px); z-index:10;
+  }
+  label { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  label.check { justify-content:flex-start; }
+  select, button { font:inherit; color:inherit; background:#1f2430; border:1px solid var(--line); border-radius:6px; padding:5px 8px; cursor:pointer; }
+  select { flex:1; min-width:0; }
+  button:hover { background:#2a3142; }
+  .row { display:flex; gap:6px; }
+  .row button { flex:1; }
+  input[type=range] { flex:1; accent-color:var(--hot); }
+  input[type=checkbox] { accent-color:var(--hot); }
+  .val { width:44px; text-align:right; color:var(--hot); font-variant-numeric:tabular-nums; font-size:12px; }
+  .note { color:var(--ok); font-size:10.8px; line-height:1.35; border:1px solid #74d68040; background:#74d68012; border-radius:6px; padding:6px 8px; }
+  #stats { color:var(--dim); font-size:11.2px; font-variant-numeric:tabular-nums; white-space:pre-line; border-top:1px solid var(--line); padding-top:8px; }
+  #error { position:fixed; inset:0; display:none; place-content:center; padding:24px; text-align:center; background:#090b0f; color:#f88; font-size:15px; z-index:30; }
+  body.hideui #panel, body.hideui #splitBadge { display:none !important; }
+  #splitBadge {
+    display:none; position:fixed; bottom:14px; left:50%; transform:translateX(-50%);
+    background:#11141ce0; border:1px solid var(--line); border-radius:999px; padding:5px 14px;
+    font-size:12px; color:var(--ink); pointer-events:none; z-index:12;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <strong>Advancement 2 · Level-Set F(t)=0 Wave Packets</strong>
+  <div style="color:var(--dim);font-size:11px">
+    Unified 16×16 tile-binned implicit zero-level-set solver (<code>F(x(t)) = 0</code> + bracketed Newton-Secant + exact analytical <code>∇F/|∇F|</code>) on curved solids &amp; live 65,536-particle SPH fluid.
+  </div>
+  <div class="note">
+    Scene 1: Weingarten principal-frame MLS vs Blended ablation vs Tri 50k/250k.<br>
+    Scene 2: Continuous C² Poly6 SPH level-set vs Blended vs GPU MC 64³/96³ (all share identical RGB9E5 Surfel GI!).
+  </div>
+  <label>Scene<select id="sceneSel">
+    <option value="sculpture" selected>Scene 1: Curved Sculpture (Exact Analytical)</option>
+    <option value="liquid">Scene 2: 65k Merging SPH Liquid + Surfel GI</option>
+  </select></label>
+  <label>Renderer<select id="modeSel">
+    <option value="0" selected>Level-Set F(t)=0 Packets (Ours)</option>
+    <option value="1">Blended Packets (Ablation)</option>
+    <option value="2">Triangles 50k / MC 64³</option>
+    <option value="3">Triangles 250k / MC 96³</option>
+    <option value="4">Exact Ground Truth</option>
+    <option value="5">Split: Level-Set | Blended</option>
+    <option value="6">Split: Level-Set | MC 96³ / Tri 50k</option>
+    <option value="7">Normal Error Heatmap (vs Exact GT)</option>
+  </select></label>
+  <label id="hmRow" style="display:none">Heatmap Target<select id="hmTarget">
+    <option value="0" selected>Level-Set F(t)=0 Packets (Ours)</option>
+    <option value="1">Blended Packets (Ablation)</option>
+    <option value="2">Triangles 50k / MC 64³</option>
+    <option value="3">Triangles 250k / MC 96³</option>
+  </select></label>
+  <label>Camera<select id="presetSel">
+    <option value="overview" selected>Overview</option>
+    <option value="closeup">Silhouette Close-Up</option>
+  </select></label>
+  <label>Split X<input type="range" id="splitX" min="0.05" max="0.95" step="0.01" value="0.50"><span class="val" id="splitXV">50%</span></label>
+  <label>Sun Azim<input type="range" id="sunAzim" min="-180" max="180" step="1" value="34"><span class="val" id="sunAzimV">34°</span></label>
+  <label class="check"><input type="checkbox" id="shadowsOn" checked>Sun Shadow Map / Exact Shadow</label>
+  <div class="row" id="fluidBtns" style="display:none">
+    <button id="playPauseBtn">Pause Fluid Sim</button>
+    <button id="resetFluidBtn">Reset Pour</button>
+  </div>
+  <div class="row">
+    <button id="scoreBtn">Score Current View</button>
+    <button id="benchBtn">Run 3-Round Bench</button>
+  </div>
+  <div style="color:var(--dim);font-size:10.5px">Drag: look/orbit · Scroll: zoom · WASD/QE: fly · 1–8: mode</div>
+  <div id="stats">Initializing WebGPU…</div>
+</div>
+<div id="splitBadge">Left: Level-Set F(t)=0 · Right: Blended</div>
+<div id="error" role="alert"></div>
+<pre id="benchOut" style="display:none;position:fixed;right:12px;top:12px;max-width:62vw;max-height:calc(100vh - 24px);overflow:auto;margin:0;padding:10px 12px;background:#0e1118f2;border:1px solid #ffffff2a;border-radius:8px;color:#e8f0e8;font:11px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap;z-index:20"></pre>
+
+<script type="module">
+import {
+  buildMarchingCubesTables,
+  SHADER_CLEAR_U32, SHADER_SCAN,
+  SHADER_SCULPT_PKT_SHADOW, SHADER_SCULPT_PROJ, SHADER_SCULPT_BIN,
+  SHADER_LEVELSET_CURVED, SHADER_BLENDED_CURVED,
+  SHADER_SCULPT_TRI_SHADOW, SHADER_SCULPT_TRI_RENDER, SHADER_EXACT_SCULPT_GT,
+  SHADER_FLUID_COUNT, SHADER_FLUID_BIN, SHADER_FLUID_DENSITY, SHADER_FLUID_INTEGRATE,
+  SHADER_FLUID_SYNC_COUNT, SHADER_FLUID_SYNC_BIN,
+  SHADER_SURFEL_UPDATE, SHADER_SURFEL_BIN, SHADER_GI_SURFEL_BOUNCE, SHADER_GI_PROBE_BAKE_RGB9E5,
+  SHADER_LIQUID_PKT_SHADOW, SHADER_LIQUID_PROJ, SHADER_LIQUID_BIN,
+  SHADER_LEVELSET_LIQUID, SHADER_BLENDED_LIQUID,
+  SHADER_MC_SPLAT, SHADER_MC_NORMALIZE, SHADER_MC_COUNT, SHADER_MC_WRITE_INDIRECT, SHADER_MC_EMIT,
+  SHADER_LIQUID_TRI_SHADOW, SHADER_LIQUID_TRI_RENDER,
+  SHADER_CELL_NEAR_OCC, SHADER_EXACT_LIQUID_GT,
+  SHADER_SCORE, SHADER_BLIT,
+} from './levelset-packets-shaders.js';
+
+const $ = id => document.getElementById(id);
+const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; console.error(m); };
+const qs = new URLSearchParams(location.search);
+if (qs.get('hideui') === '1') document.body.classList.add('hideui');
+
+// ============================================================ Vector & Camera Helpers
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = a => { const l = len(a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+
+const PRESETS = {
+  sculpture: {
+    overview: { pos: [0.0, 2.58, 6.85], target: [0.0, 2.95, 0.0], fovY: 1.00 },
+    closeup:  { pos: [1.05, 2.78, 2.42], target: [0.02, 2.52, -0.02], fovY: 0.90 },
+  },
+  liquid: {
+    overview: { pos: [0.0, 2.10, 4.35], target: [0.0, 0.72, -0.15], fovY: 0.92 },
+    closeup:  { pos: [0.95, 1.12, 2.15], target: [-0.05, 0.42, -0.05], fovY: 0.84 },
+  },
+};
+
+const cam = { pos: [0, 2.58, 6.85], yaw: -Math.PI * 0.5, pitch: 0.05, fovY: 1.00 };
+let activeScene = (qs.get('scene') === 'liquid') ? 'liquid' : 'sculpture';
+$('sceneSel').value = activeScene;
+if (qs.get('mode') !== null) $('modeSel').value = qs.get('mode');
+
+function applyPreset(sceneName, presetName) {
+  const p = (PRESETS[sceneName] && PRESETS[sceneName][presetName]) || PRESETS[sceneName].overview;
+  cam.pos = [...p.pos];
+  cam.fovY = p.fovY;
+  const d = norm(sub(p.target, p.pos));
+  cam.pitch = Math.asin(Math.max(-0.99, Math.min(0.99, d[1])));
+  cam.yaw = Math.atan2(d[2], d[0]);
+  $('presetSel').value = presetName;
+}
+applyPreset(activeScene, qs.get('preset') || 'overview');
+
+function camBasis() {
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+  const fwd = [cp * cy, sp, cp * sy];
+  const right = norm(cross(fwd, [0, 1, 0]));
+  const up = cross(right, fwd);
+  return { pos: cam.pos, fwd, right, up, fovY: cam.fovY };
+}
+
+function perspectiveVP(basis, aspect, near = 0.08, far = 60.0) {
+  const f = 1 / Math.tan(basis.fovY * 0.5);
+  const { pos: p, right: r, up: u, fwd: z } = basis;
+  const rx = -dot(r, p), uy = -dot(u, p), zz = -dot(z, p);
+  const a = far / (far - near), b = -(far * near) / (far - near);
+  return new Float32Array([
+    r[0]*f/aspect, u[0]*f, z[0]*a, z[0],
+    r[1]*f/aspect, u[1]*f, z[1]*a, z[1],
+    r[2]*f/aspect, u[2]*f, z[2]*a, z[2],
+    rx*f/aspect,   uy*f,   zz*a+b, zz,
+  ]);
+}
+
+// ============================================================ Scene 1: Exact Analytical Curved Sculpture Builder
+const KNOT  = { R0: 1.05, R1: 0.42, YS: 1.20, Y0: 2.55, rTube: 0.21, bRad: 1.78 };
+const DOME  = { a: 5.55, b: 4.65, y0: 5.85, yMin: 7.45, yMax: 10.05, col: [0.84, 0.79, 0.72], rough: 0.62, matId: 0 };
+const HYP   = { r0: 0.68, yMid: 0.62, hS: 0.72, yMin: 0.0, yMax: 1.15, col: [0.42, 0.40, 0.44], rough: 0.36, matId: 4 };
+const ORB   = { c: [0.0, 1.46, 0.0], r: 0.25, col: [0.76, 0.80, 0.86], rough: 0.22, matId: 3 };
+const FLOOR = { r: 9.6, col: [0.76, 0.72, 0.65], rough: 0.42, matId: 1 };
+
+function rotEulerXZ(rx, rz) {
+  const cx = Math.cos(rx), sx = Math.sin(rx), cz = Math.cos(rz), sz = Math.sin(rz);
+  return { axX: [cz, sz, 0], axY: [-sz*cx, cz*cx, sx], axZ: [sz*sx, -cz*sx, cx] };
+}
+
+function buildSculptPrimitives() {
+  const R_RING = 5.6;
+  const cols = [], tori = [];
+  for (let i = 0; i < 8; i++) {
+    const th = (i + 0.5) * Math.PI / 4;
+    const cx = R_RING * Math.cos(th), cz = R_RING * Math.sin(th);
+    cols.push({ cx, cz, r: 0.44, y0: 0.0, y1: 5.20, col: [0.85, 0.81, 0.74], rough: 0.56, matId: 0 });
+    tori.push({ center: [cx, 0.13, cz], R: 0.49, r: 0.13, axX: [1,0,0], axY: [0,1,0], axZ: [0,0,1], half: 0, col: [0.79,0.75,0.68], rough: 0.52, matId: 0 });
+    tori.push({ center: [cx, 5.18, cz], R: 0.51, r: 0.15, axX: [1,0,0], axY: [0,1,0], axZ: [0,0,1], half: 0, col: [0.84,0.79,0.70], rough: 0.48, matId: 0 });
+  }
+  for (let i = 0; i < 8; i++) {
+    const c0 = cols[i], c1 = cols[(i + 1) % 8];
+    const mid = [(c0.cx + c1.cx)*0.5, 5.20, (c0.cz + c1.cz)*0.5];
+    const chord = [c1.cx - c0.cx, 0, c1.cz - c0.cz];
+    const axX = norm(chord), axZ = [0,1,0], axY = norm(cross(axZ, axX));
+    tori.push({ center: mid, R: len(chord)*0.5, r: 0.27, axX, axY, axZ, half: 1, col: [0.86,0.82,0.75], rough: 0.55, matId: 0 });
+  }
+  tori.push({ center: [0, 7.45, 0], R: 5.21, r: 0.25, axX: [1,0,0], axY: [0,1,0], axZ: [0,0,1], half: 0, col: [0.87,0.81,0.70], rough: 0.48, matId: 0 });
+  const rOculus = DOME.a * Math.sqrt(1 - ((DOME.yMax - DOME.y0) / DOME.b) ** 2);
+  tori.push({ center: [0, DOME.yMax, 0], R: rOculus, r: 0.20, axX: [1,0,0], axY: [0,1,0], axZ: [0,0,1], half: 0, col: [0.90,0.82,0.64], rough: 0.36, matId: 3 });
+  const rPedTop = HYP.r0 * Math.sqrt(1 + ((HYP.yMax - HYP.yMid) / HYP.hS) ** 2);
+  tori.push({ center: [0, HYP.yMax, 0], R: rPedTop, r: 0.085, axX: [1,0,0], axY: [0,1,0], axZ: [0,0,1], half: 0, col: [0.58,0.54,0.50], rough: 0.30, matId: 3 });
+  const r1Rot = rotEulerXZ(0.49, 0.14);
+  tori.push({ center: [0, KNOT.Y0, 0], R: 2.02, r: 0.115, axX: r1Rot.axX, axY: r1Rot.axY, axZ: r1Rot.axZ, half: 0, col: [0.78,0.82,0.88], rough: 0.22, matId: 3 });
+  const r2Rot = rotEulerXZ(-0.34, -0.58);
+  tori.push({ center: [0, KNOT.Y0, 0], R: 2.38, r: 0.095, axX: r2Rot.axX, axY: r2Rot.axY, axZ: r2Rot.axZ, half: 0, col: [0.82,0.48,0.34], rough: 0.24, matId: 3 });
+  return { cols, tori };
+}
+const SCULPT = buildSculptPrimitives();
+
+function knotC(t) {
+  const c3 = Math.cos(3*t), s3 = Math.sin(3*t), c2 = Math.cos(2*t), s2 = Math.sin(2*t);
+  const r = KNOT.R0 + KNOT.R1 * c3;
+  return [r * c2, KNOT.Y0 + KNOT.R1 * KNOT.YS * s3, r * s2];
+}
+function knotCp(t) {
+  const c3 = Math.cos(3*t), s3 = Math.sin(3*t), c2 = Math.cos(2*t), s2 = Math.sin(2*t);
+  const r = KNOT.R0 + KNOT.R1 * c3, rp = -3 * KNOT.R1 * s3;
+  return [rp*c2 - 2*r*s2, 3*KNOT.R1*KNOT.YS*c3, rp*s2 + 2*r*c2];
+}
+function knotCpp(t) {
+  const c3 = Math.cos(3*t), s3 = Math.sin(3*t), c2 = Math.cos(2*t), s2 = Math.sin(2*t);
+  const r = KNOT.R0 + KNOT.R1 * c3, rp = -3 * KNOT.R1 * s3, rpp = -9 * KNOT.R1 * c3;
+  return [rpp*c2 - 4*rp*s2 - 4*r*c2, -9*KNOT.R1*KNOT.YS*s3, rpp*s2 + 4*rp*c2 - 4*r*c2];
+}
+function knotFrame(t) {
+  const c = knotC(t), dp = knotCp(t), ddp = knotCpp(t);
+  const sp = len(dp), T = mul(dp, 1/sp);
+  const cr = cross(dp, ddp), crL = len(cr);
+  const Bf = mul(cr, 1/crL), Nf = cross(Bf, T);
+  return { c, sp, T, Nf, Bf, kappa: crL / (sp*sp*sp) };
+}
+
+// Build ~18k-22k Curved Anisotropic Wave Packets + per-primitive PrimClip table
+const SCULPT_PKT_FLOATS = 32;
+function buildSculptPackets(density = 1.02, maxAsp = 4.0) {
+  const t0 = performance.now();
+  const list = [];
+  const primRanges = [];
+  const primClips = []; // each: [cAx,cAy,cAz,cAd, cBx,cBy,cBz,cBd, radR,0,0,0]
+  const ZERO4 = [0, 0, 0, 0];
+  let curPrimId = 0;
+
+  const markStart = () => list.length / SCULPT_PKT_FLOATS;
+  const markEnd = (s, clipA = ZERO4, clipB = ZERO4, radialR = 0.0) => {
+    const e = list.length / SCULPT_PKT_FLOATS;
+    for (let k = s; k < e; k++) list[k * SCULPT_PKT_FLOATS + 31] = curPrimId;
+    primRanges.push([s, e]);
+    primClips.push(...clipA, ...clipB, radialR, 0, 0, 0);
+    curPrimId++;
+  };
+
+  function emitPkt(p, n, tA, kA, tB, kB, hA, hB, col, rough, matId, clipA, clipB) {
+    let t1, k1, k2, st1, st2;
+    if (Math.abs(kA) <= Math.abs(kB)) { t1 = tA; k1 = kA; k2 = kB; st1 = hA; st2 = hB; }
+    else { t1 = tB; k1 = kB; k2 = kA; st1 = hB; st2 = hA; }
+    if (st1 < st2) {
+      const tmpT = cross(n, t1);
+      const tmpK = k1; k1 = k2; k2 = tmpK;
+      const tmpS = st1; st1 = st2; st2 = tmpS;
+      t1 = norm(tmpT);
+    }
+    st1 = Math.min(st1, st2 * maxAsp);
+    const dtn = dot(t1, n);
+    t1 = norm([t1[0] - dtn*n[0], t1[1] - dtn*n[1], t1[2] - dtn*n[2]]);
+    const sig1 = 1.16 * st1, sig2 = 1.16 * st2;
+    const sn = Math.max(0.006, 0.22 * Math.min(sig1, sig2));
+    // Compact MLS normal support radius Rn: strictly smaller than 0.40 / |k2| so never crosses center of curvature!
+    const rCurvLim = Math.abs(k2) > 1e-3 ? (0.40 / Math.abs(k2)) : 0.45;
+    const rn = Math.max(0.026, Math.min(rCurvLim, 0.44 * 2.65 * Math.min(sig1, sig2), 0.24));
+    list.push(
+      p[0], p[1], p[2], sig1,
+      n[0], n[1], n[2], sn,
+      t1[0], t1[1], t1[2], sig2,
+      k1, k2, 0.0, 1.0,
+      col[0], col[1], col[2], rough,
+      clipA[0], clipA[1], clipA[2], clipA[3],
+      clipB[0], clipB[1], clipB[2], clipB[3],
+      matId, 0.0, rn, 0.0
+    );
+  }
+
+  const hForCurv = (kAbs, baseH, minH, maxH) => Math.max(minH, Math.min(maxH, baseH / Math.pow(Math.max(kAbs, 0.08), 0.56)));
+
+  // 1. Floor disc
+  {
+    const s0 = markStart();
+    const nR = Math.max(8, Math.round(FLOOR.r / (0.82 / density)));
+    const dr = FLOOR.r / nR;
+    emitPkt([0,0,0], [0,1,0], [1,0,0], 0, [0,0,1], 0, dr, dr, FLOOR.col, FLOOR.rough, FLOOR.matId, ZERO4, ZERO4);
+    for (let ir = 1; ir <= nR; ir++) {
+      const r = (ir - 0.15) * dr;
+      const nA = Math.max(6, Math.round((2*Math.PI*r) / dr));
+      const dArc = (2*Math.PI*r) / nA;
+      for (let ia = 0; ia < nA; ia++) {
+        const az = (ia + 0.5*(ir & 1)) * (2*Math.PI / nA);
+        const ca = Math.cos(az), sa = Math.sin(az);
+        const clipA = ir >= nR - 1 ? [ca, 0, sa, FLOOR.r] : ZERO4;
+        emitPkt([r*ca, 0, r*sa], [0,1,0], [-sa,0,ca], 0, [ca,0,sa], 0, dArc, dr, FLOOR.col, FLOOR.rough, FLOOR.matId, clipA, ZERO4);
+      }
+    }
+    markEnd(s0, ZERO4, ZERO4, FLOOR.r);
+  }
+  // 2. Concave Ellipsoid Dome
+  {
+    const s0 = markStart();
+    const elMin = Math.asin((DOME.yMin - DOME.y0) / DOME.b);
+    const elMax = Math.asin((DOME.yMax - DOME.y0) / DOME.b);
+    const clipA = [0, -1, 0, -DOME.yMin], clipB = [0, 1, 0, DOME.yMax];
+    const hBase = 0.44 / density;
+    const nEl = Math.max(8, Math.round((elMax - elMin) * 0.5 * (DOME.a + DOME.b) / hBase));
+    const dEl = (elMax - elMin) / nEl;
+    for (let ie = 0; ie < nEl; ie++) {
+      const el = elMin + (ie + 0.5) * dEl;
+      const ce = Math.cos(el), se = Math.sin(el);
+      const s = Math.hypot(DOME.a*se, DOME.b*ce);
+      const nAz = Math.max(18, Math.round((2*Math.PI*DOME.a*ce) / hBase));
+      const kAz = DOME.b / (DOME.a*s), kEl = (DOME.a*DOME.b) / (s*s*s);
+      for (let ia = 0; ia < nAz; ia++) {
+        const az = (ia + 0.5*(ie & 1)) * (2*Math.PI / nAz);
+        const ca = Math.cos(az), sa = Math.sin(az);
+        emitPkt(
+          [DOME.a*ce*ca, DOME.y0 + DOME.b*se, DOME.a*ce*sa],
+          [-(DOME.b*ce/s)*ca, -(DOME.a*se/s), -(DOME.b*ce/s)*sa],
+          [-sa, 0, ca], kAz, [-(DOME.a*se/s)*ca, DOME.b*ce/s, -(DOME.a*se/s)*sa], kEl,
+          (2*Math.PI*DOME.a*ce)/nAz, s*dEl, DOME.col, DOME.rough, DOME.matId, clipA, clipB
+        );
+      }
+    }
+    markEnd(s0, clipA, clipB, 0);
+  }
+  // 3. Hyperboloid Pedestal + Top Cap
+  {
+    const s0 = markStart();
+    const clipA = [0, -1, 0, -HYP.yMin], clipB = [0, 1, 0, HYP.yMax];
+    const hCirc = 0.145 / density, hMerT = Math.min(hCirc * 1.45, 0.22 / density);
+    const nY = Math.max(7, Math.round((HYP.yMax - HYP.yMin) * 1.15 / hMerT));
+    const dy = (HYP.yMax - HYP.yMin) / nY;
+    for (let iy = 0; iy < nY; iy++) {
+      const y = HYP.yMin + (iy + 0.5) * dy;
+      const s = (y - HYP.yMid) / HYP.hS, sq = Math.sqrt(1 + s*s);
+      const r = HYP.r0*sq, rp = (HYP.r0/HYP.hS)*s/sq, rpp = (HYP.r0/(HYP.hS*HYP.hS))/(sq*sq*sq);
+      const den = Math.sqrt(1 + rp*rp);
+      const nAz = Math.max(16, Math.round((2*Math.PI*r) / hCirc));
+      for (let ia = 0; ia < nAz; ia++) {
+        const az = (ia + 0.5*(iy & 1)) * (2*Math.PI / nAz);
+        const ca = Math.cos(az), sa = Math.sin(az);
+        emitPkt([r*ca, y, r*sa], [ca/den, -rp/den, sa/den], [(rp/den)*ca, 1/den, (rp/den)*sa], rpp/(den*den*den),
+          [-sa, 0, ca], -1/(r*den), dy*den, (2*Math.PI*r)/nAz, HYP.col, HYP.rough, HYP.matId, clipA, clipB);
+      }
+    }
+    markEnd(s0, clipA, clipB, 0);
+
+    const sCap = markStart();
+    const rTop = HYP.r0 * Math.sqrt(1 + ((HYP.yMax - HYP.yMid) / HYP.hS) ** 2);
+    const nRC = Math.max(4, Math.round(rTop / (0.18 / density)));
+    const drC = rTop / nRC;
+    emitPkt([0, HYP.yMax, 0], [0,1,0], [1,0,0], 0, [0,0,1], 0, drC, drC, HYP.col, HYP.rough, HYP.matId, ZERO4, ZERO4);
+    for (let ir = 1; ir <= nRC; ir++) {
+      const r = (ir - 0.2) * drC;
+      const nA = Math.max(8, Math.round((2*Math.PI*r) / drC));
+      for (let ia = 0; ia < nA; ia++) {
+        const az = (ia + 0.5*(ir & 1)) * (2*Math.PI / nA);
+        const ca = Math.cos(az), sa = Math.sin(az);
+        emitPkt([r*ca, HYP.yMax, r*sa], [0,1,0], [-sa,0,ca], 0, [ca,0,sa], 0, (2*Math.PI*r)/nA, drC,
+          HYP.col, HYP.rough, HYP.matId, ir >= nRC - 1 ? [ca,0,sa,rTop] : ZERO4, ZERO4);
+      }
+    }
+    markEnd(sCap, ZERO4, ZERO4, rTop);
+  }
+  // 4. Polished Orb Sphere
+  {
+    const s0 = markStart();
+    const hOrb = 0.088 / density;
+    const nLat = Math.max(8, Math.round((Math.PI * ORB.r) / hOrb));
+    const dLat = Math.PI / nLat, kS = -1 / ORB.r;
+    for (let il = 0; il < nLat; il++) {
+      const th = (il + 0.5) * dLat, st = Math.sin(th), ct = Math.cos(th);
+      const nLon = Math.max(6, Math.round((2*Math.PI*ORB.r*st) / hOrb));
+      for (let io = 0; io < nLon; io++) {
+        const ph = (io + 0.5*(il & 1)) * (2*Math.PI / nLon);
+        const n = [st*Math.cos(ph), ct, st*Math.sin(ph)];
+        const t1 = [-Math.sin(ph), 0, Math.cos(ph)];
+        emitPkt(add(ORB.c, mul(n, ORB.r)), n, t1, kS, cross(n, t1), kS, (2*Math.PI*ORB.r*st)/nLon, ORB.r*dLat,
+          ORB.col, ORB.rough, ORB.matId, ZERO4, ZERO4);
+      }
+    }
+    markEnd(s0);
+  }
+  // 5. 8 Cylindrical Columns
+  for (const col of SCULPT.cols) {
+    const s0 = markStart();
+    const clipA = [0, -1, 0, -col.y0], clipB = [0, 1, 0, col.y1];
+    const hCirc = 0.145 / density, hVert = Math.min(hCirc * maxAsp, 0.56 / density);
+    const nAz = Math.max(14, Math.round((2*Math.PI*col.r) / hCirc));
+    const nY = Math.max(7, Math.round((col.y1 - col.y0) / hVert));
+    const dAz = 2*Math.PI / nAz, dy = (col.y1 - col.y0) / nY;
+    for (let iy = 0; iy < nY; iy++) {
+      const y = col.y0 + (iy + 0.5) * dy;
+      for (let ia = 0; ia < nAz; ia++) {
+        const az = (ia + 0.5*(iy & 1)) * dAz, ca = Math.cos(az), sa = Math.sin(az);
+        emitPkt([col.cx + col.r*ca, y, col.cz + col.r*sa], [ca,0,sa], [0,1,0], 0, [-sa,0,ca], -1/col.r,
+          dy, col.r*dAz, col.col, col.rough, col.matId, clipA, clipB);
+      }
+    }
+    markEnd(s0, clipA, clipB, 0);
+  }
+  // 6. All 29 Tori
+  for (const td of SCULPT.tori) {
+    const s0 = markStart();
+    const hPh = hForCurv(1/td.r, 0.25 / density, 0.018, 0.18);
+    const hGeoCap = Math.sqrt(td.r * td.R) * 0.31 / Math.pow(density, 0.58);
+    const hMajT = Math.max(hPh, Math.min(hForCurv(1/Math.max(td.R, 0.2), 0.34 / density, hPh, 0.55), hPh * maxAsp, hGeoCap));
+    const nPh = Math.max(10, Math.round((2*Math.PI*td.r) / hPh));
+    const azSpan = td.half ? Math.PI : 2*Math.PI;
+    const clipA = td.half ? [0, -1, 0, -td.center[1]] : ZERO4;
+    const dPh = 2*Math.PI / nPh;
+    for (let ip = 0; ip < nPh; ip++) {
+      const ph = (ip + 0.5) * dPh, cp = Math.cos(ph), sp = Math.sin(ph);
+      const rad = td.R + td.r * cp;
+      const nAz = Math.max(td.half ? 12 : 16, Math.round((azSpan * rad) / hMajT));
+      const dAz = azSpan / nAz;
+      for (let ia = 0; ia < nAz; ia++) {
+        const az = (ia + 0.5) * dAz, ca = Math.cos(az), sa = Math.sin(az);
+        const lp = [rad*ca, td.r*sp, rad*sa], ln = [cp*ca, sp, cp*sa];
+        const p = [0,1,2].map(k => td.center[k] + lp[0]*td.axX[k] + lp[1]*td.axY[k] + lp[2]*td.axZ[k]);
+        const n = norm([0,1,2].map(k => ln[0]*td.axX[k] + ln[1]*td.axY[k] + ln[2]*td.axZ[k]));
+        const tAz = norm([0,1,2].map(k => -sa*td.axX[k] + ca*td.axZ[k]));
+        const tPh = norm([0,1,2].map(k => -sp*ca*td.axX[k] + cp*td.axY[k] - sp*sa*td.axZ[k]));
+        emitPkt(p, n, tAz, -cp/rad, tPh, -1/td.r, rad*dAz, td.r*dPh, td.col, td.rough, td.matId, clipA, ZERO4);
+      }
+    }
+    markEnd(s0, clipA, ZERO4, 0);
+  }
+  // 7. Hero 3-2 Torus Knot Sculpture
+  {
+    const s0 = markStart();
+    const M = 512, arcLen = new Float64Array(M + 1);
+    for (let i = 0; i < M; i++) arcLen[i + 1] = arcLen[i] + len(knotCp((i + 0.5)*(2*Math.PI/M))) * (2*Math.PI/M);
+    const totalLen = arcLen[M];
+    const hTubeT = 0.068 / density, hAlongT = Math.min(hTubeT * 1.55, 0.14 / density);
+    const nPhi = Math.max(14, Math.round((2*Math.PI*KNOT.rTube) / hTubeT));
+    const nSeg = Math.max(48, Math.round(totalLen / hAlongT));
+    const dPhi = 2*Math.PI / nPhi, dsT = totalLen / nSeg;
+    let mIdx = 0;
+    for (let is = 0; is < nSeg; is++) {
+      const sWant = (is + 0.5) * dsT;
+      while (mIdx < M - 1 && arcLen[mIdx + 1] < sWant) mIdx++;
+      const frac = (sWant - arcLen[mIdx]) / Math.max(arcLen[mIdx + 1] - arcLen[mIdx], 1e-9);
+      const fr = knotFrame((mIdx + frac) * (2*Math.PI/M));
+      for (let ip = 0; ip < nPhi; ip++) {
+        const phi = (ip + 0.5*(is & 1)) * dPhi, cp = Math.cos(phi), sp = Math.sin(phi);
+        const n = add(mul(fr.Nf, cp), mul(fr.Bf, sp));
+        const ePhi = add(mul(fr.Nf, -sp), mul(fr.Bf, cp));
+        const scaleT = 1 - KNOT.rTube * fr.kappa * cp;
+        emitPkt(add(fr.c, mul(n, KNOT.rTube)), n, fr.T, (fr.kappa*cp)/scaleT, ePhi, -1/KNOT.rTube,
+          dsT*scaleT, KNOT.rTube*dPhi, [0.88, 0.68, 0.36], 0.20, 2, ZERO4, ZERO4);
+      }
+    }
+    markEnd(s0);
+  }
+
+  // Pad primClips to 64 entries
+  while (primClips.length < 64 * 12) primClips.push(0);
+  const data = new Float32Array(list);
+  const count = data.length / SCULPT_PKT_FLOATS;
+  // 2-pass Jacobi phase locking per primitive (needed for honest non-strawman blended_curved ablation!)
+  for (const [s, e] of primRanges) {
+    const n = e - s;
+    if (n <= 1) continue;
+    let maxSt = 0;
+    for (let i = 0; i < n; i++) { const st = data[(s + i) * SCULPT_PKT_FLOATS + 3]; if (st > maxSt) maxSt = st; }
+    const cellSz = Math.max(2.6 * maxSt, 0.04), invC = 1 / cellSz;
+    const grid = new Map();
+    const hkey = (x, y, z) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) | 0;
+    for (let i = 0; i < n; i++) {
+      const o = (s + i) * SCULPT_PKT_FLOATS;
+      const k = hkey(Math.floor(data[o]*invC), Math.floor(data[o+1]*invC), Math.floor(data[o+2]*invC));
+      let b = grid.get(k); if (!b) { b = []; grid.set(k, b); } b.push(i);
+    }
+    const ph = new Float32Array(n), nextPh = new Float32Array(n);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < n; i++) {
+        const oi = (s + i) * SCULPT_PKT_FLOATS;
+        const px = data[oi], py = data[oi+1], pz = data[oi+2];
+        const nix = data[oi+4], niy = data[oi+5], niz = data[oi+6];
+        const cx = Math.floor(px*invC), cy = Math.floor(py*invC), cz = Math.floor(pz*invC);
+        let re = 0, im = 0, wSum = 0;
+        for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const b = grid.get(hkey(cx+dx, cy+dy, cz+dz)); if (!b) continue;
+          for (let bi = 0; bi < b.length; bi++) {
+            const j = b[bi], oj = (s + j) * SCULPT_PKT_FLOATS;
+            const qx = px - data[oj], qy = py - data[oj+1], qz = pz - data[oj+2];
+            const st1 = data[oj+3], st2 = data[oj+11], sn = data[oj+7], rCut = 2.75 * st1;
+            if (qx*qx + qy*qy + qz*qz > rCut*rCut) continue;
+            const nx = data[oj+4], ny = data[oj+5], nz = data[oj+6];
+            if (nx*nix + ny*niy + nz*niz < 0.30) continue;
+            const t1x = data[oj+8], t1y = data[oj+9], t1z = data[oj+10];
+            const t2x = ny*t1z - nz*t1y, t2y = nz*t1x - nx*t1z, t2z = nx*t1y - ny*t1x;
+            const u = qx*t1x + qy*t1y + qz*t1z, v = qx*t2x + qy*t2y + qz*t2z, dn = qx*nx + qy*ny + qz*nz;
+            const dc = dn - 0.5 * (data[oj+12]*u*u + data[oj+13]*v*v);
+            const arg = -0.5 * ((u/st1)**2 + (v/st2)**2 + (dc/sn)**2);
+            if (arg < -10.5) continue;
+            const w = Math.exp(arg), ang = (1.55 / sn) * dc + ph[j];
+            re += w * Math.cos(ang); im += w * Math.sin(ang); wSum += w;
+          }
+        }
+        nextPh[i] = wSum > 1e-8 ? Math.max(-1.25, Math.min(1.25, ph[i] - Math.atan2(im, re))) : ph[i];
+      }
+      ph.set(nextPh);
+    }
+    for (let i = 0; i < n; i++) data[(s + i) * SCULPT_PKT_FLOATS + 14] = ph[i];
+  }
+  return { data, count, primClips: new Float32Array(primClips), buildMs: +(performance.now() - t0).toFixed(1) };
+}
+
+// Fair Indexed Triangle Mesh Generator for Scene 1 (50k / 250k)
+const TRI_VERT_FLOATS = 12;
+function buildSculptTriangles(name, scale) {
+  const t0 = performance.now();
+  const verts = [], idxs = [];
+  const pushV = (p, n, col, rough, matId) => {
+    const id = verts.length / TRI_VERT_FLOATS;
+    verts.push(p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], rough, matId, 0);
+    return id;
+  };
+  const pushQuad = (a, b, c, d, pA, pB, pC, nRef) => {
+    if (dot(cross(sub(pB, pA), sub(pC, pA)), nRef) >= 0) idxs.push(a, b, c, a, c, d);
+    else idxs.push(a, c, b, a, d, c);
+  };
+  const emitGrid = (nu, nv, cU, cV, fn, col, rough, matId) => {
+    const cN = cU ? nu : nu + 1, rN = cV ? nv : nv + 1;
+    const base = verts.length / TRI_VERT_FLOATS, pts = [], nrms = [];
+    for (let j = 0; j < rN; j++) for (let i = 0; i < cN; i++) {
+      const { p, n } = fn(i / nu, j / nv);
+      pushV(p, n, col, rough, matId); pts.push(p); nrms.push(n);
+    }
+    for (let j = 0; j < nv; j++) {
+      const j1 = cV ? ((j + 1) % nv) : (j + 1);
+      for (let i = 0; i < nu; i++) {
+        const i1 = cU ? ((i + 1) % nu) : (i + 1);
+        const i00 = j*cN + i, i10 = j*cN + i1, i11 = j1*cN + i1, i01 = j1*cN + i;
+        pushQuad(base+i00, base+i10, base+i11, base+i01, pts[i00], pts[i10], pts[i11], nrms[i00]);
+      }
+    }
+  };
+  // Floor
+  {
+    const nR = Math.max(8, Math.round(14*scale)), nA = Math.max(32, Math.round(64*scale));
+    const cIdx = pushV([0,0,0], [0,1,0], FLOOR.col, FLOOR.rough, FLOOR.matId);
+    const r0 = verts.length / TRI_VERT_FLOATS;
+    for (let ir = 1; ir <= nR; ir++) for (let ia = 0; ia < nA; ia++) {
+      const r = (ir/nR)*FLOOR.r, az = (ia/nA)*2*Math.PI;
+      pushV([r*Math.cos(az), 0, r*Math.sin(az)], [0,1,0], FLOOR.col, FLOOR.rough, FLOOR.matId);
+    }
+    for (let ia = 0; ia < nA; ia++) idxs.push(cIdx, r0 + ((ia+1)%nA), r0 + ia);
+    for (let ir = 1; ir < nR; ir++) {
+      const a0 = r0 + (ir-1)*nA, a1 = r0 + ir*nA;
+      for (let ia = 0; ia < nA; ia++) { const i1 = (ia+1)%nA; idxs.push(a0+ia, a0+i1, a1+i1, a0+ia, a1+i1, a1+ia); }
+    }
+  }
+  // Dome
+  {
+    const elMin = Math.asin((DOME.yMin - DOME.y0)/DOME.b), elMax = Math.asin((DOME.yMax - DOME.y0)/DOME.b);
+    emitGrid(Math.max(32, Math.round(64*scale)), Math.max(12, Math.round(24*scale)), true, false, (u, v) => {
+      const az = u*2*Math.PI, el = elMin + v*(elMax - elMin), ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az);
+      const s = Math.hypot(DOME.a*se, DOME.b*ce);
+      return { p: [DOME.a*ce*ca, DOME.y0 + DOME.b*se, DOME.a*ce*sa], n: [-(DOME.b*ce/s)*ca, -(DOME.a*se/s), -(DOME.b*ce/s)*sa] };
+    }, DOME.col, DOME.rough, DOME.matId);
+  }
+  // Hyperboloid + cap
+  {
+    const nu = Math.max(24, Math.round(48*scale)), nv = Math.max(12, Math.round(22*scale));
+    emitGrid(nu, nv, true, false, (u, v) => {
+      const az = u*2*Math.PI, y = HYP.yMin + v*(HYP.yMax - HYP.yMin);
+      const s = (y - HYP.yMid)/HYP.hS, sq = Math.sqrt(1 + s*s), r = HYP.r0*sq, rp = (HYP.r0/HYP.hS)*s/sq, den = Math.sqrt(1 + rp*rp);
+      return { p: [r*Math.cos(az), y, r*Math.sin(az)], n: [Math.cos(az)/den, -rp/den, Math.sin(az)/den] };
+    }, HYP.col, HYP.rough, HYP.matId);
+    const rTop = HYP.r0 * Math.sqrt(1 + ((HYP.yMax - HYP.yMid)/HYP.hS)**2);
+    const cIdx = pushV([0, HYP.yMax, 0], [0,1,0], HYP.col, HYP.rough, HYP.matId);
+    const rs = verts.length / TRI_VERT_FLOATS;
+    for (let i = 0; i < nu; i++) { const az = (i/nu)*2*Math.PI; pushV([rTop*Math.cos(az), HYP.yMax, rTop*Math.sin(az)], [0,1,0], HYP.col, HYP.rough, HYP.matId); }
+    for (let i = 0; i < nu; i++) idxs.push(cIdx, rs + ((i+1)%nu), rs + i);
+  }
+  // Orb
+  emitGrid(Math.max(20, Math.round(36*scale)), Math.max(12, Math.round(22*scale)), true, false, (u, v) => {
+    const ph = u*2*Math.PI, th = 0.002 + v*(Math.PI - 0.004), st = Math.sin(th);
+    const n = [st*Math.cos(ph), Math.cos(th), st*Math.sin(ph)];
+    return { p: add(ORB.c, mul(n, ORB.r)), n };
+  }, ORB.col, ORB.rough, ORB.matId);
+  // Columns
+  for (const col of SCULPT.cols) {
+    emitGrid(Math.max(16, Math.round(28*scale)), Math.max(4, Math.round(8*scale)), true, false, (u, v) => {
+      const az = u*2*Math.PI, ca = Math.cos(az), sa = Math.sin(az);
+      return { p: [col.cx + col.r*ca, col.y0 + v*(col.y1 - col.y0), col.cz + col.r*sa], n: [ca, 0, sa] };
+    }, col.col, col.rough, col.matId);
+  }
+  // Tori
+  for (const td of SCULPT.tori) {
+    const isHero = td.matId === 3 && td.R > 1.5, isBig = td.R > 2.0;
+    const nu = Math.max(14, Math.round((td.half ? 26 : (isHero ? 58 : (isBig ? 48 : 22))) * scale));
+    const nv = Math.max(10, Math.round((isHero ? 18 : (td.half ? 14 : 12)) * scale));
+    const azSpan = td.half ? Math.PI : 2*Math.PI;
+    emitGrid(nu, nv, !td.half, true, (u, v) => {
+      const az = u*azSpan, ph = v*2*Math.PI, cp = Math.cos(ph), sp = Math.sin(ph), ca = Math.cos(az), sa = Math.sin(az);
+      const rad = td.R + td.r*cp, lp = [rad*ca, td.r*sp, rad*sa], ln = [cp*ca, sp, cp*sa];
+      return {
+        p: [0,1,2].map(k => td.center[k] + lp[0]*td.axX[k] + lp[1]*td.axY[k] + lp[2]*td.axZ[k]),
+        n: norm([0,1,2].map(k => ln[0]*td.axX[k] + ln[1]*td.axY[k] + ln[2]*td.axZ[k])),
+      };
+    }, td.col, td.rough, td.matId);
+  }
+  // Torus Knot
+  {
+    const nu = Math.max(72, Math.round(168*scale)), nv = Math.max(16, Math.round(32*scale));
+    const frames = [];
+    for (let i = 0; i < nu; i++) frames.push(knotFrame((i/nu)*2*Math.PI));
+    emitGrid(nu, nv, true, true, (u, v) => {
+      const fr = frames[Math.min(nu - 1, Math.round(u*nu) % nu)];
+      const phi = v*2*Math.PI, n = add(mul(fr.Nf, Math.cos(phi)), mul(fr.Bf, Math.sin(phi)));
+      return { p: add(fr.c, mul(n, KNOT.rTube)), n };
+    }, [0.88, 0.68, 0.36], 0.20, 2);
+  }
+  return { name, vData: new Float32Array(verts), iData: new Uint32Array(idxs), triCount: idxs.length / 3, buildMs: +(performance.now() - t0).toFixed(1) };
+}
+
+// ============================================================ Scene 2: Cornell Chamber + 65,536 SPH Liquid Seed
+const N_LIQ_PKTS = 65536;
+const N_CHAMBER_SURFELS = 2048;
+const N_DYN_SURFELS = 4096;
+const N_SURFELS = N_CHAMBER_SURFELS + N_DYN_SURFELS;
+const GRID_CELLS = 32 * 16 * 32; // 16,384
+const LIQ_R_ISO = 0.125;
+const LIQ_ISO_VAL = 3.6;
+
+function buildCornellChamber() {
+  const verts = [], ceilVerts = [], surfels = [];
+  const pushTri = (arr, a, b, c, n, col, fl) => {
+    for (const p of [a, b, c]) arr.push(p[0], p[1], p[2], 1, n[0], n[1], n[2], 0, col[0], col[1], col[2], fl);
+  };
+  const pushQuad = (arr, p0, p1, p2, p3, n, col, fl) => {
+    pushTri(arr, p0, p1, p2, n, col, fl);
+    pushTri(arr, p0, p2, p3, n, col, fl);
+  };
+  // Floor (fl=2 checker), Left red, Right teal, Back limestone, Ceiling skylight border + sky cap (fl=3)
+  pushQuad(verts, [-2.8,0,-2.8], [2.8,0,-2.8], [2.8,0,2.8], [-2.8,0,2.8], [0,1,0], [0.2,0.2,0.22], 2);
+  pushQuad(verts, [-2.8,0,2.8], [-2.8,0,-2.8], [-2.8,4.2,-2.8], [-2.8,4.2,2.8], [1,0,0], [0.84,0.16,0.14], 0);
+  pushQuad(verts, [2.8,0,-2.8], [2.8,0,2.8], [2.8,4.2,2.8], [2.8,4.2,-2.8], [-1,0,0], [0.10,0.68,0.66], 0);
+  pushQuad(verts, [-2.8,0,-2.8], [2.8,0,-2.8], [2.8,4.2,-2.8], [-2.8,4.2,-2.8], [0,0,1], [0.76,0.72,0.66], 0);
+  const ceilStrips = [
+    [[-2.8,4.2,-2.8], [2.8,4.2,-2.8], [2.8,4.2,-1.35], [-2.8,4.2,-1.35]],
+    [[-2.8,4.2,1.35], [2.8,4.2,1.35], [2.8,4.2,2.8], [-2.8,4.2,2.8]],
+    [[-2.8,4.2,-1.35], [-1.35,4.2,-1.35], [-1.35,4.2,1.35], [-2.8,4.2,1.35]],
+    [[1.35,4.2,-1.35], [2.8,4.2,-1.35], [2.8,4.2,1.35], [1.35,4.2,1.35]],
+  ];
+  for (const s of ceilStrips) {
+    pushQuad(verts, s[0], s[1], s[2], s[3], [0,-1,0], [0.76,0.72,0.65], 0);
+    pushQuad(ceilVerts, s[0], s[1], s[2], s[3], [0,-1,0], [0.76,0.72,0.65], 0);
+  }
+  pushQuad(verts, [-1.35,4.2,-1.35], [1.35,4.2,-1.35], [1.35,4.2,1.35], [-1.35,4.2,1.35], [0,-1,0], [0.5,0.65,0.9], 3);
+
+  // 2,048 static chamber GI surfels across floor + 3 walls + ceiling frame
+  const addGridSurfels = (nx, ny, fn) => {
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const { p, n, c, r } = fn((i + 0.5) / nx, (j + 0.5) / ny);
+      surfels.push(p[0], p[1], p[2], r, n[0], n[1], n[2], 0, c[0], c[1], c[2], 0);
+    }
+  };
+  addGridSurfels(22, 22, (u, v) => ({ p: [-2.75 + u*5.5, 0.01, -2.75 + v*5.5], n: [0,1,0], c: [0.18,0.19,0.21], r: 0.22 }));
+  addGridSurfels(22, 18, (u, v) => ({ p: [-2.78, 0.08 + v*4.04, -2.75 + u*5.5], n: [1,0,0], c: [0.84,0.16,0.14], r: 0.22 }));
+  addGridSurfels(22, 18, (u, v) => ({ p: [ 2.78, 0.08 + v*4.04, -2.75 + u*5.5], n: [-1,0,0], c: [0.10,0.68,0.66], r: 0.22 }));
+  addGridSurfels(22, 18, (u, v) => ({ p: [-2.75 + u*5.5, 0.08 + v*4.04, -2.78], n: [0,0,1], c: [0.76,0.72,0.66], r: 0.22 }));
+  addGridSurfels(20, 19, (u, v) => {
+    const x = -2.75 + u*5.5, z = -2.75 + v*5.5;
+    const inSky = Math.abs(x) < 1.32 && Math.abs(z) < 1.32;
+    return { p: [x, 4.18, z], n: [0,-1,0], c: [0.76,0.72,0.65], r: inSky ? 0.0 : 0.24 };
+  });
+  while (surfels.length < N_CHAMBER_SURFELS * 12) surfels.push(0,0,0,0, 0,1,0,0, 0,0,0,0);
+  return {
+    chamberVerts: new Float32Array(verts),
+    nChamberVerts: verts.length / 12,
+    ceilingVerts: new Float32Array(ceilVerts),
+    nCeilingVerts: ceilVerts.length / 12,
+    chamberSurfels: new Float32Array(surfels.slice(0, N_CHAMBER_SURFELS * 12)),
+  };
+}
+
+// Seed 65,536 merging & splitting SPH fluid particles (basin pool + 2 colliding elevated molten-gold / aqua drops!)
+function buildInitialFluidData() {
+  const pkts = new Float32Array(N_LIQ_PKTS * 16);
+  const vels = new Float32Array(N_LIQ_PKTS * 4);
+  let seed = 133791;
+  const rng = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+
+  for (let i = 0; i < N_LIQ_PKTS; i++) {
+    let x, y, z, vx = 0, vy = 0, vz = 0, col;
+    if (i < 38000) {
+      // Wide sculpted basin pool with subtle wave crest
+      const r = Math.sqrt(rng()) * 1.28;
+      const a = rng() * Math.PI * 2;
+      x = Math.cos(a) * r;
+      z = Math.sin(a) * r;
+      y = 0.05 + rng() * (0.34 + 0.08 * Math.cos(x * 2.2));
+      vx = -z * 0.25; vz = x * 0.25; vy = 0.0;
+      const m = 0.5 + 0.5 * Math.sin(x * 2.4 + z * 1.8);
+      col = [0.86 * m + 0.20 * (1 - m), 0.62 * m + 0.64 * (1 - m), 0.22 * m + 0.72 * (1 - m)];
+    } else if (i < 51768) {
+      // Left colliding golden drop plunging inward
+      let dx, dy, dz;
+      do { dx = rng()*2-1; dy = rng()*2-1; dz = rng()*2-1; } while (dx*dx+dy*dy+dz*dz > 1);
+      x = -0.64 + dx * 0.44;
+      y = 1.24 + dy * 0.44;
+      z = 0.16 + dz * 0.44;
+      vx = 1.25; vy = -0.65; vz = -0.30;
+      col = [0.94, 0.72, 0.26];
+    } else {
+      // Right colliding sapphire-teal drop plunging inward
+      let dx, dy, dz;
+      do { dx = rng()*2-1; dy = rng()*2-1; dz = rng()*2-1; } while (dx*dx+dy*dy+dz*dz > 1);
+      x = 0.62 + dx * 0.44;
+      y = 1.06 + dy * 0.44;
+      z = -0.18 + dz * 0.44;
+      vx = -1.20; vy = -0.55; vz = 0.32;
+      col = [0.18, 0.74, 0.78];
+    }
+    const o = i * 16;
+    pkts[o+0] = x; pkts[o+1] = y; pkts[o+2] = z; pkts[o+3] = 0.052;
+    pkts[o+4] = 0; pkts[o+5] = 1; pkts[o+6] = 0; pkts[o+7] = 0.022;
+    pkts[o+8] = col[0]; pkts[o+9] = col[1]; pkts[o+10] = col[2]; pkts[o+11] = 0.92;
+    pkts[o+12] = 14.0; pkts[o+13] = 0.0; pkts[o+14] = 0.75; pkts[o+15] = 1.0;
+    vels[i*4+0] = vx; vels[i*4+1] = vy; vels[i*4+2] = vz; vels[i*4+3] = 14.0;
+  }
+  return { pkts, vels };
+}
+
+// ============================================================ Main WebGPU App
+async function start() {
+  if (!navigator.gpu) return fail('WebGPU is not supported in this browser.');
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) return fail('No WebGPU adapter found.');
+
+  const hasTs = adapter.features.has('timestamp-query');
+  const device = await adapter.requestDevice({
+    requiredFeatures: hasTs ? ['timestamp-query'] : [],
+    requiredLimits: {
+      maxStorageBufferBindingSize: Math.min(adapter.limits.maxStorageBufferBindingSize, 256 * 1024 * 1024),
+      maxBufferSize: Math.min(adapter.limits.maxBufferSize, 256 * 1024 * 1024),
+    },
+  });
+  device.lost.then(info => fail('WebGPU device lost: ' + info.message));
+
+  const canvas = $('c');
+  const ctx = canvas.getContext('webgpu');
+  const presentFmt = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format: presentFmt, alphaMode: 'opaque' });
+  const setStatus = txt => { $('stats').textContent = txt; };
+
+  setStatus('Building Scene 1 curved packets & triangles + Scene 2 SPH fluid & MC tables…');
+  await new Promise(r => setTimeout(r, 10));
+
+  const sculptPkts = buildSculptPackets(1.02, 4.0); // ~18k-22k packets
+  const tri50k = buildSculptTriangles('tri_50k', 1.05);
+  const tri250k = buildSculptTriangles('tri_250k', 2.36);
+  const chamber = buildCornellChamber();
+  const initFluid = buildInitialFluidData();
+  const mcTbl = buildMarchingCubesTables();
+
+  const vram = {
+    s1_levelset: 0, s1_tri50k: 0, s1_tri250k: 0,
+    s2_shared: 0, s2_levelset: 0, s2_mc64: 0, s2_mc96: 0,
+  };
+  const ST_RW = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+  const UNI = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
+  function mkBuf(size, usage, bucket, init) {
+    const sz = Math.max(16, Math.ceil(size / 16) * 16);
+    const b = device.createBuffer({ size: sz, usage });
+    if (init) device.queue.writeBuffer(b, 0, init);
+    if (bucket && vram[bucket] !== undefined) vram[bucket] += sz;
+    return b;
+  }
+
+  // ---- Scene 1 GPU Buffers (1 compact list per 16x16 tile!) ----
+  const s1PktBuf     = mkBuf(sculptPkts.data.byteLength, ST_RW, 's1_levelset', sculptPkts.data);
+  const s1PrimClipBuf= mkBuf(sculptPkts.primClips.byteLength, ST_RW, 's1_levelset', sculptPkts.primClips);
+  const MAX_S1_TILES = 160 * 96; // 15,360 tiles (up to 2560x1536)
+  const MAX_S1_REFS = 2_000_000;
+  const s1ProjBuf    = mkBuf(sculptPkts.count * 48, ST_RW, 's1_levelset');
+  const s1BoundsBuf  = mkBuf(sculptPkts.count * 32, ST_RW, 's1_levelset');
+  const s1TileCntBuf = mkBuf(MAX_S1_TILES * 4, ST_RW, 's1_levelset');
+  const s1TileCellBuf= mkBuf(MAX_S1_TILES * 8, ST_RW, 's1_levelset');
+  const s1TileCurBuf = mkBuf(MAX_S1_TILES * 4, ST_RW, 's1_levelset');
+  const s1TileBlkBuf = mkBuf(1028 * 4, ST_RW, 's1_levelset');
+  const s1TileRefBuf = mkBuf(MAX_S1_REFS * 4, ST_RW, 's1_levelset');
+
+  const s1Tri50V  = mkBuf(tri50k.vData.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, 's1_tri50k', tri50k.vData);
+  const s1Tri50I  = mkBuf(tri50k.iData.byteLength, GPUBufferUsage.INDEX  | GPUBufferUsage.COPY_DST, 's1_tri50k', tri50k.iData);
+  const s1Tri250V = mkBuf(tri250k.vData.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, 's1_tri250k', tri250k.vData);
+  const s1Tri250I = mkBuf(tri250k.iData.byteLength, GPUBufferUsage.INDEX  | GPUBufferUsage.COPY_DST, 's1_tri250k', tri250k.iData);
+
+  // Scene 1 Analytical GT Buffers
+  const toriArr = new Float32Array(SCULPT.tori.length * 24);
+  SCULPT.tori.forEach((td, i) => {
+    toriArr.set([
+      td.center[0], td.center[1], td.center[2], td.R,
+      td.axX[0], td.axX[1], td.axX[2], td.r,
+      td.axY[0], td.axY[1], td.axY[2], td.half,
+      td.axZ[0], td.axZ[1], td.axZ[2], td.R + td.r + 0.04,
+      td.col[0], td.col[1], td.col[2], td.rough,
+      td.matId, 0, 0, 0,
+    ], i * 24);
+  });
+  const colsArr = new Float32Array(SCULPT.cols.length * 12);
+  SCULPT.cols.forEach((c, i) => colsArr.set([c.cx, c.cz, c.r, c.y0, c.y1, c.rough, c.matId, 0, c.col[0], c.col[1], c.col[2], 0], i * 12));
+  const knotTblArr = new Float32Array(64 * 4);
+  for (let i = 0; i < 64; i++) { const t = (i + 0.5)*(2*Math.PI/64); const p = knotC(t); knotTblArr.set([p[0],p[1],p[2],t], i*4); }
+  const s1ToriBuf = mkBuf(toriArr.byteLength, ST_RW, null, toriArr);
+  const s1ColsBuf = mkBuf(colsArr.byteLength, ST_RW, null, colsArr);
+  const s1KnotBuf = mkBuf(knotTblArr.byteLength, ST_RW, null, knotTblArr);
+
+  // ---- Scene 2 GPU Buffers (SPH + RGB9E5 Surfel GI + Level-Set Tiles + MC 64^3 / 96^3) ----
+  const liqPktsBuf    = mkBuf(N_LIQ_PKTS * 64, ST_RW, 's2_shared', initFluid.pkts);
+  const liqVelBuf     = mkBuf(N_LIQ_PKTS * 16, ST_RW, 's2_shared', initFluid.vels);
+  const liqPredBuf    = mkBuf(N_LIQ_PKTS * 16, ST_RW, 's2_shared');
+  const liqCellBuf    = mkBuf(N_LIQ_PKTS * 4,  ST_RW, 's2_shared');
+  const liqSortPosBuf = mkBuf(N_LIQ_PKTS * 16, ST_RW, 's2_shared');
+  const liqSortVelBuf = mkBuf(N_LIQ_PKTS * 16, ST_RW, 's2_shared');
+  const liqSortColBuf = mkBuf(N_LIQ_PKTS * 16, ST_RW, 's2_shared');
+  const liqSortDenBuf = mkBuf(N_LIQ_PKTS * 16, ST_RW, 's2_shared');
+  const liqSortGrdBuf = mkBuf(N_LIQ_PKTS * 16, ST_RW, 's2_shared');
+  const liqSortIdxBuf = mkBuf(N_LIQ_PKTS * 4,  ST_RW, 's2_shared');
+
+  const flCntBuf      = mkBuf(GRID_CELLS * 4, ST_RW, 's2_shared');
+  const flCellBuf     = mkBuf(GRID_CELLS * 8, ST_RW, 's2_shared');
+  const flCurBuf      = mkBuf(GRID_CELLS * 4, ST_RW, 's2_shared');
+  const flBlkBuf      = mkBuf(1028 * 4,       ST_RW, 's2_shared');
+  const cellNearOccBuf= mkBuf(GRID_CELLS * 4, ST_RW, 's2_shared');
+  const sanityBuf     = mkBuf(16,             ST_RW, 's2_shared');
+  const sanityRead    = device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+
+  const chSurfBuf     = mkBuf(chamber.chamberSurfels.byteLength, ST_RW, 's2_shared', chamber.chamberSurfels);
+  const liveSurfBuf   = mkBuf(N_SURFELS * 48, ST_RW, 's2_shared');
+  const surfCellBuf   = mkBuf(N_SURFELS * 4,  ST_RW, 's2_shared');
+  const giCntBuf      = mkBuf(GRID_CELLS * 4, ST_RW, 's2_shared');
+  const giCellBuf     = mkBuf(GRID_CELLS * 8, ST_RW, 's2_shared');
+  const giCurBuf      = mkBuf(GRID_CELLS * 4, ST_RW, 's2_shared');
+  const giBlkBuf      = mkBuf(1028 * 4,       ST_RW, 's2_shared');
+  const giCellIdxBuf  = mkBuf(N_SURFELS * 4,  ST_RW, 's2_shared');
+  const giIrradA      = mkBuf(N_SURFELS * 16, ST_RW, 's2_shared');
+  const giIrradB      = mkBuf(N_SURFELS * 16, ST_RW, 's2_shared');
+  // RGB9E5 compact probe grid: 16,384 * 6 * 4 B = 393 KB (4x smaller than vec4f!)
+  const probeGridBuf  = mkBuf(GRID_CELLS * 6 * 4, ST_RW, 's2_shared');
+
+  const chamberVbo = mkBuf(chamber.chamberVerts.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, 's2_shared', chamber.chamberVerts);
+  const ceilingVbo = mkBuf(chamber.ceilingVerts.byteLength, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, 's2_shared', chamber.ceilingVerts);
+
+  // Scene 2 Tile-Binned Liquid Level-Set Buffers (16x16 tiles x 24 depth buckets up to 1920x1080 = 120*68*24 = 195,840)
+  const MAX_S2_BUCKETS = 128 * 72 * 24; // 221,184 (covers up to 2048x1152)
+  const MAX_S2_REFS = 5_500_000;
+  const s2ProjBuf     = mkBuf(N_LIQ_PKTS * 32, ST_RW, 's2_levelset');
+  const s2BoundsBuf   = mkBuf(N_LIQ_PKTS * 32, ST_RW, 's2_levelset');
+  const s2TileCntBuf  = mkBuf(MAX_S2_BUCKETS * 4, ST_RW, 's2_levelset');
+  const s2TileCellBuf = mkBuf(MAX_S2_BUCKETS * 8, ST_RW, 's2_levelset');
+  const s2TileCurBuf  = mkBuf(MAX_S2_BUCKETS * 4, ST_RW, 's2_levelset');
+  const s2TileBlkBuf  = mkBuf(1028 * 4,           ST_RW, 's2_levelset');
+  const s2TileRefBuf  = mkBuf(MAX_S2_REFS * 4,    ST_RW, 's2_levelset');
+
+  // Scene 2 Marching Cubes 64^3 & 96^3 Buffers (NO LBVH needed — uses SAME RGB9E5 Surfel GI!)
+  const mcEdgeTblBuf     = mkBuf(mcTbl.edgeTable.byteLength, ST_RW, 's2_mc64', mcTbl.edgeTable);
+  const mcTriTblBuf      = mkBuf(mcTbl.triTable.byteLength, ST_RW, 's2_mc64', mcTbl.triTable);
+  const mcTriCountTblBuf = mkBuf(mcTbl.triCountTable.byteLength, ST_RW, 's2_mc64', mcTbl.triCountTable);
+
+  function createMcSet(nx, ny, nz, maxTris, sr, bkt) {
+    const nVox = nx * ny * nz;
+    const nCells = (nx - 1) * (ny - 1) * (nz - 1);
+    const nBlocks = Math.ceil(nCells / 1024);
+    const mcU = mkBuf(64, UNI, bkt);
+    const mcScanU = mkBuf(16, UNI, bkt);
+    const ab = new ArrayBuffer(64);
+    const u32 = new Uint32Array(ab), f32 = new Float32Array(ab);
+    u32[0] = nx; u32[1] = ny; u32[2] = nz; u32[3] = N_LIQ_PKTS;
+    u32[4] = nx - 1; u32[5] = ny - 1; u32[6] = nz - 1; u32[7] = maxTris;
+    f32[8] = 5.6 / nx; f32[9] = 4.2 / ny; f32[10] = 5.6 / nz; f32[11] = LIQ_ISO_VAL;
+    f32[12] = LIQ_R_ISO; f32[13] = 1 / (LIQ_R_ISO * LIQ_R_ISO); f32[14] = 0; f32[15] = sr;
+    device.queue.writeBuffer(mcU, 0, ab);
+    device.queue.writeBuffer(mcScanU, 0, new Uint32Array([nCells, nBlocks, 0, 0]));
+    return {
+      nx, ny, nz, nVox, nCells, nBlocks, maxTris, mcU, mcScanU,
+      densU32:      mkBuf(nVox * 4, ST_RW, bkt),
+      colU32:       mkBuf(nVox * 12, ST_RW, bkt),
+      field:        mkBuf(nVox * 16, ST_RW, bkt),
+      cellCounts:   mkBuf(nCells * 4, ST_RW, bkt),
+      cellOffsets:  mkBuf(nCells * 8, ST_RW, bkt),
+      cellCursors:  mkBuf(nCells * 4, ST_RW, bkt),
+      scanBlkSums:  mkBuf(1028 * 4, ST_RW, bkt),
+      drawIndirect: mkBuf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST, bkt),
+      mcStats:      mkBuf(16, ST_RW, bkt),
+      triVbo:       mkBuf(maxTris * 3 * 48, GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, bkt),
+    };
+  }
+  const mc64 = createMcSet(64, 48, 64, 65500,  2, 's2_mc64');
+  const mc96 = createMcSet(96, 64, 96, 131040, 3, 's2_mc96');
+  const mcStatsRead = device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+
+  // Uniforms & Shadow Maps
+  const s1PktUBuf  = mkBuf(23 * 16, UNI);
+  const s1TriUBuf  = mkBuf(23 * 16, UNI);
+  const simUBuf    = mkBuf(64, UNI);
+  const surfUBuf   = mkBuf(16, UNI, null, new Uint32Array([N_CHAMBER_SURFELS, N_DYN_SURFELS, 16, 0]));
+  const giUBuf     = mkBuf(144, UNI);
+  const liqUBuf    = mkBuf(304, UNI);
+  const liqMcUBuf  = mkBuf(304, UNI);
+  const scoreUBuf  = mkBuf(32, UNI);
+  const blitUBuf   = mkBuf(16, UNI);
+  const clearFlU   = mkBuf(16, UNI, null, new Uint32Array([GRID_CELLS, 0, 0, 0]));
+  const scanFlU    = mkBuf(16, UNI, null, new Uint32Array([GRID_CELLS, GRID_CELLS / 1024, 0, 0]));
+  const clearS1U   = mkBuf(16, UNI);
+  const scanS1U    = mkBuf(16, UNI);
+  const clearS2U   = mkBuf(16, UNI);
+  const scanS2U    = mkBuf(16, UNI);
+
+  const SH1_RES = 2048;
+  const shadowTex1 = device.createTexture({ size: [SH1_RES, SH1_RES], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const shadowView1 = shadowTex1.createView();
+  const shadowSmp1 = device.createSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' });
+
+  const SH2_RES = 1024;
+  const shadowTex2 = device.createTexture({ size: [SH2_RES, SH2_RES], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+  const shadowView2 = shadowTex2.createView();
+  const shadowSmp2 = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
+
+  // Score readback buffers (8x8 workgroups -> up to 240x135 = 32,400 tiles at 1080p)
+  const MAX_SCORE_TILES = 320 * 180;
+  const tileScoreBuf  = mkBuf(MAX_SCORE_TILES * 64, ST_RW);
+  const tileScoreRead = device.createBuffer({ size: MAX_SCORE_TILES * 64, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const normHistBuf   = mkBuf(2048 * 4, ST_RW);
+  const normHistRead  = device.createBuffer({ size: 2048 * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const zeroHist      = new Uint32Array(2048);
+
+  // Timestamps (14 slots = 7 pass pairs: sim, mcRemesh, gi, shadow, bin, resolveOrRaster, extra)
+  const TS_COUNT = 14;
+  const tsSet     = hasTs ? device.createQuerySet({ type: 'timestamp', count: TS_COUNT }) : null;
+  const tsResolve = hasTs ? device.createBuffer({ size: TS_COUNT * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) : null;
+  const tsRead    = hasTs ? device.createBuffer({ size: TS_COUNT * 8, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : null;
+
+  // ---- Compile ALL Shaders with Explicit Compilation Checks ----
+  setStatus('Compiling WebGPU WGSL shaders…');
+  async function mkComp(code, entryPoint, label) {
+    const mod = device.createShaderModule({ code, label });
+    const info = await mod.getCompilationInfo();
+    for (const m of info.messages) {
+      if (m.type === 'error') throw new Error(`WGSL [${label}] L${m.lineNum}:${m.linePos} ${m.message}`);
+    }
+    return device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: mod, entryPoint } });
+  }
+  async function mkMod(code, label) {
+    const mod = device.createShaderModule({ code, label });
+    const info = await mod.getCompilationInfo();
+    for (const m of info.messages) {
+      if (m.type === 'error') throw new Error(`WGSL [${label}] L${m.lineNum}:${m.linePos} ${m.message}`);
+    }
+    return mod;
+  }
+
+  const [
+    pClear, pScanBlk, pScanTop, pScanAdd,
+    pS1Proj, pS1Bin, pS1Ls, pS1Blend, pS1Gt,
+    pFlCnt, pFlBin, pFlDen, pFlInt, pFlSyncCnt, pFlSyncBin, pCellOcc,
+    pSurfUpd, pSurfBin, pGiSurf, pGiBake,
+    pS2Proj, pS2Bin, pS2Ls, pS2Blend, pS2Gt,
+    pMcSplat, pMcNorm, pMcCnt, pMcInd, pMcEmit,
+    pScore,
+    mS1PktSh, mS1TriSh, mS1TriRen, mS2PktSh, mS2TriSh, mS2TriRen, mBlit,
+  ] = await Promise.all([
+    mkComp(SHADER_CLEAR_U32, 'csClearU32', 'clear'),
+    mkComp(SHADER_SCAN, 'csScanBlock', 'scanBlk'),
+    mkComp(SHADER_SCAN, 'csScanTop', 'scanTop'),
+    mkComp(SHADER_SCAN, 'csScanAdd', 'scanAdd'),
+    mkComp(SHADER_SCULPT_PROJ, 'csSculptProj', 's1Proj'),
+    mkComp(SHADER_SCULPT_BIN, 'csSculptBin', 's1Bin'),
+    mkComp(SHADER_LEVELSET_CURVED, 'csLevelSetCurved', 's1LevelSet'),
+    mkComp(SHADER_BLENDED_CURVED, 'csBlendedCurved', 's1Blended'),
+    mkComp(SHADER_EXACT_SCULPT_GT, 'csExactSculptGT', 's1GT'),
+    mkComp(SHADER_FLUID_COUNT, 'csFluidCount', 'flCnt'),
+    mkComp(SHADER_FLUID_BIN, 'csFluidBin', 'flBin'),
+    mkComp(SHADER_FLUID_DENSITY, 'csFluidDensity', 'flDen'),
+    mkComp(SHADER_FLUID_INTEGRATE, 'csFluidIntegrate', 'flInt'),
+    mkComp(SHADER_FLUID_SYNC_COUNT, 'csFluidSyncCount', 'flSyncCnt'),
+    mkComp(SHADER_FLUID_SYNC_BIN, 'csFluidSyncBin', 'flSyncBin'),
+    mkComp(SHADER_CELL_NEAR_OCC, 'csCellNearOcc', 'cellOcc'),
+    mkComp(SHADER_SURFEL_UPDATE, 'csSurfelUpdate', 'surfUpd'),
+    mkComp(SHADER_SURFEL_BIN, 'csSurfelBin', 'surfBin'),
+    mkComp(SHADER_GI_SURFEL_BOUNCE, 'csGiSurfelBounce', 'giSurf'),
+    mkComp(SHADER_GI_PROBE_BAKE_RGB9E5, 'csGiProbeBake', 'giBake'),
+    mkComp(SHADER_LIQUID_PROJ, 'csLiqProj', 's2Proj'),
+    mkComp(SHADER_LIQUID_BIN, 'csLiqBin', 's2Bin'),
+    mkComp(SHADER_LEVELSET_LIQUID, 'csLevelSetLiquid', 's2LevelSet'),
+    mkComp(SHADER_BLENDED_LIQUID, 'csBlendedLiquid', 's2Blended'),
+    mkComp(SHADER_EXACT_LIQUID_GT, 'csExactLiquidGT', 's2GT'),
+    mkComp(SHADER_MC_SPLAT, 'csMcSplat', 'mcSplat'),
+    mkComp(SHADER_MC_NORMALIZE, 'csMcNormalize', 'mcNorm'),
+    mkComp(SHADER_MC_COUNT, 'csMcCount', 'mcCnt'),
+    mkComp(SHADER_MC_WRITE_INDIRECT, 'csMcWriteIndirect', 'mcInd'),
+    mkComp(SHADER_MC_EMIT, 'csMcEmit', 'mcEmit'),
+    mkComp(SHADER_SCORE, 'csScore', 'score'),
+    mkMod(SHADER_SCULPT_PKT_SHADOW, 's1PktSh'),
+    mkMod(SHADER_SCULPT_TRI_SHADOW, 's1TriSh'),
+    mkMod(SHADER_SCULPT_TRI_RENDER, 's1TriRen'),
+    mkMod(SHADER_LIQUID_PKT_SHADOW, 's2PktSh'),
+    mkMod(SHADER_LIQUID_TRI_SHADOW, 's2TriSh'),
+    mkMod(SHADER_LIQUID_TRI_RENDER, 's2TriRen'),
+    mkMod(SHADER_BLIT, 'blit'),
+  ]);
+
+  const s1TriLayout = [{
+    arrayStride: TRI_VERT_FLOATS * 4,
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x3' },
+      { shaderLocation: 1, offset: 12, format: 'float32x3' },
+      { shaderLocation: 2, offset: 24, format: 'float32x4' },
+      { shaderLocation: 3, offset: 40, format: 'float32x2' },
+    ],
+  }];
+  const s2TriLayout = [{
+    arrayStride: 48,
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x4' },
+      { shaderLocation: 1, offset: 16, format: 'float32x4' },
+      { shaderLocation: 2, offset: 32, format: 'float32x4' },
+    ],
+  }];
+
+  const [
+    rpS1PktSh, rpS1TriSh, rpS1TriMain, rpS1TriScore, rpS1SkyMain, rpS1SkyScore,
+    rpS2PktSh, rpS2TriSh, rpS2McMain, rpS2McScore, rpBlit,
+  ] = await Promise.all([
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mS1PktSh, entryPoint: 'vsPktSh' },
+      fragment: { module: mS1PktSh, entryPoint: 'fsPktSh', targets: [] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mS1TriSh, entryPoint: 'vsTriSh', buffers: [{ arrayStride: TRI_VERT_FLOATS * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mS1TriRen, entryPoint: 'vsTri', buffers: s1TriLayout },
+      fragment: { module: mS1TriRen, entryPoint: 'fsTriMain', targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mS1TriRen, entryPoint: 'vsTri', buffers: s1TriLayout },
+      fragment: { module: mS1TriRen, entryPoint: 'fsTriScore', targets: [{ format: 'rgba16float' }, { format: 'rgba32float' }] },
+      primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mS1TriRen, entryPoint: 'vsSky' },
+      fragment: { module: mS1TriRen, entryPoint: 'fsSky', targets: [{ format: 'rgba16float' }] },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mS1TriRen, entryPoint: 'vsSky' },
+      fragment: { module: mS1TriRen, entryPoint: 'fsSkyScore', targets: [{ format: 'rgba16float' }, { format: 'rgba32float' }] },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mS2PktSh, entryPoint: 'vsLiqPktShadow' },
+      fragment: { module: mS2PktSh, entryPoint: 'fsLiqPktShadow', targets: [] },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mS2TriSh, entryPoint: 'vsLiqTriShadow', buffers: s2TriLayout },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mS2TriRen, entryPoint: 'vsMcPrimary', buffers: s2TriLayout },
+      fragment: { module: mS2TriRen, entryPoint: 'fsMcMain', targets: [{ format: 'rgba16float' }] },
+      primitive: { cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mS2TriRen, entryPoint: 'vsMcPrimary', buffers: s2TriLayout },
+      fragment: { module: mS2TriRen, entryPoint: 'fsMcScore', targets: [{ format: 'rgba16float' }, { format: 'rgba32float' }] },
+      primitive: { cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mBlit, entryPoint: 'vsBlit' },
+      fragment: { module: mBlit, entryPoint: 'fsBlit', targets: [{ format: presentFmt }] },
+    }),
+  ]);
+
+  const toRes = r => (r && r.buffer) ? r : (r instanceof GPUBuffer ? { buffer: r } : r);
+  const bg = (pipe, arr) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: arr.map((r, i) => ({ binding: i, resource: toRes(r) })) });
+  const bgMap = (pipe, pairs) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: pairs.map(([b, r]) => ({ binding: b, resource: toRes(r) })) });
+
+  // Static Bind Groups
+  const bgClearFl   = bg(pClear, [clearFlU, flCntBuf]);
+  const bgClearGi   = bg(pClear, [clearFlU, giCntBuf]);
+  const bgClearS1   = bg(pClear, [clearS1U, s1TileCntBuf]);
+  const bgClearS2   = bg(pClear, [clearS2U, s2TileCntBuf]);
+
+  const bgScanFlBlk = bg(pScanBlk, [scanFlU, flCntBuf, flCellBuf, flCurBuf, flBlkBuf]);
+  const bgScanFlTop = bgMap(pScanTop, [[0, scanFlU], [4, flBlkBuf]]);
+  const bgScanFlAdd = bgMap(pScanAdd, [[0, scanFlU], [2, flCellBuf], [3, flCurBuf], [4, flBlkBuf]]);
+
+  const bgScanGiBlk = bg(pScanBlk, [scanFlU, giCntBuf, giCellBuf, giCurBuf, giBlkBuf]);
+  const bgScanGiTop = bgMap(pScanTop, [[0, scanFlU], [4, giBlkBuf]]);
+  const bgScanGiAdd = bgMap(pScanAdd, [[0, scanFlU], [2, giCellBuf], [3, giCurBuf], [4, giBlkBuf]]);
+
+  const bgScanS1Blk = bg(pScanBlk, [scanS1U, s1TileCntBuf, s1TileCellBuf, s1TileCurBuf, s1TileBlkBuf]);
+  const bgScanS1Top = bgMap(pScanTop, [[0, scanS1U], [4, s1TileBlkBuf]]);
+  const bgScanS1Add = bgMap(pScanAdd, [[0, scanS1U], [2, s1TileCellBuf], [3, s1TileCurBuf], [4, s1TileBlkBuf]]);
+
+  const bgScanS2Blk = bg(pScanBlk, [scanS2U, s2TileCntBuf, s2TileCellBuf, s2TileCurBuf, s2TileBlkBuf]);
+  const bgScanS2Top = bgMap(pScanTop, [[0, scanS2U], [4, s2TileBlkBuf]]);
+  const bgScanS2Add = bgMap(pScanAdd, [[0, scanS2U], [2, s2TileCellBuf], [3, s2TileCurBuf], [4, s2TileBlkBuf]]);
+
+  const bgS1PktSh   = bg(rpS1PktSh, [s1PktUBuf, s1PktBuf]);
+  const bgS1Proj    = bg(pS1Proj, [s1PktUBuf, s1PktBuf, s1ProjBuf, s1BoundsBuf, s1TileCntBuf]);
+  const bgS1Bin     = bg(pS1Bin,  [s1PktUBuf, s1BoundsBuf, s1TileCurBuf, s1TileRefBuf]);
+  const bgS1TriSh   = bg(rpS1TriSh, [s1TriUBuf]);
+  const bgS1TriMain = bg(rpS1TriMain, [s1TriUBuf, shadowView1, shadowSmp1]);
+  const bgS1TriScore= bg(rpS1TriScore, [s1TriUBuf, shadowView1, shadowSmp1]);
+  const bgS1SkyMain = bg(rpS1SkyMain, [s1TriUBuf]);
+  const bgS1SkyScore= bg(rpS1SkyScore, [s1TriUBuf]);
+
+  const bgFlCnt     = bg(pFlCnt, [simUBuf, liqPktsBuf, liqVelBuf, liqPredBuf, liqCellBuf, flCntBuf]);
+  const bgFlBin     = bg(pFlBin, [simUBuf, liqPredBuf, liqVelBuf, liqCellBuf, flCurBuf, liqSortPosBuf, liqSortVelBuf, liqSortIdxBuf]);
+  const bgFlDen     = bg(pFlDen, [simUBuf, flCellBuf, liqSortPosBuf, liqSortDenBuf, liqSortGrdBuf]);
+  const bgFlInt     = bg(pFlInt, [simUBuf, flCellBuf, liqSortPosBuf, liqSortVelBuf, liqSortDenBuf, liqSortGrdBuf, liqSortIdxBuf, liqPktsBuf, liqVelBuf]);
+  const bgFlSyncCnt = bg(pFlSyncCnt, [simUBuf, liqPktsBuf, liqCellBuf, flCntBuf, sanityBuf]);
+  const bgFlSyncBin = bg(pFlSyncBin, [simUBuf, liqPktsBuf, liqCellBuf, flCurBuf, liqSortPosBuf, liqSortColBuf]);
+  const bgCellOcc   = bg(pCellOcc, [flCellBuf, cellNearOccBuf]);
+
+  const bgSurfUpd   = bg(pSurfUpd, [surfUBuf, chSurfBuf, liqPktsBuf, liveSurfBuf, surfCellBuf, giCntBuf]);
+  const bgSurfBin   = bg(pSurfBin, [surfUBuf, surfCellBuf, giCurBuf, giCellIdxBuf]);
+  const bgGiSurfA   = bg(pGiSurf,  [giUBuf, liveSurfBuf, giCellBuf, giCellIdxBuf, giIrradA, giIrradB, shadowView2, shadowSmp2]);
+  const bgGiSurfB   = bg(pGiSurf,  [giUBuf, liveSurfBuf, giCellBuf, giCellIdxBuf, giIrradB, giIrradA, shadowView2, shadowSmp2]);
+  const bgGiBakeA   = bg(pGiBake,  [liveSurfBuf, giCellBuf, giCellIdxBuf, giIrradB, probeGridBuf]);
+  const bgGiBakeB   = bg(pGiBake,  [liveSurfBuf, giCellBuf, giCellIdxBuf, giIrradA, probeGridBuf]);
+
+  const bgS2PktSh   = bg(rpS2PktSh, [liqUBuf, liqPktsBuf]);
+  const bgS2Proj    = bg(pS2Proj, [liqUBuf, liqPktsBuf, s2ProjBuf, s2BoundsBuf, s2TileCntBuf]);
+  const bgS2Bin     = bg(pS2Bin,  [liqUBuf, s2BoundsBuf, s2TileCurBuf, s2TileRefBuf]);
+  const bgS2TriSh   = bg(rpS2TriSh, [liqMcUBuf]);
+  const bgS2McMain  = bg(rpS2McMain, [liqMcUBuf, probeGridBuf, shadowView2, shadowSmp2]);
+  const bgS2McScore = bg(rpS2McScore, [liqMcUBuf, probeGridBuf, shadowView2, shadowSmp2]);
+
+  for (const mc of [mc64, mc96]) {
+    mc.bgSplat = bg(pMcSplat, [mc.mcU, liqPktsBuf, mc.densU32, mc.colU32]);
+    mc.bgNorm  = bg(pMcNorm,  [mc.mcU, mc.densU32, mc.colU32, mc.field]);
+    mc.bgCnt   = bg(pMcCnt,   [mc.mcU, mc.field, mcTriCountTblBuf, mc.cellCounts]);
+    mc.bgScBlk = bg(pScanBlk, [mc.mcScanU, mc.cellCounts, mc.cellOffsets, mc.cellCursors, mc.scanBlkSums]);
+    mc.bgScTop = bgMap(pScanTop, [[0, mc.mcScanU], [4, mc.scanBlkSums]]);
+    mc.bgScAdd = bgMap(pScanAdd, [[0, mc.mcScanU], [2, mc.cellOffsets], [3, mc.cellCursors], [4, mc.scanBlkSums]]);
+    mc.bgInd   = bg(pMcInd,   [mc.mcU, mc.scanBlkSums, mc.drawIndirect, mc.mcStats]);
+    mc.bgEmit  = bg(pMcEmit,  [mc.mcU, mc.field, mcEdgeTblBuf, mcTriTblBuf, mc.cellOffsets, mc.triVbo]);
+  }
+
+  // Screen-sized render targets & dynamic bind groups
+  let curW = 0, curH = 0;
+  let colTexA, colTexB, refColTex, candGeomTex, refGeomTex, depthTex;
+  let bgS1LsA, bgS1LsB, bgS1BlendA, bgS1BlendB, bgS1Gt;
+  let bgS2LsA, bgS2LsB, bgS2BlendA, bgS2BlendB, bgS2Gt;
+  let bgScore, bgBlitAB, bgBlitRef;
+  let refDirty = true;
+
+  function ensureScreen(w, h) {
+    if (w === curW && h === curH) return;
+    curW = w; curH = h;
+    canvas.width = w; canvas.height = h;
+    for (const t of [colTexA, colTexB, refColTex, candGeomTex, refGeomTex, depthTex]) t?.destroy();
+    const mkCol = () => device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    const mkGeom = () => device.createTexture({ size: [w, h], format: 'rgba32float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    colTexA = mkCol(); colTexB = mkCol(); refColTex = mkCol();
+    candGeomTex = mkGeom(); refGeomTex = mkGeom();
+    depthTex = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+
+    bgS1LsA    = bg(pS1Ls,    [s1PktUBuf, s1ProjBuf, s1PrimClipBuf, s1TileCellBuf, s1TileRefBuf, shadowView1, shadowSmp1, colTexA.createView(), candGeomTex.createView()]);
+    bgS1LsB    = bg(pS1Ls,    [s1PktUBuf, s1ProjBuf, s1PrimClipBuf, s1TileCellBuf, s1TileRefBuf, shadowView1, shadowSmp1, colTexB.createView(), candGeomTex.createView()]);
+    bgS1BlendA = bg(pS1Blend, [s1PktUBuf, s1ProjBuf, s1PrimClipBuf, s1TileCellBuf, s1TileRefBuf, shadowView1, shadowSmp1, colTexA.createView(), candGeomTex.createView()]);
+    bgS1BlendB = bg(pS1Blend, [s1PktUBuf, s1ProjBuf, s1PrimClipBuf, s1TileCellBuf, s1TileRefBuf, shadowView1, shadowSmp1, colTexB.createView(), candGeomTex.createView()]);
+    bgS1Gt     = bg(pS1Gt,    [s1TriUBuf, s1ToriBuf, s1ColsBuf, s1KnotBuf, refColTex.createView(), refGeomTex.createView()]);
+
+    bgS2LsA    = bg(pS2Ls,    [liqUBuf, s2ProjBuf, s2TileCellBuf, s2TileRefBuf, probeGridBuf, shadowView2, shadowSmp2, colTexA.createView(), candGeomTex.createView()]);
+    bgS2LsB    = bg(pS2Ls,    [liqUBuf, s2ProjBuf, s2TileCellBuf, s2TileRefBuf, probeGridBuf, shadowView2, shadowSmp2, colTexB.createView(), candGeomTex.createView()]);
+    bgS2BlendA = bg(pS2Blend, [liqUBuf, s2ProjBuf, s2TileCellBuf, s2TileRefBuf, probeGridBuf, shadowView2, shadowSmp2, colTexA.createView(), candGeomTex.createView()]);
+    bgS2BlendB = bg(pS2Blend, [liqUBuf, s2ProjBuf, s2TileCellBuf, s2TileRefBuf, probeGridBuf, shadowView2, shadowSmp2, colTexB.createView(), candGeomTex.createView()]);
+    bgS2Gt     = bg(pS2Gt,    [liqUBuf, flCellBuf, cellNearOccBuf, liqSortPosBuf, liqSortColBuf, probeGridBuf, shadowView2, shadowSmp2, refColTex.createView(), refGeomTex.createView()]);
+
+    bgScore   = bg(pScore, [scoreUBuf, refColTex.createView(), refGeomTex.createView(), colTexA.createView(), candGeomTex.createView(), tileScoreBuf, normHistBuf]);
+    bgBlitAB  = bg(rpBlit, [blitUBuf, colTexA.createView(), colTexB.createView(), refGeomTex.createView(), candGeomTex.createView()]);
+    bgBlitRef = bg(rpBlit, [blitUBuf, refColTex.createView(), colTexB.createView(), refGeomTex.createView(), candGeomTex.createView()]);
+    refDirty = true;
+  }
+
+  // ---- Uniform Writers ----
+  const s1UArr = new Float32Array(23 * 4);
+  function writeSculptU(targetBuf, w, h, { mlsMode = 1, writeGeom = false }) {
+    const b = camBasis(), aspect = w / h;
+    const tanY = Math.tan(b.fovY * 0.5), tanX = tanY * aspect;
+    const tilesX = (w + 15) >> 4, tilesY = (h + 15) >> 4;
+    const vp = perspectiveVP(b, aspect, 0.08, 60.0);
+    const elev = 54 * Math.PI / 180, azim = (+$('sunAzim').value) * Math.PI / 180;
+    const sunDir = norm([Math.cos(elev)*Math.sin(azim), Math.sin(elev), Math.cos(elev)*Math.cos(azim)]);
+    const shFwd = mul(sunDir, -1);
+    const shRight = norm(cross(Math.abs(shFwd[1]) > 0.95 ? [1,0,0] : [0,1,0], shFwd));
+    const shUp = cross(shFwd, shRight);
+    const shOrigin = [0, 4.8, 0], halfE = 11.4, depthSpan = 26.0;
+    const shVp = new Float32Array([
+      shRight[0]/halfE, shUp[0]/halfE, shFwd[0]/(2*depthSpan), 0,
+      shRight[1]/halfE, shUp[1]/halfE, shFwd[1]/(2*depthSpan), 0,
+      shRight[2]/halfE, shUp[2]/halfE, shFwd[2]/(2*depthSpan), 0,
+      -dot(shOrigin,shRight)/halfE, -dot(shOrigin,shUp)/halfE, (-dot(shOrigin,shFwd)/depthSpan)*0.5+0.5, 1,
+    ]);
+    s1UArr.set([
+      b.pos[0], b.pos[1], b.pos[2], tanX,
+      b.right[0], b.right[1], b.right[2], tanY,
+      b.up[0], b.up[1], b.up[2], 0.08,
+      b.fwd[0], b.fwd[1], b.fwd[2], 60.0,
+      w, h, tilesX, tilesY,
+      mlsMode, 1.38, mlsMode ? 2.15 : 2.75, writeGeom ? 1.0 : 0.0,
+      sculptPkts.count, MAX_S1_REFS, SCULPT.tori.length, SCULPT.cols.length,
+      sunDir[0], sunDir[1], sunDir[2], 2.75,
+      1.0, 0.94, 0.84, 0.0014,
+      shOrigin[0], shOrigin[1], shOrigin[2], halfE,
+      shRight[0], shRight[1], shRight[2], depthSpan,
+      shUp[0], shUp[1], shUp[2], SH1_RES,
+      shFwd[0], shFwd[1], shFwd[2], 1.08,
+      ...vp, ...shVp,
+      KNOT.R0, KNOT.R1, KNOT.YS, KNOT.Y0,
+      KNOT.rTube, KNOT.bRad, $('shadowsOn').checked ? 1.0 : 0.0, 0.0,
+    ]);
+    device.queue.writeBuffer(targetBuf, 0, s1UArr);
+  }
+
+  let simTime = 0, giFrameIdx = 0, giFlip = 0, fluidPaused = false, pausedLoop = false;
+  function getLiqLighting(t) {
+    const az = (+$('sunAzim').value) * Math.PI / 180, el = 66 * Math.PI / 180;
+    const sDir = norm([Math.sin(az)*Math.cos(el), Math.sin(el), Math.cos(az)*Math.cos(el)*0.75]);
+    const fwd = mul(sDir, -1);
+    const right = norm([-fwd[2], 0, fwd[0]]);
+    const up = cross(right, fwd);
+    const lanPos = [Math.sin(t * 1.15) * 1.05, 3.18 + Math.cos(t * 2.3) * 0.14, Math.cos(t * 0.85) * 0.72];
+    return { sDir, shOrigin: [0, 1.85, 0], shHalf: 3.7, shDepth: 11.0, right, up, fwd, lanPos };
+  }
+
+  function writeLiqUniforms(w, h, { writeGeom = false, stripYStart = 0, dt = 0.016, targetRenderBuf = liqUBuf }) {
+    const b = camBasis(), aspect = w / h, vp = perspectiveVP(b, aspect, 0.08, 30.0);
+    const tilesX = (w + 15) >> 4, tilesY = (h + 15) >> 4;
+    const lt = getLiqLighting(simTime);
+    const shOn = $('shadowsOn').checked ? 1.0 : 0.0;
+
+    device.queue.writeBuffer(simUBuf, 0, new Float32Array([
+      N_LIQ_PKTS, Math.min(dt, 0.016) * 0.5, simTime, simTime * 1.8,
+      0.115, 1/0.115, 14.0, 2.8,
+      4.2, 1.6, 0.22, 9.8,
+      0.052, 0.75, LIQ_R_ISO, LIQ_ISO_VAL,
+    ]));
+    device.queue.writeBuffer(giUBuf, 0, new Float32Array([
+      N_SURFELS, giFrameIdx, 0.30, shOn,
+      lt.sDir[0], lt.sDir[1], lt.sDir[2], 2.75,
+      1.0, 0.93, 0.80, 0.0028,
+      lt.shOrigin[0], lt.shOrigin[1], lt.shOrigin[2], lt.shHalf,
+      lt.right[0], lt.right[1], lt.right[2], lt.shDepth,
+      lt.up[0], lt.up[1], lt.up[2], 0.0,
+      lt.fwd[0], lt.fwd[1], lt.fwd[2], 0.0,
+      lt.lanPos[0], lt.lanPos[1], lt.lanPos[2], 2.4,
+      1.0, 0.62, 0.24, 0.85,
+    ]));
+    const rArr = new Float32Array(76);
+    rArr.set(vp, 0);
+    rArr.set([b.pos[0], b.pos[1], b.pos[2], Math.tan(b.fovY * 0.5)], 16);
+    rArr.set([b.right[0], b.right[1], b.right[2], aspect], 20);
+    rArr.set([b.up[0], b.up[1], b.up[2], simTime], 24);
+    rArr.set([b.fwd[0], b.fwd[1], b.fwd[2], 1.25], 28);
+    rArr.set([w, h, tilesX, tilesY], 32);
+    rArr.set([lt.sDir[0], lt.sDir[1], lt.sDir[2], 2.75], 36);
+    rArr.set([1.0, 0.93, 0.80, 0.0024], 40);
+    rArr.set([lt.shOrigin[0], lt.shOrigin[1], lt.shOrigin[2], lt.shHalf], 44);
+    rArr.set([lt.right[0], lt.right[1], lt.right[2], lt.shDepth], 48);
+    rArr.set([lt.up[0], lt.up[1], lt.up[2], 0.0], 52);
+    rArr.set([lt.fwd[0], lt.fwd[1], lt.fwd[2], 0.0], 56);
+    rArr.set([lt.lanPos[0], lt.lanPos[1], lt.lanPos[2], 2.4], 60);
+    rArr.set([1.0, 0.62, 0.24, 0.85], 64);
+    rArr.set([N_LIQ_PKTS, shOn, writeGeom ? 1.0 : 0.0, MAX_S2_REFS], 68);
+    rArr.set([LIQ_R_ISO, 1 / (LIQ_R_ISO * LIQ_R_ISO), LIQ_ISO_VAL, stripYStart], 72);
+    device.queue.writeBuffer(targetRenderBuf, 0, rArr);
+  }
+
+  const tsOf = (timed, k) => (timed && hasTs) ? { querySet: tsSet, beginningOfPassWriteIndex: k * 2, endOfPassWriteIndex: k * 2 + 1 } : undefined;
+
+  // ---- Scene 1 Pass Encoders ----
+  // Timestamp slots for Scene 1: 3=shadow, 4=bin, 5=resolveOrRaster
+  function encodeSculptPackets(enc, isLevelSet, w, h, outTex, writeGeom, timed) {
+    const tilesX = (w + 15) >> 4, tilesY = (h + 15) >> 4;
+    const nTiles = tilesX * tilesY, nBlocks = Math.ceil(nTiles / 1024);
+    writeSculptU(s1PktUBuf, w, h, { mlsMode: isLevelSet ? 1.0 : 0.0, writeGeom });
+    device.queue.writeBuffer(clearS1U, 0, new Uint32Array([nTiles, 0, 0, 0]));
+    device.queue.writeBuffer(scanS1U, 0, new Uint32Array([nTiles, nBlocks, 0, 0]));
+
+    // Shadow (slot 3)
+    const rp = enc.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: { view: shadowView1, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      timestampWrites: tsOf(timed, 3),
+    });
+    if ($('shadowsOn').checked) {
+      rp.setPipeline(rpS1PktSh); rp.setBindGroup(0, bgS1PktSh); rp.draw(6, sculptPkts.count, 0, 0);
+    }
+    rp.end();
+
+    // Bin (slot 4)
+    const cpBin = enc.beginComputePass({ timestampWrites: tsOf(timed, 4) });
+    cpBin.setPipeline(pClear);   cpBin.setBindGroup(0, bgClearS1);   cpBin.dispatchWorkgroups(Math.ceil(nTiles / 64));
+    cpBin.setPipeline(pS1Proj);  cpBin.setBindGroup(0, bgS1Proj);    cpBin.dispatchWorkgroups(Math.ceil(sculptPkts.count / 64));
+    cpBin.setPipeline(pScanBlk); cpBin.setBindGroup(0, bgScanS1Blk); cpBin.dispatchWorkgroups(nBlocks);
+    cpBin.setPipeline(pScanTop); cpBin.setBindGroup(0, bgScanS1Top); cpBin.dispatchWorkgroups(1);
+    cpBin.setPipeline(pScanAdd); cpBin.setBindGroup(0, bgScanS1Add); cpBin.dispatchWorkgroups(nBlocks);
+    cpBin.setPipeline(pS1Bin);   cpBin.setBindGroup(0, bgS1Bin);     cpBin.dispatchWorkgroups(Math.ceil(sculptPkts.count / 64));
+    cpBin.end();
+
+    // Resolve (slot 5)
+    const cpRes = enc.beginComputePass({ timestampWrites: tsOf(timed, 5) });
+    cpRes.setPipeline(isLevelSet ? pS1Ls : pS1Blend);
+    cpRes.setBindGroup(0, isLevelSet ? (outTex === colTexA ? bgS1LsA : bgS1LsB) : (outTex === colTexA ? bgS1BlendA : bgS1BlendB));
+    cpRes.dispatchWorkgroups(tilesX, tilesY);
+    cpRes.end();
+  }
+
+  function encodeSculptTriangles(enc, is250k, w, h, outTex, writeGeom, timed) {
+    const vBuf = is250k ? s1Tri250V : s1Tri50V;
+    const iBuf = is250k ? s1Tri250I : s1Tri50I;
+    const iLen = is250k ? tri250k.iData.length : tri50k.iData.length;
+    writeSculptU(s1TriUBuf, w, h, { mlsMode: 0, writeGeom });
+
+    const rpSh = enc.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: { view: shadowView1, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      timestampWrites: tsOf(timed, 3),
+    });
+    if ($('shadowsOn').checked) {
+      rpSh.setPipeline(rpS1TriSh); rpSh.setBindGroup(0, bgS1TriSh);
+      rpSh.setVertexBuffer(0, vBuf); rpSh.setIndexBuffer(iBuf, 'uint32');
+      rpSh.drawIndexed(iLen, 1, 0, 0, 0);
+    }
+    rpSh.end();
+
+    if (timed) { const dummy = enc.beginComputePass({ timestampWrites: tsOf(timed, 4) }); dummy.end(); }
+
+    const atts = writeGeom
+      ? [{ view: outTex.createView(), clearValue: [0,0,0,0], loadOp: 'clear', storeOp: 'store' },
+         { view: candGeomTex.createView(), clearValue: [0,0,0,-1], loadOp: 'clear', storeOp: 'store' }]
+      : [{ view: outTex.createView(), clearValue: [0,0,0,0], loadOp: 'clear', storeOp: 'store' }];
+    const rp = enc.beginRenderPass({
+      colorAttachments: atts,
+      depthStencilAttachment: { view: depthTex.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      timestampWrites: tsOf(timed, 5),
+    });
+    rp.setPipeline(writeGeom ? rpS1SkyScore : rpS1SkyMain);
+    rp.setBindGroup(0, writeGeom ? bgS1SkyScore : bgS1SkyMain);
+    rp.draw(3, 1, 0, 0);
+    rp.setPipeline(writeGeom ? rpS1TriScore : rpS1TriMain);
+    rp.setBindGroup(0, writeGeom ? bgS1TriScore : bgS1TriMain);
+    rp.setVertexBuffer(0, vBuf); rp.setIndexBuffer(iBuf, 'uint32');
+    rp.drawIndexed(iLen, 1, 0, 0, 0);
+    rp.end();
+  }
+
+  function encodeSculptGT(w, h) {
+    writeSculptU(s1TriUBuf, w, h, { mlsMode: 0, writeGeom: true });
+    const enc = device.createCommandEncoder();
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pS1Gt); cp.setBindGroup(0, bgS1Gt);
+    cp.dispatchWorkgroups((w + 7) >> 3, (h + 7) >> 3);
+    cp.end();
+    device.queue.submit([enc.finish()]);
+  }
+
+  // ---- Scene 2 Pass Encoders ----
+  // Timestamp slots: 0=sim, 1=mcRemesh, 2=gi, 3=shadow, 4=bin, 5=resolveOrRaster
+  function encodeLiquidSim(enc, skipSim, timed) {
+    const cp = enc.beginComputePass({ timestampWrites: tsOf(timed, 0) });
+    if (!skipSim) {
+      for (let sub = 0; sub < 2; sub++) {
+        cp.setPipeline(pClear);   cp.setBindGroup(0, bgClearFl);   cp.dispatchWorkgroups(GRID_CELLS / 64);
+        cp.setPipeline(pFlCnt);   cp.setBindGroup(0, bgFlCnt);     cp.dispatchWorkgroups(N_LIQ_PKTS / 64);
+        cp.setPipeline(pScanBlk); cp.setBindGroup(0, bgScanFlBlk); cp.dispatchWorkgroups(GRID_CELLS / 1024);
+        cp.setPipeline(pScanTop); cp.setBindGroup(0, bgScanFlTop); cp.dispatchWorkgroups(1);
+        cp.setPipeline(pScanAdd); cp.setBindGroup(0, bgScanFlAdd); cp.dispatchWorkgroups(GRID_CELLS / 1024);
+        cp.setPipeline(pFlBin);   cp.setBindGroup(0, bgFlBin);     cp.dispatchWorkgroups(N_LIQ_PKTS / 64);
+        cp.setPipeline(pFlDen);   cp.setBindGroup(0, bgFlDen);     cp.dispatchWorkgroups(N_LIQ_PKTS / 64);
+        cp.setPipeline(pFlInt);   cp.setBindGroup(0, bgFlInt);     cp.dispatchWorkgroups(N_LIQ_PKTS / 64);
+      }
+    }
+    cp.end();
+  }
+
+  function encodeMcRemesh(enc, mc, timed) {
+    const cp = enc.beginComputePass({ timestampWrites: tsOf(timed, 1) });
+    if (mc) {
+      cp.setPipeline(pMcSplat); cp.setBindGroup(0, mc.bgSplat); cp.dispatchWorkgroups(N_LIQ_PKTS / 64);
+      cp.setPipeline(pMcNorm);  cp.setBindGroup(0, mc.bgNorm);  cp.dispatchWorkgroups(Math.ceil(mc.nVox / 64));
+      cp.setPipeline(pMcCnt);   cp.setBindGroup(0, mc.bgCnt);   cp.dispatchWorkgroups(Math.ceil(mc.nCells / 64));
+      cp.setPipeline(pScanBlk); cp.setBindGroup(0, mc.bgScBlk); cp.dispatchWorkgroups(mc.nBlocks);
+      cp.setPipeline(pScanTop); cp.setBindGroup(0, mc.bgScTop); cp.dispatchWorkgroups(1);
+      cp.setPipeline(pScanAdd); cp.setBindGroup(0, mc.bgScAdd); cp.dispatchWorkgroups(mc.nBlocks);
+      cp.setPipeline(pMcInd);   cp.setBindGroup(0, mc.bgInd);   cp.dispatchWorkgroups(1);
+      cp.setPipeline(pMcEmit);  cp.setBindGroup(0, mc.bgEmit);  cp.dispatchWorkgroups(Math.ceil(mc.nCells / 64));
+    }
+    cp.end();
+  }
+
+  function encodeLiquidShadow(enc, mc, timed) {
+    const rp = enc.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: { view: shadowView2, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      timestampWrites: tsOf(timed, 3),
+    });
+    if ($('shadowsOn').checked) {
+      rp.setPipeline(rpS2TriSh); rp.setBindGroup(0, bgS2TriSh);
+      rp.setVertexBuffer(0, ceilingVbo); rp.draw(chamber.nCeilingVerts, 1, 0, 0);
+      if (mc) {
+        rp.setVertexBuffer(0, mc.triVbo); rp.drawIndirect(mc.drawIndirect, 0);
+      } else {
+        rp.setPipeline(rpS2PktSh); rp.setBindGroup(0, bgS2PktSh); rp.draw(6, N_LIQ_PKTS, 0, 0);
+      }
+    }
+    rp.end();
+  }
+
+  function encodeSurfelGi(enc, timed) {
+    const cp = enc.beginComputePass({ timestampWrites: tsOf(timed, 2) });
+    cp.setPipeline(pClear);   cp.setBindGroup(0, bgClearGi);   cp.dispatchWorkgroups(GRID_CELLS / 64);
+    cp.setPipeline(pSurfUpd); cp.setBindGroup(0, bgSurfUpd);   cp.dispatchWorkgroups(Math.ceil(N_SURFELS / 64));
+    cp.setPipeline(pScanBlk); cp.setBindGroup(0, bgScanGiBlk); cp.dispatchWorkgroups(GRID_CELLS / 1024);
+    cp.setPipeline(pScanTop); cp.setBindGroup(0, bgScanGiTop); cp.dispatchWorkgroups(1);
+    cp.setPipeline(pScanAdd); cp.setBindGroup(0, bgScanGiAdd); cp.dispatchWorkgroups(GRID_CELLS / 1024);
+    cp.setPipeline(pSurfBin); cp.setBindGroup(0, bgSurfBin);   cp.dispatchWorkgroups(Math.ceil(N_SURFELS / 64));
+    const flip = giFlip & 1;
+    cp.setPipeline(pGiSurf);  cp.setBindGroup(0, flip ? bgGiSurfB : bgGiSurfA); cp.dispatchWorkgroups(N_SURFELS);
+    cp.setPipeline(pGiBake);  cp.setBindGroup(0, flip ? bgGiBakeB : bgGiBakeA); cp.dispatchWorkgroups(GRID_CELLS / 64);
+    cp.end();
+    giFlip ^= 1;
+    giFrameIdx++;
+  }
+
+  function encodeLiquidPacketsPrimary(enc, isLevelSet, w, h, outTex, timed) {
+    const tilesX = (w + 15) >> 4, tilesY = (h + 15) >> 4;
+    const nBuckets = tilesX * tilesY * 24, nBlocks = Math.ceil(nBuckets / 1024);
+    device.queue.writeBuffer(clearS2U, 0, new Uint32Array([nBuckets, 0, 0, 0]));
+    device.queue.writeBuffer(scanS2U, 0, new Uint32Array([nBuckets, nBlocks, 0, 0]));
+
+    const cpBin = enc.beginComputePass({ timestampWrites: tsOf(timed, 4) });
+    cpBin.setPipeline(pClear);   cpBin.setBindGroup(0, bgClearS2);   cpBin.dispatchWorkgroups(Math.ceil(nBuckets / 64));
+    cpBin.setPipeline(pS2Proj);  cpBin.setBindGroup(0, bgS2Proj);    cpBin.dispatchWorkgroups(N_LIQ_PKTS / 64);
+    cpBin.setPipeline(pScanBlk); cpBin.setBindGroup(0, bgScanS2Blk); cpBin.dispatchWorkgroups(nBlocks);
+    cpBin.setPipeline(pScanTop); cpBin.setBindGroup(0, bgScanS2Top); cpBin.dispatchWorkgroups(1);
+    cpBin.setPipeline(pScanAdd); cpBin.setBindGroup(0, bgScanS2Add); cpBin.dispatchWorkgroups(nBlocks);
+    cpBin.setPipeline(pS2Bin);   cpBin.setBindGroup(0, bgS2Bin);     cpBin.dispatchWorkgroups(N_LIQ_PKTS / 64);
+    cpBin.end();
+
+    const cpRes = enc.beginComputePass({ timestampWrites: tsOf(timed, 5) });
+    cpRes.setPipeline(isLevelSet ? pS2Ls : pS2Blend);
+    cpRes.setBindGroup(0, isLevelSet ? (outTex === colTexA ? bgS2LsA : bgS2LsB) : (outTex === colTexA ? bgS2BlendA : bgS2BlendB));
+    cpRes.dispatchWorkgroups(tilesX, tilesY);
+    cpRes.end();
+  }
+
+  function encodeLiquidMcPrimary(enc, mc, outTex, writeGeom, timed) {
+    if (timed) { const dummy = enc.beginComputePass({ timestampWrites: tsOf(timed, 4) }); dummy.end(); }
+    const atts = writeGeom
+      ? [{ view: outTex.createView(), clearValue: [0.04,0.05,0.07,1], loadOp: 'clear', storeOp: 'store' },
+         { view: candGeomTex.createView(), clearValue: [0,0,0,-1], loadOp: 'clear', storeOp: 'store' }]
+      : [{ view: outTex.createView(), clearValue: [0.04,0.05,0.07,1], loadOp: 'clear', storeOp: 'store' }];
+    const rp = enc.beginRenderPass({
+      colorAttachments: atts,
+      depthStencilAttachment: { view: depthTex.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      timestampWrites: tsOf(timed, 5),
+    });
+    rp.setPipeline(writeGeom ? rpS2McScore : rpS2McMain);
+    rp.setBindGroup(0, writeGeom ? bgS2McScore : bgS2McMain);
+    rp.setVertexBuffer(0, chamberVbo); rp.draw(chamber.nChamberVerts, 1, 0, 0);
+    rp.setVertexBuffer(0, mc.triVbo);  rp.drawIndirect(mc.drawIndirect, 0);
+    rp.end();
+  }
+
+  // Sync exact post-integration particle grid + NaN/OOB check + chunked Exact Continuous SPH Implicit GT!
+  async function runLiquidExactGT(w, h) {
+    ensureScreen(w, h);
+    writeLiqUniforms(w, h, { writeGeom: true, targetRenderBuf: liqUBuf });
+    writeLiqUniforms(w, h, { writeGeom: true, targetRenderBuf: liqMcUBuf });
+
+    const enc = device.createCommandEncoder();
+    enc.clearBuffer(sanityBuf, 0, 16);
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pClear);     cp.setBindGroup(0, bgClearFl);   cp.dispatchWorkgroups(GRID_CELLS / 64);
+    cp.setPipeline(pFlSyncCnt); cp.setBindGroup(0, bgFlSyncCnt); cp.dispatchWorkgroups(N_LIQ_PKTS / 64);
+    cp.setPipeline(pScanBlk);   cp.setBindGroup(0, bgScanFlBlk); cp.dispatchWorkgroups(GRID_CELLS / 1024);
+    cp.setPipeline(pScanTop);   cp.setBindGroup(0, bgScanFlTop); cp.dispatchWorkgroups(1);
+    cp.setPipeline(pScanAdd);   cp.setBindGroup(0, bgScanFlAdd); cp.dispatchWorkgroups(GRID_CELLS / 1024);
+    cp.setPipeline(pFlSyncBin); cp.setBindGroup(0, bgFlSyncBin); cp.dispatchWorkgroups(N_LIQ_PKTS / 64);
+    cp.setPipeline(pCellOcc);   cp.setBindGroup(0, bgCellOcc);   cp.dispatchWorkgroups(GRID_CELLS / 64);
+    cp.end();
+    encodeLiquidShadow(enc, null, false);
+    encodeSurfelGi(enc, false);
+    enc.copyBufferToBuffer(sanityBuf, 0, sanityRead, 0, 16);
+    device.queue.submit([enc.finish()]);
+
+    await sanityRead.mapAsync(GPUMapMode.READ);
+    const san = new Uint32Array(sanityRead.getMappedRange().slice(0));
+    sanityRead.unmap();
+
+    // Dispatch Exact Implicit GT in 4 horizontal strips so Windows GPU TDR can never trigger!
+    const strips = 4;
+    const stripH = Math.ceil(h / strips);
+    for (let s = 0; s < strips; s++) {
+      const y0 = s * stripH;
+      const sh = Math.min(stripH, h - y0);
+      if (sh <= 0) break;
+      writeLiqUniforms(w, h, { writeGeom: true, stripYStart: y0, targetRenderBuf: liqUBuf });
+      const gEnc = device.createCommandEncoder();
+      const gCp = gEnc.beginComputePass();
+      gCp.setPipeline(pS2Gt); gCp.setBindGroup(0, bgS2Gt);
+      gCp.dispatchWorkgroups((w + 7) >> 3, (sh + 7) >> 3);
+      gCp.end();
+      device.queue.submit([gEnc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
+    return { nanCount: san[0], oobCount: san[1] };
+  }
+
+  function resetFluidPour() {
+    device.queue.writeBuffer(liqPktsBuf, 0, initFluid.pkts);
+    device.queue.writeBuffer(liqVelBuf, 0, initFluid.vels);
+    simTime = 0;
+    refDirty = true;
+  }
+
+  async function settleFluidDeterministic(nFrames = 42) {
+    resetFluidPour();
+    ensureScreen(1280, 800);
+    for (let f = 0; f < nFrames; f++) {
+      simTime += 0.016;
+      writeLiqUniforms(1280, 800, { writeGeom: false, dt: 0.016, targetRenderBuf: liqUBuf });
+      writeLiqUniforms(1280, 800, { writeGeom: false, dt: 0.016, targetRenderBuf: liqMcUBuf });
+      const enc = device.createCommandEncoder();
+      encodeLiquidSim(enc, false, false);
+      if (f >= nFrames - 8) {
+        encodeLiquidShadow(enc, null, false);
+        encodeSurfelGi(enc, false);
+      }
+      device.queue.submit([enc.finish()]);
+    }
+    await device.queue.onSubmittedWorkDone();
+  }
+
+  // ---- Unified GPU Pixel-for-Pixel Scoring ----
+  async function scoreMethod(sceneName, methodIdx, w, h, reuseRef = false) {
+    ensureScreen(w, h);
+    if (!reuseRef) {
+      if (sceneName === 'sculpture') {
+        encodeSculptGT(w, h);
+        await device.queue.onSubmittedWorkDone();
+      } else {
+        await runLiquidExactGT(w, h);
+      }
+    }
+
+    const enc = device.createCommandEncoder();
+    if (sceneName === 'sculpture') {
+      if (methodIdx === 0) encodeSculptPackets(enc, true, w, h, colTexA, true, false);
+      else if (methodIdx === 1) encodeSculptPackets(enc, false, w, h, colTexA, true, false);
+      else if (methodIdx === 2) encodeSculptTriangles(enc, false, w, h, colTexA, true, false);
+      else encodeSculptTriangles(enc, true, w, h, colTexA, true, false);
+    } else {
+      writeLiqUniforms(w, h, { writeGeom: true, stripYStart: methodIdx === 0 ? -1.0 : 0.0, targetRenderBuf: liqUBuf });
+      writeLiqUniforms(w, h, { writeGeom: true, stripYStart: 0.0, targetRenderBuf: liqMcUBuf });
+      if (methodIdx === 0 || methodIdx === 1) {
+        encodeLiquidShadow(enc, null, false);
+        encodeLiquidPacketsPrimary(enc, methodIdx === 0, w, h, colTexA, false);
+      } else {
+        const mc = methodIdx === 2 ? mc64 : mc96;
+        encodeMcRemesh(enc, mc, false);
+        encodeLiquidShadow(enc, mc, false);
+        encodeLiquidMcPrimary(enc, mc, colTexA, true, false);
+      }
+    }
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+
+    const tilesX = (w + 7) >> 3, tilesY = (h + 7) >> 3, nTiles = tilesX * tilesY;
+    device.queue.writeBuffer(normHistBuf, 0, zeroHist);
+    const sb = new ArrayBuffer(32);
+    const su32 = new Uint32Array(sb), sf32 = new Float32Array(sb);
+    su32[0] = w; su32[1] = h; su32[2] = tilesX; su32[3] = sceneName === 'liquid' ? 1 : 0;
+    sf32[4] = sceneName === 'sculpture' ? 0.15 : 0.0;
+    device.queue.writeBuffer(scoreUBuf, 0, sb);
+
+    const sEnc = device.createCommandEncoder();
+    const cp = sEnc.beginComputePass();
+    cp.setPipeline(pScore); cp.setBindGroup(0, bgScore);
+    cp.dispatchWorkgroups(tilesX, tilesY);
+    cp.end();
+    sEnc.copyBufferToBuffer(tileScoreBuf, 0, tileScoreRead, 0, nTiles * 64);
+    sEnc.copyBufferToBuffer(normHistBuf, 0, normHistRead, 0, 2048 * 4);
+    device.queue.submit([sEnc.finish()]);
+
+    await tileScoreRead.mapAsync(GPUMapMode.READ, 0, nTiles * 64);
+    const raw = tileScoreRead.getMappedRange(0, nTiles * 64).slice(0);
+    tileScoreRead.unmap();
+    await normHistRead.mapAsync(GPUMapMode.READ, 0, 2048 * 4);
+    const hist = new Uint32Array(normHistRead.getMappedRange(0, 2048 * 4).slice(0));
+    normHistRead.unmap();
+
+    const u32v = new Uint32Array(raw), f32v = new Float32Array(raw);
+    let refHits = 0, bothHits = 0, holes = 0, overhang = 0, bgJump = 0, matched = 0, totalPx = 0, unionHits = 0;
+    let sumDSqM = 0, sumNormM = 0, sumRgbSq = 0;
+    for (let i = 0; i < nTiles; i++) {
+      const o = i * 16;
+      refHits   += u32v[o+0]; bothHits += u32v[o+1]; holes    += u32v[o+2]; overhang  += u32v[o+3];
+      bgJump    += u32v[o+4]; matched  += u32v[o+5]; totalPx  += u32v[o+6]; unionHits += u32v[o+7];
+      sumDSqM   += f32v[o+8]; sumNormM += f32v[o+10]; sumRgbSq += f32v[o+12];
+    }
+    const target95 = Math.floor(matched * 0.95);
+    let acc = 0, p95Bin = 0;
+    for (let b = 0; b < 2048; b++) { acc += hist[b]; if (acc >= target95) { p95Bin = b; break; } }
+
+    const denomPct = sceneName === 'liquid' ? Math.max(refHits, 1) : Math.max(totalPx, 1);
+    const rgbRmse = Math.sqrt(sumRgbSq / Math.max(totalPx, 1));
+    return {
+      silhouetteIoU:  +(matched / Math.max(unionHits, 1)).toFixed(4),
+      holesPct:       +(100 * holes / denomPct).toFixed(4),
+      overhangPct:    +(100 * overhang / denomPct).toFixed(4),
+      bgJumpPct:      +(100 * bgJump / Math.max(totalPx, 1)).toFixed(4),
+      silMismatchPct: +(100 * (holes + overhang + bgJump) / Math.max(totalPx, 1)).toFixed(4),
+      depthRmsMm:     +(Math.sqrt(sumDSqM / Math.max(matched, 1)) * 1000).toFixed(2),
+      normalMeanDeg:  +(sumNormM / Math.max(matched, 1)).toFixed(3),
+      normalP95Deg:   +((p95Bin + 0.5) * (90.0 / 2047.0)).toFixed(2),
+      rgbRmse:        +rgbRmse.toFixed(5),
+      psnrDb:         rgbRmse > 1e-7 ? +(20 * Math.log10(1 / rgbRmse)).toFixed(2) : 99.9,
+      refPixels:      refHits,
+    };
+  }
+
+  // ---- GPU Timestamp Timing ----
+  async function timeMethod(sceneName, methodIdx, w, h, nFrames = 16) {
+    ensureScreen(w, h);
+    const runOne = (timed) => {
+      const enc = device.createCommandEncoder();
+      if (sceneName === 'sculpture') {
+        if (timed) {
+          for (let k = 0; k < 3; k++) { const d = enc.beginComputePass({ timestampWrites: tsOf(true, k) }); d.end(); }
+        }
+        if (methodIdx === 0) encodeSculptPackets(enc, true, w, h, colTexA, false, timed);
+        else if (methodIdx === 1) encodeSculptPackets(enc, false, w, h, colTexA, false, timed);
+        else if (methodIdx === 2) encodeSculptTriangles(enc, false, w, h, colTexA, false, timed);
+        else encodeSculptTriangles(enc, true, w, h, colTexA, false, timed);
+      } else {
+        simTime += 0.016;
+        writeLiqUniforms(w, h, { writeGeom: false, stripYStart: methodIdx === 0 ? -1.0 : 0.0, dt: 0.016, targetRenderBuf: liqUBuf });
+        writeLiqUniforms(w, h, { writeGeom: false, stripYStart: 0.0, dt: 0.016, targetRenderBuf: liqMcUBuf });
+        encodeLiquidSim(enc, false, timed);
+        const mc = methodIdx === 2 ? mc64 : (methodIdx === 3 ? mc96 : null);
+        encodeMcRemesh(enc, mc, timed);
+        encodeLiquidShadow(enc, mc, timed);
+        encodeSurfelGi(enc, timed);
+        if (mc) encodeLiquidMcPrimary(enc, mc, colTexA, false, timed);
+        else encodeLiquidPacketsPrimary(enc, methodIdx === 0, w, h, colTexA, timed);
+      }
+      if (timed && hasTs) {
+        enc.resolveQuerySet(tsSet, 0, 12, tsResolve, 0);
+        enc.copyBufferToBuffer(tsResolve, 0, tsRead, 0, 12 * 8);
+      }
+      device.queue.submit([enc.finish()]);
+    };
+
+    for (let i = 0; i < 4; i++) runOne(false);
+    await device.queue.onSubmittedWorkDone();
+
+    const buckets = { sim: [], mc: [], gi: [], sh: [], bin: [], res: [], tot: [] };
+    for (let i = 0; i < nFrames; i++) {
+      runOne(true);
+      if (hasTs) {
+        await tsRead.mapAsync(GPUMapMode.READ, 0, 12 * 8);
+        const q = new BigInt64Array(tsRead.getMappedRange(0, 12 * 8).slice(0));
+        tsRead.unmap();
+        const ms = k => Math.max(0, Number(q[k*2+1] - q[k*2]) * 1e-6);
+        const sim = sceneName === 'liquid' ? ms(0) : 0;
+        const mc  = (sceneName === 'liquid' && methodIdx >= 2) ? ms(1) : 0;
+        const gi  = sceneName === 'liquid' ? ms(2) : 0;
+        const sh  = ms(3);
+        const bin = methodIdx <= 1 ? ms(4) : 0;
+        const res = ms(5);
+        buckets.sim.push(sim); buckets.mc.push(mc); buckets.gi.push(gi);
+        buckets.sh.push(sh); buckets.bin.push(bin); buckets.res.push(res);
+        buckets.tot.push(sim + mc + gi + sh + bin + res);
+      } else {
+        await device.queue.onSubmittedWorkDone();
+      }
+    }
+    const med = a => { const s = [...a].sort((x, y) => x - y); return +(s[s.length >> 1] || 0).toFixed(3); };
+    return {
+      simMs: med(buckets.sim),
+      mcRemeshMs: med(buckets.mc),
+      giMs: med(buckets.gi),
+      shadowMs: med(buckets.sh),
+      binMs: med(buckets.bin),
+      resolveOrRasterMs: med(buckets.res),
+      totalMs: med(buckets.tot),
+    };
+  }
+
+  // ---- Full Two-Scene 3-Round Interleaved Benchmark (?bench=1) ----
+  async function runFullBenchmark() {
+    pausedLoop = true;
+    const outEl = $('benchOut');
+    outEl.style.display = 'block';
+    outEl.dataset.done = '0';
+    const nRounds = qs.get('quick') === '1' ? 1 : 3;
+    const nFrames = qs.get('quick') === '1' ? 8 : 16;
+    const log = s => { outEl.textContent += (outEl.textContent ? '\n' : '') + s; };
+    outEl.textContent = `Running Advancement 2 Two-Scene Benchmark (${nRounds} interleaved rounds, 800p & 1080p)…`;
+
+    const savedScene = activeScene, savedPreset = $('presetSel').value;
+    const med = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+    const summarizeRounds = (keys, map) => {
+      const out = {};
+      for (const k of keys) {
+        const arr = map[k], tots = arr.map(x => x.totalMs);
+        out[k] = {
+          simMs: med(arr.map(x => x.simMs)),
+          mcRemeshMs: med(arr.map(x => x.mcRemeshMs)),
+          giMs: med(arr.map(x => x.giMs)),
+          shadowMs: med(arr.map(x => x.shadowMs)),
+          binMs: med(arr.map(x => x.binMs)),
+          resolveOrRasterMs: med(arr.map(x => x.resolveOrRasterMs)),
+          totalMs: med(tots),
+          spreadMs: +(Math.max(...tots) - Math.min(...tots)).toFixed(3),
+          roundsMs: tots,
+        };
+      }
+      return out;
+    };
+
+    try {
+      // ---- SCENE 1: Curved Sculpture (Overview + Silhouette Close-Up) ----
+      const s1Keys = ['levelset_curved', 'blended_curved', 'tri_50k', 'tri_250k'];
+      const benchSculptCam = async (presetName) => {
+        activeScene = 'sculpture';
+        applyPreset('sculpture', presetName);
+        log(`[Scene 1 · ${presetName}] Rendering Exact Analytical GT (1280×800)…`);
+        ensureScreen(1280, 800);
+        encodeSculptGT(1280, 800);
+        await device.queue.onSubmittedWorkDone();
+
+        const acc = {};
+        for (let m = 0; m < 4; m++) {
+          log(`[Scene 1 · ${presetName}] Scoring ${s1Keys[m]}…`);
+          acc[s1Keys[m]] = await scoreMethod('sculpture', m, 1280, 800, true);
+        }
+        const r800 = Object.fromEntries(s1Keys.map(k => [k, []]));
+        const r1080 = Object.fromEntries(s1Keys.map(k => [k, []]));
+        for (let r = 0; r < nRounds; r++) {
+          log(`[Scene 1 · ${presetName}] Timing round ${r + 1}/${nRounds}…`);
+          for (let m = 0; m < 4; m++) {
+            r800[s1Keys[m]].push(await timeMethod('sculpture', m, 1280, 800, nFrames));
+            r1080[s1Keys[m]].push(await timeMethod('sculpture', m, 1920, 1080, nFrames));
+          }
+        }
+        return { accuracy800p: acc, timing800p: summarizeRounds(s1Keys, r800), timing1080p: summarizeRounds(s1Keys, r1080) };
+      };
+
+      const sculptureOverview = await benchSculptCam('overview');
+      const sculptureCloseup  = await benchSculptCam('closeup');
+
+      // ---- SCENE 2: Live 65,536-Particle Merging SPH Liquid + RGB9E5 Surfel GI ----
+      const s2Keys = ['levelset_liquid', 'blended_liquid', 'mc64_surfelGi', 'mc96_surfelGi'];
+      activeScene = 'liquid';
+      applyPreset('liquid', 'overview');
+      log(`[Scene 2 · liquid] Settling 65,536 SPH particles (42 live GPU frames)…`);
+      await settleFluidDeterministic(42);
+      log(`[Scene 2 · liquid] Rendering Exact Continuous C² Poly6 SPH Implicit GT (1280×800)…`);
+      const sanity = await runLiquidExactGT(1280, 800);
+      log(`[Scene 2 · liquid] Sanity check: nanCount=${sanity.nanCount}, oobCount=${sanity.oobCount}`);
+
+      const liqAcc = {};
+      for (let m = 0; m < 4; m++) {
+        log(`[Scene 2 · liquid] Scoring ${s2Keys[m]}…`);
+        liqAcc[s2Keys[m]] = await scoreMethod('liquid', m, 1280, 800, true);
+      }
+
+      // Read live MC triangle counts on this frozen frame
+      const mcTriCounts = {};
+      for (const [k, mc] of [['mc64_surfelGi', mc64], ['mc96_surfelGi', mc96]]) {
+        const enc = device.createCommandEncoder();
+        encodeMcRemesh(enc, mc, false);
+        enc.copyBufferToBuffer(mc.mcStats, 0, mcStatsRead, 0, 16);
+        device.queue.submit([enc.finish()]);
+        await mcStatsRead.mapAsync(GPUMapMode.READ);
+        mcTriCounts[k] = new Uint32Array(mcStatsRead.getMappedRange().slice(0))[0];
+        mcStatsRead.unmap();
+      }
+
+      const l800 = Object.fromEntries(s2Keys.map(k => [k, []]));
+      const l1080 = Object.fromEntries(s2Keys.map(k => [k, []]));
+      for (let r = 0; r < nRounds; r++) {
+        log(`[Scene 2 · liquid] Timing interleaved round ${r + 1}/${nRounds}…`);
+        for (let m = 0; m < 4; m++) {
+          l800[s2Keys[m]].push(await timeMethod('liquid', m, 1280, 800, nFrames));
+          l1080[s2Keys[m]].push(await timeMethod('liquid', m, 1920, 1080, nFrames));
+        }
+      }
+
+      const toMB = b => +(b / (1024 * 1024)).toFixed(2);
+      const report = {
+        advancement: 'Advancement 2: Implicit Zero-Level-Set (F(t)=0) MLS Curved Wave Packets',
+        timestampQuerySupported: hasTs,
+        rounds: nRounds,
+        vramMB: {
+          scene1: {
+            levelset_curved: toMB(vram.s1_levelset),
+            blended_curved:  toMB(vram.s1_levelset),
+            tri_50k:         toMB(vram.s1_tri50k),
+            tri_250k:        toMB(vram.s1_tri250k),
+          },
+          scene2: {
+            sharedSimAndRgb9e5Gi: toMB(vram.s2_shared),
+            levelset_liquid_total: toMB(vram.s2_shared + vram.s2_levelset),
+            blended_liquid_total:  toMB(vram.s2_shared + vram.s2_levelset),
+            mc64_surfelGi_total:   toMB(vram.s2_shared + vram.s2_mc64),
+            mc96_surfelGi_total:   toMB(vram.s2_shared + vram.s2_mc96),
+          },
+        },
+        primitives: {
+          sculptPackets: sculptPkts.count,
+          tri_50k: tri50k.triCount,
+          tri_250k: tri250k.triCount,
+          sphParticles: N_LIQ_PKTS,
+          mcTriCounts,
+        },
+        accuracyDenominators: {
+          sculpture: 'holesPct/overhangPct/bgJumpPct/silMismatchPct are % of totalPx (1280x800)',
+          liquid: 'holesPct/overhangPct are % of refLiquidPixels; silMismatchPct is % of totalPx (1280x800)',
+        },
+        scene1_sculpture_overview: sculptureOverview,
+        scene1_torusKnot_closeup: sculptureCloseup,
+        scene2_sph_liquid: {
+          sanity,
+          accuracy800p: liqAcc,
+          timing800p: summarizeRounds(s2Keys, l800),
+          timing1080p: summarizeRounds(s2Keys, l1080),
+        },
+      };
+
+      const fmtTbl = (title, keys, acc, t8, t1) => {
+        const lines = [
+          `\n=== ${title} ===`,
+          'Method             IoU    Holes%  Overh%  SilMis%  DepthMM  NormAvg  NormP95  PSNR   800p_ms  1080p_ms',
+        ];
+        for (const k of keys) {
+          const a = acc[k], m8 = t8[k], m1 = t1[k];
+          lines.push(
+            `${k.padEnd(17)} ${a.silhouetteIoU.toFixed(4)} ${a.holesPct.toFixed(3).padStart(7)} ${a.overhangPct.toFixed(3).padStart(7)}` +
+            ` ${a.silMismatchPct.toFixed(3).padStart(8)} ${a.depthRmsMm.toFixed(2).padStart(8)}` +
+            ` ${a.normalMeanDeg.toFixed(3).padStart(8)} ${a.normalP95Deg.toFixed(2).padStart(8)}` +
+            ` ${a.psnrDb.toFixed(1).padStart(5)} ${m8.totalMs.toFixed(2).padStart(8)} ${m1.totalMs.toFixed(2).padStart(9)}`
+          );
+        }
+        return lines.join('\n');
+      };
+
+      const summary =
+        fmtTbl('SCENE 1: CURVED SCULPTURE OVERVIEW', s1Keys, sculptureOverview.accuracy800p, sculptureOverview.timing800p, sculptureOverview.timing1080p) +
+        fmtTbl('SCENE 1: TORUS KNOT SILHOUETTE CLOSE-UP', s1Keys, sculptureCloseup.accuracy800p, sculptureCloseup.timing800p, sculptureCloseup.timing1080p) +
+        fmtTbl('SCENE 2: 65,536-PARTICLE SPH LIQUID + RGB9E5 SURFEL GI', s2Keys, liqAcc, report.scene2_sph_liquid.timing800p, report.scene2_sph_liquid.timing1080p) +
+        '\n\n' + JSON.stringify(report, null, 2);
+
+      outEl.textContent = summary;
+      outEl.dataset.done = '1';
+      window.__levelsetBench = report;
+      console.log('LEVELSET_BENCH:', JSON.stringify(report));
+      return report;
+    } catch (err) {
+      outEl.textContent = 'Benchmark error: ' + (err.stack || String(err));
+      outEl.dataset.done = 'error';
+      throw err;
+    } finally {
+      activeScene = savedScene;
+      $('sceneSel').value = savedScene;
+      applyPreset(savedScene, savedPreset);
+      syncUI();
+      refDirty = true;
+      pausedLoop = false;
+    }
+  }
+
+  // ---- Interactive UI & Render Loop ----
+  function syncUI() {
+    const mode = +$('modeSel').value;
+    $('hmRow').style.display = mode === 7 ? 'flex' : 'none';
+    $('fluidBtns').style.display = activeScene === 'liquid' ? 'flex' : 'none';
+    const badge = $('splitBadge');
+    if (mode === 5) {
+      badge.style.display = 'block';
+      badge.textContent = 'Left: Level-Set F(t)=0 (Ours) · Right: Blended Packets (Ablation)';
+    } else if (mode === 6) {
+      badge.style.display = 'block';
+      badge.textContent = activeScene === 'sculpture'
+        ? 'Left: Level-Set F(t)=0 (Ours) · Right: Triangles 50k'
+        : 'Left: Level-Set F(t)=0 (Ours) · Right: GPU Marching Cubes 96³ + Surfel GI';
+    } else {
+      badge.style.display = 'none';
+    }
+  }
+
+  $('sceneSel').addEventListener('change', e => {
+    activeScene = e.target.value;
+    applyPreset(activeScene, $('presetSel').value);
+    syncUI();
+    refDirty = true;
+  });
+  $('modeSel').addEventListener('change', () => { syncUI(); refDirty = true; });
+  $('hmTarget').addEventListener('change', () => { refDirty = true; });
+  $('presetSel').addEventListener('change', e => { applyPreset(activeScene, e.target.value); refDirty = true; });
+  $('splitX').addEventListener('input', e => { $('splitXV').textContent = Math.round(+e.target.value * 100) + '%'; });
+  $('sunAzim').addEventListener('input', e => { $('sunAzimV').textContent = e.target.value + '°'; refDirty = true; });
+  $('shadowsOn').addEventListener('change', () => { refDirty = true; });
+  $('playPauseBtn').addEventListener('click', () => {
+    fluidPaused = !fluidPaused;
+    $('playPauseBtn').textContent = fluidPaused ? 'Play Fluid Sim' : 'Pause Fluid Sim';
+    refDirty = true;
+  });
+  $('resetFluidBtn').addEventListener('click', () => resetFluidPour());
+  $('benchBtn').addEventListener('click', () => runFullBenchmark());
+  $('scoreBtn').addEventListener('click', async () => {
+    pausedLoop = true;
+    const mVal = +$('modeSel').value;
+    const mIdx = mVal <= 3 ? mVal : +$('hmTarget').value;
+    $('benchOut').style.display = 'block';
+    $('benchOut').textContent = `Scoring ${activeScene} method ${mIdx} at 1280×800…`;
+    try {
+      const sc = await scoreMethod(activeScene, mIdx, 1280, 800, false);
+      $('benchOut').textContent = JSON.stringify({ scene: activeScene, methodIdx: mIdx, accuracy800p: sc }, null, 2);
+    } finally {
+      pausedLoop = false;
+      refDirty = true;
+    }
+  });
+
+  // Camera controls
+  let dragging = false, lx = 0, ly = 0;
+  const keys = new Set();
+  canvas.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    cam.yaw += (e.clientX - lx) * 0.0045;
+    cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch - (e.clientY - ly) * 0.0045));
+    lx = e.clientX; ly = e.clientY;
+    refDirty = true;
+  });
+  canvas.addEventListener('wheel', e => {
+    const b = camBasis(), s = -e.deltaY * 0.003;
+    for (let k = 0; k < 3; k++) cam.pos[k] += b.fwd[k] * s;
+    refDirty = true;
+  }, { passive: true });
+  window.addEventListener('keydown', e => {
+    keys.add(e.code);
+    if (e.key >= '1' && e.key <= '8') { $('modeSel').value = String(+e.key - 1); syncUI(); refDirty = true; }
+  });
+  window.addEventListener('keyup', e => keys.delete(e.code));
+
+  window.levelsetPackets = {
+    ready: true,
+    setScene: s => { activeScene = s; $('sceneSel').value = s; applyPreset(s, $('presetSel').value); syncUI(); refDirty = true; },
+    setMode: m => { $('modeSel').value = String(m); syncUI(); refDirty = true; },
+    setPreset: p => { applyPreset(activeScene, p); refDirty = true; },
+    runFullBenchmark,
+    scoreMethod: async (s, m, w, h, reuse) => { pausedLoop = true; try { return await scoreMethod(s, m, w, h, reuse); } finally { pausedLoop = false; } },
+    timeMethod: async (s, m, w, h, n) => { pausedLoop = true; try { return await timeMethod(s, m, w, h, n); } finally { pausedLoop = false; } },
+  };
+  syncUI();
+
+  function blitCanvas(enc, bgUse, blitMode, splitFrac, hmDeg, bgThr) {
+    device.queue.writeBuffer(blitUBuf, 0, new Float32Array([blitMode, splitFrac, hmDeg, bgThr]));
+    const rp = enc.beginRenderPass({
+      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0,0,0,1] }],
+    });
+    rp.setPipeline(rpBlit); rp.setBindGroup(0, bgUse); rp.draw(3, 1, 0, 0);
+    rp.end();
+  }
+
+  let lastMs = performance.now(), fpsAcc = 0, fpsCnt = 0, fpsDisp = 0, frameIdx = 0;
+
+  async function renderFrame(w, h, dt) {
+    ensureScreen(w, h);
+    const mode = +$('modeSel').value;
+    const splitFrac = Math.max(0.05, Math.min(0.95, +$('splitX').value));
+
+    if (activeScene === 'sculpture') {
+      if ((mode === 4 || mode === 7) && refDirty) {
+        encodeSculptGT(w, h);
+        refDirty = false;
+      }
+      const enc = device.createCommandEncoder();
+      if (mode === 0) { encodeSculptPackets(enc, true, w, h, colTexA, false, false); blitCanvas(enc, bgBlitAB, 0, splitFrac, 10, 0.15); }
+      else if (mode === 1) { encodeSculptPackets(enc, false, w, h, colTexA, false, false); blitCanvas(enc, bgBlitAB, 0, splitFrac, 10, 0.15); }
+      else if (mode === 2) { encodeSculptTriangles(enc, false, w, h, colTexA, false, false); blitCanvas(enc, bgBlitAB, 0, splitFrac, 10, 0.15); }
+      else if (mode === 3) { encodeSculptTriangles(enc, true, w, h, colTexA, false, false); blitCanvas(enc, bgBlitAB, 0, splitFrac, 10, 0.15); }
+      else if (mode === 4) { blitCanvas(enc, bgBlitRef, 0, splitFrac, 10, 0.15); }
+      else if (mode === 5) {
+        // Split: Level-Set (colTexA) | Blended (colTexB) — need separate submit since s1PktUBuf changes wave.x!
+        encodeSculptPackets(enc, true, w, h, colTexA, false, false);
+        device.queue.submit([enc.finish()]);
+        const enc2 = device.createCommandEncoder();
+        encodeSculptPackets(enc2, false, w, h, colTexB, false, false);
+        blitCanvas(enc2, bgBlitAB, 1, splitFrac, 10, 0.15);
+        device.queue.submit([enc2.finish()]);
+        return;
+      } else if (mode === 6) {
+        encodeSculptPackets(enc, true, w, h, colTexA, false, false);
+        encodeSculptTriangles(enc, false, w, h, colTexB, false, false);
+        blitCanvas(enc, bgBlitAB, 1, splitFrac, 10, 0.15);
+      } else if (mode === 7) {
+        const hm = +$('hmTarget').value;
+        if (hm <= 1) encodeSculptPackets(enc, hm === 0, w, h, colTexA, true, false);
+        else encodeSculptTriangles(enc, hm === 3, w, h, colTexA, true, false);
+        blitCanvas(enc, bgBlitAB, 2, splitFrac, 10, 0.15);
+      }
+      device.queue.submit([enc.finish()]);
+    } else {
+      // Scene 2: Live 65k SPH Liquid
+      if (!fluidPaused && mode !== 4 && mode !== 7) simTime += dt;
+      const projFlag = (mode === 0 || mode === 5 || mode === 6) ? -1.0 : 0.0;
+      writeLiqUniforms(w, h, { writeGeom: mode === 7, stripYStart: projFlag, dt: dt || 0.016, targetRenderBuf: liqUBuf });
+      writeLiqUniforms(w, h, { writeGeom: mode === 7, stripYStart: 0.0, dt: dt || 0.016, targetRenderBuf: liqMcUBuf });
+
+      if (mode === 4 || mode === 7) {
+        if (refDirty) {
+          pausedLoop = true;
+          await runLiquidExactGT(w, h);
+          refDirty = false;
+          pausedLoop = false;
+        }
+        const hm = +$('hmTarget').value;
+        writeLiqUniforms(w, h, { writeGeom: mode === 7, stripYStart: hm === 0 ? -1.0 : 0.0, dt: dt || 0.016, targetRenderBuf: liqUBuf });
+        writeLiqUniforms(w, h, { writeGeom: mode === 7, stripYStart: 0.0, dt: dt || 0.016, targetRenderBuf: liqMcUBuf });
+        const enc = device.createCommandEncoder();
+        if (mode === 4) {
+          blitCanvas(enc, bgBlitRef, 0, splitFrac, 35, 0.0);
+        } else {
+          if (hm <= 1) { encodeLiquidPacketsPrimary(enc, hm === 0, w, h, colTexA, false); }
+          else { const mc = hm === 2 ? mc64 : mc96; encodeMcRemesh(enc, mc, false); encodeLiquidMcPrimary(enc, mc, colTexA, true, false); }
+          blitCanvas(enc, bgBlitAB, 2, splitFrac, 35, 0.0);
+        }
+        device.queue.submit([enc.finish()]);
+        return;
+      }
+
+      const enc = device.createCommandEncoder();
+      encodeLiquidSim(enc, fluidPaused, false);
+      const mcNeed = mode === 2 ? mc64 : ((mode === 3 || mode === 6) ? mc96 : null);
+      if (mcNeed) encodeMcRemesh(enc, mcNeed, false);
+      encodeLiquidShadow(enc, mode === 2 || mode === 3 ? mcNeed : null, false);
+      encodeSurfelGi(enc, false);
+
+      if (mode === 0 || mode === 1) {
+        encodeLiquidPacketsPrimary(enc, mode === 0, w, h, colTexA, false);
+        blitCanvas(enc, bgBlitAB, 0, splitFrac, 35, 0.0);
+      } else if (mode === 2 || mode === 3) {
+        encodeLiquidMcPrimary(enc, mcNeed, colTexA, false, false);
+        blitCanvas(enc, bgBlitAB, 0, splitFrac, 35, 0.0);
+      } else if (mode === 5) {
+        encodeLiquidPacketsPrimary(enc, true, w, h, colTexA, false);
+        device.queue.submit([enc.finish()]);
+        writeLiqUniforms(w, h, { writeGeom: false, stripYStart: 0.0, dt: dt || 0.016, targetRenderBuf: liqUBuf });
+        const enc2 = device.createCommandEncoder();
+        encodeLiquidPacketsPrimary(enc2, false, w, h, colTexB, false);
+        blitCanvas(enc2, bgBlitAB, 1, splitFrac, 35, 0.0);
+        device.queue.submit([enc2.finish()]);
+        return;
+      } else if (mode === 6) {
+        encodeLiquidPacketsPrimary(enc, true, w, h, colTexA, false);
+        encodeLiquidMcPrimary(enc, mc96, colTexB, false, false);
+        blitCanvas(enc, bgBlitAB, 1, splitFrac, 35, 0.0);
+      }
+      device.queue.submit([enc.finish()]);
+    }
+  }
+
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (pausedLoop) return;
+    const dt = Math.min((now - lastMs) * 0.001, 0.04);
+    lastMs = now;
+    fpsAcc += dt; fpsCnt++;
+    if (fpsAcc >= 0.5) { fpsDisp = Math.round(fpsCnt / fpsAcc); fpsAcc = 0; fpsCnt = 0; }
+
+    const spd = 3.2 * dt, b = camBasis();
+    let moved = false;
+    if (keys.has('KeyW')) { for (let i=0;i<3;i++) cam.pos[i]+=b.fwd[i]*spd; moved=true; }
+    if (keys.has('KeyS')) { for (let i=0;i<3;i++) cam.pos[i]-=b.fwd[i]*spd; moved=true; }
+    if (keys.has('KeyD')) { for (let i=0;i<3;i++) cam.pos[i]+=b.right[i]*spd; moved=true; }
+    if (keys.has('KeyA')) { for (let i=0;i<3;i++) cam.pos[i]-=b.right[i]*spd; moved=true; }
+    if (keys.has('KeyE')) { cam.pos[1]+=spd; moved=true; }
+    if (keys.has('KeyQ')) { cam.pos[1]-=spd; moved=true; }
+    if (moved) refDirty = true;
+
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    const w = Math.max(64, Math.min(2048, Math.floor(innerWidth * dpr)));
+    const h = Math.max(64, Math.min(1152, Math.floor(innerHeight * dpr)));
+    renderFrame(w, h, dt);
+
+    if (frameIdx % 15 === 0) {
+      const mLabel = $('modeSel').options[$('modeSel').selectedIndex].text;
+      const scLine = activeScene === 'sculpture'
+        ? `Curved Packets: ${sculptPkts.count.toLocaleString()} · Tri: ${tri50k.triCount.toLocaleString()} / ${tri250k.triCount.toLocaleString()}`
+        : `Live SPH: ${N_LIQ_PKTS.toLocaleString()} particles · RGB9E5 Surfel GI (6,144 surfels)`;
+      setStatus(`${mLabel} · ${fpsDisp} FPS (${w}×${h})\n${scLine}`);
+    }
+    frameIdx++;
+  }
+
+  if (qs.get('bench') === '1') {
+    await runFullBenchmark();
+  }
+  requestAnimationFrame(loop);
+}
+
+start().catch(e => fail(e.stack || String(e)));
+</script>
+</body>
+</html>

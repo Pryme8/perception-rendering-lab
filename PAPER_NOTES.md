@@ -1475,3 +1475,131 @@ Reading. In the overview a body is a few pixels across, so 1,280 triangles a bod
 - Translucent matter: no win over triangles; sorted blending is better.
 - Sub-pixel geometry: smoother than the reference in motion, slower and slightly less accurate than triangles with levels of detail and MSAA on the still picture.
 - Unique morphing bodies: cost level with a mid-detail triangle tier, far lower geometric error, 20 times less shape memory as built.
+
+## Audit of hand-offs 49 to 56, 2026-12-27
+
+Eight new pages by the second agent, each re-run once by the orchestrator at 1280 by 800 and 1080p (GPU timestamp queries, timer step 0.066 ms, one run each, three interleaved rounds inside each harness), plus four temporary variants. The dev server on port 8123 was found stopped and was restarted from `.claude/launch.json`; the second agent's own figures came from a headless browser on another port. Every handed-off table reproduces (times within about 0.1 ms or one to two timer steps, accuracy to the printed digits where the scene is not a live simulation). What the tables are taken to show is corrected below. No GPU errors on any page.
+
+Common faults, by page: fewer rays on the home row than on the baseline (49); a reference that is the home representation itself (50 solids, 52, 53, 55, 56); figures that are zero by construction or written as literals (collider error in 50, 53, 55; twist in 55; "jitter" in 51 and 53, which changes only the random seed on frozen geometry, so a method with no random numbers scores 0); a baseline given a costly job a triangle renderer would not do that way (56 primary rays, 55 skin weights); the cheapest standard technique missing (50 sorted blending, 55 rigid parts, 56 rasterised caustic maps).
+
+### 49, bounced light with moving geometry (`resonant/bit-radiance.html?bench=1&hideui=1`)
+
+Sponza triangles for visibility; bounced light from the surface-element grid of hand-off 46 packed to 12 bytes an element (4.31 MB), with four holes cut by a function and twelve moving slabs (480 triangles) updated on the GPU each frame. Reference: 512-ray, 4-bounce path tracing through the triangle tree with the same holes and slabs (noise 0.006). The home row traces 8 rays a point a frame; the tree rows trace 32, with the same blend over frames (0.14).
+
+| Row | Rays a point | GI step, ms | Frame, courtyard | Frame, colonnade | Surfel RMS (r) | GI-only picture RMS |
+|---|---|---|---|---|---|---|
+| Surfel grid, blended over frames | 8 | 0.197 | 0.79 / 0.98 | 0.66 / 0.79 | 0.0423 (0.990) | 0.0154 / 0.0085 |
+| Surfel grid, one frame | 16 | 0.262 | 0.85 / 1.05 | 0.72 / 0.85 | 0.0618 (0.978) | 0.0221 / 0.0134 |
+| Surfel grid + glossy floor | 8 | 0.197 + 0.26 to 0.39 | 0.92 / 1.11 | 0.79 / 0.98 | not scored | |
+| Proxy tree (16,174 triangles), as handed off | 32 | 0.721 | 1.31 / 1.51 | 1.25 / 1.31 | 0.0423 (0.990) | 0.0202 / 0.0108 |
+| Full tree, shadow maps, as handed off | 32 | 0.983 | 1.57 / 1.77 | 1.44 / 1.57 | 0.0295 (0.995) | 0.0133 / 0.0106 |
+| Full tree, shadow rays | 32 | 2.097 | 2.69 / 2.95 | 2.62 / 2.75 | 0.0218 (0.997) | 0.0095 / 0.0092 |
+| Proxy tree at 8 rays (orchestrator's variant) | 8 | 0.393 | 0.98 / 1.25 | 0.92 / 1.05 | 0.0456 (0.988) | 0.0212 / 0.0120 |
+| Full tree, shadow maps, at 8 rays (variant) | 8 | 0.52 to 0.59 | 1.11 / 1.38 | 1.05 / 1.11 | 0.0348 (0.993) | 0.0152 / 0.0105 |
+
+At equal rays the grid's GI step is 2.0 times cheaper than the proxy tree and 2.7 to 3.0 times cheaper than the full tree (handed off: 3.3 and 4.7), and the frame 1.25 to 1.4 and 1.4 to 1.6 times cheaper (handed off: 1.5 to 1.8 and 1.7 to 2.1). Accuracy at equal rays: grid 0.042, proxy tree 0.046, full tree 0.035. So the result of hand-off 46 survives moving geometry, with smaller factors. Limits: the "dynamic topology" is four analytic holes and twelve slabs; the 232,945 static elements are still built once on the CPU from the mesh (0.27 s), so arbitrary geometry change is not shown. The lag test (holes closed to open) was run only on the grid rows: error 0.045 before, 0.071 one frame after, 0.050 after four frames, 0.043 after sixteen. Total memory is 54.6 MB against 51.5 MB for the proxy-tree stack and 71.0 MB for the full tree. The glossy floor is not scored.
+
+### 50, one scene with support maps, translucent packets and a light field (`resonant/unified-bitfield.html?bench=1&hideui=1`)
+
+16,384 morphing colliding bodies (2,450 glowing), 48,000 translucent cards, 13.5 to 22.5 layers a pixel on average. Physics is the same code on every row (3.08 ms on this run). Render time without physics, ms:
+
+| Stack | Overview | Close-up | GI step | PSNR at 640 by 400, overview / close-up |
+|---|---|---|---|---|
+| Support maps + packet transparency + voxel light (home) | 2.10 / 3.15 | 2.16 / 3.21 | 0.13 to 0.26 | 29.4 / 30.5 |
+| Triangles by size + weighted blended + LBVH light | 3.21 / 4.06 | 3.67 / 4.85 | 1.97 to 2.03 | 25.7 / 23.4 |
+| Triangles by size + per-pixel lists + LBVH light | 4.06 / 5.18 | 4.65 / 6.42 | 2.03 | 29.5 / 31.3 |
+| Triangles 1,280 + 16-layer peel + LBVH light | 7.54 / 9.96 | 7.28 / 10.16 | 2.03 | 25.6 / 26.8 |
+| Triangles by size + weighted blended + voxel light | 1.57 / 2.23 | 1.90 / 3.02 | 0.20 | 25.5 / 22.8 |
+
+Corrections.
+- The fastest row is triangles with the home light (last row), not the home stack. The home stack's lead over the first three triangle rows is the GI step alone: with that step taken out the home stack costs 1.97 / 2.88 ms in the overview against 1.18 / 2.10 for triangles with weighted blending.
+- The "conventional" light is 12 rays a probe through a tree over the bodies, re-sorted and rebuilt every frame, with no blending over frames and a random seed that never changes. Its reference is the same tracer at 768 rays. Its error (0.0798, r 0.655) is therefore sampling noise; the home field's error (0.0512, r 0.723) is a systematic difference from the reference. Orchestrator's variant with 128 rays a probe: 0.0239, r 0.941 (19.4 ms, not a usable setting; it shows what blending 12 rays over about eleven frames would converge to on a still scene). With that light the per-pixel-list row scores 30.3 / 33.1 dB against the home stack's 29.5 / 30.6. "1.56 times lower GI error" does not stand; the home light is about ten times cheaper and correlates poorly (0.72) with the reference.
+- Collider error: the code returns 0.0 for the home stack and copies each triangle row's depth error into its collider column. Physics is identical on every row, so there is no collider difference to measure.
+- Solids: the reference is the support function. Depth RMS 1.29 / 0.71 mm (home), 8.84 / 5.55 (triangles by size), 1.70 / 1.78 (1,280 each). Mean normal error, left out of the hand-off table: home 3.07 / 1.17 deg, triangles by size 8.34 / 5.03, 1,280 each 1.34 / 1.34, so the home normals are worse than the 1,280 tier in the overview.
+- Transparency: still no sorted alpha blending row (see hand-off 47, where it won). The per-pixel-list row has an 8-million-node pool that overflows 42% to 82% of fragments at the timed sizes and is scored at 640 by 400 where it does not; there it equals or betters the home stack.
+
+Reading: a working demonstration that the three pieces run in one frame at about 5 to 6 ms with physics. Not a win over triangle stacks: the same triangles with the same light are faster.
+
+### 51, cone reflections second version (`wild/cone-gloss-v2.html?bench=1&hideui=1`)
+
+Near field traced against support maps, far field looked up in a four-level, six-direction radiance pyramid (64 by 16 by 64, 3.6 MB) rebuilt each frame from the bodies. Reference 256 rays (noise 0.009 to 0.011).
+
+| | 4,096 bodies: total ms, reflection RMSE, occlusion RMSE | 16,384 bodies |
+|---|---|---|
+| Cones, second version | 1.84, 0.0596, 0.0439 | 2.29, 0.0668, 0.0498 |
+| Cones, first version (hand-off 42) | 33.0, 0.0466, 0.0496 | 58.2, 0.0538, 0.0476 |
+| One ray + spatial denoiser | 3.60, 0.0557, 0.0454 | 4.26, 0.0637, 0.0660 |
+| 16 rays | 46.3, 0.0441, 0.0434 | 56.1, 0.0536, 0.0414 |
+
+This turns the negative result of hand-off 42 around: 18 to 25 times faster than the first version for 24% to 28% more reflection error, and 1.9 times faster than one ray with a denoiser at 5% to 7% more reflection error and 3% to 25% less occlusion error. Corrections: "0.000 jitter on dynamic motion" is a test on frozen geometry in which only the random seed changes, so a method without random numbers scores zero; flicker from bodies crossing voxel boundaries while moving is not measured. The mirror band (rough below 0.08) is 91 to 105 sample pixels. The equal-error factors of 12 to 29 are against rays with no denoiser. Missing baselines: rays blended over frames, rays at half resolution.
+
+### 52, per-ray level set of packets and of fluid particles (`resonant/levelset-packets.html?bench=1&hideui=1`)
+
+Scene 1 (analytic sculpture, 20,327 curved packets): root-finding along each ray on the packets' implicit surface instead of blending discs.
+
+| | ms | Silhouette mismatch | Depth RMS | Normal mean | PSNR |
+|---|---|---|---|---|---|
+| Level set of packets, overview | 4.46 / 5.24 | 0.020% | 0.53 mm | 0.06 deg | 39.2 dB |
+| Blended packets | 1.44 / 2.62 | 0.77% | 2.96 mm | 0.67 deg | 33.2 dB |
+| Triangles, 250,554 | 0.07 / 0.13 | 0.041% | 1.27 mm | 0.10 deg | 40.7 dB |
+| Level set of packets, close-up | 5.18 / 8.91 | 0.12% | 0.74 mm | 0.17 deg | 40.1 dB |
+| Triangles, 250,554, close-up | 0.07 / 0.13 | 0.11% | 0.87 mm | 0.14 deg | 42.3 dB |
+
+A real gain over blended packets on outline and depth (silhouette mismatch 5.7% to 0.12% in the close-up) at 1.6 to 3 times the time. Against 250,000 triangles it is level on outline, lower on depth error, lower on PSNR and 40 to 130 times slower.
+
+Scene 2 (65,536 fluid particles): level set 3.80 / 4.78 ms, holes 0.0005%, depth 3.4 mm, normals 0.018 deg, 63.7 dB; marching cubes 96 by 64 by 96: 0.92 / 1.05 ms, holes 2.4%, depth 195 mm, normals 11.0 deg, 27.4 dB. Correction: the reference is the same kernel sum, ray-marched with a small step; the home method finds the root of that same function on each ray. Its near-zero error says its solver converges, not that it is more accurate than an independent truth. The marching-cubes grid spans the whole room (5.6 by 4.2 by 5.6 m), so its voxels are 58 to 88 mm for a kernel radius of 125 mm.
+
+### 54, fast fluid level set (`resonant/levelset-fast.html?bench=1&hideui=1`)
+
+Particles splatted to a 128 by 64 by 128 cubic B-spline density grid in a box fitted to the fluid each frame (34 mm voxels), ray-marched with a depth prepass. Same fluid, room, light and reference as 52.
+
+| | Overview: ms, holes, depth RMS, normals, PSNR | Close-up |
+|---|---|---|
+| Level set, grid | 1.51 / 1.57, 0.06%, 32 mm, 1.1 deg, 41.0 dB | 1.64 / 1.97, 0.15%, 50 mm, 1.2 deg, 35.3 dB |
+| Marching cubes 96 by 64 by 96 (58 by 66 by 58 mm) | 0.98 / 1.11, 2.1%, 149 mm, 10.6 deg, 28.5 dB | 1.05 / 1.18, 4.8%, 229 mm, 12.8 deg, 23.4 dB |
+| Marching cubes 128 by 64 by 128 (44 by 66 by 44 mm; orchestrator's variant, separate run) | 1.11 / 1.25, 1.6%, 191 mm, 8.6 deg, 28.4 dB | 1.18 / 1.38, 3.1%, 236 mm, 10.9 deg, 24.9 dB |
+
+The orchestrator expected the finer marching-cubes grid to close the gap; it narrows it slowly (holes and normals 20% to 35% better) and does not close it. So this stands: about 1.3 to 1.5 times the cost of marching cubes for far lower error against the exact field. Limits: the fluid is a live simulation, so depth RMS moves by tens of millimetres between runs (the 64-grid row went from 216 to 297 mm); marching cubes at the home method's 34 mm voxels in a fitted box could not be tested (the page's prefix scan holds 1,048,576 cells); marching cubes uses gradient normals, so it is a proper baseline. There are no packets in this page: it is a density grid ray-marched as a level set, a known family (not searched; from memory, screen-space and ray-marched fluid surfaces), and should not be described as a packet result.
+
+### 53, 65,536 morphing bodies with cone lighting (`wild/megacrowd-vct.html?bench=1&hideui=1`)
+
+Render and lighting time, ms, at 1280 by 800 (physics 0.85 ms at 16,384 bodies, 2.1 ms at 65,536, same on every row):
+
+| Row | 16,384 overview | 16,384 close-up | 65,536 overview | 65,536 close-up |
+|---|---|---|---|---|
+| Support maps + cones (home) | 4.19 | 4.52 | 4.92 | 5.18 |
+| Vertex-shader triangles by size + cones | 3.34 | 3.87 | 4.26 | 4.92 |
+| Vertex-shader triangles by size + one ray and denoiser | 6.42 | 7.93 | 6.69 | 8.91 |
+| Triangles 640 + one ray and denoiser | 6.69 | 7.93 | 8.91 | 9.57 |
+| Triangles 1,280 + one ray and denoiser | 7.54 | 8.39 | 12.85 | 11.60 |
+
+The vertex-shader triangle baseline and the 640 tier asked for after hand-off 48 are here. With the same lighting, triangles are 1.05 to 1.25 times faster than support maps at every size and camera, with 10 times the depth error against the support function (29.6 against 2.75 mm at 65,536). "Beats every complete triangle stack" compares cone lighting with ray lighting, which is hand-off 51's result again, not a geometry result. In the close-up the cone lighting's reflection error is about twice the denoised ray's (0.108 to 0.118 against 0.056 to 0.065); in the overview it is lower (0.069 to 0.073 against 0.082 to 0.107). Flicker is the frozen-pose seed test again; collider error for support maps is a literal 0.
+
+### 55, jointed figures from support maps (`wild/support-skin-rig.html?bench=1&bend=145&twist=140`)
+
+2,048 figures of 14 limbs; each limb is one smooth convex shape (two end spheres and an ellipsoid joined by a smooth maximum), posed rigidly. Times at 2,048 figures, ms, two runs: support maps 1.18 to 1.25 / 1.51 to 1.57 (crowd) and 1.31 / 1.90 (joint close-up); skinned triangles, 1,280 a figure, 0.66 to 0.72 / 0.72 and 0.46 / 0.52; 5,120 a figure, 1.31 / 1.38 and 0.52 / 0.59. So support maps are level with the 5,120 tier in the crowd view only (10.5 million triangles for figures a few pixels high) and 1.7 to 3.6 times slower everywhere else; at 256 and 1,024 figures triangles are 1.2 to 3.4 times faster at every tier. Animation and physics are the same 0.39 ms on every row.
+
+The headline figures are true by construction and do not compare like with like.
+- The home figure has no skin across joints: limbs are rigid parts that overlap. "0.00% volume error" is computed by rotating the forearm rigidly; the twist figure is the literal 100.0; "collider error 0.00 mm" measures the support surface against itself.
+- The triangle rig is the same limb shapes with blend weights that spread the 140 degree wrist twist along the whole forearm and blend each joint, which is the classic failure case of linear blend skinning; the home forearm is instead turned rigidly by half the twist. The triangle "collider error" is the distance from the blended skin to the home limbs, not to a collider a triangle engine would use.
+- Missing baseline: triangle limbs posed rigidly, one bone a vertex (what a renderer does for a figure of rigid parts), with capsule or convex colliders. It would have no volume loss or twist collapse either and costs no more than the 1,280 row. Not built; read from the code.
+What stands: 28,672 limbs draw and collide from 1.8 MB with no mesh, at about twice the cost of 1,280-triangle figures.
+
+### 56, caustics (`resonant/bit-caustics.html?bench=1&hideui=1`)
+
+Six support-map lenses over a height-field water surface; 262,144 photons a frame into a 512 by 512 map, bounced light through the surfel grid. Reference: the same analytic photon tracer with 4 million photons.
+
+| Row | Update | Photons | GI | Primary | Total, 1280 by 800 / 1080p | Picture PSNR |
+|---|---|---|---|---|---|---|
+| Analytic lenses + grid (home) | 0 | 0.20 | 0.20 | 0.79 / 1.38 | 1.18 / 1.84 ms | 28.2 dB |
+| 40,448 triangles in a tree rebuilt each frame | 1.31 | 3.2 to 3.7 | 0.59 | 6.88 / 11.34 | 12.45 / 16.58 ms | 26.6 dB |
+| Path tracer, 16 / 64 samples | | | | | 230 / 898 ms (427 / 1,890 at 1080p) | 11.0 / 11.1 dB |
+
+Corrections. (1) More than half of the triangle row's time is its primary pass, which traces every pixel through the tree; a triangle renderer rasterises primary visibility. Without the primary pass on either side: 5.6 against 0.4 ms. (2) What that shows is that six analytic convex lenses and a height field are cheaper to trace than their tessellation in a tree, which is expected of analytic shapes; with six lenses the home side needs no acceleration structure at all. (3) The path-tracer rows cannot connect to the light through glass or water, so they find caustics only by chance: the known failure case of path tracing, which photon methods were invented for. "808 to 1,070 times faster" is photon mapping against path tracing, not our method against a baseline. (4) The standard real-time technique, caustic maps rasterised from the light, is not among the rows. (5) The 1.5 dB picture gain is against the home tracer with more photons.
+
+### What changes in the claims
+
+- Stands, with smaller factors: surfel-grid bounced light on Sponza with moving slabs and holes, 1.25 to 1.6 times cheaper per frame than triangle-tree light at equal rays, at accuracy between the proxy tree and the full tree (49).
+- Stands: cone lighting second version, about 1.9 times cheaper than one ray with a spatial denoiser at similar error on still frames (51); fluid level set at about 1.4 times the cost of marching cubes with far lower error against the exact field (54, no packets); level set of packets fixes most of the outline error of blended packets at 1.6 to 3 times the time (52).
+- Does not stand: "beats every conventional stack" (50; the same triangles with the same light are faster, the GI accuracy win is noise against bias), "beats every triangle stack" (53; triangles with the same lighting are 5% to 25% faster), zero volume error and zero collider error for jointed figures (55; by construction), 9 to 10 times faster caustics than triangles and about 1,000 times faster than path tracing (56; primary rays and a known-bad method), zero flicker under motion (51, 53; frozen geometry).
+- None of 49, 50 (light), 51, 53, 54, 55, 56 is a wave-packet result; they are surfel or voxel light caches, support maps and a density grid.

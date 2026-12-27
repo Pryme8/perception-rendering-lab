@@ -370,6 +370,35 @@ One run each on one machine unless the notes say otherwise; details and settings
   audited): on an exact curved scene, packets that store two curvatures and an elongated footprint match about
   4.5 times as many flat round packets, at more GPU time; triangles at the same memory are better on every
   measure and 12 to 53 times faster.
+- **Eight further pages by the second agent, audited 2026-12-27** (tables and corrections in
+  [`PAPER_NOTES.md`](PAPER_NOTES.md); one run each at 1280 by 800 and 1080p; every handed-off figure
+  reproduces, several headlines do not survive a like-for-like row):
+  - [`resonant/bit-radiance.html`](resonant/bit-radiance.html): bounced light on Sponza from a packed grid of
+    surface elements, with holes and moving slabs updated each frame. At equal ray counts the frame costs 1.25
+    to 1.6 times less than with triangle-tree light (0.79 / 0.98 ms against 0.98 to 1.38 in the courtyard), at an error between
+    the proxy tree and the full tree. The static grid is still built once from the mesh.
+  - [`wild/cone-gloss-v2.html`](wild/cone-gloss-v2.html): cone lighting, second version (support maps near, a
+    voxel radiance pyramid far). About 1.9 times cheaper than one ray a pixel with a spatial denoiser at similar
+    error on still frames (1.84 against 3.60 ms at 4,096 bodies). Flicker under motion is not measured; no
+    baseline that blends rays over frames.
+  - [`resonant/levelset-fast.html`](resonant/levelset-fast.html): a fluid of 65,536 particles drawn by
+    ray-marching a density grid, 1.5 to 2.0 ms, about 1.3 to 1.5 times the cost of marching cubes with far fewer
+    holes and lower normal error against the exact field. No packets are involved.
+  - [`resonant/levelset-packets.html`](resonant/levelset-packets.html): finding the packets' surface along each
+    ray, not blending discs, cuts outline error from 5.7% to 0.12% of pixels in a close-up at 1.6 to 3 times the
+    time; 250,000 triangles are level on outline and 40 to 130 times faster.
+  - [`resonant/unified-bitfield.html`](resonant/unified-bitfield.html): support maps, translucent packets and a
+    voxel light field in one frame (about 5 to 6 ms with physics at 16,384 bodies). A demonstration: the same
+    scene with triangles and the same light is faster (1.57 against 2.10 ms without physics).
+  - [`wild/megacrowd-vct.html`](wild/megacrowd-vct.html): 65,536 morphing bodies with cone lighting. Triangles
+    built in the vertex shader with the same lighting are 5% to 25% faster than support maps, with about ten
+    times the depth error against the shapes' definition.
+  - [`wild/support-skin-rig.html`](wild/support-skin-rig.html): 2,048 jointed figures of rigid support-map limbs
+    that draw and collide from 1.8 MB, at about twice the cost of 1,280-triangle skinned figures. Its volume and
+    collider figures are zero by construction and are not a comparison.
+  - [`resonant/bit-caustics.html`](resonant/bit-caustics.html): photon caustics through six analytic lenses and
+    a water surface at 1.2 to 1.8 ms. A demonstration: the triangle row ray-traces its primary view and the
+    path-tracer row is a method known to fail on caustics; no rasterised caustic-map baseline.
 - **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and
   surface RMS error is 0.09% of model size, across five animation poses.
 - **Resonant surfaces, files:** the showcase scene is 41.7 KB as a compact `.rsi` file (14-bit positions,

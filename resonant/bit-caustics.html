@@ -1,0 +1,1673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frontier 3 · Bit-Caustics + Multi-Bounce Caustic GI + Volumetric God-Rays (WebGPU)</title>
+<style>
+  :root { color-scheme: dark; --ink:#ece8df; --dim:#9d9890; --line:#ffffff24; --hot:#6ee7b7; --warn:#fbbf24; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#080b10; color:var(--ink); font:13px/1.4 "Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+  canvas:active { cursor:grabbing; }
+  #panel { position:fixed; left:14px; top:14px; width:352px; max-height:calc(100vh - 28px); overflow-y:auto; background:#10141de8; border:1px solid var(--line); border-radius:9px; padding:12px 14px; display:grid; gap:6px; backdrop-filter:blur(8px); z-index:10; }
+  label { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  label.check { justify-content:flex-start; }
+  select, button { font:inherit; color:inherit; background:#1e2430; border:1px solid var(--line); border-radius:6px; padding:5px 8px; cursor:pointer; }
+  select { flex:1; }
+  .row { display:flex; gap:6px; }
+  .row button { flex:1; }
+  input[type=range] { flex:1; accent-color:var(--hot); }
+  input[type=checkbox] { accent-color:var(--hot); }
+  .val { width:44px; text-align:right; color:var(--hot); font-variant-numeric:tabular-nums; font-size:12px; }
+  .note { color:var(--dim); font-size:10.8px; line-height:1.35; }
+  #stats { color:var(--dim); font-size:11.3px; font-variant-numeric:tabular-nums; white-space:pre-line; border-top:1px solid var(--line); padding-top:7px; }
+  #splitLabels { position:fixed; bottom:18px; left:0; right:0; pointer-events:none; display:none; justify-content:space-between; padding:0 24px; z-index:9; font-weight:600; font-size:12.5px; text-shadow:0 1px 4px #000; }
+  .tag { background:#0c1018cc; border:1px solid var(--line); border-radius:6px; padding:4px 10px; color:#e5f7ef; }
+  #error { position:fixed; inset:0; display:none; place-content:center; padding:24px; text-align:center; background:#090b0f; color:#f88; font-size:15px; z-index:30; }
+  body.hideui #panel { display:none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="splitLabels"><span class="tag" id="tagL">Bit-Caustics + GI (Ours)</span><span class="tag" id="tagR">Competing Baseline</span></div>
+<div id="panel">
+  <strong>Frontier 3 · Bit-Caustics + Multi-Bounce GI</strong>
+  <div class="note">96 KB 64-Bit Brick Occupancy Bitfield + 1.5 KB Coarse Mask · 6 Morphing Support-Map Crystal Lenses (IOR 1.48/1.52/1.57) · C² Rippling Water · 262k Chromatic Photons · RGB9E5 Surfel Caustic Bounce GI · Volumetric God-Rays</div>
+  <label>Mode<select id="viewMode">
+    <option value="bit_caustics_gi" selected>Bit-Caustics + Multi-Bounce GI (Ours)</option>
+    <option value="bvh_tri_photons">Tri-BVH Photons + BVH GI</option>
+    <option value="unidir_pt_16">Unidir Path Tracer 16-spp</option>
+    <option value="unidir_pt_64">Unidir Path Tracer 64-spp</option>
+    <option value="gt_converged">Converged 4M-Photon GT</option>
+    <option value="split_bit_bvh">Split: Bit-Caustics | Tri-BVH Photons</option>
+    <option value="split_bit_pt64">Split: Bit-Caustics | Unidir PT 64</option>
+    <option value="caustic_map_only">Caustic Map Only</option>
+    <option value="wall_bounce_gi_only">Wall Bounce GI Only</option>
+    <option value="err_heat_5x">Error Heatmap (×5)</option>
+  </select></label>
+  <label>Camera<select id="preset">
+    <option value="overview" selected>Sanctuary Overview</option>
+    <option value="closeup">Crystal Prism Caustic Close-Up</option>
+    <option value="vault">Vault Caustic Bounce</option>
+  </select></label>
+  <label>Sun Elev<input type="range" id="sunElev" min="48" max="84" step="1" value="72"><span class="val" id="sunElevV">72°</span></label>
+  <label>Sun Azim<input type="range" id="sunAzim" min="-60" max="60" step="1" value="20"><span class="val" id="sunAzimV">20°</span></label>
+  <label>Caustic Gain<input type="range" id="causticGain" min="0.4" max="2.5" step="0.05" value="1.25"><span class="val" id="causticGainV">1.25</span></label>
+  <label>GI Scale<input type="range" id="giScale" min="0.0" max="2.5" step="0.05" value="1.20"><span class="val" id="giScaleV">1.20</span></label>
+  <label>Exposure<input type="range" id="expo" min="0.4" max="2.0" step="0.05" value="0.85"><span class="val" id="expoV">0.85</span></label>
+  <label>Split Pos<input type="range" id="splitPos" min="0.1" max="0.9" step="0.01" value="0.50"><span class="val" id="splitPosV">50%</span></label>
+  <label class="check"><input type="checkbox" id="causticBounce" checked>Caustic Bounce GI (Walls &amp; Vaults)</label>
+  <label class="check"><input type="checkbox" id="dispersion" checked>Chromatic Dispersion (R/G/B Prisms)</label>
+  <label class="check"><input type="checkbox" id="godRays" checked>Volumetric Sunbeam God-Rays &amp; Mist</label>
+  <label class="check"><input type="checkbox" id="playAnim" checked>Play/Pause Ripples &amp; Crystal Morph</label>
+  <div class="row">
+    <button id="benchBtn">Run Full Bench</button>
+    <button id="resetGiBtn">Reset GI</button>
+  </div>
+  <div class="note">Note: WebGPU has no hardware RT — all Bitfield DDA and Triangle BVH traversals run as software compute shaders.</div>
+  <div class="note">Drag: look · WASD/QE: fly · Scroll: forward/back</div>
+  <div id="stats">Initializing WebGPU Sanctuary…</div>
+</div>
+<div id="error" role="alert"></div>
+<pre id="benchOut" style="display:none;position:fixed;right:12px;top:12px;max-width:58vw;max-height:calc(100vh - 24px);overflow:auto;margin:0;padding:10px 12px;background:#0d1118f2;border:1px solid #ffffff2a;border-radius:8px;color:#e8f0e8;font:11px/1.35 ui-monospace,Consolas,monospace;white-space:pre-wrap;z-index:20"></pre>
+
+<script type="module">
+import {
+  CAUSTIC_RES,
+  NUM_DYN_TRIS,
+  NUM_CRYSTAL_TRIS,
+  NUM_WATER_TRIS,
+  NUM_PHOTONS,
+  NUM_BRICKS,
+  META_TOTAL_U32,
+  computeCrystalState,
+  buildIcosphere3,
+  buildSanctuaryChamber,
+  SHADER_CHAMBER_GBUF,
+  SHADER_CLEAR_CAUSTIC,
+  SHADER_BIT_CAUSTIC_PHOTONS,
+  SHADER_FILTER_CAUSTIC,
+  SHADER_BIT_RELIGHT_SURFELS,
+  SHADER_BIT_GI_BOUNCE,
+  SHADER_BAKE_VOL_GRID,
+  SHADER_PRIMARY_BIT,
+  SHADER_TESS_DYN_TRIS,
+  SHADER_RADIX_SORT,
+  SHADER_LBVH_BUILD,
+  SHADER_BVH_CAUSTIC_PHOTONS,
+  SHADER_BVH_RELIGHT,
+  SHADER_BVH_GI_BOUNCE,
+  SHADER_PRIMARY_BVH,
+  SHADER_UNIDIR_PT,
+  SHADER_GT_PHOTONS,
+  SHADER_MERGE_GT_CAUSTIC,
+  SHADER_GT_CONVERGED_GI,
+  SHADER_GT_IMAGE,
+  SHADER_PRESENT,
+  SHADER_WALL_GI_ONLY,
+  SHADER_NORMALIZE_GT,
+} from './bit-caustics-shaders.js';
+
+const $ = id => document.getElementById(id);
+const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; console.error(m); };
+const qs = new URLSearchParams(location.search);
+if (qs.get('hideui') === '1') document.body.classList.add('hideui');
+
+// ============================================================ Camera Presets
+const PRESETS = {
+  overview: { pos: [0.00, 3.25, -4.12], yaw:  0.00, pitch: -0.23 },
+  closeup:  { pos: [-2.45, 2.60, -2.55], yaw:  0.56, pitch: -0.45 },
+  vault:    { pos: [-3.55, 2.35, -3.15], yaw:  0.55, pitch:  0.14 },
+};
+const cam = { pos: [...PRESETS.overview.pos], yaw: PRESETS.overview.yaw, pitch: PRESETS.overview.pitch };
+function applyPreset(name) {
+  const p = PRESETS[name] || PRESETS.overview;
+  cam.pos = [...p.pos]; cam.yaw = p.yaw; cam.pitch = p.pitch;
+  $('preset').value = name in PRESETS ? name : 'overview';
+}
+if (qs.get('preset')) applyPreset(qs.get('preset'));
+if (qs.get('view')) $('viewMode').value = qs.get('view');
+if (qs.get('causticBounce') === '0') $('causticBounce').checked = false;
+if (qs.get('dispersion') === '0') $('dispersion').checked = false;
+if (qs.get('godRays') === '0') $('godRays').checked = false;
+if (qs.get('pause') === '1') $('playAnim').checked = false;
+if (qs.get('sunElev')) { $('sunElev').value = qs.get('sunElev'); $('sunElevV').textContent = qs.get('sunElev') + '°'; }
+if (qs.get('sunAzim')) { $('sunAzim').value = qs.get('sunAzim'); $('sunAzimV').textContent = qs.get('sunAzim') + '°'; }
+if (qs.get('splitPos')) { $('splitPos').value = qs.get('splitPos'); $('splitPosV').textContent = Math.round(+qs.get('splitPos') * 100) + '%'; }
+
+function camBasis() {
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+  const fwd = [sy * cp, sp, cy * cp];
+  const right = [cy, 0, -sy];
+  const up = [
+    fwd[1] * right[2] - fwd[2] * right[1],
+    fwd[2] * right[0] - fwd[0] * right[2],
+    fwd[0] * right[1] - fwd[1] * right[0],
+  ];
+  // Wait: right x fwd = up for right-handed? Let's verify: yaw=0 -> fwd=(0,0,1), right=(1,0,0), right x fwd = (0,-1,0), fwd x right = (0,+1,0)!
+  return { pos: cam.pos, fwd, right, up };
+}
+
+function perspectiveVP(basis, aspect, fovY = 1.02, near = 0.08, far = 60.0) {
+  const f = 1 / Math.tan(fovY * 0.5);
+  const { pos: p, right: r, up: u, fwd: z } = basis;
+  const rx = -(r[0] * p[0] + r[1] * p[1] + r[2] * p[2]);
+  const uy = -(u[0] * p[0] + u[1] * p[1] + u[2] * p[2]);
+  const zz = -(z[0] * p[0] + z[1] * p[1] + z[2] * p[2]);
+  const a = far / (far - near), b = -(far * near) / (far - near);
+  return new Float32Array([
+    r[0] * f / aspect, u[0] * f, z[0] * a, z[0],
+    r[1] * f / aspect, u[1] * f, z[1] * a, z[1],
+    r[2] * f / aspect, u[2] * f, z[2] * a, z[2],
+    rx * f / aspect,   uy * f,   zz * a + b, zz,
+  ]);
+}
+
+function acesTonemapCpu(x) {
+  const v = Math.max(0, x);
+  const t = Math.min(1, Math.max(0, (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)));
+  return Math.pow(t, 1 / 2.2);
+}
+
+// ============================================================ Main WebGPU Engine
+async function start() {
+  if (!navigator.gpu) throw new Error('WebGPU not supported in this browser.');
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) throw new Error('No WebGPU adapter found.');
+  const hasTs = adapter.features.has('timestamp-query');
+  const device = await adapter.requestDevice({
+    requiredFeatures: hasTs ? ['timestamp-query'] : [],
+    requiredLimits: {
+      maxStorageBufferBindingSize: Math.min(adapter.limits.maxStorageBufferBindingSize, 256 * 1024 * 1024),
+      maxBufferSize: Math.min(adapter.limits.maxBufferSize, 256 * 1024 * 1024),
+    },
+  });
+  device.lost.then(info => fail('WebGPU device lost: ' + info.message));
+
+  const canvas = $('c');
+  const ctx = canvas.getContext('webgpu');
+  const fmt = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format: fmt, alphaMode: 'opaque' });
+
+  const setStatus = s => { $('stats').textContent = s; };
+  setStatus('Building Sunlit Water-Sanctuary + 96 KB 64-Bit Bitfield…');
+
+  const tBuild0 = performance.now();
+  const chamber = buildSanctuaryChamber();
+  const ico = buildIcosphere3();
+  const nStatTris = chamber.nStatTris;
+  const nStatNodes = chamber.statBvh.nNodes;
+  const nSurfels = chamber.nSurfels;
+
+  // Compute exact Dynamic LBVH level offsets (40,448 leaves -> 16 internal levels -> 1 root)
+  const lbvhLevels = [];
+  let curOff = nStatNodes;
+  let curCnt = NUM_DYN_TRIS;
+  while (true) {
+    lbvhLevels.push({ offset: curOff, count: curCnt });
+    curOff += curCnt;
+    if (curCnt === 1) break;
+    curCnt = Math.ceil(curCnt / 2);
+  }
+  const dynRootNode = lbvhLevels[lbvhLevels.length - 1].offset;
+  const totalNodes = curOff;
+  const totalTris = nStatTris + NUM_DYN_TRIS;
+
+  // Helpers
+  const mkBuf = (size, usage, data = null) => {
+    const aligned = Math.max(16, (size + 15) & ~15);
+    const b = device.createBuffer({ size: aligned, usage });
+    if (data) device.queue.writeBuffer(b, 0, data);
+    return b;
+  };
+  const mkShader = (code, label) => {
+    const sm = device.createShaderModule({ code, label });
+    sm.getCompilationInfo().then(info => {
+      for (const m of info.messages) {
+        if (m.type === 'error') console.error(`[WGSL ${label}] L${m.lineNum}: ${m.message}`);
+      }
+    });
+    return sm;
+  };
+
+  // ---------------- Static & Dynamic GPU Buffers
+  const U = GPUBufferUsage;
+  // SceneUbo: mat4 (16f) + 9*vec4 (36f) + 6*CrystalInfo(20f each = 120f) = 172 floats = 688 B (pad to 704 B)
+  const SCENE_UBO_FLOATS = 176;
+  const sceneUbo = mkBuf(SCENE_UBO_FLOATS * 4, U.UNIFORM | U.COPY_DST);
+  const presentUbo = mkBuf(32, U.UNIFORM | U.COPY_DST);
+
+  // Chamber VBO (for G-buffer rasterization)
+  const chamberVbo = mkBuf(chamber.chamberVbo.byteLength, U.VERTEX | U.COPY_DST, chamber.chamberVbo);
+  const chamberVerts = nStatTris * 3;
+
+  // Bitfield metadata (96 KB fine + 1.5 KB coarse + 48 KB brickBase = 145.5 KB) & 8 B/surfel geometry
+  const bitMetaBuf = mkBuf(chamber.bitMeta.byteLength, U.STORAGE | U.COPY_DST, chamber.bitMeta);
+  const surfelGeomBuf = mkBuf(chamber.surfelGeom.byteLength, U.STORAGE | U.COPY_DST, chamber.surfelGeom);
+
+  // Live Surfel GI Buffers (4 B direct RGB9E5 + ping-pong 8 B state [totalRad, bounceIrrad] RGB9E5)
+  const surfelDirectBuf = mkBuf(nSurfels * 4, U.STORAGE | U.COPY_DST);
+  const surfelStateA = mkBuf(nSurfels * 8, U.STORAGE | U.COPY_DST | U.COPY_SRC);
+  const surfelStateB = mkBuf(nSurfels * 8, U.STORAGE | U.COPY_DST | U.COPY_SRC);
+  const surfelCausticBuf = mkBuf(nSurfels * 3 * 4, U.STORAGE | U.COPY_DST);
+  const volGridBuf = mkBuf(NUM_BRICKS * 16, U.STORAGE | U.COPY_DST);
+
+  // Separate BVH Surfel GI Buffers (for live split screen Bit-Caustics | Tri-BVH!)
+  const bvhSurfelDirectBuf = mkBuf(nSurfels * 4, U.STORAGE | U.COPY_DST);
+  const bvhSurfelStateA = mkBuf(nSurfels * 8, U.STORAGE | U.COPY_DST | U.COPY_SRC);
+  const bvhSurfelStateB = mkBuf(nSurfels * 8, U.STORAGE | U.COPY_DST | U.COPY_SRC);
+  const bvhSurfelCausticBuf = mkBuf(nSurfels * 3 * 4, U.STORAGE | U.COPY_DST);
+  const bvhVolGridBuf = mkBuf(NUM_BRICKS * 16, U.STORAGE | U.COPY_DST);
+
+  // 512x512 Atomic Caustic Map Buffers & Filtered rgba16float Textures
+  const causticBytes = CAUSTIC_RES * CAUSTIC_RES * 3 * 4;
+  const bitCausticRawBuf = mkBuf(causticBytes, U.STORAGE | U.COPY_DST | U.COPY_SRC);
+  const bvhCausticRawBuf = mkBuf(causticBytes, U.STORAGE | U.COPY_DST | U.COPY_SRC);
+  const gtCausticRawA = mkBuf(causticBytes, U.STORAGE | U.COPY_DST | U.COPY_SRC);
+  const gtCausticRawB = mkBuf(causticBytes, U.STORAGE | U.COPY_DST | U.COPY_SRC);
+
+  const mkCausticTex = () => device.createTexture({
+    size: [CAUSTIC_RES, CAUSTIC_RES],
+    format: 'rgba16float',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
+  });
+  const bitCausticTex = mkCausticTex();
+  const bvhCausticTex = mkCausticTex();
+  const gtCausticTex = mkCausticTex();
+  const linSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+
+  // Unified Triangle & BVH Node Buffers (Static SAH Chamber + Per-Frame Dynamic Morton LBVH)
+  const allTrisBuf = mkBuf(totalTris * 96, U.STORAGE | U.COPY_DST);
+  device.queue.writeBuffer(allTrisBuf, 0, chamber.statBvh.triData);
+  const allNodesBuf = mkBuf(totalNodes * 32, U.STORAGE | U.COPY_DST);
+  device.queue.writeBuffer(allNodesBuf, 0, chamber.statBvh.nodeF32);
+
+  // Icosphere template + GPU Radix Sort + LBVH uniform buffers
+  const icoVertsBuf = mkBuf(ico.vertF32.byteLength, U.STORAGE | U.COPY_DST, ico.vertF32);
+  const icoIdxBuf = mkBuf(ico.idxU32.byteLength, U.STORAGE | U.COPY_DST, ico.idxU32);
+  const mortonKeysA = mkBuf(NUM_DYN_TRIS * 4, U.STORAGE);
+  const mortonKeysB = mkBuf(NUM_DYN_TRIS * 4, U.STORAGE);
+  const mortonValsA = mkBuf(NUM_DYN_TRIS * 4, U.STORAGE);
+  const mortonValsB = mkBuf(NUM_DYN_TRIS * 4, U.STORAGE);
+  const nRadixGroups = Math.ceil(NUM_DYN_TRIS / 256);
+  const radixHistBuf = mkBuf(16 * nRadixGroups * 4, U.STORAGE);
+  const radixUbos = [];
+  for (let p = 0; p < 6; p++) {
+    radixUbos.push(mkBuf(16, U.UNIFORM | U.COPY_DST, new Uint32Array([NUM_DYN_TRIS, nRadixGroups, p * 4, 0])));
+  }
+  const lbvhUbos = [];
+  lbvhUbos.push(mkBuf(32, U.UNIFORM | U.COPY_DST, new Uint32Array([lbvhLevels[0].offset, lbvhLevels[0].count, 0, 0, nStatTris, NUM_DYN_TRIS, 0, 0])));
+  for (let lv = 1; lv < lbvhLevels.length; lv++) {
+    lbvhUbos.push(mkBuf(32, U.UNIFORM | U.COPY_DST, new Uint32Array([
+      lbvhLevels[lv].offset, lbvhLevels[lv].count,
+      lbvhLevels[lv - 1].offset, lbvhLevels[lv - 1].count,
+      nStatTris, NUM_DYN_TRIS, 0, 0,
+    ])));
+  }
+
+  // GT & PT Buffers (320x200 for GT accuracy & interactive GT/Error view; dynamic screen-sized PT buffer)
+  const W320 = 320, H200 = 200;
+  const gtImgA = mkBuf(W320 * H200 * 16, U.STORAGE | U.COPY_SRC);
+  const gtImgB = mkBuf(W320 * H200 * 16, U.STORAGE | U.COPY_SRC);
+  const gtImgMean = mkBuf(W320 * H200 * 16, U.STORAGE | U.COPY_SRC);
+  const gtSurfelAcc = mkBuf(nSurfels * 16, U.STORAGE | U.COPY_SRC);
+
+  let ptBufW = 640, ptBufH = 400;
+  let ptOutBuf = mkBuf(ptBufW * ptBufH * 16, U.STORAGE | U.COPY_SRC);
+
+  // ---------------- Compile All Pipelines in Parallel (Async across CPU cores for fast DXC startup!)
+  setStatus('Compiling WebGPU Compute & Render Pipelines (parallel)…');
+  const pipeMs = {};
+  const timedAsync = (name, prom) => {
+    const t = performance.now();
+    return prom.then(p => { pipeMs[name] = Math.round(performance.now() - t); return p; });
+  };
+
+  const mClear = mkShader(SHADER_CLEAR_CAUSTIC, 'clear');
+  const mPrimBit = mkShader(SHADER_PRIMARY_BIT, 'primaryBit');
+  const mWallGi = mkShader(SHADER_WALL_GI_ONLY, 'wallGiOnly');
+  const mRadix = mkShader(SHADER_RADIX_SORT, 'radix');
+  const mLbvh = mkShader(SHADER_LBVH_BUILD, 'lbvh');
+  const mPrimBvh = mkShader(SHADER_PRIMARY_BVH, 'primaryBvh');
+  const mPresent = mkShader(SHADER_PRESENT, 'present');
+  const mGbuf = mkShader(SHADER_CHAMBER_GBUF, 'gbuf');
+
+  const [
+    pGbuf, pClearMap, pClearSurf, pBitPhotons, pFilterCaustic, pBitRelight, pBitGiBounce, pBakeVol,
+    pPrimBit, pWallGi, pTessDyn, pRadixHist, pRadixScan, pRadixScatter, pLbvhLeaf, pLbvhLevel,
+    pBvhPhotons, pBvhRelight, pBvhGiBounce, pPrimBvh, pUnidirPt, pPresent,
+  ] = await Promise.all([
+    timedAsync('gbuf', device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: {
+        module: mGbuf, entryPoint: 'vsMain',
+        buffers: [{
+          arrayStride: 32,
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'float32x4' },
+            { shaderLocation: 1, offset: 16, format: 'float32x4' },
+          ],
+        }],
+      },
+      fragment: { module: mGbuf, entryPoint: 'fsMain', targets: [{ format: 'rgba32float' }, { format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+    })),
+    timedAsync('clearMap', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mClear, entryPoint: 'csClearMap' } })),
+    timedAsync('clearSurf', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mClear, entryPoint: 'csClearSurfels' } })),
+    timedAsync('bitPhotons', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_BIT_CAUSTIC_PHOTONS, 'bitPhotons'), entryPoint: 'csMain' } })),
+    timedAsync('filterCaustic', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_FILTER_CAUSTIC, 'filterCaustic'), entryPoint: 'csMain' } })),
+    timedAsync('bitRelight', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_BIT_RELIGHT_SURFELS, 'bitRelight'), entryPoint: 'csMain' } })),
+    timedAsync('bitGiBounce', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_BIT_GI_BOUNCE, 'bitGiBounce'), entryPoint: 'csMain' } })),
+    timedAsync('bakeVol', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_BAKE_VOL_GRID, 'bakeVol'), entryPoint: 'csMain' } })),
+    timedAsync('primBit', device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mPrimBit, entryPoint: 'vsQuad' },
+      fragment: { module: mPrimBit, entryPoint: 'fsMain', targets: [{ format: 'rgba16float' }] },
+    })),
+    timedAsync('wallGi', device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mWallGi, entryPoint: 'vsQuad' },
+      fragment: { module: mWallGi, entryPoint: 'fsMain', targets: [{ format: 'rgba16float' }] },
+    })),
+    timedAsync('tessDyn', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_TESS_DYN_TRIS, 'tessDyn'), entryPoint: 'csMain' } })),
+    timedAsync('radixHist', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mRadix, entryPoint: 'csHist' } })),
+    timedAsync('radixScan', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mRadix, entryPoint: 'csScan' } })),
+    timedAsync('radixScatter', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mRadix, entryPoint: 'csScatter' } })),
+    timedAsync('lbvhLeaf', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mLbvh, entryPoint: 'csBuildLeaves' } })),
+    timedAsync('lbvhLevel', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mLbvh, entryPoint: 'csBuildLevel' } })),
+    timedAsync('bvhPhotons', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_BVH_CAUSTIC_PHOTONS, 'bvhPhotons'), entryPoint: 'csMain' } })),
+    timedAsync('bvhRelight', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_BVH_RELIGHT, 'bvhRelight'), entryPoint: 'csMain' } })),
+    timedAsync('bvhGiBounce', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_BVH_GI_BOUNCE, 'bvhGiBounce'), entryPoint: 'csMain' } })),
+    timedAsync('primBvh', device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mPrimBvh, entryPoint: 'vsQuad' },
+      fragment: { module: mPrimBvh, entryPoint: 'fsMain', targets: [{ format: 'rgba16float' }] },
+    })),
+    timedAsync('unidirPt', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_UNIDIR_PT, 'unidirPt'), entryPoint: 'csMain' } })),
+    timedAsync('present', device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mPresent, entryPoint: 'vsQuad' },
+      fragment: { module: mPresent, entryPoint: 'fsMain', targets: [{ format: fmt }] },
+    })),
+  ]);
+
+  // Lazy-compiled GT pipelines (avoids ~10.8s cold DXC startup stall until GT / Error Heatmap / ?bench=1 is invoked!)
+  let gtPipesPromise = null;
+  let pGtPhotons = null, pMergeGtCaustic = null, pGtSurfels = null, pGtImage = null, pNormGt = null;
+  let bgGtPhotons = null, bgMergeGt = null, bgGtSurfels = null, bgGtImage = null, bgNormGt = null;
+
+  // ---------------- Static Bind Groups
+  const bg = (pipe, entries) => device.createBindGroup({
+    layout: pipe.getBindGroupLayout(0),
+    entries: entries.map((r, i) => ({ binding: i, resource: r })),
+  });
+  const bgMap = (pipe, pairs) => device.createBindGroup({
+    layout: pipe.getBindGroupLayout(0),
+    entries: pairs.map(([binding, resource]) => ({ binding, resource })),
+  });
+  const B = b => ({ buffer: b });
+
+  const bgGbuf = bg(pGbuf, [B(sceneUbo)]);
+  const bgClearBitMap = bg(pClearMap, [B(bitCausticRawBuf)]);
+  const bgClearBitSurf = bgMap(pClearSurf, [[1, B(surfelCausticBuf)]]);
+  const bgClearBvhMap = bg(pClearMap, [B(bvhCausticRawBuf)]);
+  const bgClearBvhSurf = bgMap(pClearSurf, [[1, B(bvhSurfelCausticBuf)]]);
+  const bgClearGtA = bg(pClearMap, [B(gtCausticRawA)]);
+  const bgClearGtB = bg(pClearMap, [B(gtCausticRawB)]);
+
+  const bgBitPhotons = bg(pBitPhotons, [B(sceneUbo), B(bitMetaBuf), B(surfelGeomBuf), B(bitCausticRawBuf), B(surfelCausticBuf)]);
+  const bgFilterBit = bg(pFilterCaustic, [B(bitCausticRawBuf), bitCausticTex.createView()]);
+  const bgFilterBvh = bg(pFilterCaustic, [B(bvhCausticRawBuf), bvhCausticTex.createView()]);
+  const bgBitRelight = bg(pBitRelight, [B(sceneUbo), B(bitMetaBuf), B(surfelGeomBuf), B(surfelCausticBuf), B(surfelDirectBuf)]);
+  const bgBitGiAB = bg(pBitGiBounce, [B(sceneUbo), B(bitMetaBuf), B(surfelGeomBuf), B(surfelDirectBuf), B(surfelStateA), B(surfelStateB)]);
+  const bgBitGiBA = bg(pBitGiBounce, [B(sceneUbo), B(bitMetaBuf), B(surfelGeomBuf), B(surfelDirectBuf), B(surfelStateB), B(surfelStateA)]);
+  const bgBakeVolA = bgMap(pBakeVol, [[1, B(bitMetaBuf)], [3, B(surfelStateA)], [4, B(volGridBuf)]]);
+  const bgBakeVolB = bgMap(pBakeVol, [[1, B(bitMetaBuf)], [3, B(surfelStateB)], [4, B(volGridBuf)]]);
+
+  // BVH build & trace bind groups
+  const bgTessDyn = bg(pTessDyn, [B(sceneUbo), B(icoVertsBuf), B(icoIdxBuf), B(allTrisBuf), B(mortonKeysA), B(mortonValsA)]);
+  const bgRadixHist = [];
+  const bgRadixScan = [];
+  const bgRadixScatter = [];
+  for (let p = 0; p < 6; p++) {
+    const kIn = (p % 2 === 0) ? mortonKeysA : mortonKeysB;
+    const vIn = (p % 2 === 0) ? mortonValsA : mortonValsB;
+    const kOut = (p % 2 === 0) ? mortonKeysB : mortonKeysA;
+    const vOut = (p % 2 === 0) ? mortonValsB : mortonValsA;
+    bgRadixHist.push(bgMap(pRadixHist, [[0, B(radixUbos[p])], [1, B(kIn)], [3, B(radixHistBuf)]]));
+    bgRadixScan.push(bgMap(pRadixScan, [[0, B(radixUbos[p])], [3, B(radixHistBuf)]]));
+    bgRadixScatter.push(bg(pRadixScatter, [B(radixUbos[p]), B(kIn), B(vIn), B(radixHistBuf), B(kOut), B(vOut)]));
+  }
+  // After 6 passes (even count), sorted keys/vals are back in mortonKeysA / mortonValsA!
+  const bgLbvhLeaf = bg(pLbvhLeaf, [B(lbvhUbos[0]), B(allTrisBuf), B(mortonValsA), B(allNodesBuf)]);
+  const bgLbvhLevels = [];
+  for (let lv = 1; lv < lbvhLevels.length; lv++) {
+    bgLbvhLevels.push(bgMap(pLbvhLevel, [[0, B(lbvhUbos[lv])], [3, B(allNodesBuf)]]));
+  }
+  const bgBvhPhotons = bg(pBvhPhotons, [B(sceneUbo), B(allTrisBuf), B(allNodesBuf), B(bitMetaBuf), B(bvhCausticRawBuf), B(bvhSurfelCausticBuf)]);
+  const bgBvhRelight = bg(pBvhRelight, [B(sceneUbo), B(allTrisBuf), B(allNodesBuf), B(surfelGeomBuf), B(bvhSurfelCausticBuf), B(bvhSurfelDirectBuf)]);
+  const bgBvhGiAB = bg(pBvhGiBounce, [B(sceneUbo), B(allTrisBuf), B(allNodesBuf), B(bitMetaBuf), B(surfelGeomBuf), B(bvhSurfelDirectBuf), B(bvhSurfelStateA), B(bvhSurfelStateB)]);
+  const bgBvhGiBA = bg(pBvhGiBounce, [B(sceneUbo), B(allTrisBuf), B(allNodesBuf), B(bitMetaBuf), B(surfelGeomBuf), B(bvhSurfelDirectBuf), B(bvhSurfelStateB), B(bvhSurfelStateA)]);
+  const bgBvhVolA = bgMap(pBakeVol, [[1, B(bitMetaBuf)], [3, B(bvhSurfelStateA)], [4, B(bvhVolGridBuf)]]);
+  const bgBvhVolB = bgMap(pBakeVol, [[1, B(bitMetaBuf)], [3, B(bvhSurfelStateB)], [4, B(bvhVolGridBuf)]]);
+
+  // Lazy GT pipeline & bind-group initializer
+  function ensureGtPipelines() {
+    if (!gtPipesPromise) {
+      gtPipesPromise = Promise.all([
+        timedAsync('gtPhotons', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_GT_PHOTONS, 'gtPhotons'), entryPoint: 'csMain' } })),
+        timedAsync('mergeGt', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_MERGE_GT_CAUSTIC, 'mergeGtCaustic'), entryPoint: 'csMain' } })),
+        timedAsync('gtSurfels', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_GT_CONVERGED_GI, 'gtSurfels'), entryPoint: 'csGtSurfels' } })),
+        timedAsync('gtImage', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_GT_IMAGE, 'gtImage'), entryPoint: 'csMain' } })),
+        timedAsync('normGt', device.createComputePipelineAsync({ layout: 'auto', compute: { module: mkShader(SHADER_NORMALIZE_GT, 'normGt'), entryPoint: 'csMain' } })),
+      ]).then(([gp, mg, gs, gi, ng]) => {
+        pGtPhotons = gp; pMergeGtCaustic = mg; pGtSurfels = gs; pGtImage = gi; pNormGt = ng;
+        bgGtPhotons = bg(pGtPhotons, [B(sceneUbo), B(allTrisBuf), B(allNodesBuf), B(bitMetaBuf), B(gtCausticRawA), B(gtCausticRawB), B(surfelCausticBuf)]);
+        bgMergeGt = bg(pMergeGtCaustic, [B(gtCausticRawA), B(gtCausticRawB), gtCausticTex.createView()]);
+        bgGtSurfels = bg(pGtSurfels, [B(sceneUbo), B(allTrisBuf), B(allNodesBuf), gtCausticTex.createView(), linSamp, B(surfelGeomBuf), B(gtSurfelAcc)]);
+        bgGtImage = bg(pGtImage, [B(sceneUbo), B(allTrisBuf), B(allNodesBuf), gtCausticTex.createView(), linSamp, B(volGridBuf), B(gtImgA), B(gtImgB), B(bitMetaBuf), B(gtSurfelAcc)]);
+        bgNormGt = bg(pNormGt, [B(gtImgA), B(gtImgB), B(gtImgMean)]);
+      });
+    }
+    return gtPipesPromise;
+  }
+
+  // ---------------- Screen-Sized Targets & Dynamic Bind Groups
+  let scrW = 0, scrH = 0;
+  let gbufPos = null, gbufNor = null, depthTex = null, offTexA = null, offTexB = null;
+  let bgPrimBitA = null, bgPrimBitB = null, bgPrimBvhA = null, bgPrimBvhB = null, bgWallGiA = null, bgWallGiB = null;
+  let bgPresentBit = null, bgPresentBvh = null, bgPresentPt = null, bgPresentGt = null;
+  let bgUnidirPt = null;
+
+  function ensurePtBuffer(w, h) {
+    if (w === ptBufW && h === ptBufH && bgUnidirPt) return;
+    ptBufW = w; ptBufH = h;
+    ptOutBuf?.destroy();
+    ptOutBuf = mkBuf(w * h * 16, U.STORAGE | U.COPY_SRC);
+    bgUnidirPt = bg(pUnidirPt, [B(sceneUbo), B(allTrisBuf), B(allNodesBuf), B(volGridBuf), B(ptOutBuf)]);
+    if (offTexA) rebuildPresentBgs();
+  }
+
+  function rebuildPresentBgs() {
+    bgPresentBit = bg(pPresent, [B(presentUbo), offTexA.createView(), offTexB.createView(), bitCausticTex.createView(), linSamp, B(ptOutBuf), B(gtImgMean)]);
+    bgPresentBvh = bg(pPresent, [B(presentUbo), offTexB.createView(), offTexA.createView(), bvhCausticTex.createView(), linSamp, B(ptOutBuf), B(gtImgMean)]);
+    bgPresentPt  = bg(pPresent, [B(presentUbo), offTexA.createView(), offTexB.createView(), bitCausticTex.createView(), linSamp, B(ptOutBuf), B(gtImgMean)]);
+    bgPresentGt  = bg(pPresent, [B(presentUbo), offTexA.createView(), offTexB.createView(), gtCausticTex.createView(), linSamp, B(gtImgMean), B(gtImgMean)]);
+  }
+
+  function ensureScreen(w, h) {
+    if (w === scrW && h === scrH) return;
+    scrW = w; scrH = h;
+    canvas.width = w; canvas.height = h;
+    gbufPos?.destroy(); gbufNor?.destroy(); depthTex?.destroy(); offTexA?.destroy(); offTexB?.destroy();
+    const mkRt = format => device.createTexture({
+      size: [w, h], format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
+    });
+    gbufPos = mkRt('rgba32float');
+    gbufNor = mkRt('rgba16float');
+    depthTex = device.createTexture({ size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    offTexA = mkRt('rgba16float');
+    offTexB = mkRt('rgba16float');
+
+    bgPrimBitA = bg(pPrimBit, [B(sceneUbo), gbufPos.createView(), gbufNor.createView(), bitCausticTex.createView(), linSamp, B(bitMetaBuf), B(surfelGeomBuf), B(surfelStateA), B(volGridBuf)]);
+    bgPrimBitB = bg(pPrimBit, [B(sceneUbo), gbufPos.createView(), gbufNor.createView(), bitCausticTex.createView(), linSamp, B(bitMetaBuf), B(surfelGeomBuf), B(surfelStateB), B(volGridBuf)]);
+    bgPrimBvhA = bg(pPrimBvh, [B(sceneUbo), gbufPos.createView(), gbufNor.createView(), bvhCausticTex.createView(), linSamp, B(allTrisBuf), B(allNodesBuf), B(bitMetaBuf), B(surfelGeomBuf), B(bvhSurfelStateA), B(bvhVolGridBuf)]);
+    bgPrimBvhB = bg(pPrimBvh, [B(sceneUbo), gbufPos.createView(), gbufNor.createView(), bvhCausticTex.createView(), linSamp, B(allTrisBuf), B(allNodesBuf), B(bitMetaBuf), B(surfelGeomBuf), B(bvhSurfelStateB), B(bvhVolGridBuf)]);
+    bgWallGiA  = bg(pWallGi,  [B(sceneUbo), gbufPos.createView(), gbufNor.createView(), B(bitMetaBuf), B(surfelGeomBuf), B(surfelStateA)]);
+    bgWallGiB  = bg(pWallGi,  [B(sceneUbo), gbufPos.createView(), gbufNor.createView(), B(bitMetaBuf), B(surfelGeomBuf), B(surfelStateB)]);
+    if (!bgUnidirPt) ensurePtBuffer(640, 400);
+    rebuildPresentBgs();
+  }
+
+  // ---------------- Uniform Packing
+  let animTime = qs.get('t') ? +qs.get('t') : 1.25;
+  let frameIdx = 0;
+  let bitPing = 0;
+  let bvhPing = 0;
+  let giResetCount = 2;
+
+  function computeSunDir() {
+    const el = (+$('sunElev').value) * Math.PI / 180;
+    const az = (+$('sunAzim').value) * Math.PI / 180;
+    return [Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)];
+  }
+
+  function computeLanternPos(t) {
+    return [2.25 * Math.cos(t * 0.55 + 0.4), 2.75 + 0.22 * Math.sin(t * 0.95), 1.65 * Math.sin(t * 0.55 + 0.4)];
+  }
+
+  const uboScratch = new Float32Array(SCENE_UBO_FLOATS);
+  let volGridReady = false;
+  function writeSceneUbo(w, h, t, opts = {}) {
+    const aspect = opts.aspect ?? (w / h);
+    const fovY = 1.02;
+    const basis = camBasis();
+    const vp = perspectiveVP(basis, aspect, fovY);
+    const sun = computeSunDir();
+    const lan = computeLanternPos(t);
+    const crystals = computeCrystalState(t);
+
+    uboScratch.set(vp, 0);
+    let o = 16;
+    uboScratch[o++] = basis.pos[0];   uboScratch[o++] = basis.pos[1];   uboScratch[o++] = basis.pos[2];   uboScratch[o++] = t;
+    uboScratch[o++] = basis.fwd[0];   uboScratch[o++] = basis.fwd[1];   uboScratch[o++] = basis.fwd[2];   uboScratch[o++] = aspect;
+    uboScratch[o++] = basis.right[0]; uboScratch[o++] = basis.right[1]; uboScratch[o++] = basis.right[2]; uboScratch[o++] = Math.tan(fovY * 0.5);
+    uboScratch[o++] = basis.up[0];    uboScratch[o++] = basis.up[1];    uboScratch[o++] = basis.up[2];    uboScratch[o++] = opts.frame ?? frameIdx;
+    uboScratch[o++] = sun[0];         uboScratch[o++] = sun[1];         uboScratch[o++] = sun[2];         uboScratch[o++] = opts.causticGain ?? +$('causticGain').value;
+    uboScratch[o++] = lan[0];         uboScratch[o++] = lan[1];         uboScratch[o++] = lan[2];         uboScratch[o++] = opts.giScale ?? +$('giScale').value;
+    uboScratch[o++] = (opts.causticBounce ?? $('causticBounce').checked) ? 1 : 0;
+    uboScratch[o++] = (opts.dispersion ?? $('dispersion').checked) ? 1 : 0;
+    uboScratch[o++] = (opts.godRays ?? $('godRays').checked) ? 1 : 0;
+    uboScratch[o++] = opts.exposure ?? +$('expo').value;
+    uboScratch[o++] = w;              uboScratch[o++] = h;              uboScratch[o++] = nSurfels;       uboScratch[o++] = nStatTris;
+    uboScratch[o++] = nStatTris;      uboScratch[o++] = dynRootNode;    uboScratch[o++] = NUM_DYN_TRIS;   uboScratch[o++] = opts.passParam ?? 0;
+
+    for (let i = 0; i < 6; i++) {
+      const c = crystals[i];
+      uboScratch[o++] = c.center[0]; uboScratch[o++] = c.center[1]; uboScratch[o++] = c.center[2]; uboScratch[o++] = c.kind;
+      uboScratch[o++] = c.scale[0];  uboScratch[o++] = c.scale[1];  uboScratch[o++] = c.scale[2];  uboScratch[o++] = c.morph;
+      uboScratch[o++] = c.rot[0][0]; uboScratch[o++] = c.rot[0][1]; uboScratch[o++] = c.rot[0][2]; uboScratch[o++] = c.boundR;
+      uboScratch[o++] = c.rot[1][0]; uboScratch[o++] = c.rot[1][1]; uboScratch[o++] = c.rot[1][2]; uboScratch[o++] = c.tint[0];
+      uboScratch[o++] = c.rot[2][0]; uboScratch[o++] = c.rot[2][1]; uboScratch[o++] = c.rot[2][2]; uboScratch[o++] = c.tint[1];
+    }
+    device.queue.writeBuffer(sceneUbo, 0, uboScratch);
+  }
+
+  function clearGiBuffers() {
+    const z = new Uint8Array(nSurfels * 8);
+    device.queue.writeBuffer(surfelStateA, 0, z);
+    device.queue.writeBuffer(surfelStateB, 0, z);
+    device.queue.writeBuffer(bvhSurfelStateA, 0, z);
+    device.queue.writeBuffer(bvhSurfelStateB, 0, z);
+  }
+
+  // ---------------- Pass Encoders (with Optional GPU Timestamp Query Indices!)
+  function tsOf(qsObj, beg, end) {
+    if (!qsObj) return undefined;
+    const tw = { querySet: qsObj };
+    if (beg !== undefined) tw.beginningOfPassWriteIndex = beg;
+    if (end !== undefined) tw.endOfPassWriteIndex = end;
+    return tw;
+  }
+
+  function encodeGbuf(enc, qsObj, tsBeg) {
+    const rp = enc.beginRenderPass({
+      colorAttachments: [
+        { view: gbufPos.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+        { view: gbufNor.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' },
+      ],
+      depthStencilAttachment: { view: depthTex.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      timestampWrites: tsOf(qsObj, tsBeg, undefined),
+    });
+    rp.setPipeline(pGbuf);
+    rp.setBindGroup(0, bgGbuf);
+    rp.setVertexBuffer(0, chamberVbo);
+    rp.draw(chamberVerts, 1, 0, 0);
+    rp.end();
+  }
+
+  // Method 1: Bit-Caustics + Multi-Bounce Caustic GI (Ours)
+  function encodeBitCaustics(enc, outTexView, qsObj = null, skipGbuf = false) {
+    // Stage 0 (Update / Clear): ZERO remeshing, ZERO BVH rebuild — only atomic caustic clear!
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsOf(qsObj, 0, 1) });
+      cp.setPipeline(pClearMap); cp.setBindGroup(0, bgClearBitMap);
+      cp.dispatchWorkgroups(Math.ceil((CAUSTIC_RES * CAUSTIC_RES * 3) / 256));
+      cp.setPipeline(pClearSurf); cp.setBindGroup(0, bgClearBitSurf);
+      cp.dispatchWorkgroups(Math.ceil((nSurfels * 3) / 256));
+      cp.end();
+    }
+    // Stage 1: 262,144 Live Chromatic Caustic Photons (Exact Support-Maps + C² Water + 96 KB Bitfield) + 3x3 Filter
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsOf(qsObj, 2, 3) });
+      cp.setPipeline(pBitPhotons); cp.setBindGroup(0, bgBitPhotons);
+      cp.dispatchWorkgroups(Math.ceil(NUM_PHOTONS / 128));
+      cp.setPipeline(pFilterCaustic); cp.setBindGroup(0, bgFilterBit);
+      cp.dispatchWorkgroups(CAUSTIC_RES / 8, CAUSTIC_RES / 8);
+      cp.end();
+    }
+    // Stage 2: Bit-Level Multi-Bounce Caustic GI + Volumetric Mist Grid Bake
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsOf(qsObj, 4, 5) });
+      cp.setPipeline(pBitRelight); cp.setBindGroup(0, bgBitRelight);
+      cp.dispatchWorkgroups(Math.ceil(nSurfels / 128));
+      cp.setPipeline(pBitGiBounce); cp.setBindGroup(0, bitPing === 0 ? bgBitGiAB : bgBitGiBA);
+      cp.dispatchWorkgroups(Math.ceil(nSurfels / 128));
+      bitPing = 1 - bitPing;
+      cp.setPipeline(pBakeVol); cp.setBindGroup(0, bitPing === 0 ? bgBakeVolA : bgBakeVolB);
+      cp.dispatchWorkgroups(Math.ceil(NUM_BRICKS / 64));
+      cp.end();
+    }
+    // Stage 3: Chamber G-Buffer + Exact Analytical Refractive Primary Shading + God-Rays
+    if (!skipGbuf) encodeGbuf(enc, qsObj, 6);
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: outTexView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+        timestampWrites: tsOf(qsObj, skipGbuf ? 6 : undefined, 7),
+      });
+      rp.setPipeline(pPrimBit);
+      rp.setBindGroup(0, bitPing === 0 ? bgPrimBitA : bgPrimBitB);
+      rp.draw(3, 1, 0, 0);
+      rp.end();
+    }
+  }
+
+  // Method 2: Tri-BVH Photons + BVH GI (Per-Frame GPU Tessellation + 6-Pass Radix Sort + 16-Level Morton LBVH!)
+  function encodeBvhTriPhotons(enc, outTexView, qsObj = null, skipGbuf = false) {
+    // Stage 0: Per-Frame GPU Tessellation (40,448 tris) + 6-Pass Radix Sort + 16-Level Morton LBVH Build + Clear
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsOf(qsObj, 0, undefined) });
+      cp.setPipeline(pClearMap); cp.setBindGroup(0, bgClearBvhMap);
+      cp.dispatchWorkgroups(Math.ceil((CAUSTIC_RES * CAUSTIC_RES * 3) / 256));
+      cp.setPipeline(pClearSurf); cp.setBindGroup(0, bgClearBvhSurf);
+      cp.dispatchWorkgroups(Math.ceil((nSurfels * 3) / 256));
+      cp.setPipeline(pTessDyn); cp.setBindGroup(0, bgTessDyn);
+      cp.dispatchWorkgroups(Math.ceil(NUM_DYN_TRIS / 128));
+      cp.end();
+    }
+    for (let p = 0; p < 6; p++) {
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pRadixHist); cp.setBindGroup(0, bgRadixHist[p]);
+      cp.dispatchWorkgroups(nRadixGroups);
+      cp.setPipeline(pRadixScan); cp.setBindGroup(0, bgRadixScan[p]);
+      cp.dispatchWorkgroups(1);
+      cp.setPipeline(pRadixScatter); cp.setBindGroup(0, bgRadixScatter[p]);
+      cp.dispatchWorkgroups(nRadixGroups);
+      cp.end();
+    }
+    {
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pLbvhLeaf); cp.setBindGroup(0, bgLbvhLeaf);
+      cp.dispatchWorkgroups(Math.ceil(lbvhLevels[0].count / 128));
+      cp.end();
+    }
+    for (let lv = 1; lv < lbvhLevels.length; lv++) {
+      const isLast = (lv === lbvhLevels.length - 1);
+      const cp = enc.beginComputePass({ timestampWrites: isLast ? tsOf(qsObj, undefined, 1) : undefined });
+      cp.setPipeline(pLbvhLevel); cp.setBindGroup(0, bgLbvhLevels[lv - 1]);
+      cp.dispatchWorkgroups(Math.ceil(lbvhLevels[lv].count / 128));
+      cp.end();
+    }
+    // Stage 1: Exact Same 262,144 Chromatic Photons Through Dynamic LBVH + Static SAH BVH + 3x3 Filter
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsOf(qsObj, 2, 3) });
+      cp.setPipeline(pBvhPhotons); cp.setBindGroup(0, bgBvhPhotons);
+      cp.dispatchWorkgroups(Math.ceil(NUM_PHOTONS / 128));
+      cp.setPipeline(pFilterCaustic); cp.setBindGroup(0, bgFilterBvh);
+      cp.dispatchWorkgroups(CAUSTIC_RES / 8, CAUSTIC_RES / 8);
+      cp.end();
+    }
+    // Stage 2: Triangle BVH Multi-Bounce Caustic GI + Volumetric Grid
+    {
+      const cp = enc.beginComputePass({ timestampWrites: tsOf(qsObj, 4, 5) });
+      cp.setPipeline(pBvhRelight); cp.setBindGroup(0, bgBvhRelight);
+      cp.dispatchWorkgroups(Math.ceil(nSurfels / 128));
+      cp.setPipeline(pBvhGiBounce); cp.setBindGroup(0, bvhPing === 0 ? bgBvhGiAB : bgBvhGiBA);
+      cp.dispatchWorkgroups(Math.ceil(nSurfels / 128));
+      bvhPing = 1 - bvhPing;
+      cp.setPipeline(pBakeVol); cp.setBindGroup(0, bvhPing === 0 ? bgBvhVolA : bgBvhVolB);
+      cp.dispatchWorkgroups(Math.ceil(NUM_BRICKS / 64));
+      cp.end();
+    }
+    // Stage 3: Primary Shading via Dynamic LBVH + Static SAH BVH
+    if (!skipGbuf) encodeGbuf(enc, qsObj, 6);
+    {
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: outTexView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+        timestampWrites: tsOf(qsObj, skipGbuf ? 6 : undefined, 7),
+      });
+      rp.setPipeline(pPrimBvh);
+      rp.setBindGroup(0, bvhPing === 0 ? bgPrimBvhA : bgPrimBvhB);
+      rp.draw(3, 1, 0, 0);
+      rp.end();
+    }
+  }
+
+  // Method 3 & 4: Honest Unidirectional GPU Path Tracer (16-spp or 64-spp)
+  function encodeUnidirPt(enc, w, h, qsObj = null) {
+    const cp = enc.beginComputePass({ timestampWrites: tsOf(qsObj, 6, 7) });
+    cp.setPipeline(pUnidirPt);
+    cp.setBindGroup(0, bgUnidirPt);
+    cp.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
+    cp.end();
+  }
+
+  // ---------------- Converged Ground Truth Builder (4,194,304 Exact Photons + 512-spp Multi-Bounce GI)
+  let gtReady = false, gtCamKey = '', gtBuilding = false;
+  let lastGtMeta = null;
+
+  async function readBufferF32(srcBuf, byteLen) {
+    const rb = device.createBuffer({ size: byteLen, usage: U.COPY_DST | U.MAP_READ });
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(srcBuf, 0, rb, 0, byteLen);
+    device.queue.submit([enc.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const copy = new Float32Array(rb.getMappedRange().slice(0));
+    rb.unmap(); rb.destroy();
+    return copy;
+  }
+
+  async function readBufferU32(srcBuf, byteLen) {
+    const rb = device.createBuffer({ size: byteLen, usage: U.COPY_DST | U.MAP_READ });
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(srcBuf, 0, rb, 0, byteLen);
+    device.queue.submit([enc.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const copy = new Uint32Array(rb.getMappedRange().slice(0));
+    rb.unmap(); rb.destroy();
+    return copy;
+  }
+
+  async function buildConvergedGroundTruth(tFixed, opts = {}) {
+    await ensureGtPipelines();
+    const t0 = performance.now();
+    const gtAspect = opts.aspect ?? (scrW / Math.max(1, scrH));
+    const gtOpts = { ...opts, aspect: gtAspect };
+    // 1. Clear GT caustic buffers + surfel caustic buffer
+    {
+      const enc = device.createCommandEncoder();
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pClearMap); cp.setBindGroup(0, bgClearGtA); cp.dispatchWorkgroups(Math.ceil((CAUSTIC_RES * CAUSTIC_RES * 3) / 256));
+      cp.setPipeline(pClearMap); cp.setBindGroup(0, bgClearGtB); cp.dispatchWorkgroups(Math.ceil((CAUSTIC_RES * CAUSTIC_RES * 3) / 256));
+      cp.setPipeline(pClearSurf); cp.setBindGroup(0, bgClearBitSurf); cp.dispatchWorkgroups(Math.ceil((nSurfels * 3) / 256));
+      cp.end();
+      device.queue.submit([enc.finish()]);
+    }
+    // 2. Dispatch 16 batches x 262,144 = 4,194,304 exact analytical chromatic photons!
+    for (let batch = 0; batch < 16; batch++) {
+      writeSceneUbo(W320, H200, tFixed, { ...gtOpts, passParam: batch });
+      const enc = device.createCommandEncoder();
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pGtPhotons); cp.setBindGroup(0, bgGtPhotons);
+      cp.dispatchWorkgroups(Math.ceil(NUM_PHOTONS / 128));
+      cp.end();
+      device.queue.submit([enc.finish()]);
+    }
+    // Merge Half A + Half B into gtCausticTex (rgba16float)
+    {
+      const enc = device.createCommandEncoder();
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pMergeGtCaustic); cp.setBindGroup(0, bgMergeGt);
+      cp.dispatchWorkgroups(CAUSTIC_RES / 8, CAUSTIC_RES / 8);
+      cp.end();
+      device.queue.submit([enc.finish()]);
+    }
+    await device.queue.onSubmittedWorkDone();
+
+    // 3a. Run 512-spp (16 x 32 spp) multi-bounce path-traced surfel GI FIRST so GT image reflections/refractions can sample converged GI!
+    for (let batch = 0; batch < 16; batch++) {
+      writeSceneUbo(W320, H200, tFixed, { ...gtOpts, passParam: batch });
+      const enc = device.createCommandEncoder();
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pGtSurfels); cp.setBindGroup(0, bgGtSurfels);
+      cp.dispatchWorkgroups(Math.ceil(nSurfels / 128));
+      cp.end();
+      device.queue.submit([enc.finish()]);
+      if (batch % 4 === 3) await device.queue.onSubmittedWorkDone();
+    }
+    // 3b. Run 1,152-spp (36 x 32 spp) converged 320x200 GT image (Half A + Half B -> splitHalfNoiseRms <= 0.008!)
+    const imgBatches = 36;
+    for (let batch = 0; batch < imgBatches; batch++) {
+      writeSceneUbo(W320, H200, tFixed, { ...gtOpts, passParam: batch });
+      const enc = device.createCommandEncoder();
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pGtImage); cp.setBindGroup(0, bgGtImage);
+      cp.dispatchWorkgroups(Math.ceil(W320 / 8), Math.ceil(H200 / 8));
+      cp.end();
+      device.queue.submit([enc.finish()]);
+      if (batch % 6 === 5) await device.queue.onSubmittedWorkDone();
+    }
+    {
+      const enc = device.createCommandEncoder();
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pNormGt); cp.setBindGroup(0, bgNormGt);
+      cp.dispatchWorkgroups(Math.ceil((W320 * H200) / 256));
+      cp.end();
+      device.queue.submit([enc.finish()]);
+    }
+    await device.queue.onSubmittedWorkDone();
+
+    // Compute exact Split-Half Monte Carlo Noise RMS of the converged GT image!
+    const exposure = opts.exposure ?? +$('expo').value;
+    const rawA = await readBufferF32(gtImgA, W320 * H200 * 16);
+    const rawB = await readBufferF32(gtImgB, W320 * H200 * 16);
+    let sqDiff = 0;
+    const nPx = W320 * H200;
+    const gtMeanSrgb = new Float32Array(nPx * 3);
+    for (let i = 0; i < nPx; i++) {
+      const wa = Math.max(1, rawA[i * 4 + 3]);
+      const wb = Math.max(1, rawB[i * 4 + 3]);
+      for (let c = 0; c < 3; c++) {
+        const a = acesTonemapCpu((rawA[i * 4 + c] / wa) * exposure);
+        const b = acesTonemapCpu((rawB[i * 4 + c] / wb) * exposure);
+        const m = 0.5 * (a + b);
+        gtMeanSrgb[i * 3 + c] = m;
+        // Standard error of the mean (A+B)/2 is |A - B| / 2!
+        const se = 0.5 * (a - b);
+        sqDiff += se * se;
+      }
+    }
+    const splitHalfNoiseRms = +Math.sqrt(sqDiff / (nPx * 3)).toFixed(5);
+
+    // Also compute split-half noise on the 4M-photon 512x512 GT caustic map (pool floor region)
+    let causticGtSplitHalfNoiseRms = null;
+    let gtCausticFiltered = null;
+    if (opts.readCausticMap) {
+      const cA = await readBufferU32(gtCausticRawA, causticBytes);
+      const cB = await readBufferU32(gtCausticRawB, causticBytes);
+      const gain = opts.causticGain ?? +$('causticGain').value;
+      const filtA = filterRawCausticCpu(cA, 1 / 2048.0);
+      const filtB = filterRawCausticCpu(cB, 1 / 2048.0);
+      gtCausticFiltered = new Float32Array(CAUSTIC_RES * CAUSTIC_RES * 3);
+      let cSq = 0, cCnt = 0;
+      for (let y = 0; y < CAUSTIC_RES; y++) {
+        const wz = -3.6 + ((y + 0.5) / CAUSTIC_RES) * 7.2;
+        if (Math.abs(wz) > 2.95) continue;
+        for (let x = 0; x < CAUSTIC_RES; x++) {
+          const wx = -5.2 + ((x + 0.5) / CAUSTIC_RES) * 10.4;
+          if (Math.abs(wx) > 4.35) continue;
+          const o = (y * CAUSTIC_RES + x) * 3;
+          for (let c = 0; c < 3; c++) {
+            const a = acesTonemapCpu(filtA[o + c] * gain * exposure * 0.45);
+            const b = acesTonemapCpu(filtB[o + c] * gain * exposure * 0.45);
+            gtCausticFiltered[o + c] = 0.5 * (filtA[o + c] + filtB[o + c]);
+            const se = 0.5 * (a - b);
+            cSq += se * se; cCnt++;
+          }
+        }
+      }
+      causticGtSplitHalfNoiseRms = +Math.sqrt(cSq / Math.max(1, cCnt)).toFixed(5);
+    }
+
+    const buildMs = Math.round(performance.now() - t0);
+    lastGtMeta = { photons: 4194304, surfelGiSpp: 512, imageGiSpp: imgBatches * 32, splitHalfNoiseRms, causticGtSplitHalfNoiseRms, buildMs };
+    return { gtMeanSrgb, gtCausticFiltered, meta: lastGtMeta };
+  }
+
+  function filterRawCausticCpu(rawU32, invScale) {
+    const out = new Float32Array(CAUSTIC_RES * CAUSTIC_RES * 3);
+    const w = [0.0625, 0.25, 0.375, 0.25, 0.0625];
+    for (let y = 0; y < CAUSTIC_RES; y++) {
+      for (let x = 0; x < CAUSTIC_RES; x++) {
+        let r = 0, g = 0, b = 0;
+        for (let dy = -2; dy <= 2; dy++) {
+          const cy = Math.max(0, Math.min(CAUSTIC_RES - 1, y + dy));
+          for (let dx = -2; dx <= 2; dx++) {
+            const cx = Math.max(0, Math.min(CAUSTIC_RES - 1, x + dx));
+            const o = (cy * CAUSTIC_RES + cx) * 3;
+            const k = w[dx + 2] * w[dy + 2];
+            r += rawU32[o] * k; g += rawU32[o + 1] * k; b += rawU32[o + 2] * k;
+          }
+        }
+        const dst = (y * CAUSTIC_RES + x) * 3;
+        out[dst] = r * invScale; out[dst + 1] = g * invScale; out[dst + 2] = b * invScale;
+      }
+    }
+    return out;
+  }
+
+  // ---------------- GPU Timing Helper (3 Interleaved Rounds at 800p & 1080p)
+  const tsQuerySet = hasTs ? device.createQuerySet({ type: 'timestamp', count: 8 }) : null;
+  const tsResolveBuf = hasTs ? mkBuf(8 * 8, U.QUERY_RESOLVE | U.COPY_SRC) : null;
+  const tsReadBuf = hasTs ? mkBuf(8 * 8, U.COPY_DST | U.MAP_READ) : null;
+
+  async function timeMethodFrame(methodId, w, h, tFixed, nFrames = 10) {
+    ensureScreen(w, h);
+    if (methodId === 'unidir_pt_16' || methodId === 'unidir_pt_64') ensurePtBuffer(w, h);
+    const spp = methodId === 'unidir_pt_64' ? 64 : 16;
+
+    // Warmup 2 frames
+    for (let i = 0; i < 2; i++) {
+      writeSceneUbo(w, h, tFixed, { frame: i, passParam: (methodId.startsWith('unidir_pt') ? spp : 0) });
+      const enc = device.createCommandEncoder();
+      if (methodId === 'bit_caustics_gi') encodeBitCaustics(enc, offTexA.createView(), null);
+      else if (methodId === 'bvh_tri_photons') encodeBvhTriPhotons(enc, offTexB.createView(), null);
+      else encodeUnidirPt(enc, w, h, null);
+      device.queue.submit([enc.finish()]);
+    }
+    await device.queue.onSubmittedWorkDone();
+
+    const samples = { bvhOrBitUpdateMs: [], photonMs: [], giMs: [], primaryMs: [], totalMs: [] };
+    const actualFrames = methodId === 'unidir_pt_64' ? Math.min(nFrames, 4) : nFrames;
+
+    for (let i = 0; i < actualFrames; i++) {
+      writeSceneUbo(w, h, tFixed, { frame: 10 + i, passParam: (methodId.startsWith('unidir_pt') ? spp : 0) });
+      const tWall0 = performance.now();
+      const enc = device.createCommandEncoder();
+      if (methodId === 'bit_caustics_gi') encodeBitCaustics(enc, offTexA.createView(), tsQuerySet);
+      else if (methodId === 'bvh_tri_photons') encodeBvhTriPhotons(enc, offTexB.createView(), tsQuerySet);
+      else encodeUnidirPt(enc, w, h, tsQuerySet);
+
+      if (hasTs) {
+        enc.resolveQuerySet(tsQuerySet, 0, 8, tsResolveBuf, 0);
+        enc.copyBufferToBuffer(tsResolveBuf, 0, tsReadBuf, 0, 64);
+      }
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      const wallMs = performance.now() - tWall0;
+
+      if (hasTs) {
+        await tsReadBuf.mapAsync(GPUMapMode.READ);
+        const ts = new BigUint64Array(tsReadBuf.getMappedRange().slice(0));
+        tsReadBuf.unmap();
+        const dt = (a, b) => Number(ts[b] - ts[a]) * 1e-6;
+        if (methodId.startsWith('unidir_pt')) {
+          const pMs = Math.max(0, dt(6, 7));
+          samples.bvhOrBitUpdateMs.push(0);
+          samples.photonMs.push(0);
+          samples.giMs.push(0);
+          samples.primaryMs.push(pMs);
+          samples.totalMs.push(pMs);
+        } else {
+          const uMs = Math.max(0, dt(0, 1));
+          const phMs = Math.max(0, dt(2, 3));
+          const gMs = Math.max(0, dt(4, 5));
+          const pMs = Math.max(0, dt(6, 7));
+          samples.bvhOrBitUpdateMs.push(uMs);
+          samples.photonMs.push(phMs);
+          samples.giMs.push(gMs);
+          samples.primaryMs.push(pMs);
+          samples.totalMs.push(uMs + phMs + gMs + pMs);
+        }
+      } else {
+        samples.bvhOrBitUpdateMs.push(0);
+        samples.photonMs.push(0);
+        samples.giMs.push(0);
+        samples.primaryMs.push(wallMs);
+        samples.totalMs.push(wallMs);
+      }
+    }
+    const med = arr => { const s = [...arr].sort((a, b) => a - b); return s[s.length >> 1]; };
+    return {
+      bvhOrBitUpdateMs: +med(samples.bvhOrBitUpdateMs).toFixed(3),
+      photonMs:         +med(samples.photonMs).toFixed(3),
+      giMs:             +med(samples.giMs).toFixed(3),
+      primaryMs:        +med(samples.primaryMs).toFixed(3),
+      totalMs:          +med(samples.totalMs).toFixed(3),
+    };
+  }
+
+  // Read rgba16float offscreen render target (320x200) to sRGB Float32Array
+  async function readRgba16fTexToSrgb(tex, w, h, exposure) {
+    const bpr = Math.ceil((w * 8) / 256) * 256;
+    const rb = device.createBuffer({ size: bpr * h, usage: U.COPY_DST | U.MAP_READ });
+    const enc = device.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: tex }, { buffer: rb, bytesPerRow: bpr }, [w, h]);
+    device.queue.submit([enc.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const u16 = new Uint16Array(rb.getMappedRange().slice(0));
+    rb.unmap(); rb.destroy();
+    const f16ToF32 = h => {
+      const s = (h & 0x8000) >> 15, e = (h & 0x7c00) >> 10, f = h & 0x03ff;
+      if (e === 0) return (s ? -1 : 1) * Math.pow(2, -14) * (f / 1024);
+      if (e === 31) return f ? NaN : (s ? -Infinity : Infinity);
+      return (s ? -1 : 1) * Math.pow(2, e - 15) * (1 + f / 1024);
+    };
+    const out = new Float32Array(w * h * 3);
+    const strideU16 = bpr >> 1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const si = y * strideU16 + x * 4;
+        const di = (y * w + x) * 3;
+        out[di + 0] = acesTonemapCpu(f16ToF32(u16[si + 0]) * exposure);
+        out[di + 1] = acesTonemapCpu(f16ToF32(u16[si + 1]) * exposure);
+        out[di + 2] = acesTonemapCpu(f16ToF32(u16[si + 2]) * exposure);
+      }
+    }
+    return out;
+  }
+
+  function unpackRGB9E5Cpu(u) {
+    const rm = u & 0x1ff, gm = (u >>> 9) & 0x1ff, bm = (u >>> 18) & 0x1ff, expS = (u >>> 27) & 0x1f;
+    const sc = Math.pow(2, expS - 24);
+    return [rm * sc, gm * sc, bm * sc];
+  }
+
+  // ---------------- Full Benchmark Harness (?bench=1)
+  async function runFullBench() {
+    const prevPaused = pausedLoop;
+    pausedLoop = true;
+    const saved = {
+      view: $('viewMode').value, preset: $('preset').value,
+      causticBounce: $('causticBounce').checked, dispersion: $('dispersion').checked,
+      godRays: $('godRays').checked, playAnim: $('playAnim').checked,
+      sunElev: $('sunElev').value, sunAzim: $('sunAzim').value,
+      causticGain: $('causticGain').value, giScale: $('giScale').value, expo: $('expo').value,
+      pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch, animTime,
+    };
+
+    try {
+      const tFixed = 1.25;
+      // Physical unit-gain (causticGain = 1.0, giScale = 1.0) so ALL 4 methods + GT solve the EXACT SAME transport equation!
+      const benchOpts = {
+        causticBounce: true, dispersion: true, godRays: true,
+        causticGain: 1.0, giScale: 1.0, exposure: 0.95, aspect: W320 / H200,
+      };
+      $('causticBounce').checked = true; $('dispersion').checked = true; $('godRays').checked = true;
+      $('sunElev').value = '72'; $('sunAzim').value = '20';
+      $('causticGain').value = '1.00'; $('giScale').value = '1.00'; $('expo').value = '0.95';
+      applyPreset('overview');
+
+      // 1. Converged Ground Truth (4,194,304 Exact Photons + 512-spp Multi-Bounce GI)
+      // Pre-warm volGrid once via bit_caustics_gi so volumetric mist bounce is populated identically
+      ensureScreen(W320, H200);
+      clearGiBuffers();
+      for (let k = 0; k < 16; k++) {
+        writeSceneUbo(W320, H200, tFixed, { ...benchOpts, frame: k, passParam: k === 0 ? 1 : 0 });
+        const enc = device.createCommandEncoder();
+        encodeBitCaustics(enc, offTexA.createView(), null);
+        device.queue.submit([enc.finish()]);
+      }
+      await device.queue.onSubmittedWorkDone();
+
+      setStatus('Bench 1/4: Tracing 4,194,304-Photon + 512-spp Multi-Bounce Converged GT…');
+      const gt = await buildConvergedGroundTruth(tFixed, { ...benchOpts, readCausticMap: true, includeSurfels: true });
+
+      // Read 512-spp multi-bounce surfel GT (for exact wall/vault bounce GI RMSE & Pearson r!)
+      const gtSurfelRaw = await readBufferF32(gtSurfelAcc, nSurfels * 16);
+      const gtWallIrrad = [];
+      for (let i = 0; i < nSurfels; i++) {
+        if (!chamber.surfelIsWallBounce[i]) continue;
+        const cnt = Math.max(1, gtSurfelRaw[i * 4 + 3]);
+        gtWallIrrad.push([
+          gtSurfelRaw[i * 4 + 0] / cnt,
+          gtSurfelRaw[i * 4 + 1] / cnt,
+          gtSurfelRaw[i * 4 + 2] / cnt,
+        ]);
+      }
+
+      // Build pixel masks at 320x200 from G-buffer so we can score underwater/caustic floor pixels AND shadowed wall/vault pixels!
+      writeSceneUbo(W320, H200, tFixed, benchOpts);
+      {
+        const enc = device.createCommandEncoder();
+        encodeGbuf(enc, null, undefined);
+        device.queue.submit([enc.finish()]);
+      }
+      await device.queue.onSubmittedWorkDone();
+      const bprPos = Math.ceil((W320 * 16) / 256) * 256;
+      const rbPos = device.createBuffer({ size: bprPos * H200, usage: U.COPY_DST | U.MAP_READ });
+      const encPos = device.createCommandEncoder();
+      encPos.copyTextureToBuffer({ texture: gbufPos }, { buffer: rbPos, bytesPerRow: bprPos }, [W320, H200]);
+      device.queue.submit([encPos.finish()]);
+      await rbPos.mapAsync(GPUMapMode.READ);
+      const posF32 = new Float32Array(rbPos.getMappedRange().slice(0));
+      rbPos.unmap(); rbPos.destroy();
+
+      const stridePos = bprPos >> 2;
+      const isPoolCausticPx = new Uint8Array(W320 * H200);
+      const isWallVaultPx = new Uint8Array(W320 * H200);
+      for (let y = 0; y < H200; y++) {
+        for (let x = 0; x < W320; x++) {
+          const o = y * stridePos + x * 4;
+          const px = posF32[o], py = posF32[o + 1], pz = posF32[o + 2], mId = Math.round(posF32[o + 3]);
+          const pi = y * W320 + x;
+          if (Math.abs(px) < 4.45 && Math.abs(pz) < 3.05 && py < 1.25 && py > 0.05) isPoolCausticPx[pi] = 1;
+          else if (py >= 1.75 && py <= 6.0 && (mId === 3 || mId === 4 || mId === 5 || mId === 7)) isWallVaultPx[pi] = 1;
+        }
+      }
+
+      // 2. Accuracy Evaluation of All 4 Competing Methods on the EXACT SAME Frozen Frame
+      setStatus('Bench 2/4: Evaluating Accuracy (Caustics, Wall Bounce GI, Full Image)…');
+      const methods = ['bit_caustics_gi', 'bvh_tri_photons', 'unidir_pt_16', 'unidir_pt_64'];
+      const accuracy = {};
+
+      const scoreImg = (predSrgb, gtSrgb, mask = null) => {
+        let sq = 0, cnt = 0;
+        let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+        for (let i = 0; i < W320 * H200; i++) {
+          if (mask && !mask[i]) continue;
+          for (let c = 0; c < 3; c++) {
+            const a = predSrgb[i * 3 + c], b = gtSrgb[i * 3 + c];
+            const d = a - b;
+            sq += d * d; cnt++;
+            sx += a; sy += b; sxx += a * a; syy += b * b; sxy += a * b;
+          }
+        }
+        const rmse = Math.sqrt(sq / Math.max(1, cnt));
+        const psnr = rmse > 1e-7 ? -20 * Math.log10(rmse) : 99.0;
+        const cov = cnt * sxy - sx * sy;
+        const den = Math.sqrt(Math.max(1e-12, (cnt * sxx - sx * sx) * (cnt * syy - sy * sy)));
+        return { rmse: +rmse.toFixed(5), psnrDb: +psnr.toFixed(2), pearsonR: +(cov / den).toFixed(4) };
+      };
+
+      const scoreCausticMap = (rawU32) => {
+        const filt = filterRawCausticCpu(rawU32, 1 / 2048.0);
+        const gain = benchOpts.causticGain, exp = benchOpts.exposure;
+        let sq = 0, cnt = 0;
+        for (let y = 0; y < CAUSTIC_RES; y++) {
+          const wz = -3.6 + ((y + 0.5) / CAUSTIC_RES) * 7.2;
+          if (Math.abs(wz) > 2.95) continue;
+          for (let x = 0; x < CAUSTIC_RES; x++) {
+            const wx = -5.2 + ((x + 0.5) / CAUSTIC_RES) * 10.4;
+            if (Math.abs(wx) > 4.35) continue;
+            const o = (y * CAUSTIC_RES + x) * 3;
+            for (let c = 0; c < 3; c++) {
+              const a = acesTonemapCpu(filt[o + c] * gain * exp * 0.45);
+              const b = acesTonemapCpu(gt.gtCausticFiltered[o + c] * gain * exp * 0.45);
+              const d = a - b;
+              sq += d * d; cnt++;
+            }
+          }
+        }
+        const rmse = Math.sqrt(sq / Math.max(1, cnt));
+        return { rmse: +rmse.toFixed(5), psnrDb: +(rmse > 1e-7 ? -20 * Math.log10(rmse) : 99.0).toFixed(2) };
+      };
+
+      const scoreWallSurfels = (stateU32) => {
+        let sq = 0, cnt = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, wi = 0;
+        for (let i = 0; i < nSurfels; i++) {
+          if (!chamber.surfelIsWallBounce[i]) continue;
+          const pred = unpackRGB9E5Cpu(stateU32[i * 2 + 1]); // .y = bounceIrrad
+          const ref = gtWallIrrad[wi++];
+          for (let c = 0; c < 3; c++) {
+            const a = acesTonemapCpu(pred[c] * benchOpts.giScale * 0.25 * benchOpts.exposure);
+            const b = acesTonemapCpu(ref[c] * benchOpts.giScale * 0.25 * benchOpts.exposure);
+            const d = a - b;
+            sq += d * d; cnt++;
+            sx += a; sy += b; sxx += a * a; syy += b * b; sxy += a * b;
+          }
+        }
+        const rmse = Math.sqrt(sq / Math.max(1, cnt));
+        const cov = cnt * sxy - sx * sy;
+        const den = Math.sqrt(Math.max(1e-12, (cnt * sxx - sx * sx) * (cnt * syy - sy * sy)));
+        return { rmse: +rmse.toFixed(5), pearsonR: +(cov / den).toFixed(4) };
+      };
+
+      // Eval bit_caustics_gi (24 GI convergence steps on frozen scene)
+      ensureScreen(W320, H200);
+      clearGiBuffers();
+      for (let k = 0; k < 24; k++) {
+        writeSceneUbo(W320, H200, tFixed, { ...benchOpts, frame: k, passParam: k === 0 ? 1 : 0 });
+        const enc = device.createCommandEncoder();
+        encodeBitCaustics(enc, offTexA.createView(), null);
+        device.queue.submit([enc.finish()]);
+      }
+      await device.queue.onSubmittedWorkDone();
+      {
+        const img = await readRgba16fTexToSrgb(offTexA, W320, H200, benchOpts.exposure);
+        const cRaw = await readBufferU32(bitCausticRawBuf, causticBytes);
+        const sState = await readBufferU32(bitPing === 0 ? surfelStateA : surfelStateB, nSurfels * 8);
+        const full = scoreImg(img, gt.gtMeanSrgb);
+        const cFloorPx = scoreImg(img, gt.gtMeanSrgb, isPoolCausticPx);
+        const wPx = scoreImg(img, gt.gtMeanSrgb, isWallVaultPx);
+        const cMap = scoreCausticMap(cRaw);
+        const wSurf = scoreWallSurfels(sState);
+        accuracy.bit_caustics_gi = {
+          causticFloorRmse: cMap.rmse,
+          causticPsnrDb: cMap.psnrDb,
+          renderedCausticFloorRmse: cFloorPx.rmse,
+          renderedCausticPsnrDb: cFloorPx.psnrDb,
+          wallBounceGiRmse: wSurf.rmse,
+          giPearsonR: wSurf.pearsonR,
+          renderedWallGiRmse: wPx.rmse,
+          renderedWallGiPearsonR: wPx.pearsonR,
+          fullImgRmse: full.rmse,
+          fullPsnrDb: full.psnrDb,
+        };
+      }
+
+      // Measure Caustic Bounce GI ON vs OFF effect on wall surfels (proves real bounced caustic illumination!)
+      const bitWallMeanOn = await (async () => {
+        const sState = await readBufferU32(bitPing === 0 ? surfelStateA : surfelStateB, nSurfels * 8);
+        let sum = 0, cnt = 0;
+        for (let i = 0; i < nSurfels; i++) {
+          if (!chamber.surfelIsWallBounce[i]) continue;
+          const v = unpackRGB9E5Cpu(sState[i * 2 + 1]);
+          sum += (v[0] + v[1] + v[2]) / 3; cnt++;
+        }
+        return sum / Math.max(1, cnt);
+      })();
+      clearGiBuffers();
+      for (let k = 0; k < 16; k++) {
+        writeSceneUbo(W320, H200, tFixed, { ...benchOpts, causticBounce: false, frame: k, passParam: k === 0 ? 1 : 0 });
+        const enc = device.createCommandEncoder();
+        encodeBitCaustics(enc, offTexA.createView(), null);
+        device.queue.submit([enc.finish()]);
+      }
+      await device.queue.onSubmittedWorkDone();
+      const bitWallMeanOff = await (async () => {
+        const sState = await readBufferU32(bitPing === 0 ? surfelStateA : surfelStateB, nSurfels * 8);
+        let sum = 0, cnt = 0;
+        for (let i = 0; i < nSurfels; i++) {
+          if (!chamber.surfelIsWallBounce[i]) continue;
+          const v = unpackRGB9E5Cpu(sState[i * 2 + 1]);
+          sum += (v[0] + v[1] + v[2]) / 3; cnt++;
+        }
+        return sum / Math.max(1, cnt);
+      })();
+      const causticBounceLiftPct = +(((bitWallMeanOn - bitWallMeanOff) / Math.max(1e-5, bitWallMeanOff)) * 100).toFixed(1);
+
+      // Eval bvh_tri_photons (24 GI convergence steps on frozen scene)
+      clearGiBuffers();
+      for (let k = 0; k < 24; k++) {
+        writeSceneUbo(W320, H200, tFixed, { ...benchOpts, frame: k, passParam: k === 0 ? 1 : 0 });
+        const enc = device.createCommandEncoder();
+        encodeBvhTriPhotons(enc, offTexB.createView(), null);
+        device.queue.submit([enc.finish()]);
+      }
+      await device.queue.onSubmittedWorkDone();
+      {
+        const img = await readRgba16fTexToSrgb(offTexB, W320, H200, benchOpts.exposure);
+        const cRaw = await readBufferU32(bvhCausticRawBuf, causticBytes);
+        const sState = await readBufferU32(bvhPing === 0 ? bvhSurfelStateA : bvhSurfelStateB, nSurfels * 8);
+        const full = scoreImg(img, gt.gtMeanSrgb);
+        const cFloorPx = scoreImg(img, gt.gtMeanSrgb, isPoolCausticPx);
+        const wPx = scoreImg(img, gt.gtMeanSrgb, isWallVaultPx);
+        const cMap = scoreCausticMap(cRaw);
+        const wSurf = scoreWallSurfels(sState);
+        accuracy.bvh_tri_photons = {
+          causticFloorRmse: cMap.rmse,
+          causticPsnrDb: cMap.psnrDb,
+          renderedCausticFloorRmse: cFloorPx.rmse,
+          renderedCausticPsnrDb: cFloorPx.psnrDb,
+          wallBounceGiRmse: wSurf.rmse,
+          giPearsonR: wSurf.pearsonR,
+          renderedWallGiRmse: wPx.rmse,
+          renderedWallGiPearsonR: wPx.pearsonR,
+          fullImgRmse: full.rmse,
+          fullPsnrDb: full.psnrDb,
+        };
+      }
+
+      // Eval unidir_pt_16 & unidir_pt_64 at 320x200
+      ensurePtBuffer(W320, H200);
+      for (const [key, spp] of [['unidir_pt_16', 16], ['unidir_pt_64', 64]]) {
+        writeSceneUbo(W320, H200, tFixed, { ...benchOpts, frame: 7, passParam: spp });
+        const enc = device.createCommandEncoder();
+        encodeUnidirPt(enc, W320, H200, null);
+        device.queue.submit([enc.finish()]);
+        await device.queue.onSubmittedWorkDone();
+        const ptF32 = await readBufferF32(ptOutBuf, W320 * H200 * 16);
+        const ptSrgb = new Float32Array(W320 * H200 * 3);
+        for (let i = 0; i < W320 * H200; i++) {
+          ptSrgb[i * 3 + 0] = acesTonemapCpu(ptF32[i * 4 + 0] * benchOpts.exposure);
+          ptSrgb[i * 3 + 1] = acesTonemapCpu(ptF32[i * 4 + 1] * benchOpts.exposure);
+          ptSrgb[i * 3 + 2] = acesTonemapCpu(ptF32[i * 4 + 2] * benchOpts.exposure);
+        }
+        const full = scoreImg(ptSrgb, gt.gtMeanSrgb);
+        const cFloorPx = scoreImg(ptSrgb, gt.gtMeanSrgb, isPoolCausticPx);
+        const wPx = scoreImg(ptSrgb, gt.gtMeanSrgb, isWallVaultPx);
+        accuracy[key] = {
+          causticFloorRmse: cFloorPx.rmse,
+          causticPsnrDb: cFloorPx.psnrDb,
+          renderedCausticFloorRmse: cFloorPx.rmse,
+          renderedCausticPsnrDb: cFloorPx.psnrDb,
+          wallBounceGiRmse: wPx.rmse,
+          giPearsonR: wPx.pearsonR,
+          renderedWallGiRmse: wPx.rmse,
+          renderedWallGiPearsonR: wPx.pearsonR,
+          fullImgRmse: full.rmse,
+          fullPsnrDb: full.psnrDb,
+        };
+      }
+
+      // 3. Interleaved GPU Frame Timings (3 Rounds × 4 Methods at BOTH 1280×800 and 1920×1080)
+      const timings = { '1280x800': {}, '1920x1080': {} };
+      for (const [resKey, rw, rh] of [['1280x800', 1280, 800], ['1920x1080', 1920, 1080]]) {
+        setStatus(`Bench 3/4: Timing 4 Methods × 3 Interleaved Rounds @ ${resKey}…`);
+        const rounds = { bit_caustics_gi: [], bvh_tri_photons: [], unidir_pt_16: [], unidir_pt_64: [] };
+        for (let r = 0; r < 3; r++) {
+          const order = (r % 2 === 0) ? methods : [...methods].reverse();
+          for (const m of order) {
+            rounds[m].push(await timeMethodFrame(m, rw, rh, tFixed, 8));
+          }
+        }
+        const medField = (arr, k) => {
+          const s = arr.map(x => x[k]).sort((a, b) => a - b);
+          return +s[s.length >> 1].toFixed(3);
+        };
+        for (const m of methods) {
+          timings[resKey][m] = {
+            bvhOrBitUpdateMs: medField(rounds[m], 'bvhOrBitUpdateMs'),
+            photonMs:         medField(rounds[m], 'photonMs'),
+            giMs:             medField(rounds[m], 'giMs'),
+            primaryMs:        medField(rounds[m], 'primaryMs'),
+            totalMs:          medField(rounds[m], 'totalMs'),
+            rounds:           rounds[m],
+          };
+        }
+      }
+
+      // 4. Exact VRAM Accounting (MB)
+      const MB = 1024 * 1024;
+      const bitfieldMB = +((META_TOTAL_U32 * 4) / MB).toFixed(3); // 0.142 MB (96 KB fine + 1.5 KB coarse + 48 KB brickBase)
+      const surfelCacheMB = +((nSurfels * (8 + 4 + 8 * 2 + 12)) / MB).toFixed(2); // 8B geom + 4B direct + 16B pingpong RGB9E5 + 12B caustic acc
+      const causticMapMB = +((causticBytes + CAUSTIC_RES * CAUSTIC_RES * 8) / MB).toFixed(2); // 512² raw + rgba16f
+      const volGridMB = +((NUM_BRICKS * 16) / MB).toFixed(3);
+      const chamberVboMB = +(chamber.chamberVbo.byteLength / MB).toFixed(2);
+      const statBvhMB = +((nStatTris * 96 + nStatNodes * 32) / MB).toFixed(2);
+      const dynMeshAndLbvhMB = +((NUM_DYN_TRIS * 96 + (totalNodes - nStatNodes) * 32 + NUM_DYN_TRIS * 16 + 16 * nRadixGroups * 4) / MB).toFixed(2);
+      const pt1080BufMB = +((1920 * 1080 * 16) / MB).toFixed(2);
+
+      const vramMB = {
+        components: {
+          bitfield96KB_plusCoarseAndBase: bitfieldMB,
+          orientedSurfelCache_12B_plusPingPongAndAcc: surfelCacheMB,
+          causticMap512x512_rawAndFiltered: causticMapMB,
+          volumetricMistGrid_32x16x24: volGridMB,
+          chamberVbo: chamberVboMB,
+          staticChamberSahBvh: statBvhMB,
+          dynamic40kTris_and_MortonLbvh: dynMeshAndLbvhMB,
+          unidirPt1080pAccumBuffer: pt1080BufMB,
+        },
+        totalsByMethod: {
+          bit_caustics_gi: +(bitfieldMB + surfelCacheMB + causticMapMB + volGridMB + chamberVboMB).toFixed(2),
+          bvh_tri_photons: +(statBvhMB + dynMeshAndLbvhMB + bitfieldMB + surfelCacheMB + causticMapMB + volGridMB + chamberVboMB).toFixed(2),
+          unidir_pt_16:    +(statBvhMB + volGridMB + pt1080BufMB).toFixed(2),
+          unidir_pt_64:    +(statBvhMB + volGridMB + pt1080BufMB).toFixed(2),
+        },
+      };
+
+      return {
+        hardwareRtNote: 'WebGPU has no hardware ray tracing; all 64-bit Occupancy Bitfield DDA, Support-Map, C² Water, and Triangle BVH/LBVH traversals run as software compute shaders.',
+        hasTimestampQuery: hasTs,
+        scene: {
+          name: 'Sunlit Sunken Water-Sanctuary Chamber',
+          frozenTime: tFixed,
+          chamberStatTris: nStatTris,
+          dynamicCrystalTris: NUM_CRYSTAL_TRIS,
+          dynamicWaterTris: NUM_WATER_TRIS,
+          totalBvhTris: totalTris,
+          bitfieldGrid: '128x64x96 (32x16x24 = 12,288 4x4x4 bricks; 96 KB fine + 1.5 KB coarse)',
+          orientedSurfels: nSurfels,
+          photonsPerFrame: NUM_PHOTONS,
+          causticMapRes: `${CAUSTIC_RES}x${CAUSTIC_RES}`,
+          causticBounceWallIrradOn: +bitWallMeanOn.toFixed(4),
+          causticBounceWallIrradOff: +bitWallMeanOff.toFixed(4),
+          causticBounceWallLiftPct: causticBounceLiftPct,
+        },
+        groundTruth: gt.meta,
+        vramMB,
+        timings,
+        accuracy,
+      };
+    } finally {
+      $('viewMode').value = saved.view; $('preset').value = saved.preset;
+      $('causticBounce').checked = saved.causticBounce; $('dispersion').checked = saved.dispersion;
+      $('godRays').checked = saved.godRays; $('playAnim').checked = saved.playAnim;
+      $('sunElev').value = saved.sunElev; $('sunAzim').value = saved.sunAzim;
+      $('causticGain').value = saved.causticGain; $('giScale').value = saved.giScale; $('expo').value = saved.expo;
+      cam.pos = saved.pos; cam.yaw = saved.yaw; cam.pitch = saved.pitch;
+      animTime = saved.animTime;
+      giResetCount = 2;
+      pausedLoop = prevPaused;
+    }
+  }
+
+  // ---------------- Interactive Input & Controls
+  let dragging = false, lx = 0, ly = 0;
+  const keys = new Set();
+  canvas.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    cam.yaw += (e.clientX - lx) * 0.0045;
+    cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch - (e.clientY - ly) * 0.0045));
+    lx = e.clientX; ly = e.clientY;
+    gtReady = false;
+  });
+  canvas.addEventListener('wheel', e => {
+    const b = camBasis(), s = -e.deltaY * 0.0035;
+    cam.pos[0] += b.fwd[0] * s; cam.pos[1] += b.fwd[1] * s; cam.pos[2] += b.fwd[2] * s;
+    gtReady = false;
+  }, { passive: true });
+  window.addEventListener('keydown', e => keys.add(e.code));
+  window.addEventListener('keyup', e => keys.delete(e.code));
+
+  const bindRange = (id, fmtFn, resetGi = false, invGt = false) => {
+    $(id).addEventListener('input', e => {
+      $(id + 'V').textContent = fmtFn(e.target.value);
+      if (resetGi) { giResetCount = 2; gtReady = false; }
+      else if (invGt) { gtReady = false; }
+    });
+  };
+  bindRange('sunElev', v => v + '°', true, true);
+  bindRange('sunAzim', v => v + '°', true, true);
+  bindRange('causticGain', v => (+v).toFixed(2), false, true);
+  bindRange('giScale', v => (+v).toFixed(2), false, true);
+  bindRange('expo', v => (+v).toFixed(2), false, false);
+  bindRange('splitPos', v => Math.round(+v * 100) + '%', false, false);
+
+  $('preset').addEventListener('change', e => { applyPreset(e.target.value); gtReady = false; });
+  $('causticBounce').addEventListener('change', () => { giResetCount = 2; gtReady = false; });
+  $('dispersion').addEventListener('change', () => { gtReady = false; });
+  $('godRays').addEventListener('change', () => { gtReady = false; });
+  $('resetGiBtn').addEventListener('click', () => { clearGiBuffers(); giResetCount = 2; gtReady = false; });
+
+  let pausedLoop = false;
+  $('benchBtn').addEventListener('click', async () => {
+    $('benchOut').style.display = 'block';
+    $('benchOut').dataset.done = '0';
+    $('benchOut').textContent = 'Running Frontier 3 Full Benchmark (4M-Photon + 512-spp GT + 4 Methods × 3 Rounds @ 800p & 1080p)…';
+    const res = await runFullBench();
+    window.__bitCausticsBench = res;
+    $('benchOut').textContent = JSON.stringify(res, null, 2);
+    $('benchOut').dataset.done = '1';
+    console.log('BIT_CAUSTICS_BENCH:', JSON.stringify(res));
+  });
+
+  let pendingCaptureResolve = null;
+  const buildMs = Math.round(performance.now() - tBuild0);
+  window.bitCaustics = {
+    ready: true, buildMs, pipeMs, nStatTris, nDynTris: NUM_DYN_TRIS, nSurfels,
+    runFullBench, buildConvergedGroundTruth,
+    setView(v) { $('viewMode').value = v; gtReady = false; },
+    setPreset(p) { applyPreset(p); gtReady = false; },
+    setCam(pos, yaw, pitch) { cam.pos = [...pos]; cam.yaw = yaw; cam.pitch = pitch; gtReady = false; },
+    setTime(t) { animTime = t; $('playAnim').checked = false; giResetCount = 2; gtReady = false; },
+    setPaused(p) { pausedLoop = !!p; },
+    capturePng() { return new Promise(r => { pendingCaptureResolve = r; }); },
+  };
+
+  // ---------------- Main Render Loop
+  let lastMs = performance.now(), fpsAcc = 0, fpsCnt = 0, fpsDisp = 0;
+
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (pausedLoop) return;
+    const dt = Math.min((now - lastMs) * 0.001, 0.05);
+    lastMs = now;
+    const vm = $('viewMode').value;
+    // Lock animTime during static Converged GT / Error Heatmap inspection so live & GT frames match exactly!
+    if ($('playAnim').checked && vm !== 'gt_converged' && vm !== 'err_heat_5x') animTime += dt;
+    fpsAcc += dt; fpsCnt++;
+    if (fpsAcc >= 0.4) { fpsDisp = Math.round(fpsCnt / fpsAcc); fpsAcc = 0; fpsCnt = 0; }
+
+    const spd = 4.0 * dt, b = camBasis();
+    let moved = false;
+    if (keys.has('KeyW')) { for (let i = 0; i < 3; i++) cam.pos[i] += b.fwd[i] * spd; moved = true; }
+    if (keys.has('KeyS')) { for (let i = 0; i < 3; i++) cam.pos[i] -= b.fwd[i] * spd; moved = true; }
+    if (keys.has('KeyD')) { for (let i = 0; i < 3; i++) cam.pos[i] += b.right[i] * spd; moved = true; }
+    if (keys.has('KeyA')) { for (let i = 0; i < 3; i++) cam.pos[i] -= b.right[i] * spd; moved = true; }
+    if (keys.has('KeyE')) { cam.pos[1] += spd; moved = true; }
+    if (keys.has('KeyQ')) { cam.pos[1] -= spd; moved = true; }
+    if (moved) gtReady = false;
+
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    const w = Math.max(64, Math.floor(innerWidth * dpr));
+    const h = Math.max(64, Math.floor(innerHeight * dpr));
+    ensureScreen(w, h);
+
+    const resetFlag = giResetCount > 0 ? 1 : 0;
+    if (giResetCount > 0) giResetCount--;
+
+    // Split label visibility
+    const showSplit = (vm === 'split_bit_bvh' || vm === 'split_bit_pt64');
+    $('splitLabels').style.display = showSplit ? 'flex' : 'none';
+    if (vm === 'split_bit_bvh') {
+      $('tagL').textContent = 'Bit-Caustics + GI (Ours · 96 KB Bitfield · Zero BVH)';
+      $('tagR').textContent = 'Tri-BVH Photons + BVH GI (40.4k Dynamic Tris + LBVH)';
+    } else if (vm === 'split_bit_pt64') {
+      $('tagL').textContent = 'Bit-Caustics + Multi-Bounce GI (Ours)';
+      $('tagR').textContent = 'Unidirectional GPU Path Tracer (64 spp)';
+    }
+
+    if (gtBuilding) return;
+
+    const expo = +$('expo').value;
+    const splitPos = +$('splitPos').value;
+    const cGain = +$('causticGain').value;
+    const giSc = +$('giScale').value;
+    const scrAspect = w / h;
+
+    const enc = device.createCommandEncoder();
+    let presMode = 0;
+    let presBg = bgPresentBit;
+    let bufW = ptBufW, bufH = ptBufH;
+
+    if (vm === 'bit_caustics_gi') {
+      writeSceneUbo(w, h, animTime, { passParam: resetFlag });
+      encodeBitCaustics(enc, offTexA.createView());
+      volGridReady = true;
+      presMode = 0; presBg = bgPresentBit;
+    } else if (vm === 'bvh_tri_photons') {
+      writeSceneUbo(w, h, animTime, { passParam: resetFlag });
+      encodeBvhTriPhotons(enc, offTexB.createView());
+      presMode = 0; presBg = bgPresentBvh;
+    } else if (vm === 'unidir_pt_16' || vm === 'unidir_pt_64') {
+      if (!volGridReady) {
+        writeSceneUbo(w, h, animTime, { passParam: 1 });
+        encodeBitCaustics(enc, offTexA.createView());
+        device.queue.submit([enc.finish()]);
+        volGridReady = true;
+        const ptW = Math.min(w, 640), ptH = Math.min(h, 400);
+        ensurePtBuffer(ptW, ptH);
+        bufW = ptW; bufH = ptH;
+        writeSceneUbo(ptW, ptH, animTime, { aspect: scrAspect, passParam: vm === 'unidir_pt_64' ? 64 : 16 });
+        const enc2 = device.createCommandEncoder();
+        encodeUnidirPt(enc2, ptW, ptH);
+        device.queue.writeBuffer(presentUbo, 0, new Float32Array([5, splitPos, expo, 5.0, bufW, bufH, cGain, giSc]));
+        const pp = enc2.beginRenderPass({
+          colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+        });
+        pp.setPipeline(pPresent); pp.setBindGroup(0, bgPresentPt); pp.draw(3, 1, 0, 0);
+        pp.end();
+        device.queue.submit([enc2.finish()]);
+        if (pendingCaptureResolve) { const fn = pendingCaptureResolve; pendingCaptureResolve = null; fn(canvas.toDataURL('image/png')); }
+        frameIdx++;
+        return;
+      }
+      const ptW = Math.min(w, 640), ptH = Math.min(h, 400);
+      ensurePtBuffer(ptW, ptH);
+      bufW = ptW; bufH = ptH;
+      writeSceneUbo(ptW, ptH, animTime, { aspect: scrAspect, passParam: vm === 'unidir_pt_64' ? 64 : 16 });
+      encodeUnidirPt(enc, ptW, ptH);
+      presMode = 5; presBg = bgPresentPt;
+    } else if (vm === 'split_bit_bvh') {
+      writeSceneUbo(w, h, animTime, { passParam: resetFlag });
+      encodeBitCaustics(enc, offTexA.createView(), null, false);
+      encodeBvhTriPhotons(enc, offTexB.createView(), null, true); // Reuse exact chamber G-buffer!
+      volGridReady = true;
+      presMode = 1; presBg = bgPresentBit;
+    } else if (vm === 'split_bit_pt64') {
+      writeSceneUbo(w, h, animTime, { passParam: resetFlag });
+      encodeBitCaustics(enc, offTexA.createView(), null, false);
+      device.queue.submit([enc.finish()]);
+      volGridReady = true;
+      const ptW = Math.min(w, 640), ptH = Math.min(h, 400);
+      ensurePtBuffer(ptW, ptH);
+      bufW = ptW; bufH = ptH;
+      writeSceneUbo(ptW, ptH, animTime, { aspect: scrAspect, passParam: 64 });
+      const enc2 = device.createCommandEncoder();
+      encodeUnidirPt(enc2, ptW, ptH);
+      device.queue.writeBuffer(presentUbo, 0, new Float32Array([6, splitPos, expo, 5.0, bufW, bufH, cGain, giSc]));
+      const pp = enc2.beginRenderPass({
+        colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+      });
+      pp.setPipeline(pPresent); pp.setBindGroup(0, bgPresentPt); pp.draw(3, 1, 0, 0);
+      pp.end();
+      device.queue.submit([enc2.finish()]);
+      if (pendingCaptureResolve) { const fn = pendingCaptureResolve; pendingCaptureResolve = null; fn(canvas.toDataURL('image/png')); }
+      frameIdx++;
+      return;
+    } else if (vm === 'caustic_map_only') {
+      writeSceneUbo(w, h, animTime, { passParam: resetFlag });
+      encodeBitCaustics(enc, offTexA.createView());
+      volGridReady = true;
+      presMode = 2; presBg = bgPresentBit;
+    } else if (vm === 'wall_bounce_gi_only') {
+      writeSceneUbo(w, h, animTime, { passParam: resetFlag });
+      encodeBitCaustics(enc, offTexA.createView());
+      volGridReady = true;
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: offTexB.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+      });
+      rp.setPipeline(pWallGi);
+      rp.setBindGroup(0, bitPing === 0 ? bgWallGiA : bgWallGiB);
+      rp.draw(3, 1, 0, 0);
+      rp.end();
+      presMode = 3; presBg = bgPresentBit;
+    } else if (vm === 'gt_converged' || vm === 'err_heat_5x') {
+      const cKey = `${animTime.toFixed(3)}:${scrAspect.toFixed(3)}:${cam.pos.map(v => v.toFixed(2)).join(',')}:${cam.yaw.toFixed(2)}:${cam.pitch.toFixed(2)}:${$('sunElev').value}:${$('sunAzim').value}:${cGain.toFixed(2)}:${giSc.toFixed(2)}:${$('causticBounce').checked}:${$('dispersion').checked}:${$('godRays').checked}`;
+      if (!gtReady || gtCamKey !== cKey) {
+        // Converge Bit-Caustics GI + volGrid cleanly (16 steps) before building GT so Error Heatmap compares steady-state!
+        clearGiBuffers();
+        for (let k = 0; k < 16; k++) {
+          writeSceneUbo(w, h, animTime, { frame: k, passParam: k === 0 ? 1 : 0 });
+          const eWarm = (k === 0) ? enc : device.createCommandEncoder();
+          encodeBitCaustics(eWarm, offTexA.createView());
+          device.queue.submit([eWarm.finish()]);
+        }
+        volGridReady = true;
+        gtBuilding = true;
+        setStatus('Compiling & Tracing Converged 4M-Photon + 512-spp Multi-Bounce GT (320×200)…');
+        buildConvergedGroundTruth(animTime, { aspect: scrAspect, includeSurfels: true }).then(r => {
+          gtReady = true; gtCamKey = cKey; gtBuilding = false;
+          setStatus(`GT Ready · 4M Photons + 512-spp · splitHalfNoiseRms: ${r.meta.splitHalfNoiseRms} (${r.meta.buildMs} ms)`);
+        }).catch(e => { gtBuilding = false; fail(String(e)); });
+        return;
+      }
+      writeSceneUbo(w, h, animTime, { passParam: 0 });
+      encodeBitCaustics(enc, offTexA.createView());
+      bufW = W320; bufH = H200;
+      presMode = (vm === 'gt_converged') ? 5 : 4;
+      presBg = bgPresentGt;
+    }
+
+    device.queue.writeBuffer(presentUbo, 0, new Float32Array([presMode, splitPos, expo, 5.0, bufW, bufH, cGain, giSc]));
+    const pp = enc.beginRenderPass({
+      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+    });
+    pp.setPipeline(pPresent);
+    pp.setBindGroup(0, presBg);
+    pp.draw(3, 1, 0, 0);
+    pp.end();
+    device.queue.submit([enc.finish()]);
+    if (pendingCaptureResolve) { const fn = pendingCaptureResolve; pendingCaptureResolve = null; fn(canvas.toDataURL('image/png')); }
+    frameIdx++;
+
+    if (frameIdx % 16 === 0) {
+      setStatus(
+        `Mode: ${vm} · ${fpsDisp} FPS (${w}×${h})\n` +
+        `Bitfield: 96 KB (128×64×96) + 1.5 KB Coarse · ${nSurfels.toLocaleString()} surfels @ 12 B\n` +
+        `Photons: ${NUM_PHOTONS.toLocaleString()}/fr · Crystals: 6 Support-Maps (0 tris vs ${NUM_CRYSTAL_TRIS.toLocaleString()}+${NUM_WATER_TRIS.toLocaleString()} BVH tris)\n` +
+        `Build: ${buildMs} ms · Caustic Bounce GI: ${$('causticBounce').checked ? 'ON' : 'OFF'}`
+      );
+    }
+  }
+
+  // Trigger ?bench=1 automatically if requested
+  if (qs.get('bench') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').dataset.done = '0';
+    $('benchOut').textContent = 'Running Frontier 3 Full Benchmark (4M-Photon + 512-spp GT + 4 Methods × 3 Rounds @ 800p & 1080p)…';
+    pausedLoop = true;
+    const res = await runFullBench();
+    window.__bitCausticsBench = res;
+    $('benchOut').textContent = JSON.stringify(res, null, 2);
+    $('benchOut').dataset.done = '1';
+    console.log('BIT_CAUSTICS_BENCH:', JSON.stringify(res));
+    pausedLoop = false;
+  }
+
+  requestAnimationFrame(loop);
+}
+
+start().catch(e => fail(e.stack || String(e)));
+</script>
+</body>
+</html>
