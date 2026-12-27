@@ -285,6 +285,46 @@
    "gap": 0.3
   },
   {
+   "text": "The light grid from the building covers one building.",
+   "gap": 0.3
+  },
+  {
+   "text": "For a larger world, the second agent nested four of them around the camera, each four times coarser than the last, out to a kilometre.",
+   "gap": 0.3
+  },
+  {
+   "text": "As the camera flies, only the slices that enter each grid are rebuilt.",
+   "gap": 0.3
+  },
+  {
+   "text": "It costs three point eight milliseconds a frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "Against a path-traced reference its error is about zero point zero seven five, where no bounced light at all scores zero point two or worse.",
+   "gap": 0.3
+  },
+  {
+   "text": "Here are the four grids, in colour.",
+   "gap": 0.3
+  },
+  {
+   "text": "The page compares all four with the finest alone and the coarsest alone, and four wins.",
+   "gap": 0.3
+  },
+  {
+   "text": "When I added the rows in between, three grids were more accurate than four, and one middle grid did as well as four.",
+   "gap": 0.3
+  },
+  {
+   "text": "So the nesting works, but the coarsest grid does harm as built.",
+   "gap": 0.3
+  },
+  {
+   "text": "Nested grids around the camera are an established idea in games, and there is no outside baseline here yet.",
+   "gap": 0.3
+  },
+  {
    "text": "And here is everything at once: figures wading through simulated water, with caustics, bounced light and mist.",
    "gap": 0.3
   },
@@ -764,139 +804,155 @@
   },
   {
    "kind": "clip",
+   "name": "a10-clipmap-flight",
+   "card": "A light grid for a kilometre of world\n3.8 ms a frame",
+   "note": "Four nested grids around the camera, cells from 12.5 cm to 8 m, 384 KB of occupancy bits. The scene is made of formulas, not triangles.",
+   "first": 72,
+   "last": 76
+  },
+  {
+   "kind": "clip",
+   "name": "a11-clipmap-cascades",
+   "card": "The four grids, coloured\nthree grids scored better than four",
+   "note": "Error on two views: four grids 0.076 and 0.074; three grids 0.057 and 0.047; one middle grid 0.073 and 0.062. No outside baseline.",
+   "first": 77,
+   "last": 81
+  },
+  {
+   "kind": "clip",
    "name": "a01-living-world",
    "card": "Everything at once\n2.0 ms a frame",
    "note": "Sixteen jointed figures, 32,768 fluid particles, caustics, bounced light, 13,863 translucent packets. No baseline for this scene.",
-   "first": 72,
-   "last": 74
+   "first": 82,
+   "last": 84
   },
   {
    "kind": "still",
    "name": "native-hw-tri.png",
    "card": "The last test: native code, ray-tracing hardware",
    "note": "DirectX 12 on an RTX 5080; the same building, 262,267 triangles.",
-   "first": 75,
-   "last": 78
+   "first": 85,
+   "last": 88
   },
   {
    "kind": "card",
    "title": "The light grid against ray-tracing hardware",
    "bullets": [
     [
-     79,
+     89,
      "Still scene: hardware 2.4 to 4.6 times faster"
     ],
     [
-     80,
+     90,
      "Error: hardware 1.2% to 2.0% \u00b7 grid 6.7%"
     ],
     [
-     82,
+     92,
      "Memory: grid 4.3 MB \u00b7 hardware structure 15.5 MB (36.5 MB with its triangle data)"
     ],
     [
-     83,
+     93,
      "Update: grid 0.003 to 0.016 ms \u00b7 hardware at least 0.13 ms (refit) or 0.29 ms (rebuild), however small the change"
     ],
     [
-     85,
+     95,
      "One part changed, 58,000 rays: grid 0.14 ms \u00b7 hardware 0.19 ms (refit) or 0.35 ms (rebuild)"
     ],
     [
-     86,
+     96,
      "233,000 rays: grid 0.25 ms \u00b7 hardware 0.22 ms (refit) or 0.39 ms (rebuild)"
     ],
     [
-     87,
+     97,
      "1.9 million rays: hardware with a full rebuild 0.85 to 0.91 ms \u00b7 grid 1.25 to 1.56 ms"
     ]
    ],
-   "first": 79,
-   "last": 88
+   "first": 89,
+   "last": 98
   },
   {
    "kind": "still",
    "name": "native-hybrid.png",
    "card": "Both together\nhardware rays for the first bounce, the grid for the rest",
    "note": "24 moving boxes and 8 openings. Both together: 0.11 to 0.14 ms, error 2.8% to 3.3%. Hardware for every bounce, building left fixed: 0.20 to 0.27 ms, error 1.8% to 2.7%.",
-   "first": 89,
-   "last": 92
+   "first": 99,
+   "last": 102
   },
   {
    "kind": "still",
    "name": "native-tile-pkt.png",
    "card": "Packets in native code, as plain discs\n1.2 to 2.0 times the cost of the triangles",
    "note": "One pixel in twenty is more than 10 cm out in depth. No blending between discs.",
-   "first": 93,
-   "last": 96
+   "first": 103,
+   "last": 106
   },
   {
    "kind": "card",
    "title": "Where it started, and where it is",
    "bullets": [
     [
-     97,
+     107,
      "Started: replace triangles"
     ],
     [
-     98,
+     108,
      "Now: three parts that work beside triangles"
     ],
     [
-     99,
+     109,
      "A light grid: small, no ray-tracing hardware needed, cheap when the scene changes"
     ],
     [
-     101,
+     111,
      "Support maps: one function to draw and collide bodies that change shape"
     ],
     [
-     102,
+     112,
      "Grids for fluids, clouds and fire"
     ],
     [
-     103,
+     113,
      "No single technique here is new"
     ]
    ],
-   "first": 97,
-   "last": 104
+   "first": 107,
+   "last": 114
   },
   {
    "kind": "card",
    "title": "Still owed",
    "bullets": [
     [
-     106,
+     116,
      "The wave-blended packet renderer in native code"
     ],
     [
-     107,
+     117,
      "A real game engine as the baseline"
     ],
     [
-     108,
+     118,
      "Flicker measured under motion"
     ],
     [
-     109,
+     119,
      "Viewers"
     ],
     [
-     111,
+     121,
      "The perception question is untested"
     ]
    ],
-   "first": 105,
-   "last": 111
+   "first": 115,
+   "last": 121
   },
   {
    "kind": "clip",
    "name": "a01-living-world",
    "card": "Code, notes and every number\ngithub.com/Pryme8/perception-rendering-lab",
    "note": null,
-   "first": 112,
-   "last": 112
+   "first": 122,
+   "last": 122
   }
  ]
 }

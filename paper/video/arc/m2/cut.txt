@@ -29,13 +29,15 @@ L58  274.4- 296.8  a04-cone-gloss-v2  from 0.0 s, cut at 22.4 of 24.8 s
 L63  296.8- 311.7  a05-levelset-fast  from 0.0 s, cut at 15.0 of 16.0 s
 L66  311.7- 333.2  a06-bit-clouds  from 0.0 s, cut at 21.4 of 22.5 s
 L71  333.2- 336.5  a07-soft-tear  from 0.0 s, cut at 3.4 of 9.9 s
-L72  336.5- 351.6  a01-living-world  from 9.9 s, cut at 25.0 of 35.0 s
-L75  351.6- 366.4  still: native-hw-tri.png
-L79  366.4- 413.5  card: The light grid against ray-tracing hardware
-L89  413.5- 435.4  still: native-hybrid.png
-L93  435.4- 469.0  still: native-tile-pkt.png
-L97  469.0- 499.5  card: Where it started, and where it is
-L105  499.5- 523.9  card: Still owed
-L112  523.9- 532.1  a01-living-world  from 25.0 s, cut at 33.2 of 35.0 s
-credits 532.1-542.1
-ends 542.1 s
+L72  336.5- 366.6  a10-clipmap-flight  from 0.0 s, cut at 30.0 of 32.0 s
+L77  366.6- 393.5  a11-clipmap-cascades  from 0.0 s, cut at 27.0 of 29.0 s
+L82  393.5- 408.6  a01-living-world  from 9.9 s, cut at 25.0 of 35.0 s
+L85  408.6- 423.4  still: native-hw-tri.png
+L89  423.4- 470.5  card: The light grid against ray-tracing hardware
+L99  470.5- 492.4  still: native-hybrid.png
+L103  492.4- 525.9  still: native-tile-pkt.png
+L107  525.9- 556.5  card: Where it started, and where it is
+L115  556.5- 580.9  card: Still owed
+L122  580.9- 589.1  a01-living-world  from 25.0 s, cut at 33.2 of 35.0 s
+credits 589.1-599.1
+ends 599.1 s

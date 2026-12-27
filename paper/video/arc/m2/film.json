@@ -27,11 +27,11 @@
       "solo": false,
       "patterns": {
         "bed": {
-          "length": 542.098,
+          "length": 599.094,
           "notes": [
             [
               0.0,
-              542.098,
+              599.094,
               60,
               127
             ]
@@ -2819,7 +2819,397 @@
       "name": "Narration 72",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l072-1b8e92c9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l072-ae9ee385.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "The light grid from the…": {
+          "length": 2.887833,
+          "notes": [
+            [
+              0.0,
+              2.887833,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "The light grid from the…",
+          "start": 336.83592
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 73",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l073-2c53b9b1.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "For a larger world, the…": {
+          "length": 8.509333,
+          "notes": [
+            [
+              0.0,
+              8.509333,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "For a larger world, the…",
+          "start": 340.023753
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 74",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l074-81b09365.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "As the camera flies, only the…": {
+          "length": 4.499708,
+          "notes": [
+            [
+              0.0,
+              4.499708,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "As the camera flies, only the…",
+          "start": 348.833086
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 75",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l075-267aa825.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "It costs three point eight…": {
+          "length": 2.599042,
+          "notes": [
+            [
+              0.0,
+              2.599042,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "It costs three point eight…",
+          "start": 353.632794
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 76",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l076-dfd32d55.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Against a path-traced…": {
+          "length": 10.048833,
+          "notes": [
+            [
+              0.0,
+              10.048833,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Against a path-traced…",
+          "start": 356.531836
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 77",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l077-ee0cbae5.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Here are the four grids, in…": {
+          "length": 1.863792,
+          "notes": [
+            [
+              0.0,
+              1.863792,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Here are the four grids, in…",
+          "start": 366.880669
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 78",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l078-cb543f61.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "The page compares all four…": {
+          "length": 5.674667,
+          "notes": [
+            [
+              0.0,
+              5.674667,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "The page compares all four…",
+          "start": 369.044461
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 79",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l079-bf2282f5.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "When I added the rows in…": {
+          "length": 7.370625,
+          "notes": [
+            [
+              0.0,
+              7.370625,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "When I added the rows in…",
+          "start": 375.019128
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 80",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l080-4f332c4d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "So the nesting works, but the…": {
+          "length": 3.665125,
+          "notes": [
+            [
+              0.0,
+              3.665125,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "So the nesting works, but the…",
+          "start": 382.689753
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 81",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l081-f4d13109.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Nested grids around the…": {
+          "length": 6.876792,
+          "notes": [
+            [
+              0.0,
+              6.876792,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Nested grids around the…",
+          "start": 386.654878
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 82",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l082-1b8e92c9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2848,17 +3238,17 @@
       "clips": [
         {
           "pattern": "And here is everything at…",
-          "start": 336.83592
+          "start": 393.83167
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 73",
+      "name": "Narration 83",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l073-cb260865.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l083-cb260865.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2887,17 +3277,17 @@
       "clips": [
         {
           "pattern": "Two milliseconds a frame.",
-          "start": 344.253795
+          "start": 401.249545
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 74",
+      "name": "Narration 84",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l074-340086b9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l084-340086b9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2926,17 +3316,17 @@
       "clips": [
         {
           "pattern": "There is no baseline for this…",
-          "start": 346.085503
+          "start": 403.081253
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 75",
+      "name": "Narration 85",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l075-c484fa79.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l085-c484fa79.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2965,17 +3355,17 @@
       "clips": [
         {
           "pattern": "Everything so far ran in a…",
-          "start": 351.88717
+          "start": 408.88292
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 76",
+      "name": "Narration 86",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l076-945630dd.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l086-945630dd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3004,17 +3394,17 @@
       "clips": [
         {
           "pattern": "So the last test left the…",
-          "start": 357.040712
+          "start": 414.036462
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 77",
+      "name": "Narration 87",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l077-dde4f025.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l087-dde4f025.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3043,17 +3433,17 @@
       "clips": [
         {
           "pattern": "The same building, in native…",
-          "start": 359.299254
+          "start": 416.295004
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 78",
+      "name": "Narration 88",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l078-7a1c4485.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l088-7a1c4485.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3082,17 +3472,17 @@
       "clips": [
         {
           "pattern": "The hardware won.",
-          "start": 365.211462
+          "start": 422.207212
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 79",
+      "name": "Narration 89",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l079-9e3044e5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l089-9e3044e5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3121,17 +3511,17 @@
       "clips": [
         {
           "pattern": "On a still scene, it traced…",
-          "start": 366.655337
+          "start": 423.651087
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 80",
+      "name": "Narration 90",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l080-1df18de1.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l090-1df18de1.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3160,17 +3550,17 @@
       "clips": [
         {
           "pattern": "It was also three to five…",
-          "start": 372.871212
+          "start": 429.866962
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 81",
+      "name": "Narration 91",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l081-452cc9e5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l091-452cc9e5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3199,17 +3589,17 @@
       "clips": [
         {
           "pattern": "The grid keeps two…",
-          "start": 378.76267
+          "start": 435.75842
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 82",
+      "name": "Narration 92",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l082-aae01045.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l092-aae01045.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3238,17 +3628,17 @@
       "clips": [
         {
           "pattern": "It is small four megabytes,…",
-          "start": 380.805337
+          "start": 437.801087
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 83",
+      "name": "Narration 93",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l083-003ddf79.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l093-003ddf79.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3277,17 +3667,17 @@
       "clips": [
         {
           "pattern": "And when the scene changes,…",
-          "start": 385.70042
+          "start": 442.69617
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 84",
+      "name": "Narration 94",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l084-3c1dff8d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l094-3c1dff8d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3316,17 +3706,17 @@
       "clips": [
         {
           "pattern": "So when part of the building…",
-          "start": 389.658212
+          "start": 446.653962
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 85",
+      "name": "Narration 95",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l085-48618825.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l095-48618825.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3355,17 +3745,17 @@
       "clips": [
         {
           "pattern": "It costs a quarter less than…",
-          "start": 395.471754
+          "start": 452.467504
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 86",
+      "name": "Narration 96",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l086-53cfaa81.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l096-53cfaa81.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3394,17 +3784,17 @@
       "clips": [
         {
           "pattern": "With four times the rays,…",
-          "start": 401.089712
+          "start": 458.085462
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 87",
+      "name": "Narration 97",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l087-1666e101.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l097-1666e101.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3433,17 +3823,17 @@
       "clips": [
         {
           "pattern": "With two million, the…",
-          "start": 404.286504
+          "start": 461.282254
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 88",
+      "name": "Narration 98",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l088-c1475619.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l098-c1475619.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3472,17 +3862,17 @@
       "clips": [
         {
           "pattern": "And at every budget, the…",
-          "start": 409.262629
+          "start": 466.258379
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 89",
+      "name": "Narration 99",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l089-4b0931e9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l099-4b0931e9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3511,17 +3901,17 @@
       "clips": [
         {
           "pattern": "The most useful result used…",
-          "start": 413.801296
+          "start": 470.797046
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 90",
+      "name": "Narration 100",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l090-b4d236cd.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l100-b4d236cd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3550,17 +3940,17 @@
       "clips": [
         {
           "pattern": "Hardware rays find the first…",
-          "start": 416.859879
+          "start": 473.855629
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 91",
+      "name": "Narration 101",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l091-bf47bae5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l101-bf47bae5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3589,17 +3979,17 @@
       "clips": [
         {
           "pattern": "That cost about half as much…",
-          "start": 421.228087
+          "start": 478.223837
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 92",
+      "name": "Narration 102",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l092-e1ccc4bd.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l102-e1ccc4bd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3628,17 +4018,17 @@
       "clips": [
         {
           "pattern": "We estimate that a better…",
-          "start": 426.79017
+          "start": 483.78592
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 93",
+      "name": "Narration 103",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l093-f95b8fa5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l103-f95b8fa5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3667,17 +4057,17 @@
       "clips": [
         {
           "pattern": "Packets drawn in native code…",
-          "start": 435.689045
+          "start": 492.684795
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 94",
+      "name": "Narration 104",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l094-ca4613c9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l104-ca4613c9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3706,17 +4096,17 @@
       "clips": [
         {
           "pattern": "But that version draws plain…",
-          "start": 441.941045
+          "start": 498.936795
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 95",
+      "name": "Narration 105",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l095-e0581d25.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l105-e0581d25.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3745,17 +4135,17 @@
       "clips": [
         {
           "pattern": "Only with four million…",
-          "start": 451.769837
+          "start": 508.765587
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 96",
+      "name": "Narration 106",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l096-0db3bfc5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l106-0db3bfc5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3784,17 +4174,17 @@
       "clips": [
         {
           "pattern": "That effect is known, and no…",
-          "start": 461.837004
+          "start": 518.832754
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 97",
+      "name": "Narration 107",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l097-19d52201.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l107-19d52201.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3823,17 +4213,17 @@
       "clips": [
         {
           "pattern": "We started out to replace…",
-          "start": 469.253421
+          "start": 526.249171
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 98",
+      "name": "Narration 108",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l098-445a25e1.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l108-445a25e1.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3862,17 +4252,17 @@
       "clips": [
         {
           "pattern": "What we have is three parts…",
-          "start": 471.677921
+          "start": 528.673671
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 99",
+      "name": "Narration 109",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l099-d8790f89.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l109-d8790f89.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3901,17 +4291,17 @@
       "clips": [
         {
           "pattern": "A light grid, that is small,…",
-          "start": 474.575004
+          "start": 531.570754
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 100",
+      "name": "Narration 110",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l100-36d48bc1.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l110-36d48bc1.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3940,17 +4330,17 @@
       "clips": [
         {
           "pattern": "Where that hardware exists,…",
-          "start": 480.445671
+          "start": 537.441421
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 101",
+      "name": "Narration 111",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l101-48595305.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l111-48595305.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3979,17 +4369,17 @@
       "clips": [
         {
           "pattern": "Support maps, for bodies that…",
-          "start": 485.049921
+          "start": 542.045671
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 102",
+      "name": "Narration 112",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l102-9669edcd.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l112-9669edcd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4018,17 +4408,17 @@
       "clips": [
         {
           "pattern": "And grids for water and…",
-          "start": 488.771504
+          "start": 545.767254
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 103",
+      "name": "Narration 113",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l103-1b0c0735.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l113-1b0c0735.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4057,17 +4447,17 @@
       "clips": [
         {
           "pattern": "None of these techniques is…",
-          "start": 490.877462
+          "start": 547.873212
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 104",
+      "name": "Narration 114",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l104-b5801df9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l114-b5801df9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4096,17 +4486,17 @@
       "clips": [
         {
           "pattern": "What is ours is the…",
-          "start": 493.525087
+          "start": 550.520837
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 105",
+      "name": "Narration 115",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l105-a0cf1ff5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l115-a0cf1ff5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4135,17 +4525,17 @@
       "clips": [
         {
           "pattern": "Four things are still owed.",
-          "start": 499.820504
+          "start": 556.816254
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 106",
+      "name": "Narration 116",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l106-a72dc7d5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l116-a72dc7d5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4174,17 +4564,17 @@
       "clips": [
         {
           "pattern": "The wave-blended packet…",
-          "start": 501.640254
+          "start": 558.636004
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 107",
+      "name": "Narration 117",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l107-610d91e5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l117-610d91e5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4213,17 +4603,17 @@
       "clips": [
         {
           "pattern": "A real game engine as the…",
-          "start": 504.982837
+          "start": 561.978587
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 108",
+      "name": "Narration 118",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l108-1ae00d25.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l118-1ae00d25.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4252,17 +4642,17 @@
       "clips": [
         {
           "pattern": "Flicker, measured while…",
-          "start": 510.633879
+          "start": 567.629629
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 109",
+      "name": "Narration 119",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l109-c3d6a5e5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l119-c3d6a5e5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4291,17 +4681,17 @@
       "clips": [
         {
           "pattern": "And viewers.",
-          "start": 512.940712
+          "start": 569.936462
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 110",
+      "name": "Narration 120",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l110-b61e41b9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l120-b61e41b9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4330,17 +4720,17 @@
       "clips": [
         {
           "pattern": "The question that started…",
-          "start": 514.105629
+          "start": 571.101379
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 111",
+      "name": "Narration 121",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l111-0ebd50b5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l121-0ebd50b5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4369,17 +4759,17 @@
       "clips": [
         {
           "pattern": "Nothing here has been tested…",
-          "start": 520.415129
+          "start": 577.410879
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 112",
+      "name": "Narration 122",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l112-0032439d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l122-0032439d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -4408,7 +4798,7 @@
       "clips": [
         {
           "pattern": "The code, the notes, and both…",
-          "start": 524.216421
+          "start": 581.212171
         }
       ],
       "automation": [],
@@ -4606,107 +4996,107 @@
             0.0
           ],
           [
-            350.38717,
+            407.38292,
             0.0
           ],
           [
-            350.98717,
+            407.98292,
             0.5
           ],
           [
-            351.73717,
+            408.73292,
             0.5
           ],
           [
-            351.88717,
+            408.88292,
             0.0
           ],
           [
-            412.501296,
+            469.497046,
             0.0
           ],
           [
-            413.101296,
+            470.097046,
             0.5
           ],
           [
-            413.651296,
+            470.647046,
             0.5
           ],
           [
-            413.801296,
+            470.797046,
             0.0
           ],
           [
-            434.389045,
+            491.384795,
             0.0
           ],
           [
-            434.989045,
+            491.984795,
             0.5
           ],
           [
-            435.539045,
+            492.534795,
             0.5
           ],
           [
-            435.689045,
+            492.684795,
             0.0
           ],
           [
-            467.753421,
+            524.749171,
             0.0
           ],
           [
-            468.353421,
+            525.349171,
             0.5
           ],
           [
-            469.103421,
+            526.099171,
             0.5
           ],
           [
-            469.253421,
+            526.249171,
             0.0
           ],
           [
-            498.520504,
+            555.516254,
             0.0
           ],
           [
-            499.120504,
+            556.116254,
             0.5
           ],
           [
-            499.670504,
+            556.666254,
             0.5
           ],
           [
-            499.820504,
+            556.816254,
             0.0
           ],
           [
-            522.916421,
+            579.912171,
             0.0
           ],
           [
-            523.516421,
+            580.512171,
             0.5
           ],
           [
-            524.066421,
+            581.062171,
             0.5
           ],
           [
-            524.216421,
+            581.212171,
             0.0
           ],
           [
-            530.098213,
+            587.093963,
             0.0
           ],
           [
-            530.698213,
+            587.693963,
             0.5
           ]
         ],
@@ -4860,9 +5250,9 @@
         "fps": 30.0
       },
       {
-        "name": "b7-balls-262k",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\mp4\\b7-balls-262k.mp4",
-        "seconds": 7.566667,
+        "name": "a09-balls-262k",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\mp4\\a09-balls-262k.mp4",
+        "seconds": 12.666667,
         "width": 1280,
         "height": 800,
         "fps": 30.0
@@ -4892,9 +5282,9 @@
         "fps": 30.0
       },
       {
-        "name": "b4-balls-16k",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\mp4\\b4-balls-16k.mp4",
-        "seconds": 5.933333,
+        "name": "a08-balls-16k",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\mp4\\a08-balls-16k.mp4",
+        "seconds": 13.966667,
         "width": 1280,
         "height": 800,
         "fps": 30.0
@@ -4940,17 +5330,17 @@
         "fps": 30.0
       },
       {
-        "name": "a09-balls-262k",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\mp4\\a09-balls-262k.mp4",
-        "seconds": 12.666667,
+        "name": "a10-clipmap-flight",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\mp4\\a10-clipmap-flight.mp4",
+        "seconds": 32.033333,
         "width": 1280,
         "height": 800,
         "fps": 30.0
       },
       {
-        "name": "a08-balls-16k",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\mp4\\a08-balls-16k.mp4",
-        "seconds": 13.966667,
+        "name": "a11-clipmap-cascades",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\mp4\\a11-clipmap-cascades.mp4",
+        "seconds": 29.033333,
         "width": 1280,
         "height": 800,
         "fps": 30.0
@@ -6003,6 +6393,86 @@
           {
             "media": "",
             "start": 336.736,
+            "length": 29.645,
+            "content": {
+              "kind": "text",
+              "text": "A light grid for a kilometre of world\n3.8 ms a frame",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 366.781,
+            "length": 26.551,
+            "content": {
+              "kind": "text",
+              "text": "The four grids, coloured\nthree grids scored better than four",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 393.732,
             "length": 14.651,
             "content": {
               "kind": "text",
@@ -6042,7 +6512,7 @@
           },
           {
             "media": "",
-            "start": 351.787,
+            "start": 408.783,
             "length": 14.368,
             "content": {
               "kind": "text",
@@ -6082,7 +6552,7 @@
           },
           {
             "media": "",
-            "start": 413.701,
+            "start": 470.697,
             "length": 21.488,
             "content": {
               "kind": "text",
@@ -6122,7 +6592,7 @@
           },
           {
             "media": "",
-            "start": 435.589,
+            "start": 492.585,
             "length": 33.164,
             "content": {
               "kind": "text",
@@ -6162,7 +6632,7 @@
           },
           {
             "media": "",
-            "start": 524.116,
+            "start": 581.112,
             "length": 7.782,
             "content": {
               "kind": "text",
@@ -6507,7 +6977,7 @@
           },
           {
             "media": "",
-            "start": 366.555,
+            "start": 423.551,
             "length": 46.746,
             "content": {
               "kind": "text",
@@ -6567,8 +7037,8 @@
           },
           {
             "media": "",
-            "start": 469.153,
-            "length": 30.168,
+            "start": 526.149,
+            "length": 30.167,
             "content": {
               "kind": "text",
               "text": "Where it started, and where it is",
@@ -6615,11 +7085,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 29.768,
+                  "at": 29.767000000000003,
                   "value": 1.0
                 },
                 {
-                  "at": 30.168,
+                  "at": 30.167,
                   "value": 0.0
                 }
               ]
@@ -6627,8 +7097,8 @@
           },
           {
             "media": "",
-            "start": 499.721,
-            "length": 23.995,
+            "start": 556.716,
+            "length": 23.996,
             "content": {
               "kind": "text",
               "text": "Still owed",
@@ -6675,11 +7145,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 23.595000000000002,
+                  "at": 23.596,
                   "value": 1.0
                 },
                 {
-                  "at": 23.995,
+                  "at": 23.996,
                   "value": 0.0
                 }
               ]
@@ -6687,7 +7157,7 @@
           },
           {
             "media": "",
-            "start": 532.298,
+            "start": 589.294,
             "length": 9.6,
             "content": {
               "kind": "text",
@@ -7631,6 +8101,84 @@
           {
             "media": "",
             "start": 336.736,
+            "length": 29.645,
+            "content": {
+              "kind": "text",
+              "text": "Four nested grids around the camera, cells from 12.5 cm to 8 m, 384 KB of occupancy bits. The scene is made of formulas, not triangles.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.878,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 366.781,
+            "length": 26.551,
+            "content": {
+              "kind": "text",
+              "text": "Error on two views: four grids 0.076 and 0.074; three grids 0.057 and 0.047; one middle grid 0.073 and 0.062. No outside baseline.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.878,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 393.732,
             "length": 14.651,
             "content": {
               "kind": "text",
@@ -7669,7 +8217,7 @@
           },
           {
             "media": "",
-            "start": 351.787,
+            "start": 408.783,
             "length": 14.368,
             "content": {
               "kind": "text",
@@ -7708,7 +8256,7 @@
           },
           {
             "media": "",
-            "start": 366.555,
+            "start": 423.551,
             "length": 6.216,
             "content": {
               "kind": "text",
@@ -7747,7 +8295,7 @@
           },
           {
             "media": "",
-            "start": 372.771,
+            "start": 429.767,
             "length": 7.934,
             "content": {
               "kind": "text",
@@ -7786,7 +8334,7 @@
           },
           {
             "media": "",
-            "start": 380.705,
+            "start": 437.701,
             "length": 4.895,
             "content": {
               "kind": "text",
@@ -7825,7 +8373,7 @@
           },
           {
             "media": "",
-            "start": 385.6,
+            "start": 442.596,
             "length": 9.772,
             "content": {
               "kind": "text",
@@ -7864,8 +8412,8 @@
           },
           {
             "media": "",
-            "start": 395.372,
-            "length": 5.618,
+            "start": 452.368,
+            "length": 5.617,
             "content": {
               "kind": "text",
               "text": "Still scene: hardware 2.4 to 4.6 times faster\nError: hardware 1.2% to 2.0% · grid 6.7%\nMemory: grid 4.3 MB · hardware structure 15.5 MB (36.5 MB with its triangle data)\nUpdate: grid 0.003 to 0.016 ms · hardware at least 0.13 ms (refit) or 0.29 ms (rebuild), however small the change\nOne part changed, 58,000 rays: grid 0.14 ms · hardware 0.19 ms (refit) or 0.35 ms (rebuild)",
@@ -7903,7 +8451,7 @@
           },
           {
             "media": "",
-            "start": 400.99,
+            "start": 457.985,
             "length": 3.197,
             "content": {
               "kind": "text",
@@ -7942,8 +8490,8 @@
           },
           {
             "media": "",
-            "start": 404.187,
-            "length": 9.114,
+            "start": 461.182,
+            "length": 9.115,
             "content": {
               "kind": "text",
               "text": "Still scene: hardware 2.4 to 4.6 times faster\nError: hardware 1.2% to 2.0% · grid 6.7%\nMemory: grid 4.3 MB · hardware structure 15.5 MB (36.5 MB with its triangle data)\nUpdate: grid 0.003 to 0.016 ms · hardware at least 0.13 ms (refit) or 0.29 ms (rebuild), however small the change\nOne part changed, 58,000 rays: grid 0.14 ms · hardware 0.19 ms (refit) or 0.35 ms (rebuild)\n233,000 rays: grid 0.25 ms · hardware 0.22 ms (refit) or 0.39 ms (rebuild)\n1.9 million rays: hardware with a full rebuild 0.85 to 0.91 ms · grid 1.25 to 1.56 ms",
@@ -7981,7 +8529,7 @@
           },
           {
             "media": "",
-            "start": 413.701,
+            "start": 470.697,
             "length": 21.488,
             "content": {
               "kind": "text",
@@ -8020,7 +8568,7 @@
           },
           {
             "media": "",
-            "start": 435.589,
+            "start": 492.585,
             "length": 33.164,
             "content": {
               "kind": "text",
@@ -8059,7 +8607,7 @@
           },
           {
             "media": "",
-            "start": 469.153,
+            "start": 526.149,
             "length": 2.425,
             "content": {
               "kind": "text",
@@ -8098,7 +8646,7 @@
           },
           {
             "media": "",
-            "start": 471.578,
+            "start": 528.574,
             "length": 2.897,
             "content": {
               "kind": "text",
@@ -8137,7 +8685,7 @@
           },
           {
             "media": "",
-            "start": 474.475,
+            "start": 531.471,
             "length": 10.475,
             "content": {
               "kind": "text",
@@ -8176,8 +8724,8 @@
           },
           {
             "media": "",
-            "start": 484.95,
-            "length": 3.722,
+            "start": 541.946,
+            "length": 3.721,
             "content": {
               "kind": "text",
               "text": "Started: replace triangles\nNow: three parts that work beside triangles\nA light grid: small, no ray-tracing hardware needed, cheap when the scene changes\nSupport maps: one function to draw and collide bodies that change shape",
@@ -8215,8 +8763,8 @@
           },
           {
             "media": "",
-            "start": 488.672,
-            "length": 2.105,
+            "start": 545.667,
+            "length": 2.106,
             "content": {
               "kind": "text",
               "text": "Started: replace triangles\nNow: three parts that work beside triangles\nA light grid: small, no ray-tracing hardware needed, cheap when the scene changes\nSupport maps: one function to draw and collide bodies that change shape\nGrids for fluids, clouds and fire",
@@ -8254,8 +8802,8 @@
           },
           {
             "media": "",
-            "start": 490.777,
-            "length": 8.544,
+            "start": 547.773,
+            "length": 8.543,
             "content": {
               "kind": "text",
               "text": "Started: replace triangles\nNow: three parts that work beside triangles\nA light grid: small, no ray-tracing hardware needed, cheap when the scene changes\nSupport maps: one function to draw and collide bodies that change shape\nGrids for fluids, clouds and fire\nNo single technique here is new",
@@ -8293,7 +8841,7 @@
           },
           {
             "media": "",
-            "start": 501.54,
+            "start": 558.536,
             "length": 3.343,
             "content": {
               "kind": "text",
@@ -8332,7 +8880,7 @@
           },
           {
             "media": "",
-            "start": 504.883,
+            "start": 561.879,
             "length": 5.651,
             "content": {
               "kind": "text",
@@ -8371,8 +8919,8 @@
           },
           {
             "media": "",
-            "start": 510.534,
-            "length": 2.307,
+            "start": 567.53,
+            "length": 2.306,
             "content": {
               "kind": "text",
               "text": "The wave-blended packet renderer in native code\nA real game engine as the baseline\nFlicker measured under motion",
@@ -8410,8 +8958,8 @@
           },
           {
             "media": "",
-            "start": 512.841,
-            "length": 7.474,
+            "start": 569.836,
+            "length": 7.475,
             "content": {
               "kind": "text",
               "text": "The wave-blended packet renderer in native code\nA real game engine as the baseline\nFlicker measured under motion\nViewers",
@@ -8449,7 +8997,7 @@
           },
           {
             "media": "",
-            "start": 520.315,
+            "start": 577.311,
             "length": 3.401,
             "content": {
               "kind": "text",
@@ -8488,7 +9036,7 @@
           },
           {
             "media": "",
-            "start": 532.298,
+            "start": 589.294,
             "length": 9.6,
             "content": {
               "kind": "text",
@@ -8733,6 +9281,66 @@
           {
             "media": "",
             "start": 336.736,
+            "length": 29.645,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.113,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.859,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 366.781,
+            "length": 26.551,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.113,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.859,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 393.732,
             "length": 14.651,
             "content": {
               "kind": "shape",
@@ -8762,7 +9370,7 @@
           },
           {
             "media": "",
-            "start": 351.787,
+            "start": 408.783,
             "length": 14.368,
             "content": {
               "kind": "shape",
@@ -8792,7 +9400,7 @@
           },
           {
             "media": "",
-            "start": 413.701,
+            "start": 470.697,
             "length": 21.488,
             "content": {
               "kind": "shape",
@@ -8822,7 +9430,7 @@
           },
           {
             "media": "",
-            "start": 435.589,
+            "start": 492.585,
             "length": 33.164,
             "content": {
               "kind": "shape",
@@ -8857,7 +9465,7 @@
         "clips": [
           {
             "media": "",
-            "start": 351.587,
+            "start": 408.583,
             "length": 14.768,
             "content": {
               "kind": "image",
@@ -8867,7 +9475,7 @@
           },
           {
             "media": "",
-            "start": 413.501,
+            "start": 470.497,
             "length": 21.888,
             "content": {
               "kind": "image",
@@ -8877,7 +9485,7 @@
           },
           {
             "media": "",
-            "start": 435.389,
+            "start": 492.385,
             "length": 33.564,
             "content": {
               "kind": "image",
@@ -9530,8 +10138,52 @@
             }
           },
           {
-            "media": "a01-living-world",
+            "media": "a10-clipmap-flight",
             "start": 336.536,
+            "length": 30.045,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "a11-clipmap-cascades",
+            "start": 366.581,
+            "length": 26.951,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "a01-living-world",
+            "start": 393.532,
             "length": 15.051,
             "offset": 9.918,
             "speed": 1.0,
@@ -9554,7 +10206,7 @@
           },
           {
             "media": "",
-            "start": 351.587,
+            "start": 408.583,
             "length": 14.768,
             "content": {
               "kind": "fill",
@@ -9566,7 +10218,7 @@
           },
           {
             "media": "",
-            "start": 366.355,
+            "start": 423.351,
             "length": 47.146,
             "content": {
               "kind": "fill",
@@ -9578,7 +10230,7 @@
           },
           {
             "media": "",
-            "start": 413.501,
+            "start": 470.497,
             "length": 21.888,
             "content": {
               "kind": "fill",
@@ -9590,7 +10242,7 @@
           },
           {
             "media": "",
-            "start": 435.389,
+            "start": 492.385,
             "length": 33.564,
             "content": {
               "kind": "fill",
@@ -9602,8 +10254,8 @@
           },
           {
             "media": "",
-            "start": 468.953,
-            "length": 30.568,
+            "start": 525.949,
+            "length": 30.567,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -9614,8 +10266,8 @@
           },
           {
             "media": "",
-            "start": 499.521,
-            "length": 24.395,
+            "start": 556.516,
+            "length": 24.396,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -9626,7 +10278,7 @@
           },
           {
             "media": "a01-living-world",
-            "start": 523.916,
+            "start": 580.912,
             "length": 8.182,
             "offset": 24.969,
             "speed": 1.0,
@@ -9649,7 +10301,7 @@
           },
           {
             "media": "",
-            "start": 532.098,
+            "start": 589.094,
             "length": 10.0,
             "content": {
               "kind": "fill",
@@ -10518,493 +11170,613 @@
         "normalised_db": 3.43
       },
       {
-        "text": "And here is everything at once: figures wading through simulated water, with caustics, bounced light and mist.",
+        "text": "The light grid from the building covers one building.",
         "start": 336.83592,
-        "length": 7.117875,
-        "seconds": 7.117875,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l072-1b8e92c9.wav",
+        "length": 2.887833,
+        "seconds": 2.887833,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l072-ae9ee385.wav",
         "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L072.wav",
         "track": "Narration 72",
+        "gain_db": 0.0,
+        "lufs": -16.42,
+        "normalised_db": 3.27
+      },
+      {
+        "text": "For a larger world, the second agent nested four of them around the camera, each four times coarser than the last, out to a kilometre.",
+        "start": 340.023753,
+        "length": 8.509333,
+        "seconds": 8.509333,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l073-2c53b9b1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L073.wav",
+        "track": "Narration 73",
+        "gain_db": 0.0,
+        "lufs": -16.17,
+        "normalised_db": 3.88
+      },
+      {
+        "text": "As the camera flies, only the slices that enter each grid are rebuilt.",
+        "start": 348.833086,
+        "length": 4.499708,
+        "seconds": 4.499708,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l074-81b09365.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L074.wav",
+        "track": "Narration 74",
+        "gain_db": 0.0,
+        "lufs": -17.89,
+        "normalised_db": 1.91
+      },
+      {
+        "text": "It costs three point eight milliseconds a frame.",
+        "start": 353.632794,
+        "length": 2.599042,
+        "seconds": 2.599042,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l075-267aa825.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L075.wav",
+        "track": "Narration 75",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.8
+      },
+      {
+        "text": "Against a path-traced reference its error is about zero point zero seven five, where no bounced light at all scores zero point two or worse.",
+        "start": 356.531836,
+        "length": 10.048833,
+        "seconds": 10.048833,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l076-dfd32d55.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L076.wav",
+        "track": "Narration 76",
+        "gain_db": 0.0,
+        "lufs": -16.77,
+        "normalised_db": 3.74
+      },
+      {
+        "text": "Here are the four grids, in colour.",
+        "start": 366.880669,
+        "length": 1.863792,
+        "seconds": 1.863792,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l077-ee0cbae5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L077.wav",
+        "track": "Narration 77",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.42
+      },
+      {
+        "text": "The page compares all four with the finest alone and the coarsest alone, and four wins.",
+        "start": 369.044461,
+        "length": 5.674667,
+        "seconds": 5.674667,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l078-cb543f61.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L078.wav",
+        "track": "Narration 78",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 4.29
+      },
+      {
+        "text": "When I added the rows in between, three grids were more accurate than four, and one middle grid did as well as four.",
+        "start": 375.019128,
+        "length": 7.370625,
+        "seconds": 7.370625,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l079-bf2282f5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L079.wav",
+        "track": "Narration 79",
+        "gain_db": 0.0,
+        "lufs": -17.13,
+        "normalised_db": 3.02
+      },
+      {
+        "text": "So the nesting works, but the coarsest grid does harm as built.",
+        "start": 382.689753,
+        "length": 3.665125,
+        "seconds": 3.665125,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l080-4f332c4d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L080.wav",
+        "track": "Narration 80",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 4.09
+      },
+      {
+        "text": "Nested grids around the camera are an established idea in games, and there is no outside baseline here yet.",
+        "start": 386.654878,
+        "length": 6.876792,
+        "seconds": 6.876792,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l081-f4d13109.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L081.wav",
+        "track": "Narration 81",
+        "gain_db": 0.0,
+        "lufs": -16.38,
+        "normalised_db": 3.91
+      },
+      {
+        "text": "And here is everything at once: figures wading through simulated water, with caustics, bounced light and mist.",
+        "start": 393.83167,
+        "length": 7.117875,
+        "seconds": 7.117875,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l082-1b8e92c9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L082.wav",
+        "track": "Narration 82",
         "gain_db": 0.0,
         "lufs": -16.25,
         "normalised_db": 3.71
       },
       {
         "text": "Two milliseconds a frame.",
-        "start": 344.253795,
+        "start": 401.249545,
         "length": 1.531708,
         "seconds": 1.531708,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l073-cb260865.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L073.wav",
-        "track": "Narration 73",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l083-cb260865.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L083.wav",
+        "track": "Narration 83",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 2.95
       },
       {
         "text": "There is no baseline for this one; it shows that the parts run together.",
-        "start": 346.085503,
+        "start": 403.081253,
         "length": 4.301667,
         "seconds": 4.301667,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l074-340086b9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L074.wav",
-        "track": "Narration 74",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l084-340086b9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L084.wav",
+        "track": "Narration 84",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.55
       },
       {
         "text": "Everything so far ran in a browser, where ray tracing is done in software.",
-        "start": 351.88717,
+        "start": 408.88292,
         "length": 4.853542,
         "seconds": 4.853542,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l075-c484fa79.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L075.wav",
-        "track": "Narration 75",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l085-c484fa79.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L085.wav",
+        "track": "Narration 85",
         "gain_db": 0.0,
         "lufs": -16.03,
         "normalised_db": 4.7
       },
       {
         "text": "So the last test left the browser.",
-        "start": 357.040712,
+        "start": 414.036462,
         "length": 1.958542,
         "seconds": 1.958542,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l076-945630dd.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L076.wav",
-        "track": "Narration 76",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l086-945630dd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L086.wav",
+        "track": "Narration 86",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.85
       },
       {
         "text": "The same building, in native code, on a graphics card with hardware built for ray tracing.",
-        "start": 359.299254,
+        "start": 416.295004,
         "length": 5.612208,
         "seconds": 5.612208,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l077-dde4f025.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L077.wav",
-        "track": "Narration 77",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l087-dde4f025.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L087.wav",
+        "track": "Narration 87",
         "gain_db": 0.0,
         "lufs": -17.91,
         "normalised_db": 2.17
       },
       {
         "text": "The hardware won.",
-        "start": 365.211462,
+        "start": 422.207212,
         "length": 1.143875,
         "seconds": 1.143875,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l078-7a1c4485.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L078.wav",
-        "track": "Narration 78",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l088-7a1c4485.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L088.wav",
+        "track": "Narration 88",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 2.62
       },
       {
         "text": "On a still scene, it traced the bounced light two and a half to four and a half times faster than our grid.",
-        "start": 366.655337,
+        "start": 423.651087,
         "length": 5.915875,
         "seconds": 5.915875,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l079-9e3044e5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L079.wav",
-        "track": "Narration 79",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l089-9e3044e5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L089.wav",
+        "track": "Narration 89",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 4.4
       },
       {
         "text": "It was also three to five times more accurate, and our error does not shrink with more rays.",
-        "start": 372.871212,
+        "start": 429.866962,
         "length": 5.591458,
         "seconds": 5.591458,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l080-1df18de1.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L080.wav",
-        "track": "Narration 80",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l090-1df18de1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L090.wav",
+        "track": "Narration 90",
         "gain_db": 0.0,
         "lufs": -17.33,
         "normalised_db": 2.82
       },
       {
         "text": "The grid keeps two advantages.",
-        "start": 378.76267,
+        "start": 435.75842,
         "length": 1.742667,
         "seconds": 1.742667,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l081-452cc9e5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L081.wav",
-        "track": "Narration 81",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l091-452cc9e5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L091.wav",
+        "track": "Narration 91",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 2.73
       },
       {
         "text": "It is small: four megabytes, against fifteen for the hardware's own structure.",
-        "start": 380.805337,
+        "start": 437.801087,
         "length": 4.595083,
         "seconds": 4.595083,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l082-aae01045.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L082.wav",
-        "track": "Narration 82",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l092-aae01045.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L092.wav",
+        "track": "Narration 92",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.46
       },
       {
         "text": "And when the scene changes, updating it costs almost nothing.",
-        "start": 385.70042,
+        "start": 442.69617,
         "length": 3.657792,
         "seconds": 3.657792,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l083-003ddf79.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L083.wav",
-        "track": "Narration 83",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l093-003ddf79.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L093.wav",
+        "track": "Narration 93",
         "gain_db": 0.0,
         "lufs": -18.71,
         "normalised_db": 0.69
       },
       {
         "text": "So when part of the building changes, and few rays are traced, the grid's whole step is cheaper.",
-        "start": 389.658212,
+        "start": 446.653962,
         "length": 5.513542,
         "seconds": 5.513542,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l084-3c1dff8d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L084.wav",
-        "track": "Narration 84",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l094-3c1dff8d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L094.wav",
+        "track": "Narration 94",
         "gain_db": 0.0,
         "lufs": -16.27,
         "normalised_db": 3.41
       },
       {
         "text": "It costs a quarter less than refitting the hardware's structure, and less than half of rebuilding it.",
-        "start": 395.471754,
+        "start": 452.467504,
         "length": 5.317958,
         "seconds": 5.317958,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l085-48618825.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L085.wav",
-        "track": "Narration 85",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l095-48618825.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L095.wav",
+        "track": "Narration 95",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 4.01
       },
       {
         "text": "With four times the rays, refitting wins again.",
-        "start": 401.089712,
+        "start": 458.085462,
         "length": 2.896792,
         "seconds": 2.896792,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l086-53cfaa81.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L086.wav",
-        "track": "Narration 86",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l096-53cfaa81.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L096.wav",
+        "track": "Narration 96",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.83
       },
       {
         "text": "With two million, the hardware wins even when it rebuilds everything every frame.",
-        "start": 404.286504,
+        "start": 461.282254,
         "length": 4.676125,
         "seconds": 4.676125,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l087-1666e101.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L087.wav",
-        "track": "Narration 87",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l097-1666e101.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L097.wav",
+        "track": "Narration 97",
         "gain_db": 0.0,
         "lufs": -17.85,
         "normalised_db": 1.61
       },
       {
         "text": "And at every budget, the hardware is the more accurate.",
-        "start": 409.262629,
+        "start": 466.258379,
         "length": 3.238667,
         "seconds": 3.238667,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l088-c1475619.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L088.wav",
-        "track": "Narration 88",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l098-c1475619.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L098.wav",
+        "track": "Narration 98",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 4.15
       },
       {
         "text": "The most useful result used both together.",
-        "start": 413.801296,
+        "start": 470.797046,
         "length": 2.758583,
         "seconds": 2.758583,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l089-4b0931e9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L089.wav",
-        "track": "Narration 89",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l099-4b0931e9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L099.wav",
+        "track": "Narration 99",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.73
       },
       {
         "text": "Hardware rays find the first bounce, and the grid supplies the rest.",
-        "start": 416.859879,
+        "start": 473.855629,
         "length": 4.068208,
         "seconds": 4.068208,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l090-b4d236cd.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L090.wav",
-        "track": "Narration 90",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l100-b4d236cd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L100.wav",
+        "track": "Narration 100",
         "gain_db": 0.0,
         "lufs": -16.45,
         "normalised_db": 3.39
       },
       {
         "text": "That cost about half as much as hardware rays for every bounce, with somewhat more error.",
-        "start": 421.228087,
+        "start": 478.223837,
         "length": 5.262083,
         "seconds": 5.262083,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l091-bf47bae5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L091.wav",
-        "track": "Narration 91",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l101-bf47bae5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L101.wav",
+        "track": "Narration 101",
         "gain_db": 0.0,
         "lufs": -17.83,
         "normalised_db": 2.81
       },
       {
         "text": "We estimate that a better organised hardware scene would close most of that gap, so read it as promising, not settled.",
-        "start": 426.79017,
+        "start": 483.78592,
         "length": 7.598875,
         "seconds": 7.598875,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l092-e1ccc4bd.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L092.wav",
-        "track": "Narration 92",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l102-e1ccc4bd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L102.wav",
+        "track": "Narration 102",
         "gain_db": 0.0,
         "lufs": -18.42,
         "normalised_db": 1.74
       },
       {
         "text": "Packets drawn in native code came within one point two to two times the cost of the triangles.",
-        "start": 435.689045,
+        "start": 492.684795,
         "length": 5.952,
         "seconds": 5.952,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l093-f95b8fa5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L093.wav",
-        "track": "Narration 93",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l103-f95b8fa5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L103.wav",
+        "track": "Narration 103",
         "gain_db": 0.0,
         "lufs": -20.41,
         "normalised_db": -0.01
       },
       {
         "text": "But that version draws plain discs, without the wave blending that was the whole idea, and one pixel in twenty is more than ten centimetres out.",
-        "start": 441.941045,
+        "start": 498.936795,
         "length": 9.528792,
         "seconds": 9.528792,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l094-ca4613c9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L094.wav",
-        "track": "Narration 94",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l104-ca4613c9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L104.wav",
+        "track": "Narration 104",
         "gain_db": 0.0,
         "lufs": -18.94,
         "normalised_db": 1.45
       },
       {
         "text": "Only with four million pieces, most of them smaller than a pixel, did the discs overtake the hardware's triangles, and only at the lower resolution.",
-        "start": 451.769837,
+        "start": 508.765587,
         "length": 9.767167,
         "seconds": 9.767167,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l095-e0581d25.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L095.wav",
-        "track": "Narration 95",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l105-e0581d25.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L105.wav",
+        "track": "Narration 105",
         "gain_db": 0.0,
         "lufs": -16.74,
         "normalised_db": 3.07
       },
       {
         "text": "That effect is known, and no renderer with levels of detail draws four pieces to a pixel.",
-        "start": 461.837004,
+        "start": 518.832754,
         "length": 5.916417,
         "seconds": 5.916417,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l096-0db3bfc5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L096.wav",
-        "track": "Narration 96",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l106-0db3bfc5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L106.wav",
+        "track": "Narration 106",
         "gain_db": 0.0,
         "lufs": -18.15,
         "normalised_db": 1.98
       },
       {
         "text": "We started out to replace triangles.",
-        "start": 469.253421,
+        "start": 526.249171,
         "length": 2.1245,
         "seconds": 2.1245,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l097-19d52201.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L097.wav",
-        "track": "Narration 97",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l107-19d52201.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L107.wav",
+        "track": "Narration 107",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.47
       },
       {
         "text": "What we have is three parts that work beside them.",
-        "start": 471.677921,
+        "start": 528.673671,
         "length": 2.597083,
         "seconds": 2.597083,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l098-445a25e1.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L098.wav",
-        "track": "Narration 98",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l108-445a25e1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L108.wav",
+        "track": "Narration 108",
         "gain_db": 0.0,
         "lufs": -17.33,
         "normalised_db": 2.38
       },
       {
         "text": "A light grid, that is small, needs no special hardware, and is cheap when the scene changes.",
-        "start": 474.575004,
+        "start": 531.570754,
         "length": 5.570667,
         "seconds": 5.570667,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l099-d8790f89.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L099.wav",
-        "track": "Narration 99",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l109-d8790f89.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L109.wav",
+        "track": "Narration 109",
         "gain_db": 0.0,
         "lufs": -17.3,
         "normalised_db": 2.74
       },
       {
         "text": "Where that hardware exists, the grid can still supply the later bounces.",
-        "start": 480.445671,
+        "start": 537.441421,
         "length": 4.30425,
         "seconds": 4.30425,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l100-36d48bc1.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L100.wav",
-        "track": "Narration 100",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l110-36d48bc1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L110.wav",
+        "track": "Narration 110",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 4.37
       },
       {
         "text": "Support maps, for bodies that change shape and collide.",
-        "start": 485.049921,
+        "start": 542.045671,
         "length": 3.421583,
         "seconds": 3.421583,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l101-48595305.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L101.wav",
-        "track": "Narration 101",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l111-48595305.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L111.wav",
+        "track": "Narration 111",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.59
       },
       {
         "text": "And grids for water and smoke.",
-        "start": 488.771504,
+        "start": 545.767254,
         "length": 1.805958,
         "seconds": 1.805958,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l102-9669edcd.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L102.wav",
-        "track": "Narration 102",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l112-9669edcd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L112.wav",
+        "track": "Narration 112",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 2.9
       },
       {
         "text": "None of these techniques is new on its own.",
-        "start": 490.877462,
+        "start": 547.873212,
         "length": 2.347625,
         "seconds": 2.347625,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l103-1b0c0735.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L103.wav",
-        "track": "Narration 103",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l113-1b0c0735.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L113.wav",
+        "track": "Narration 113",
         "gain_db": 0.0,
         "lufs": -17.55,
         "normalised_db": 2.33
       },
       {
         "text": "What is ours is the measurement: where each one is worth its cost, and where it is not.",
-        "start": 493.525087,
+        "start": 550.520837,
         "length": 4.995417,
         "seconds": 4.995417,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l104-b5801df9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L104.wav",
-        "track": "Narration 104",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l114-b5801df9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L114.wav",
+        "track": "Narration 114",
         "gain_db": 0.0,
         "lufs": -16.43,
         "normalised_db": 3.54
       },
       {
         "text": "Four things are still owed.",
-        "start": 499.820504,
+        "start": 556.816254,
         "length": 1.51975,
         "seconds": 1.51975,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l105-a0cf1ff5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L105.wav",
-        "track": "Narration 105",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l115-a0cf1ff5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L115.wav",
+        "track": "Narration 115",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 2.63
       },
       {
         "text": "The wave-blended packet renderer, in native code.",
-        "start": 501.640254,
+        "start": 558.636004,
         "length": 3.042583,
         "seconds": 3.042583,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l106-a72dc7d5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L106.wav",
-        "track": "Narration 106",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l116-a72dc7d5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L116.wav",
+        "track": "Narration 116",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 4.23
       },
       {
         "text": "A real game engine as the baseline, in place of our own versions of its methods.",
-        "start": 504.982837,
+        "start": 561.978587,
         "length": 5.351042,
         "seconds": 5.351042,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l107-610d91e5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L107.wav",
-        "track": "Narration 107",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l117-610d91e5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L117.wav",
+        "track": "Narration 117",
         "gain_db": 0.0,
         "lufs": -16.64,
         "normalised_db": 3.6
       },
       {
         "text": "Flicker, measured while things move.",
-        "start": 510.633879,
+        "start": 567.629629,
         "length": 2.006833,
         "seconds": 2.006833,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l108-1ae00d25.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L108.wav",
-        "track": "Narration 108",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l118-1ae00d25.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L118.wav",
+        "track": "Narration 118",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.34
       },
       {
         "text": "And viewers.",
-        "start": 512.940712,
+        "start": 569.936462,
         "length": 0.864917,
         "seconds": 0.864917,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l109-c3d6a5e5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L109.wav",
-        "track": "Narration 109",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l119-c3d6a5e5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L119.wav",
+        "track": "Narration 119",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 1.44
       },
       {
         "text": "The question that started this, whether a renderer can be built around how seeing works, is still open.",
-        "start": 514.105629,
+        "start": 571.101379,
         "length": 6.0095,
         "seconds": 6.0095,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l110-b61e41b9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L110.wav",
-        "track": "Narration 110",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l120-b61e41b9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L120.wav",
+        "track": "Narration 120",
         "gain_db": 0.0,
         "lufs": -18.41,
         "normalised_db": 1.66
       },
       {
         "text": "Nothing here has been tested on a person.",
-        "start": 520.415129,
+        "start": 577.410879,
         "length": 2.501292,
         "seconds": 2.501292,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l111-0ebd50b5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L111.wav",
-        "track": "Narration 111",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l121-0ebd50b5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L121.wav",
+        "track": "Narration 121",
         "gain_db": 0.0,
         "lufs": -18.17,
         "normalised_db": 1.81
       },
       {
         "text": "The code, the notes, and both agents' reports are public, and you can run every number again.",
-        "start": 524.216421,
+        "start": 581.212171,
         "length": 5.881792,
         "seconds": 5.881792,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l112-0032439d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L112.wav",
-        "track": "Narration 112",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\arc\\m2\\samples/narration/l122-0032439d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\arc\\voice\\L122.wav",
+        "track": "Narration 122",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.66

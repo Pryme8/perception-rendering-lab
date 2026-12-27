@@ -1749,3 +1749,64 @@ Crossover at 2.2 million primitives at 1280 by 800; none at 1080p. With no shadi
 - The grid against hardware with changing geometry is now measured: cheaper at 58,000 rays from the first changed chunk, cheaper than a rebuild but not a refit at 233,000, at about 5 times the error.
 - Hybrid: about 1.9 times cheaper than a fair full-hardware row, at 1.2 to 1.6 times its error; not 4.4 to 4.9 times. An instanced hardware row is estimated to be level and is owed as a measurement.
 - Dense discs: real at four primitives a pixel at 1280 by 800 only; a known effect; not the packet method.
+
+## Audit of hand-off 63, 2026-12-27
+
+`resonant/clipmap-world.html` (second agent): bounced light over a 1,024 m by 1,024 m world from four nested
+grids centred on the camera (128 by 48 by 128 cells each; cell sizes 0.125, 0.5, 2 and 8 m; 384 KB of occupancy
+bits, 12.4 MB with the radiance and surface caches), scrolled as the camera moves. The scene is an analytic
+distance field (terrain, a courtyard, an aqueduct, towers), drawn by sphere tracing: no triangles and no packets.
+`?bench=1&hideui=1` re-run once by the orchestrator on a quiet GPU, then once more as a temporary copy with
+control rows added to the accuracy test (copy deleted). The hand-off says 128 by 64 by 96; the code and the
+bench output say 128 by 48 by 128.
+
+Accuracy is identical to the hand-off to four places. Times, one run each:
+
+| | 1280 by 800 | 1080p | handed off |
+|---|---:|---:|---|
+| Whole frame, ms | 3.80 (3.74 on the second run) | 6.95 (7.01) | 3.92 at 1280 by 800 |
+| of which primary rays / bounced light / filter | 1.57 / 1.97 / 0.13 | 2.69 / 4.00 / 0.26 | 1.44 / 2.25 / 0.13 |
+| 64 frames of flight at 60 m/s: median / 95th / peak, ms | 3.41 / 3.80 / 3.87 | 6.52 / 6.95 / 7.60 | 1080p median 33, peak 82 (another job on the GPU) |
+| Scroll update against rebuilding all four grids, ms | 0.13 against 0.59 | 0.066 against 0.33 | 0.10 against 0.31 |
+
+The 50 to 80 ms spikes in the hand-off do not appear on a quiet GPU. The scroll figures are one or two steps of
+the browser timer (0.066 ms), so the ratio is coarse; bricks updated per frame, 1,489 against 49,152, is exact.
+Nobody rebuilds every grid every frame, so that row is a strawman.
+
+RGB RMSE against the page's own reference (256 paths a pixel, two bounces, traced against the analytic scene,
+512 by 320; direct light and primary rays are the same code on both sides, so the difference is the bounced
+light). Rows marked * are the orchestrator's:
+
+| Grids traced | Courtyard | Valley |
+|---|---:|---:|
+| All four (the method) | 0.076 | 0.074 |
+| Finest three * | 0.057 | 0.047 |
+| Finest two * | 0.071 | 0.074 |
+| Second grid alone (64 m, 0.5 m cells) * | 0.073 | 0.074 |
+| Third grid alone (256 m, 2 m cells) * | 0.216 | 0.062 |
+| Finest alone (handed-off baseline) | 0.123 | 0.080 |
+| Coarsest alone (handed-off baseline) | 0.179 | 0.227 |
+| All four at half strength * | 0.073 | 0.090 |
+| No bounced light * | 0.197 | 0.275 |
+
+Reading:
+- The bounced light is worth having: 0.075 against 0.20 to 0.27 without it.
+- The coarsest grid makes the result worse as built: three grids beat four on both views (0.057 and 0.047
+  against 0.076 and 0.074). Half strength scoring better in the courtyard suggests it over-brightens there.
+- The handed-off baselines are the two extremes. A single middle grid matches four on each view (the second
+  grid in the courtyard, the third in the valley), though not the same grid on both, which is the case for
+  nesting. The starred single-grid rows read radiance that was lit with all four grids present, so they are
+  favoured; the handed-off finest-alone row was relit on its own.
+- There is no baseline from outside the method: no triangle scene, no probe grid, no screen-space method, no
+  hardware rays. The comparisons are the method against parts of itself.
+- Opening a 4 m hole in a wall raises interior bounced light by 5.3% where the reference rises 9.5%.
+- Motion: four frames of flight score 24.85 to 24.51 dB; frame-to-frame change 0.034, with no figure for the
+  reference's own change to compare it with.
+- Nested grids scrolled around the camera with wrap-around addressing are established practice (clipmaps for
+  textures and terrain; cascaded voxel lighting and distance-field cascades in games). From memory, not searched.
+
+Claim allowed: a demonstration that the light grid scales to a kilometre of world at 3.8 ms a frame at 1280 by
+800 (7.0 ms at 1080p) with 12 MB of grids, at an error of about 0.075 against a path-traced reference where no
+bounced light scores 0.20 to 0.27. Not allowed: that four cascades are the best configuration, any speed claim
+against a conventional method, "3.1 to 5 times faster" for the scroll.
+

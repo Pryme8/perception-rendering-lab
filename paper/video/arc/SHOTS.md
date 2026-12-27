@@ -1,7 +1,7 @@
 # Shot list: "We tried to replace the triangle" (working title), second version, 2026-12-27
 
 The order of shots is the order in `narration.txt`, which carries each shot's on-screen text beside the words.
-First cut built 2026-12-27: 9 min 2 s, 112 spoken lines, 39 shots, 1920 by 1080 at 30 frames a second, in the
+Second cut built 2026-12-27 (adds the open-world light grid, hand-off 63): 10 min 1 s, 122 spoken lines, 41 shots, 1920 by 1080 at 30 frames a second, in the
 git-ignored `paper/video/footage/arc/arc-film.mp4`. Shot times are in `m2/cut.txt`. Build:
 
     python paper/video/arc/prep.py
@@ -37,6 +37,8 @@ Recorded from the page's canvas through `paper/video/recv.mjs`, with a slow drag
 | `a07-soft-tear` | `wild/soft-tear.html?hideui=1`, "Launch Blade Barrage" pressed after 1.2 s | Four banners and two blocks being cut | 10 s |
 | `a08-balls-16k` | `wild/balls.html?hideui=1` | 16,384 bodies, 1,024 glowing, slow orbit | 14 s |
 | `a09-balls-262k` | `wild/balls.html?hideui=1&n=262144` | 262,144 bodies; the page ran at about 20 frames a second while being recorded, and the clip shows that | 13 s |
+| `a10-clipmap-flight` | `resonant/clipmap-world.html?hideui=1&preset=valley_overview` | One-way flight along the page's own valley curve from z = -70 to 110 m, set frame by frame through `__CLIPMAP_APP__.setCamera`, about 5.6 m/s. The page's own 60 m/s flight is a 6 s loop that spends a third of each lap close to a hillside, so it was not used | 32 s |
+| `a11-clipmap-cascades` | the same with `&view=cascade_overlay` | The same flight coloured by which of the four grids lights each pixel | 29 s |
 
 The page's own split labels on `a06` are HTML and are not in the recording; the card names the halves.
 Clips with moving bodies, fluid or cloth are never reversed; `a04` and five Sponza clips with a still scene

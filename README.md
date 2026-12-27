@@ -425,6 +425,12 @@ One run each on one machine unless the notes say otherwise; details and settings
   at 1.2 to 1.6 times its error; the handed-off 4.4 to 4.9 times is against a row that rebuilds 30 chunks a
   frame. Discs written with an atomic minimum overtake hardware triangles only above 2.2 million primitives at
   1280 by 800 (four to a pixel), not at 1080p: a known effect, and nearest hard discs, not the packet method.
+- **Light grid over a kilometre** ([`resonant/clipmap-world.html`](resonant/clipmap-world.html), second agent,
+  audited): four nested grids around the camera (cells from 12.5 cm to 8 m, 12 MB in all) give bounced light
+  over a 1 km world of analytic shapes at 3.8 ms a frame at 1280 by 800 and 7.0 ms at 1080p, with an error of
+  about 0.075 against a path-traced reference where no bounced light scores 0.20 to 0.27. In the orchestrator's
+  control rows three grids were more accurate than four (0.057 and 0.047), so the coarsest grid does harm as
+  built. No baseline from outside the method, and nested camera-centred grids are an established idea.
 - **Tearing cloth** ([`wild/soft-tear.html`](wild/soft-tear.html), second agent, audited): a tie on time with
   triangle cloth that splits its vertices (0.82 / 1.44 ms); triangles match the collider far better (0.04
   against 12 mm), the bit-mask version needs no vertex pool.

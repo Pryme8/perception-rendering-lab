@@ -154,6 +154,18 @@ One of them costs a little less than ours, and the other is clearly faster.
 They are our own versions of those methods, not a game engine's.
 > clip a07-soft-tear | Cloth that tears / 0.82 ms, a tie with triangle cloth |
 Cloth that tears came out as a tie with triangles.
+> clip a10-clipmap-flight | A light grid for a kilometre of world / 3.8 ms a frame | Four nested grids around the camera, cells from 12.5 cm to 8 m, 384 KB of occupancy bits. The scene is made of formulas, not triangles.
+The light grid from the building covers one building.
+For a larger world, the second agent nested four of them around the camera, each four times coarser than the last, out to a kilometre.
+As the camera flies, only the slices that enter each grid are rebuilt.
+It costs three point eight milliseconds a frame.
+Against a path-traced reference its error is about zero point zero seven five, where no bounced light at all scores zero point two or worse.
+> clip a11-clipmap-cascades | The four grids, coloured / three grids scored better than four | Error on two views: four grids 0.076 and 0.074; three grids 0.057 and 0.047; one middle grid 0.073 and 0.062. No outside baseline.
+Here are the four grids, in colour.
+The page compares all four with the finest alone and the coarsest alone, and four wins.
+When I added the rows in between, three grids were more accurate than four, and one middle grid did as well as four.
+So the nesting works, but the coarsest grid does harm as built.
+Nested grids around the camera are an established idea in games, and there is no outside baseline here yet.
 > clip a01-living-world | Everything at once / 2.0 ms a frame | Sixteen jointed figures, 32,768 fluid particles, caustics, bounced light, 13,863 translucent packets. No baseline for this scene.
 And here is everything at once: figures wading through simulated water, with caustics, bounced light and mist.
 Two milliseconds a frame.
