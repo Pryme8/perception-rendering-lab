@@ -1324,3 +1324,22 @@ score only. Not tried: a finer top level of detail, hardware instancing limits, 
 Reproduces. Not a fair comparison: breaches are cut per ray hit (`isPointBreached` in the trace), which a fixed SAH tree handles
 unchanged, and only 288 triangles move, which a two-level tree handles with a tiny rebuild. The full rebuild with a lower-quality
 tree is what raises the triangle bounce step to 1.6 to 2.4 ms. No accuracy score on this page. Showcase only.
+
+## Cones in place of rays on support maps, 2026-12-26 (second agent's hand-off 42, `wild/cone-gloss.html?bench=1`; re-run once by the orchestrator; 1280 by 800, 3 rounds x 30 frames, reference 256 rays on a stride-4 grid, noise 0.009 to 0.011)
+
+| 4,096 bodies | Reflection ms | AO ms | Reflection RMSE (r) | AO RMSE |
+|---|---:|---:|---:|---:|
+| 1 cone + 6 AO cones | 29.56 | 3.80 | 0.0466 (0.968) | 0.0496 |
+| 1 ray | 1.84 | 1.31 | 0.1492 (0.714) | 0.302 (second agent) |
+| 1 ray + a-trous denoise (0.52 ms) | 1.84 | 1.31 | 0.0557 (0.949) | 0.0454 (second agent) |
+| 4 rays | 6.95 | 4.92 | 0.0831 | |
+| 16 rays | 27.20 | 19.40 | 0.0441 (0.974) | |
+| 64 rays | 176.9 | 147.6 | 0.0213 | |
+
+16,384 bodies: cones 53.15 / 5.24 ms, RMSE 0.0538 / 0.0476; 1 ray + denoise 2.43 / 1.31 (+0.52) ms, 0.0637 / 0.0660 (second agent);
+16 rays 36.64 / 19.92 ms, 0.0536.
+Equal error: reflection cone = 14.2 rays (4,096) and 15.9 rays (16,384), speed-up 0.81 and 0.68 (slower); AO cones = 12.9 and 12.7 rays,
+speed-up 4.1 and 3.0 against raw rays. Against the denoised single ray the AO cones are 2 to 2.8 times slower with error 9% higher at
+4,096 and 28% lower at 16,384. All error figures identical to the hand-off; times within one timer step except the 64-ray rows (177 and
+213 ms here against 110 and 148 handed off), which do not enter any conclusion. Verdict: negative for reflections; for ambient occlusion a
+gain only against undenoised rays. Committed as a recorded experiment.

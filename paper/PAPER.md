@@ -32,13 +32,17 @@ WebGPU demos and measured against references.
    (1.34 to 2.35 ms dynamic with shadows and gathered light) and 3.6 to 3.9 ms dynamic on the moving
    showcase with shadows, gathered light, glass and mist — several times slower than triangles on static scenes.
    On a whole building (Sponza, Section 2.10) 88% to 95% of pixels agree in depth with the triangle view on
-   four camera positions of five, at 14 to 16 times the triangles' cost; packets that also store curvature need
+   four camera positions of five, at about 12 times the triangles' cost when both do direct light only and at
+   about the same cost when both redo the same bounced light every frame, with less accurate lighting
+   (Section 2.11); packets that also store curvature need
    4 to 8 times fewer packets for the same error on smooth test shapes.
 2. **Support maps.** A convex part is an image of its farthest point in every direction. The image is drawn
    directly and is also the collider, and yields two-sided centered soft shadows directly from the 2D silhouette
    without extra shadow rays. Sums and blends of images are valid shapes. We show that the depth image of a
    convex body under parallel projection is the Legendre transform of its support function. Triangles remain
-   2.5 to 9 times faster on static scenes.
+   2.5 to 9 times faster on static scenes. On 4,096 to 262,144 colliding bodies that light and reflect each
+   other, a triangle baseline with level of detail and a two-level BVH costs 0.8 to 1.04 times as much for the
+   same lighting, at twice the picture error and 18 to 136 MB more memory (Section 4.5).
 3. **One thread.** A shape is one curve wound over the surface so that any prefix is the whole shape at lower
    detail. As a renderer it is point splatting; as a storage order for the packets of method 1 it reduces a
    packet from 16 bytes to 8.51 (12k synthetic shapes; 7.2 on a 169k-packet town) and beats both Morton and
@@ -47,8 +51,10 @@ WebGPU demos and measured against references.
    decoding 4 to 8 times slower; it returns new points, not the original mesh, and its principle is
    that of normal meshes and progressive point set surfaces (Section 5.1).
 
-None of the three beats triangles at drawing a static scene. Each makes something else cheap or free that
-triangles need separate systems for. We state what is proved, what is measured, what is only seen, and what
+None of the three beats triangles at drawing a static scene. With the same dynamic lighting on both sides,
+packets and support maps cost about the same as triangles ray traced in software (WebGPU has no hardware ray
+tracing); the fastest stack we measured draws triangles and lets packets carry the bounced light, at lower
+lighting accuracy. Each method makes something else cheap or free that triangles need separate systems for. We state what is proved, what is measured, what is only seen, and what
 is not new.
 
 ## 1. Aim and scope
@@ -543,10 +549,50 @@ occlusion pass, 8 by 8 pixel tiles, a compact seed record and a two-pass solve-t
 more than they save here. Anisotropic packets cut the count by 32% for 0.7 to 2.1 points less agreement on
 four views.
 
-**Where this leaves the method.** Packets alone remain 14 to 16 times slower than the triangles of the same
-building with direct light, with softer edges and missing thin parts. The gains of this section are in
-picture quality and in knowing where the remaining error comes from. Not done: a path-traced reference for
-the lighting, dense scans, the f32 path for curvature, curvature in the packet files.
+**Where this leaves the method.** With direct light on both sides, packets alone are about 12 times slower
+than the triangles of the same building (1.57 against 0.13 ms; the 2.10 ms figure includes bounced light that
+the triangle figure does not), with softer edges and missing thin parts. The gains of this section are in
+picture quality and in knowing where the remaining error comes from. Section 2.11 compares at equal lighting.
+Not done: dense scans, the f32 path for curvature, curvature in the packet files.
+
+### 2.11 The same lighting on both sides (added 2026-12-26)
+
+The comparison above sets packets that redo bounced light every frame against triangles that do not. A second
+agent built a triangle renderer with the same lighting on the same page (`resonant/sponza.html?triParity=1`,
+`resonant/sponza-tri-parity.js`): a 2,048 by 2,048 sun shadow, three moving lanterns with dual-paraboloid
+shadow maps, and bounced light from rays traced through a binned-SAH BVH over all 262,267 triangles (or over a
+16,174-triangle stand-in), started from the same 7,340 surface points and read back through the same 32 by 16
+by 24 probe grid. It also built a reference: 512 rays and 4 bounces from each surface point, with exact
+shadows at every hit (split-half noise 0.005). The orchestrator re-ran both and added one variant. All times
+are GPU time at 1280 by 800 / 1080p on the courtyard view, medians of three interleaved rounds of 30 frames;
+the timer steps by 0.066 ms. Error is RMS against the reference on a 0 to 1 scale.
+
+| Stack | Total | Bounce step | Error at the surface points (correlation) | Picture error (courtyard / colonnade) |
+|---|---:|---:|---:|---:|
+| Triangles, direct light only | 0.13 / 0.20 ms | 0 | | |
+| Triangles, BVH bounce light as first built (lanterns unshadowed at bounce hits) | 1.38 / 1.57 ms | 0.85 ms | 0.113 (0.945) | 0.104 / 0.061 |
+| Triangles, BVH bounce light with lanterns shadowed at bounce hits | 2.10 / 2.29 ms | 1.6 ms | 0.051 (0.984) | 0.030 / 0.015 |
+| The same on the 16,174-triangle stand-in | 1.77 / 1.97 ms | 1.25 ms | 0.057 (0.981) | 0.032 / 0.016 |
+| Triangles for visibility, packets for bounced light and lantern shadows | 0.79 / 1.18 ms | 0.20 ms | 0.137 (0.886) | 0.082 / 0.039 |
+| Packets alone | 2.10 / 2.75 ms | 0.52 ms | 0.137 (0.886) | 0.145 / 0.100 |
+
+Three things follow. Packets alone cost 0.84 to 1.2 times the accurate triangle stack over both views and both
+resolutions, not 12 times, with 5 to 7 times its picture error. Triangles with packet-carried light are the
+fastest stack, 1.9 to 3.4 times faster than the accurate triangle stack, at about 2.6 times its picture error
+and 2.7 times its error at the surface points. And the bounce step is where packets are cheap: 0.20 ms against
+0.85 to 1.6 ms, because a ray crosses 7,340 coarse discs in a grid and not a tree over a quarter of a million
+triangles; that coarseness is also why the result is less accurate.
+
+Limits. The triangle bounce light is our own surface-point design with triangle rays, not a published
+engine's method, and it runs in a shader: a native engine with hardware ray tracing would trace far faster.
+The reference uses one colour per triangle and the same surface points and probe grid as every stack, so it
+favours the triangle rows by an unknown amount and is not a per-pixel path-traced picture. Removing the
+brightness boost that both bounce shaders apply changes neither side much (0.113 to 0.103; 0.137 to 0.138).
+Shadowing lanterns at bounce hits from the shadow maps the triangle stack already renders, which should cost
+far less than the rays used here, was not built. One machine, one run by each of two parties. A variant of the
+scene with moving parts and holes in the walls (`resonant/sponza-destruct.html`) runs at 1.84 / 2.43 ms for
+packets alone and 1.18 / 1.77 ms for the hybrid, but its triangle rows rebuild a tree over all 262,555
+triangles each frame although only 288 move, so it is a demonstration and not a comparison.
 
 ## 3. Light gathered by the packets
 
@@ -895,6 +941,45 @@ crude (the torus gains 5.8% volume). The thin near-camera arc of wrong pixels pr
 view of the 100 shapes was traced to `insideProxy()` using a fixed `0.15` margin in unscaled local units
 (smaller than the near-plane clip on scaled parts); widening the margin to `0.24 / min(s)` removed it in
 visual close-up checks.
+
+### 4.5 Many bodies with full lighting, against a triangle baseline that does the same (added 2026-12-26)
+
+`wild/balls.html` stirs 4,096 to 262,144 rigid bodies in an arena (78% spheres, 22% other convex solids, about
+15% morphing between two shapes, about 16% mirror-like, 1,024 glowing). Collisions, a soft sun shadow,
+shadowed light from the glowing bodies, one bounce of colour and one to two bounces of reflection are redone
+every frame from one grid shared by physics and lighting. At 1280 by 800 it costs 11.6 ms at 16,384 bodies and
+35.6 ms at 262,144, physics included (17.0 ms at 16,384 bodies at 1080p). Against a 64-ray reference at 16,384
+bodies the RGB RMS error is 0.024 (reference noise 0.008); 600 frames ran with no invalid values.
+
+A second agent built the triangle counterpart on the same page (`?triParity=1`, `wild/balls-tri-parity.js`):
+frustum culling, three levels of detail (320, 80 or 20 triangles by size on screen), per-frame vertex blending
+for morphing bodies, a two-level BVH whose top level is rebuilt on the GPU each frame (0.2 to 0.66 ms), exact
+ray-sphere tests for spheres, a 2,048 by 2,048 soft shadow map, and the same emitter grid, bounce and
+reflections traced through that BVH. Orchestrator's re-run, medians of three interleaved rounds of 20 frames:
+
+| Bodies | Direct light: support maps / triangles | All lighting, no physics | With physics |
+|---:|---:|---:|---:|
+| 4,096 | 0.72 / 0.20 ms | 9.4 / 9.5 ms | 10.4 / 10.2 ms |
+| 16,384 | 1.25 / 0.33 ms | 10.6 / 11.0 ms | 12.5 / 12.8 ms |
+| 65,536 | 2.29 / 0.72 ms | 13.1 / 11.5 ms | 17.0 / 15.6 ms |
+| 131,072 | 3.08 / 1.18 ms | 14.4 / 11.7 ms | 22.0 / 19.1 ms |
+| 262,144 | 4.59 / 1.90 ms | 17.7 / 13.9 ms | 32.5 / 28.8 ms |
+
+For all the lighting, triangles cost 1.01 to 1.04 times support maps up to 16,384 bodies and 0.79 to 0.88
+times from 65,536; for direct light alone they are 2.4 to 3.8 times faster at every count. Their picture is
+twice as far from the reference (0.048 against 0.024 overall, 0.086 against 0.029 on mirrors; 1.1% of pixels
+show a different body outline) and they need 18 to 136 MB more memory. With only convex solids and no spheres
+(orchestrator's variant, two rounds) triangles cost 0.96, 0.76 and 0.68 times support maps at 16,384, 65,536
+and 262,144 bodies, with error 0.051 against 0.027. So support maps have no speed advantage here; they are
+more accurate at these mesh resolutions, smaller, and use one description for drawing, collision and rays,
+with morphing that rebuilds nothing. Not tried: a finer top level of detail on the triangle side, which
+would trade time for error. Both sides trace in software.
+
+An experiment on the same bodies (`wild/cone-gloss.html`, second agent) asked whether one widening cone,
+tested against a body by two support-map queries, can replace many rays for rough reflections and soft
+ambient occlusion. See PAPER_NOTES.md for the table; in short, cones match about 13 rays a pixel for ambient
+occlusion at a third to a quarter of their cost but are slower than one ray a pixel with a spatial denoiser,
+and for reflections they are slower than the 16 rays they match.
 
 ## 5. One thread
 
@@ -1333,7 +1418,11 @@ compression tables with Node. Each demo exposes its measurement functions on `wi
     has not been compared against splat-specific lossy formats (SPZ, SOG); the unbuilt software adaptations in
     Section 8.1 and the proposed hardware architecture in Section 8.2 have not been implemented, simulated, or
     fabricated.
-11. **The codec comparison.** `RSI5` was compared with Draco and G-PCC on two scans without colour, one run
+11. **Comparisons at equal lighting** (Sections 2.11 and 4.5). The triangle baselines were written by the same
+    agents as the methods they are compared with, run in WebGPU with ray tracing in shaders, and were not
+    compared with a production engine or with hardware ray tracing. The lighting reference shares its surface
+    points, probe grid and per-triangle colours with the triangle rows.
+12. **The codec comparison.** `RSI5` was compared with Draco and G-PCC on two scans without colour, one run
     each, and with re-sampling coders we wrote ourselves, not published ones. Draco solves a harder problem
     (it keeps the given mesh). The 2 to 4 times figures come from shapes we generated.
 

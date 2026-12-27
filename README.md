@@ -330,6 +330,13 @@ The scans and the G-PCC build are not in the repository (`thread/external/` is g
 
 One run each on one machine unless the notes say otherwise; details and settings in [PAPER_NOTES.md](PAPER_NOTES.md).
 
+- **Cones in place of rays, mostly a negative result** ([`wild/cone-gloss.html`](wild/cone-gloss.html), second
+  agent, re-run by the orchestrator): one widening cone tested against each body by two support-map queries,
+  for rough reflections and soft ambient occlusion, against 1 to 64 rays a pixel and a 256-ray reference. For
+  ambient occlusion six short cones match about 13 rays a pixel at a third to a quarter of the cost (3.8 ms
+  against 15.6 ms at 4,096 bodies), but one ray a pixel with a spatial denoiser is cheaper still (1.8 ms) at
+  similar error. For reflections one cone matches 14 to 16 rays in error and is slower than them (29.6 against
+  24.1 ms at 4,096 bodies, 53.2 against 36.3 ms at 16,384), and 12 to 18 times slower than the denoised single ray.
 - **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and
   surface RMS error is 0.09% of model size, across five animation poses.
 - **Resonant surfaces, files:** the showcase scene is 41.7 KB as a compact `.rsi` file (14-bit positions,

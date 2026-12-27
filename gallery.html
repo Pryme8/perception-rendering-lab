@@ -97,9 +97,9 @@
   <h2>What this does and does not show</h2>
   <ul>
     <li><b style="color:var(--ink)">Shown:</b> the three methods can share one frame, and packets can add bounced light to a triangle scene for a small measured cost.</li>
-    <li><b style="color:var(--ink)">Partly shown:</b> how accurate the bounced light is. On the hybrid page it agrees with a 512-ray reference computed on the same packets (correlation 0.995); there is no path-traced reference picture.</li>
-    <li><b style="color:var(--ink)">Still true:</b> packets alone are slower than triangles on a static building, by about 14 to 16 times on Sponza after the fixes.</li>
-    <li><b style="color:var(--ink)">Not compared:</b> conventional ways of getting bounced light on triangles (light probes, screen-space methods, ray tracing). The only triangle figure here is direct light.</li>
+    <li><b style="color:var(--ink)">Partly shown:</b> how accurate the bounced light is. Against a path-traced reference at 7,340 surface points on Sponza, packet-carried light has RMS error 0.137 (correlation 0.886); bounce rays through a triangle tree, with lanterns shadowed where they land, have 0.051 (0.984). The reference uses one colour per triangle, which favours the triangle rows.</li>
+    <li><b style="color:var(--ink)">Still true:</b> with direct light on both sides, packets alone are about 12 times slower than triangles on Sponza after the fixes.</li>
+    <li><b style="color:var(--ink)">Compared at equal lighting (2026-12-26):</b> a triangle renderer with a sun shadow, three shadowed lanterns and bounce rays through a software tree costs 2.10 ms at 1280 by 800 on Sponza. Packets alone cost 2.10 ms with 5 to 7 times its picture error; triangles with packet-carried light cost 0.79 ms with about 2.6 times its picture error. Not compared: light probes placed by an engine, screen-space methods, hardware ray tracing.</li>
     <li><b style="color:var(--ink)">Not new:</b> bounced light from surface points, tiled shadows and grid-traced reflections are all published techniques. What is being tried is using one representation for several jobs.</li>
     <li>The two Sponza pages need the Sponza model on disk and so do not run from this site; the hall of mirrors does.</li>
   </ul>
