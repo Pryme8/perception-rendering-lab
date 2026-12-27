@@ -1343,3 +1343,58 @@ speed-up 4.1 and 3.0 against raw rays. Against the denoised single ray the AO co
 4,096 and 28% lower at 16,384. All error figures identical to the hand-off; times within one timer step except the 64-ray rows (177 and
 213 ms here against 110 and 148 handed off), which do not enter any conclusion. Verdict: negative for reflections; for ambient occlusion a
 gain only against undenoised rays. Committed as a recorded experiment.
+
+## Packet matter through four states, against marching cubes, 2026-12-26 (second agent's hand-off 43, `resonant/matter-gi.html?bench=1`; re-run once by the orchestrator, who also ran one temporary variant; 3 interleaved rounds, medians, timer step 0.066 ms)
+
+65,536 simulated particles go through solid, 24 rigid shards, liquid and mist inside a lit box, with bounced light from 6,144 surfels (32 rays each) and a 32 by 16 by 32 probe grid. Packets are drawn straight from the particles. The baseline rebuilds a marching-cubes mesh from the same particles every frame (64x48x64 or 96x64x96 cells), rebuilds a ray tree over it and traces the bounce rays through the tree.
+
+### As handed off (total GPU ms, 1280 by 800 / 1080p)
+
+| State | Packets, surfel light | Marching cubes 64 + ray tree | Marching cubes 96 + ray tree |
+|---|---|---|---|
+| Solid | 0.655 / 0.721 | 1.835 / 1.966 (bounce step 1.51) | 1.835 / 1.901 (1.38) |
+| Liquid | 1.573 / 2.032 (simulation 0.39, bounce step 0.26, drawing 0.85 / 1.38) | 2.949 / 2.949 (2.29) | 2.687 / 2.818 (1.90) |
+
+Packets and solid rows equal the second agent's; the liquid marching-cubes rows came out 5% to 12% higher here (2.62 / 2.69 and 2.49 / 2.62 reported). Memory 41.3 / 49.5 / 84.6 MB.
+
+### Orchestrator's variant: the same bounced light on both sides
+
+The two columns above use different bounce-light methods: packets trace the surfel grid, marching cubes traces a triangle tree. The surfels come from the particles, not from the mesh, so a mesh can use the same surfel light and needs no ray tree. With that change (two lines, temporary copy, deleted):
+
+| State | Packets | Marching cubes 64, surfel light | Marching cubes 96, surfel light |
+|---|---|---|---|
+| Solid | 0.655 / 0.721 | 0.524 / 0.590 | 0.590 / 0.655 |
+| Liquid | 1.573 / 2.032 | 0.786 / 0.852 | 0.852 / 0.983 |
+
+So with equal lighting marching cubes costs 0.8 to 0.9 times the packets on the solid (one or two timer steps, call it level) and 0.42 to 0.54 times on the liquid, that is 1.8 to 2.4 times faster. The speed-up in the hand-off (2.6 to 2.8 times on the solid, 1.3 to 1.7 on the liquid) comes from the choice of lighting method, not from the representation: drawing the packets costs 0.85 to 1.38 ms where rasterising the mesh costs 0.07 to 0.2. The picture of the variant was looked at once and is plausible; lighting accuracy is not scored for either method on this page.
+
+### Surface accuracy at 320 by 200 (solid: exact distance function, 9,535 pixels; liquid: the exact blob field of the particles, about 26,700 pixels; liquid figures vary a little from run to run, second run in brackets)
+
+| | Outline overlap | Overhang | Holes | Depth RMS (m) | Normal error |
+|---|---|---|---|---|---|
+| Solid, packets | 0.868 | 14.7% | 0.43% | 0.042 | 6.8 deg |
+| Solid, marching cubes 64 | 0.820 | 20.4% | 1.26% | 0.105 | 17.7 deg |
+| Solid, marching cubes 96 | 0.845 | 17.5% | 0.74% | 0.093 | 15.9 deg |
+| Liquid, packets | 0.798 (0.805) | 25.1% (23.9%) | 0.21% | 0.596 (0.566) | 41.7 deg |
+| Liquid, marching cubes 64 | 0.864 (0.877) | 0.39% | 13.3% (11.9%) | 0.277 (0.265) | 26.3 deg |
+| Liquid, marching cubes 96 | 0.935 (0.938) | 0.27% | 6.3% (5.9%) | 0.184 (0.185) | 16.6 deg |
+
+Reading: on the liquid, the case marching cubes is made for, the mesh is the more accurate on every measure but holes, and faster once the lighting is equal. On the solid the packets are more accurate, but they are placed on the exact surface with exact normals while the mesh is rebuilt from a particle cloud; a triangle renderer would draw a solid from its mesh, so this row says little. What stands: one buffer of packets passes through four states with one renderer, mist included, with no remeshing step. A demonstration, not a speed or accuracy result. Not checked: the shard and mist states beyond one picture each, stability over time, the 1080p accuracy.
+
+### Curved anisotropic packets (`resonant/curved-aniso.html?bench=1`), provisional
+
+No hand-off was written for this page and its two files changed at 17:45 while the audit ran (the first load failed on a shader that compiled a minute later), so it is not committed and the figures below are one run of whatever version was on disk. Exact analytic scene (rotunda and torus knot), exact reference, 1280 by 800, GPU ms at 1280 by 800 / 1080p.
+
+| Overview | Count | Memory | Outline mismatch | Depth RMS | Normal mean | RGB RMSE | ms |
+|---|---|---|---|---|---|---|---|
+| Curved anisotropic packets | 34,068 | 8.2 MB | 0.31% | 1.46 mm | 0.44 deg | 0.017 | 1.64 / 2.75 |
+| Curved anisotropic packets | 15,244 | 3.7 MB | 1.10% | 3.70 mm | 0.84 deg | 0.031 | 1.64 / 3.02 |
+| Flat round packets | 31,959 | 7.7 MB | 4.58% | 8.03 mm | 1.97 deg | 0.055 | 1.18 / 2.10 |
+| Flat round packets | 152,464 | 36.6 MB | 0.95% | 3.01 mm | 0.39 deg | 0.024 | 1.44 / 2.10 |
+| Triangles | 49,971 | 1.8 MB | 0.19% | 5.02 mm | 0.44 deg | 0.015 | 0.07 / 0.07 |
+| Triangles | 250,554 | 9.1 MB | 0.04% | 1.26 mm | 0.10 deg | 0.009 | 0.07 / 0.13 |
+| Triangles | 1,007,417 | 36.4 MB | 0.02% | 0.43 mm | 0.03 deg | 0.008 | 0.13 / 0.20 |
+
+Close-up of the knot, same order: outline mismatch 1.95 / 5.75 / 16.4 / 4.81 / 0.64 / 0.11 / 0.06 %; depth RMS 0.49 / 1.35 / 9.79 / 0.87 / 4.44 / 0.97 / 0.25 mm; RGB RMSE 0.029 / 0.049 / 0.103 / 0.047 / 0.020 / 0.008 / 0.006; ms at 1280 by 800 3.47 / 3.54 / 2.23 / 2.23 / 0.07 / 0.13 / 0.13.
+
+Reading, provisional: curved anisotropic packets match or pass 4.5 times as many flat ones on outline, depth and colour (not on normals), in line with the earlier engine result, but cost 1.1 to 1.6 times the GPU time of the larger flat set, unlike the engine result. Against triangles at about equal memory (250,554 triangles, 9.1 MB against 8.2 MB) the triangles are better on every measure and 12 to 27 times faster; 50,000 triangles at a quarter of the memory are level on outline, normals and colour and three to nine times worse on depth.

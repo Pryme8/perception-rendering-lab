@@ -337,6 +337,11 @@ One run each on one machine unless the notes say otherwise; details and settings
   against 15.6 ms at 4,096 bodies), but one ray a pixel with a spatial denoiser is cheaper still (1.8 ms) at
   similar error. For reflections one cone matches 14 to 16 rays in error and is slower than them (29.6 against
   24.1 ms at 4,096 bodies, 53.2 against 36.3 ms at 16,384), and 12 to 18 times slower than the denoised single ray.
+- **Packet matter through four states, a demonstration** ([`resonant/matter-gi.html`](resonant/matter-gi.html),
+  second agent, audited): 65,536 simulated particles drawn as packets while they go from a solid to shards, a
+  liquid and mist, with bounced light, 0.7 to 2.0 ms a frame. Against a marching-cubes mesh rebuilt every frame
+  and given the same bounced light, the mesh costs the same on the solid and is 1.8 to 2.4 times faster and more
+  accurate on the liquid. What the page shows is one buffer and one renderer for all four states, mist included.
 - **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and
   surface RMS error is 0.09% of model size, across five animation poses.
 - **Resonant surfaces, files:** the showcase scene is 41.7 KB as a compact `.rsi` file (14-bit positions,
