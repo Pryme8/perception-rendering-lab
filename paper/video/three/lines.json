@@ -121,7 +121,7 @@
    "gap": 0.3
   },
   {
-   "text": "It is still about sixteen times slower than the triangles, and thin parts are still missing in places.",
+   "text": "With direct light on both sides, it is still about twelve times slower than the triangles, and thin parts are still missing in places.",
    "gap": 0.3
   },
   {
@@ -217,7 +217,43 @@
    "gap": 0.3
   },
   {
-   "text": "We have not compared it with a path-traced picture, or with the usual ways of doing this job on triangles.",
+   "text": "Until here, we compared packets that bounce light with triangles that do not.",
+   "gap": 1.5
+  },
+  {
+   "text": "That is not a fair fight.",
+   "gap": 0.3
+  },
+  {
+   "text": "So we built the triangle renderer that does the same job: a sun shadow, three shadowed lanterns, and bounced light from rays traced through every triangle.",
+   "gap": 0.3
+  },
+  {
+   "text": "It costs two point one milliseconds a frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "Packets alone cost the same.",
+   "gap": 0.3
+  },
+  {
+   "text": "Not twelve times slower: level.",
+   "gap": 0.3
+  },
+  {
+   "text": "But against a path-traced reference, the triangle light is the more accurate one, with about a third of our error.",
+   "gap": 0.3
+  },
+  {
+   "text": "Triangles with packet light are the fastest of all, about two to three times faster than the triangle renderer, and less accurate.",
+   "gap": 0.3
+  },
+  {
+   "text": "All of this is ray tracing in software, because a browser has no hardware for it.",
+   "gap": 0.3
+  },
+  {
+   "text": "A native engine would trace faster, and we have not compared with one.",
    "gap": 0.3
   },
   {
@@ -281,11 +317,43 @@
    "gap": 0.3
   },
   {
+   "text": "The same test, on moving bodies.",
+   "gap": 1.5
+  },
+  {
+   "text": "Sixteen thousand of them, a thousand glowing, all colliding, lit and reflected, every frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "And the same scene from triangles, with level of detail, and a ray-tracing tree rebuilt every frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "The cost is level: within five percent at sixteen thousand bodies.",
+   "gap": 0.3
+  },
+  {
+   "text": "At a quarter of a million bodies, the triangles are about a fifth cheaper.",
+   "gap": 0.3
+  },
+  {
+   "text": "For direct light alone, triangles are faster at every count.",
+   "gap": 0.3
+  },
+  {
+   "text": "Support maps are the more accurate, with half the error, and they need less memory.",
+   "gap": 0.3
+  },
+  {
    "text": "What failed: packets and support maps as general replacements for triangles.",
    "gap": 1.5
   },
   {
-   "text": "On static scenes they are slower; on this building, packets alone are about sixteen times slower.",
+   "text": "With direct light only they are slower: on this building, about twelve times.",
+   "gap": 0.3
+  },
+  {
+   "text": "With the same moving lights and bounced light on both sides, they cost about the same.",
    "gap": 0.3
   },
   {
@@ -313,7 +381,7 @@
    "gap": 0.3
   },
   {
-   "text": "Still owed: a path-traced reference, and a comparison with conventional bounced light.",
+   "text": "Still owed: a comparison with a native engine and hardware ray tracing, and a per-pixel reference.",
    "gap": 0.3
   },
   {
@@ -450,7 +518,7 @@
    "kind": "clip",
    "name": "t09-sponza-split",
    "card": "Triangles left \u00b7 packets right",
-   "note": "Triangles with direct light: 0.13 ms. Packets with bounced light: 2.10 ms.",
+   "note": "Direct light only: triangles 0.13 ms, packets 1.57 ms. Packets with bounced light: 2.10 ms.",
    "first": 30,
    "last": 31
   },
@@ -564,151 +632,243 @@
   },
   {
    "kind": "clip",
-   "name": "t10-hybrid-bounce-only",
-   "card": "Not yet compared with a path-traced picture\nor with conventional bounced light",
-   "note": null,
+   "name": "t24-sponza-tri-bvh",
+   "card": "Triangles with their own bounced light\nrays through a tree over 262,267 triangles",
+   "note": "Sun shadow, three shadowed lanterns, bounced light redone every frame. Ray tracing in a shader: browsers have no hardware ray tracing.",
    "first": 55,
-   "last": 55
+   "last": 58
+  },
+  {
+   "kind": "clip",
+   "name": "t06-sponza-packets-fixed",
+   "card": "Packets alone, the same lighting\n2.10 ms a frame",
+   "note": null,
+   "first": 59,
+   "last": 59
+  },
+  {
+   "kind": "card",
+   "title": "The same lighting on both sides",
+   "bullets": [
+    [
+     60,
+     "Triangles, direct light only: 0.13 ms"
+    ],
+    [
+     60,
+     "Triangles, ray-traced bounced light: 2.10 ms \u00b7 lighting error 0.051"
+    ],
+    [
+     60,
+     "Packets alone: 2.10 ms \u00b7 lighting error 0.137"
+    ],
+    [
+     61,
+     "Triangles with packet light: 0.79 ms \u00b7 lighting error 0.137"
+    ],
+    [
+     62,
+     "Error: against 512 rays and 4 bounces from 7,340 surface points"
+    ]
+   ],
+   "first": 60,
+   "last": 62
+  },
+  {
+   "kind": "clip",
+   "name": "t24-sponza-tri-bvh",
+   "card": "All of it is ray tracing in software\na native engine with hardware ray tracing would be faster",
+   "note": null,
+   "first": 63,
+   "last": 64
   },
   {
    "kind": "clip",
    "name": "t18b-atrium-mirror",
    "card": "Support maps",
    "note": null,
-   "first": 56,
-   "last": 58
+   "first": 65,
+   "last": 67
   },
   {
    "kind": "clip",
    "name": "t13-hybrid-ids",
    "card": "Which body owns each pixel",
    "note": null,
-   "first": 59,
-   "last": 59
+   "first": 68,
+   "last": 68
   },
   {
    "kind": "clip",
    "name": "t14-hybrid-normals",
    "card": "Surface direction",
    "note": null,
-   "first": 60,
-   "last": 60
+   "first": 69,
+   "last": 69
   },
   {
    "kind": "clip",
    "name": "t15-hybrid-shadowtiles",
    "card": "Shadow tiles, seen from the light",
    "note": null,
-   "first": 61,
-   "last": 61
+   "first": 70,
+   "last": 70
   },
   {
    "kind": "clip",
    "name": "t16-hybrid-grid",
    "card": "The grid that finds neighbours",
    "note": null,
-   "first": 62,
-   "last": 62
+   "first": 71,
+   "last": 71
   },
   {
    "kind": "clip",
    "name": "t19b-atrium-normals",
    "card": "One description for drawing, physics and reflections",
    "note": null,
-   "first": 63,
-   "last": 63
+   "first": 72,
+   "last": 72
   },
   {
    "kind": "clip",
    "name": "t19-atrium-ids",
    "card": "One description for drawing, physics and reflections",
    "note": null,
-   "first": 64,
-   "last": 64
+   "first": 73,
+   "last": 73
   },
   {
    "kind": "clip",
    "name": "t01-hybrid-full",
    "card": "Triangles + packets + support maps\n512 moving bodies \u00b7 3.47 ms a frame",
    "note": null,
-   "first": 65,
-   "last": 65
+   "first": 74,
+   "last": 74
   },
   {
    "kind": "clip",
    "name": "t17-hybrid-layers",
    "card": "Which method drew each pixel",
    "note": null,
-   "first": 66,
-   "last": 67
+   "first": 75,
+   "last": 76
   },
   {
    "kind": "clip",
    "name": "t18-atrium-hall",
    "card": "Support maps only\n1,024 moving bodies \u00b7 5.11 ms a frame",
    "note": null,
-   "first": 68,
-   "last": 69
+   "first": 77,
+   "last": 78
   },
   {
    "kind": "still",
    "name": "atrium-mirror.png",
    "card": "Every shape is convex\nReflections are noisy",
    "note": null,
-   "first": 70,
-   "last": 70
+   "first": 79,
+   "last": 79
+  },
+  {
+   "kind": "clip",
+   "name": "t26-balls-support-maps",
+   "card": "Support maps: 16,384 bodies, 1,024 glowing\n11.6 ms a frame, physics included",
+   "note": null,
+   "first": 80,
+   "last": 81
+  },
+  {
+   "kind": "clip",
+   "name": "t25-balls-tri-parity",
+   "card": "The same scene from triangles\nculling, three levels of detail, a ray-tracing tree rebuilt every frame",
+   "note": null,
+   "first": 82,
+   "last": 82
+  },
+  {
+   "kind": "card",
+   "title": "Support maps against triangles, same lighting",
+   "bullets": [
+    [
+     83,
+     "All lighting, physics aside, 16,384 bodies: support maps 10.6 ms, triangles 11.0 ms"
+    ],
+    [
+     84,
+     "262,144 bodies: support maps 17.7 ms, triangles 13.9 ms"
+    ],
+    [
+     85,
+     "Direct light alone: triangles 2.4 to 3.8 times faster"
+    ],
+    [
+     86,
+     "Error against a 64-ray reference: support maps 0.024, triangles 0.048"
+    ],
+    [
+     86,
+     "Memory: triangles need 18 to 136 MB more"
+    ]
+   ],
+   "first": 83,
+   "last": 86
   },
   {
    "kind": "card",
    "title": "What failed, and what improved",
    "bullets": [
     [
-     71,
+     87,
      "Failed: packets and support maps as general replacements for triangles"
     ],
     [
-     72,
-     "Packets alone on this building: about 16 times slower than its triangles"
+     88,
+     "Direct light only: packets about 12 times slower than triangles"
     ],
     [
-     73,
+     89,
+     "Same dynamic lighting: about level with triangles ray traced in software"
+    ],
+    [
+     90,
      "Repaired: overhang from 25% to 41% of the frame, down to 4% to 7%"
     ],
     [
-     74,
+     91,
      "Town shadows: 3 to 6 times cheaper, identical picture"
     ],
     [
-     76,
+     93,
      "Recorded as negative results: slice-shaped cuts, occlusion culling, smaller tiles"
     ]
    ],
-   "first": 71,
-   "last": 76
+   "first": 87,
+   "last": 93
   },
   {
    "kind": "card",
    "title": "What this is not",
    "bullets": [
     [
-     77,
+     94,
      "No single technique here is new"
     ],
     [
-     78,
+     95,
      "Tested: one representation serving several jobs"
     ],
     [
-     79,
-     "Owed: a path-traced reference; conventional bounced light on triangles"
+     96,
+     "Owed: a native engine with hardware ray tracing; a textured, per-pixel reference"
     ],
     [
-     80,
+     97,
      "README, \"Reproduce the numbers\" \u00b7 github.com/Pryme8/perception-rendering-lab"
     ]
    ],
-   "first": 77,
-   "last": 80
+   "first": 94,
+   "last": 97
   }
  ]
 }

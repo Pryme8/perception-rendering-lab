@@ -47,7 +47,8 @@ print(len(lines), "lines,", words, "words,", len(shots), "shots")
 # shape; they play forward and then backward (the camera retraces its path) so a long sentence does not sit on a
 # frozen frame. Speed is real time both ways. Clips with moving bodies are never reversed.
 BACK = {"t05-sponza-packets-before", "t05b-sponza-discs-before", "t06-sponza-packets-fixed", "t07-sponza-tile-heatmap", "t08-sponza-discs",
-        "t09-sponza-split", "t09b-sponza-bounce-only", "t20-bumpy-flat-16k", "t21-bumpy-curved-4k", "t22-cross-no-cuts"}
+        "t09-sponza-split", "t09b-sponza-bounce-only", "t20-bumpy-flat-16k", "t21-bumpy-curved-4k", "t22-cross-no-cuts",
+        "t24-sponza-tri-bvh"}
 (OUT / "mp4").mkdir(parents=True, exist_ok=True)
 (OUT / "img").mkdir(parents=True, exist_ok=True)
 for name in sorted({sh["name"] for sh in shots if sh["kind"] == "clip"}):

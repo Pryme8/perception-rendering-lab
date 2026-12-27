@@ -27,11 +27,11 @@
       "solo": false,
       "patterns": {
         "bed": {
-          "length": 393.427,
+          "length": 479.524,
           "notes": [
             [
               0.0,
-              393.427,
+              479.524,
               60,
               127
             ]
@@ -1220,7 +1220,7 @@
       "name": "Narration 31",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l031-d4f81bb5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l031-b235030d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1234,12 +1234,12 @@
       "mute": false,
       "solo": false,
       "patterns": {
-        "It is still about sixteen…": {
-          "length": 6.162167,
+        "With direct light on both…": {
+          "length": 8.096375,
           "notes": [
             [
               0.0,
-              6.162167,
+              8.096375,
               60,
               127
             ]
@@ -1248,7 +1248,7 @@
       },
       "clips": [
         {
-          "pattern": "It is still about sixteen…",
+          "pattern": "With direct light on both…",
           "start": 143.101835
         }
       ],
@@ -1288,7 +1288,7 @@
       "clips": [
         {
           "pattern": "Between a third and three…",
-          "start": 149.564002
+          "start": 151.49821
         }
       ],
       "automation": [],
@@ -1327,7 +1327,7 @@
       "clips": [
         {
           "pattern": "To find out why, we went back…",
-          "start": 158.820335
+          "start": 160.754543
         }
       ],
       "automation": [],
@@ -1366,7 +1366,7 @@
       "clips": [
         {
           "pattern": "A notched plate, drawn…",
-          "start": 163.552793
+          "start": 165.487001
         }
       ],
       "automation": [],
@@ -1405,7 +1405,7 @@
       "clips": [
         {
           "pattern": "And with them.",
-          "start": 166.05446
+          "start": 167.988668
         }
       ],
       "automation": [],
@@ -1444,7 +1444,7 @@
       "clips": [
         {
           "pattern": "Two straight cuts per packet…",
-          "start": 167.266585
+          "start": 169.200793
         }
       ],
       "automation": [],
@@ -1483,7 +1483,7 @@
       "clips": [
         {
           "pattern": "A more elaborate,…",
-          "start": 171.784335
+          "start": 173.718543
         }
       ],
       "automation": [],
@@ -1522,7 +1522,7 @@
       "clips": [
         {
           "pattern": "That is a negative result,…",
-          "start": 179.93021
+          "start": 181.864418
         }
       ],
       "automation": [],
@@ -1561,7 +1561,7 @@
       "clips": [
         {
           "pattern": "The second test let each…",
-          "start": 183.747668
+          "start": 185.681876
         }
       ],
       "automation": [],
@@ -1600,7 +1600,7 @@
       "clips": [
         {
           "pattern": "Here is a bumpy sphere, from…",
-          "start": 189.25821
+          "start": 191.192418
         }
       ],
       "automation": [],
@@ -1639,7 +1639,7 @@
       "clips": [
         {
           "pattern": "And from under four thousand…",
-          "start": 193.213002
+          "start": 195.14721
         }
       ],
       "automation": [],
@@ -1678,7 +1678,7 @@
       "clips": [
         {
           "pattern": "They look the same, and they…",
-          "start": 195.761919
+          "start": 197.696127
         }
       ],
       "automation": [],
@@ -1717,7 +1717,7 @@
       "clips": [
         {
           "pattern": "The second uses a quarter of…",
-          "start": 200.560919
+          "start": 202.495127
         }
       ],
       "automation": [],
@@ -1756,7 +1756,7 @@
       "clips": [
         {
           "pattern": "That gain holds on smooth…",
-          "start": 205.092127
+          "start": 207.026335
         }
       ],
       "automation": [],
@@ -1795,7 +1795,7 @@
       "clips": [
         {
           "pattern": "On a building made of flat…",
-          "start": 209.592585
+          "start": 211.526793
         }
       ],
       "automation": [],
@@ -1834,7 +1834,7 @@
       "clips": [
         {
           "pattern": "Storing curvature at a point…",
-          "start": 212.797043
+          "start": 214.731251
         }
       ],
       "automation": [],
@@ -1873,7 +1873,7 @@
       "clips": [
         {
           "pattern": "The same packets carry…",
-          "start": 220.420043
+          "start": 222.354251
         }
       ],
       "automation": [],
@@ -1912,7 +1912,7 @@
       "clips": [
         {
           "pattern": "Each one is a small patch of…",
-          "start": 223.435543
+          "start": 225.369751
         }
       ],
       "automation": [],
@@ -1951,7 +1951,7 @@
       "clips": [
         {
           "pattern": "Put a few thousand in a…",
-          "start": 229.509001
+          "start": 231.443209
         }
       ],
       "automation": [],
@@ -1990,7 +1990,7 @@
       "clips": [
         {
           "pattern": "This is that bounced light on…",
-          "start": 233.305209
+          "start": 235.239417
         }
       ],
       "automation": [],
@@ -2029,7 +2029,7 @@
       "clips": [
         {
           "pattern": "So keep the triangles for…",
-          "start": 237.219542
+          "start": 239.15375
         }
       ],
       "automation": [],
@@ -2068,7 +2068,7 @@
       "clips": [
         {
           "pattern": "Same building, same sharp…",
-          "start": 242.758042
+          "start": 244.69225
         }
       ],
       "automation": [],
@@ -2107,7 +2107,7 @@
       "clips": [
         {
           "pattern": "The bounced light costs about…",
-          "start": 245.300167
+          "start": 247.234375
         }
       ],
       "automation": [],
@@ -2146,7 +2146,7 @@
       "clips": [
         {
           "pattern": "It agrees closely with a slow…",
-          "start": 248.7385
+          "start": 250.672708
         }
       ],
       "automation": [],
@@ -2156,7 +2156,7 @@
       "name": "Narration 55",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l055-5b003cf5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l055-3c791095.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2170,12 +2170,12 @@
       "mute": false,
       "solo": false,
       "patterns": {
-        "We have not compared it with…": {
-          "length": 6.841208,
+        "Until here, we compared…": {
+          "length": 4.710625,
           "notes": [
             [
               0.0,
-              6.841208,
+              4.710625,
               60,
               127
             ]
@@ -2184,8 +2184,8 @@
       },
       "clips": [
         {
-          "pattern": "We have not compared it with…",
-          "start": 255.878417
+          "pattern": "Until here, we compared…",
+          "start": 259.012625
         }
       ],
       "automation": [],
@@ -2195,7 +2195,358 @@
       "name": "Narration 56",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l056-04cbd8f5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l056-12072ff5.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "That is not a fair fight.": {
+          "length": 1.417333,
+          "notes": [
+            [
+              0.0,
+              1.417333,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "That is not a fair fight.",
+          "start": 264.02325
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 57",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l057-88574efd.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "So we built the triangle…": {
+          "length": 10.094208,
+          "notes": [
+            [
+              0.0,
+              10.094208,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "So we built the triangle…",
+          "start": 265.740583
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 58",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l058-678961c9.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "It costs two point one…": {
+          "length": 2.5515,
+          "notes": [
+            [
+              0.0,
+              2.5515,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "It costs two point one…",
+          "start": 276.134791
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 59",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l059-6dc857ad.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Packets alone cost the same.": {
+          "length": 1.670583,
+          "notes": [
+            [
+              0.0,
+              1.670583,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Packets alone cost the same.",
+          "start": 278.986291
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 60",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l060-7d6efea9.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Not twelve times slower…": {
+          "length": 2.201458,
+          "notes": [
+            [
+              0.0,
+              2.201458,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Not twelve times slower…",
+          "start": 280.956874
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 61",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l061-c086f889.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "But against a path-traced…": {
+          "length": 6.767875,
+          "notes": [
+            [
+              0.0,
+              6.767875,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "But against a path-traced…",
+          "start": 283.458332
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 62",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l062-3a49e441.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Triangles with packet light…": {
+          "length": 8.187167,
+          "notes": [
+            [
+              0.0,
+              8.187167,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Triangles with packet light…",
+          "start": 290.526207
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 63",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l063-7e372c8d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "All of this is ray tracing in…": {
+          "length": 5.251458,
+          "notes": [
+            [
+              0.0,
+              5.251458,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "All of this is ray tracing in…",
+          "start": 299.013374
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 64",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l064-a98f377d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "A native engine would trace…": {
+          "length": 4.107458,
+          "notes": [
+            [
+              0.0,
+              4.107458,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "A native engine would trace…",
+          "start": 304.564832
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 65",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l065-04cbd8f5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2224,17 +2575,17 @@
       "clips": [
         {
           "pattern": "The third method handles what…",
-          "start": 264.219625
+          "start": 310.17229
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 57",
+      "name": "Narration 66",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l057-e4236c79.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l066-e4236c79.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2263,17 +2614,17 @@
       "clips": [
         {
           "pattern": "Each body is one function.",
-          "start": 266.650583
+          "start": 312.603248
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 58",
+      "name": "Narration 67",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l058-5d4c415d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l067-5d4c415d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2302,17 +2653,17 @@
       "clips": [
         {
           "pattern": "The same function draws it,…",
-          "start": 268.718375
+          "start": 314.67104
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 59",
+      "name": "Narration 68",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l059-ab502385.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l068-ab502385.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2341,17 +2692,17 @@
       "clips": [
         {
           "pattern": "Here are the buffers which…",
-          "start": 275.382375
+          "start": 321.33504
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 60",
+      "name": "Narration 69",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l060-1ad61da5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l069-1ad61da5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2380,17 +2731,17 @@
       "clips": [
         {
           "pattern": "Its surface direction.",
-          "start": 279.878833
+          "start": 325.831498
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 61",
+      "name": "Narration 70",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l061-e800d0ad.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l070-e800d0ad.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2419,17 +2770,17 @@
       "clips": [
         {
           "pattern": "The shadow tiles.",
-          "start": 282.735625
+          "start": 328.68829
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 62",
+      "name": "Narration 71",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l062-08ead025.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l071-08ead025.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2458,17 +2809,17 @@
       "clips": [
         {
           "pattern": "And the grid that finds…",
-          "start": 285.43375
+          "start": 331.386415
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 63",
+      "name": "Narration 72",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l063-0d2c6931.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l072-0d2c6931.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2497,17 +2848,17 @@
       "clips": [
         {
           "pattern": "A triangle engine keeps a…",
-          "start": 290.475458
+          "start": 336.428123
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 64",
+      "name": "Narration 73",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l064-cddfc0d9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l073-cddfc0d9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2536,17 +2887,17 @@
       "clips": [
         {
           "pattern": "Here it is one description,…",
-          "start": 297.880875
+          "start": 343.83354
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 65",
+      "name": "Narration 74",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l065-5bc5bb89.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l074-5bc5bb89.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2575,17 +2926,17 @@
       "clips": [
         {
           "pattern": "Together triangles for walls,…",
-          "start": 304.003708
+          "start": 349.956373
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 66",
+      "name": "Narration 75",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l066-b7d53df9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l075-b7d53df9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2614,17 +2965,17 @@
       "clips": [
         {
           "pattern": "They share one depth buffer,…",
-          "start": 311.401375
+          "start": 357.35404
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 67",
+      "name": "Narration 76",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l067-ed59e235.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l076-ed59e235.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2653,17 +3004,17 @@
       "clips": [
         {
           "pattern": "Three and a half milliseconds…",
-          "start": 316.466208
+          "start": 362.418873
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 68",
+      "name": "Narration 77",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l068-62dd28e1.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l077-62dd28e1.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2692,17 +3043,17 @@
       "clips": [
         {
           "pattern": "And a hall built only from…",
-          "start": 319.746083
+          "start": 365.698748
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 69",
+      "name": "Narration 78",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l069-a59396e5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l078-a59396e5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2731,17 +3082,17 @@
       "clips": [
         {
           "pattern": "Five milliseconds a frame.",
-          "start": 327.378
+          "start": 373.330665
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 70",
+      "name": "Narration 79",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l070-ed3d9de5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l079-ed3d9de5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2770,17 +3121,290 @@
       "clips": [
         {
           "pattern": "The limits show shapes must…",
-          "start": 329.323667
+          "start": 375.276332
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 71",
+      "name": "Narration 80",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l071-794aa241.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l080-e1d8eb05.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "The same test, on moving…": {
+          "length": 2.186917,
+          "notes": [
+            [
+              0.0,
+              2.186917,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "The same test, on moving…",
+          "start": 382.871082
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 81",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l081-83321d31.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Sixteen thousand of them, a…": {
+          "length": 5.964292,
+          "notes": [
+            [
+              0.0,
+              5.964292,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Sixteen thousand of them, a…",
+          "start": 385.357999
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 82",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l082-4f610855.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "And the same scene from…": {
+          "length": 6.676583,
+          "notes": [
+            [
+              0.0,
+              6.676583,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "And the same scene from…",
+          "start": 391.622291
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 83",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l083-25ff1865.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "The cost is level within five…": {
+          "length": 4.292333,
+          "notes": [
+            [
+              0.0,
+              4.292333,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "The cost is level within five…",
+          "start": 398.598874
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 84",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l084-69457c65.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "At a quarter of a million…": {
+          "length": 4.418708,
+          "notes": [
+            [
+              0.0,
+              4.418708,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "At a quarter of a million…",
+          "start": 403.191207
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 85",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l085-c0570ab5.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "For direct light alone,…": {
+          "length": 3.837833,
+          "notes": [
+            [
+              0.0,
+              3.837833,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "For direct light alone,…",
+          "start": 407.909915
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 86",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l086-144c538d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "Support maps are the more…": {
+          "length": 4.74075,
+          "notes": [
+            [
+              0.0,
+              4.74075,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "Support maps are the more…",
+          "start": 412.047748
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 87",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l087-794aa241.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2809,17 +3433,17 @@
       "clips": [
         {
           "pattern": "What failed packets and…",
-          "start": 336.918417
+          "start": 418.288498
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 72",
+      "name": "Narration 88",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l072-96a7f741.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l088-0ee35151.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2833,12 +3457,12 @@
       "mute": false,
       "solo": false,
       "patterns": {
-        "On static scenes they are…": {
-          "length": 6.300667,
+        "With direct light only they…": {
+          "length": 4.623625,
           "notes": [
             [
               0.0,
-              6.300667,
+              4.623625,
               60,
               127
             ]
@@ -2847,18 +3471,57 @@
       },
       "clips": [
         {
-          "pattern": "On static scenes they are…",
-          "start": 342.236542
+          "pattern": "With direct light only they…",
+          "start": 423.606623
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 73",
+      "name": "Narration 89",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l073-1c424b15.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l089-1717d881.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "With the same moving lights…": {
+          "length": 4.905625,
+          "notes": [
+            [
+              0.0,
+              4.905625,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "With the same moving lights…",
+          "start": 428.530248
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 90",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l090-1c424b15.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2887,17 +3550,17 @@
       "clips": [
         {
           "pattern": "What improved this round the…",
-          "start": 348.837209
+          "start": 433.735873
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 74",
+      "name": "Narration 91",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l074-4baa5ce1.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l091-4baa5ce1.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2926,17 +3589,17 @@
       "clips": [
         {
           "pattern": "The shadows on our town scene…",
-          "start": 354.660417
+          "start": 439.559081
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 75",
+      "name": "Narration 92",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l075-ee188e69.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l092-ee188e69.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2965,17 +3628,17 @@
       "clips": [
         {
           "pattern": "And we know where the…",
-          "start": 360.222375
+          "start": 445.121039
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 76",
+      "name": "Narration 93",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l076-30a9c319.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l093-30a9c319.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3004,17 +3667,17 @@
       "clips": [
         {
           "pattern": "What we tried that did not…",
-          "start": 362.52875
+          "start": 447.427414
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 77",
+      "name": "Narration 94",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l077-293a3071.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l094-293a3071.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3043,17 +3706,17 @@
       "clips": [
         {
           "pattern": "None of the individual…",
-          "start": 366.258042
+          "start": 451.156706
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 78",
+      "name": "Narration 95",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l078-ae098391.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l095-ae098391.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3082,17 +3745,17 @@
       "clips": [
         {
           "pattern": "What we tested is one…",
-          "start": 368.924667
+          "start": 453.823331
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 79",
+      "name": "Narration 96",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l079-60839381.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l096-de44722d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3106,12 +3769,12 @@
       "mute": false,
       "solo": false,
       "patterns": {
-        "Still owed a path-traced…": {
-          "length": 5.3185,
+        "Still owed a comparison with…": {
+          "length": 6.51675,
           "notes": [
             [
               0.0,
-              5.3185,
+              6.51675,
               60,
               127
             ]
@@ -3120,18 +3783,18 @@
       },
       "clips": [
         {
-          "pattern": "Still owed a path-traced…",
-          "start": 373.270042
+          "pattern": "Still owed a comparison with…",
+          "start": 458.168706
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 80",
+      "name": "Narration 97",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l080-46ab98dd.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l097-46ab98dd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3160,7 +3823,7 @@
       "clips": [
         {
           "pattern": "The code and every number are…",
-          "start": 378.888542
+          "start": 464.985456
         }
       ],
       "automation": [],
@@ -3294,219 +3957,251 @@
             0.0
           ],
           [
-            157.320335,
+            159.254543,
             0.0
           ],
           [
-            157.920335,
+            159.854543,
             0.5
           ],
           [
-            158.670335,
+            160.604543,
             0.5
           ],
           [
-            158.820335,
+            160.754543,
             0.0
           ],
           [
-            182.447668,
+            184.381876,
             0.0
           ],
           [
-            183.047668,
+            184.981876,
             0.5
           ],
           [
-            183.597668,
+            185.531876,
             0.5
           ],
           [
-            183.747668,
+            185.681876,
             0.0
           ],
           [
-            218.920043,
+            220.854251,
             0.0
           ],
           [
-            219.520043,
+            221.454251,
             0.5
           ],
           [
-            220.270043,
+            222.204251,
             0.5
           ],
           [
-            220.420043,
+            222.354251,
             0.0
           ],
           [
-            235.319542,
+            237.25375,
             0.0
           ],
           [
-            235.919542,
+            237.85375,
             0.5
           ],
           [
-            237.069542,
+            239.00375,
             0.5
           ],
           [
-            237.219542,
+            239.15375,
             0.0
           ],
           [
-            262.719625,
+            257.512625,
             0.0
           ],
           [
-            263.319625,
+            258.112625,
             0.5
           ],
           [
-            264.069625,
+            258.862625,
             0.5
           ],
           [
-            264.219625,
+            259.012625,
             0.0
           ],
           [
-            278.378833,
+            308.67229,
             0.0
           ],
           [
-            278.978833,
+            309.27229,
             0.5
           ],
           [
-            279.728833,
+            310.02229,
             0.5
           ],
           [
-            279.878833,
+            310.17229,
             0.0
           ],
           [
-            281.235625,
+            324.331498,
             0.0
           ],
           [
-            281.835625,
+            324.931498,
             0.5
           ],
           [
-            282.585625,
+            325.681498,
             0.5
           ],
           [
-            282.735625,
+            325.831498,
             0.0
           ],
           [
-            283.93375,
+            327.18829,
             0.0
           ],
           [
-            284.53375,
+            327.78829,
             0.5
           ],
           [
-            285.28375,
+            328.53829,
             0.5
           ],
           [
-            285.43375,
+            328.68829,
             0.0
           ],
           [
-            288.975458,
+            329.886415,
             0.0
           ],
           [
-            289.575458,
+            330.486415,
             0.5
           ],
           [
-            290.325458,
+            331.236415,
             0.5
           ],
           [
-            290.475458,
+            331.386415,
             0.0
           ],
           [
-            302.503708,
+            334.928123,
             0.0
           ],
           [
-            303.103708,
+            335.528123,
             0.5
           ],
           [
-            303.853708,
+            336.278123,
             0.5
           ],
           [
-            304.003708,
+            336.428123,
             0.0
           ],
           [
-            318.446083,
+            348.456373,
             0.0
           ],
           [
-            319.046083,
+            349.056373,
             0.5
           ],
           [
-            319.596083,
+            349.806373,
             0.5
           ],
           [
-            319.746083,
+            349.956373,
             0.0
           ],
           [
-            335.418417,
+            364.398748,
             0.0
           ],
           [
-            336.018417,
+            364.998748,
             0.5
           ],
           [
-            336.768417,
+            365.548748,
             0.5
           ],
           [
-            336.918417,
+            365.698748,
             0.0
           ],
           [
-            365.158042,
+            381.371082,
             0.0
           ],
           [
-            365.758042,
+            381.971082,
             0.5
           ],
           [
-            366.108042,
+            382.721082,
             0.5
           ],
           [
-            366.258042,
+            382.871082,
             0.0
           ],
           [
-            382.427084,
+            416.788498,
             0.0
           ],
           [
-            383.027084,
+            417.388498,
+            0.5
+          ],
+          [
+            418.138498,
+            0.5
+          ],
+          [
+            418.288498,
+            0.0
+          ],
+          [
+            450.056706,
+            0.0
+          ],
+          [
+            450.656706,
+            0.5
+          ],
+          [
+            451.006706,
+            0.5
+          ],
+          [
+            451.156706,
+            0.0
+          ],
+          [
+            468.523998,
+            0.0
+          ],
+          [
+            469.123998,
             0.5
           ]
         ],
@@ -3684,6 +4379,14 @@
         "fps": 30.0
       },
       {
+        "name": "t24-sponza-tri-bvh",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\mp4\\t24-sponza-tri-bvh.mp4",
+        "seconds": 18.0,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
         "name": "t18b-atrium-mirror",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\mp4\\t18b-atrium-mirror.mp4",
         "seconds": 8.033333,
@@ -3756,9 +4459,17 @@
         "fps": 30.0
       },
       {
-        "name": "t19c-atrium-shadowtiles",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\mp4\\t19c-atrium-shadowtiles.mp4",
-        "seconds": 4.033333,
+        "name": "t26-balls-support-maps",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\mp4\\t26-balls-support-maps.mp4",
+        "seconds": 8.033333,
+        "width": 1280,
+        "height": 800,
+        "fps": 30.0
+      },
+      {
+        "name": "t25-balls-tri-parity",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\mp4\\t25-balls-tri-parity.mp4",
+        "seconds": 8.0,
         "width": 1280,
         "height": 800,
         "fps": 30.0
@@ -4131,7 +4842,7 @@
           {
             "media": "",
             "start": 138.896,
-            "length": 10.168,
+            "length": 12.102,
             "content": {
               "kind": "text",
               "text": "Triangles left · packets right",
@@ -4170,8 +4881,8 @@
           },
           {
             "media": "",
-            "start": 149.464,
-            "length": 8.856,
+            "start": 151.398,
+            "length": 8.857,
             "content": {
               "kind": "text",
               "text": "What remains\n31% to 72% of the overhang is a disc\nrunning past an edge onto another surface",
@@ -4210,7 +4921,7 @@
           },
           {
             "media": "",
-            "start": 158.72,
+            "start": 160.655,
             "length": 6.834,
             "content": {
               "kind": "text",
@@ -4250,7 +4961,7 @@
           },
           {
             "media": "",
-            "start": 165.954,
+            "start": 167.889,
             "length": 5.33,
             "content": {
               "kind": "text",
@@ -4290,8 +5001,8 @@
           },
           {
             "media": "",
-            "start": 171.684,
-            "length": 11.564,
+            "start": 173.619,
+            "length": 11.563,
             "content": {
               "kind": "text",
               "text": "Slice-shaped cuts for inside corners:\nno change, to the pixel",
@@ -4330,7 +5041,7 @@
           },
           {
             "media": "",
-            "start": 183.648,
+            "start": 185.582,
             "length": 9.065,
             "content": {
               "kind": "text",
@@ -4370,7 +5081,7 @@
           },
           {
             "media": "",
-            "start": 193.113,
+            "start": 195.047,
             "length": 11.479,
             "content": {
               "kind": "text",
@@ -4410,7 +5121,7 @@
           },
           {
             "media": "",
-            "start": 220.32,
+            "start": 222.254,
             "length": 8.689,
             "content": {
               "kind": "text",
@@ -4450,7 +5161,7 @@
           },
           {
             "media": "",
-            "start": 229.409,
+            "start": 231.343,
             "length": 3.396,
             "content": {
               "kind": "text",
@@ -4490,7 +5201,7 @@
           },
           {
             "media": "",
-            "start": 233.205,
+            "start": 235.139,
             "length": 3.515,
             "content": {
               "kind": "text",
@@ -4530,7 +5241,7 @@
           },
           {
             "media": "",
-            "start": 237.12,
+            "start": 239.054,
             "length": 11.119,
             "content": {
               "kind": "text",
@@ -4570,8 +5281,8 @@
           },
           {
             "media": "",
-            "start": 248.639,
-            "length": 6.739,
+            "start": 250.573,
+            "length": 7.94,
             "content": {
               "kind": "text",
               "text": "Left: direct light only\nRight: bounced light and moving bodies",
@@ -4610,11 +5321,11 @@
           },
           {
             "media": "",
-            "start": 255.778,
-            "length": 7.942,
+            "start": 258.913,
+            "length": 19.573,
             "content": {
               "kind": "text",
-              "text": "Not yet compared with a path-traced picture\nor with conventional bounced light",
+              "text": "Triangles with their own bounced light\nrays through a tree over 262,267 triangles",
               "font": "Segoe UI",
               "bold": true,
               "size": 0.034,
@@ -4650,8 +5361,88 @@
           },
           {
             "media": "",
-            "start": 264.12,
-            "length": 10.762,
+            "start": 278.886,
+            "length": 1.571,
+            "content": {
+              "kind": "text",
+              "text": "Packets alone, the same lighting\n2.10 ms a frame",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 298.913,
+            "length": 10.759,
+            "content": {
+              "kind": "text",
+              "text": "All of it is ray tracing in software\na native engine with hardware ray tracing would be faster",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 310.072,
+            "length": 10.763,
             "content": {
               "kind": "text",
               "text": "Support maps",
@@ -4690,8 +5481,8 @@
           },
           {
             "media": "",
-            "start": 275.282,
-            "length": 4.097,
+            "start": 321.235,
+            "length": 4.096,
             "content": {
               "kind": "text",
               "text": "Which body owns each pixel",
@@ -4730,7 +5521,7 @@
           },
           {
             "media": "",
-            "start": 279.779,
+            "start": 325.731,
             "length": 2.457,
             "content": {
               "kind": "text",
@@ -4770,7 +5561,7 @@
           },
           {
             "media": "",
-            "start": 282.636,
+            "start": 328.588,
             "length": 2.298,
             "content": {
               "kind": "text",
@@ -4810,8 +5601,8 @@
           },
           {
             "media": "",
-            "start": 285.334,
-            "length": 4.641,
+            "start": 331.286,
+            "length": 4.642,
             "content": {
               "kind": "text",
               "text": "The grid that finds neighbours",
@@ -4850,7 +5641,7 @@
           },
           {
             "media": "",
-            "start": 290.375,
+            "start": 336.328,
             "length": 7.006,
             "content": {
               "kind": "text",
@@ -4890,8 +5681,8 @@
           },
           {
             "media": "",
-            "start": 297.781,
-            "length": 5.723,
+            "start": 343.734,
+            "length": 5.722,
             "content": {
               "kind": "text",
               "text": "One description for drawing, physics and reflections",
@@ -4930,8 +5721,8 @@
           },
           {
             "media": "",
-            "start": 303.904,
-            "length": 6.997,
+            "start": 349.856,
+            "length": 6.998,
             "content": {
               "kind": "text",
               "text": "Triangles + packets + support maps\n512 moving bodies · 3.47 ms a frame",
@@ -4970,7 +5761,7 @@
           },
           {
             "media": "",
-            "start": 311.301,
+            "start": 357.254,
             "length": 7.945,
             "content": {
               "kind": "text",
@@ -5010,8 +5801,8 @@
           },
           {
             "media": "",
-            "start": 319.646,
-            "length": 9.178,
+            "start": 365.599,
+            "length": 9.177,
             "content": {
               "kind": "text",
               "text": "Support maps only\n1,024 moving bodies · 5.11 ms a frame",
@@ -5050,11 +5841,91 @@
           },
           {
             "media": "",
-            "start": 329.224,
-            "length": 7.194,
+            "start": 375.176,
+            "length": 7.195,
             "content": {
               "kind": "text",
               "text": "Every shape is convex\nReflections are noisy",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 382.771,
+            "length": 8.351,
+            "content": {
+              "kind": "text",
+              "text": "Support maps: 16,384 bodies, 1,024 glowing\n11.6 ms a frame, physics included",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.034,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "right",
+              "wrap": 0.42,
+              "line_height": 1.25,
+              "box_colour": "#0e1013d8",
+              "box_padding": 0.022,
+              "box_radius": 0.012,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.96,
+              "y": 0.06,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 1.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 391.522,
+            "length": 6.577,
+            "content": {
+              "kind": "text",
+              "text": "The same scene from triangles\nculling, three levels of detail, a ray-tracing tree rebuilt every frame",
               "font": "Segoe UI",
               "bold": true,
               "size": 0.034,
@@ -5275,7 +6146,7 @@
           },
           {
             "media": "",
-            "start": 204.992,
+            "start": 206.926,
             "length": 14.928,
             "content": {
               "kind": "text",
@@ -5335,8 +6206,128 @@
           },
           {
             "media": "",
-            "start": 336.818,
-            "length": 28.94,
+            "start": 280.857,
+            "length": 17.656,
+            "content": {
+              "kind": "text",
+              "text": "The same lighting on both sides",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.066,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.13,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 17.256,
+                  "value": 1.0
+                },
+                {
+                  "at": 17.656,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 398.499,
+            "length": 19.289,
+            "content": {
+              "kind": "text",
+              "text": "Support maps against triangles, same lighting",
+              "font": "Segoe UI",
+              "bold": true,
+              "size": 0.066,
+              "colour": "#f4a261",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.13,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            },
+            "keys": {
+              "opacity": [
+                {
+                  "at": 0.0,
+                  "value": 0.0
+                },
+                {
+                  "at": 0.4,
+                  "value": 1.0
+                },
+                {
+                  "at": 18.889000000000003,
+                  "value": 1.0
+                },
+                {
+                  "at": 19.289,
+                  "value": 0.0
+                }
+              ]
+            }
+          },
+          {
+            "media": "",
+            "start": 418.188,
+            "length": 32.469,
             "content": {
               "kind": "text",
               "text": "What failed, and what improved",
@@ -5383,11 +6374,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 28.540000000000003,
+                  "at": 32.069,
                   "value": 1.0
                 },
                 {
-                  "at": 28.94,
+                  "at": 32.469,
                   "value": 0.0
                 }
               ]
@@ -5395,8 +6386,8 @@
           },
           {
             "media": "",
-            "start": 366.158,
-            "length": 18.069,
+            "start": 451.057,
+            "length": 19.267,
             "content": {
               "kind": "text",
               "text": "What this is not",
@@ -5443,11 +6434,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 17.669,
+                  "at": 18.867,
                   "value": 1.0
                 },
                 {
-                  "at": 18.069,
+                  "at": 19.267,
                   "value": 0.0
                 }
               ]
@@ -5455,7 +6446,7 @@
           },
           {
             "media": "",
-            "start": 384.627,
+            "start": 470.724,
             "length": 8.6,
             "content": {
               "kind": "text",
@@ -6009,10 +7000,10 @@
           {
             "media": "",
             "start": 138.896,
-            "length": 10.168,
+            "length": 12.102,
             "content": {
               "kind": "text",
-              "text": "Triangles with direct light: 0.13 ms. Packets with bounced light: 2.10 ms.",
+              "text": "Direct light only: triangles 0.13 ms, packets 1.57 ms. Packets with bounced light: 2.10 ms.",
               "font": "Segoe UI",
               "size": 0.03,
               "colour": "#b9bec7",
@@ -6047,8 +7038,8 @@
           },
           {
             "media": "",
-            "start": 149.464,
-            "length": 8.856,
+            "start": 151.398,
+            "length": 8.857,
             "content": {
               "kind": "text",
               "text": "Measured on five views. The rest is a small offset on the same surface.",
@@ -6086,8 +7077,8 @@
           },
           {
             "media": "",
-            "start": 171.684,
-            "length": 11.564,
+            "start": 173.619,
+            "length": 11.563,
             "content": {
               "kind": "text",
               "text": "Three notched shapes with exact answers, 60 to 8,000 packets.",
@@ -6125,7 +7116,7 @@
           },
           {
             "media": "",
-            "start": 204.992,
+            "start": 206.926,
             "length": 4.501,
             "content": {
               "kind": "text",
@@ -6164,7 +7155,7 @@
           },
           {
             "media": "",
-            "start": 209.493,
+            "start": 211.427,
             "length": 3.204,
             "content": {
               "kind": "text",
@@ -6203,7 +7194,7 @@
           },
           {
             "media": "",
-            "start": 212.697,
+            "start": 214.631,
             "length": 7.223,
             "content": {
               "kind": "text",
@@ -6242,7 +7233,7 @@
           },
           {
             "media": "",
-            "start": 237.12,
+            "start": 239.054,
             "length": 11.119,
             "content": {
               "kind": "text",
@@ -6281,8 +7272,8 @@
           },
           {
             "media": "",
-            "start": 248.639,
-            "length": 6.739,
+            "start": 250.573,
+            "length": 7.94,
             "content": {
               "kind": "text",
               "text": "Correlation 0.995 with a 512-ray reference computed on the same packets. No path-traced reference.",
@@ -6320,7 +7311,319 @@
           },
           {
             "media": "",
-            "start": 336.818,
+            "start": 258.913,
+            "length": 19.573,
+            "content": {
+              "kind": "text",
+              "text": "Sun shadow, three shadowed lanterns, bounced light redone every frame. Ray tracing in a shader: browsers have no hardware ray tracing.",
+              "font": "Segoe UI",
+              "size": 0.03,
+              "colour": "#b9bec7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.8,
+              "line_height": 1.25,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.04,
+              "y": 0.918,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 280.857,
+            "length": 2.501,
+            "content": {
+              "kind": "text",
+              "text": "Triangles, direct light only: 0.13 ms\nTriangles, ray-traced bounced light: 2.10 ms · lighting error 0.051\nPackets alone: 2.10 ms · lighting error 0.137",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 283.358,
+            "length": 7.068,
+            "content": {
+              "kind": "text",
+              "text": "Triangles, direct light only: 0.13 ms\nTriangles, ray-traced bounced light: 2.10 ms · lighting error 0.051\nPackets alone: 2.10 ms · lighting error 0.137\nTriangles with packet light: 0.79 ms · lighting error 0.137",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 290.426,
+            "length": 8.087,
+            "content": {
+              "kind": "text",
+              "text": "Triangles, direct light only: 0.13 ms\nTriangles, ray-traced bounced light: 2.10 ms · lighting error 0.051\nPackets alone: 2.10 ms · lighting error 0.137\nTriangles with packet light: 0.79 ms · lighting error 0.137\nError: against 512 rays and 4 bounces from 7,340 surface points",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 398.499,
+            "length": 4.592,
+            "content": {
+              "kind": "text",
+              "text": "All lighting, physics aside, 16,384 bodies: support maps 10.6 ms, triangles 11.0 ms",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 403.091,
+            "length": 4.719,
+            "content": {
+              "kind": "text",
+              "text": "All lighting, physics aside, 16,384 bodies: support maps 10.6 ms, triangles 11.0 ms\n262,144 bodies: support maps 17.7 ms, triangles 13.9 ms",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 407.81,
+            "length": 4.138,
+            "content": {
+              "kind": "text",
+              "text": "All lighting, physics aside, 16,384 bodies: support maps 10.6 ms, triangles 11.0 ms\n262,144 bodies: support maps 17.7 ms, triangles 13.9 ms\nDirect light alone: triangles 2.4 to 3.8 times faster",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 411.948,
+            "length": 5.84,
+            "content": {
+              "kind": "text",
+              "text": "All lighting, physics aside, 16,384 bodies: support maps 10.6 ms, triangles 11.0 ms\n262,144 bodies: support maps 17.7 ms, triangles 13.9 ms\nDirect light alone: triangles 2.4 to 3.8 times faster\nError against a 64-ray reference: support maps 0.024, triangles 0.048\nMemory: triangles need 18 to 136 MB more",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 418.188,
             "length": 5.319,
             "content": {
               "kind": "text",
@@ -6359,11 +7662,11 @@
           },
           {
             "media": "",
-            "start": 342.137,
-            "length": 6.6,
+            "start": 423.507,
+            "length": 4.923,
             "content": {
               "kind": "text",
-              "text": "Failed: packets and support maps as general replacements for triangles\nPackets alone on this building: about 16 times slower than its triangles",
+              "text": "Failed: packets and support maps as general replacements for triangles\nDirect light only: packets about 12 times slower than triangles",
               "font": "Segoe UI",
               "size": 0.04,
               "colour": "#f1eee7",
@@ -6398,11 +7701,50 @@
           },
           {
             "media": "",
-            "start": 348.737,
+            "start": 428.43,
+            "length": 5.206,
+            "content": {
+              "kind": "text",
+              "text": "Failed: packets and support maps as general replacements for triangles\nDirect light only: packets about 12 times slower than triangles\nSame dynamic lighting: about level with triangles ray traced in software",
+              "font": "Segoe UI",
+              "size": 0.04,
+              "colour": "#f1eee7",
+              "outline_colour": "#000000",
+              "shadow_y": 0.004,
+              "shadow_blur": 0.012,
+              "shadow_colour": "#000000c0",
+              "align": "left",
+              "wrap": 0.84,
+              "line_height": 1.7,
+              "box_colour": "#00000000",
+              "box_padding": 0.02,
+              "box_radius": 0.0,
+              "reveal": 1.0
+            },
+            "transform": {
+              "x": 0.08,
+              "y": 0.31,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 433.636,
             "length": 5.823,
             "content": {
               "kind": "text",
-              "text": "Failed: packets and support maps as general replacements for triangles\nPackets alone on this building: about 16 times slower than its triangles\nRepaired: overhang from 25% to 41% of the frame, down to 4% to 7%",
+              "text": "Failed: packets and support maps as general replacements for triangles\nDirect light only: packets about 12 times slower than triangles\nSame dynamic lighting: about level with triangles ray traced in software\nRepaired: overhang from 25% to 41% of the frame, down to 4% to 7%",
               "font": "Segoe UI",
               "size": 0.04,
               "colour": "#f1eee7",
@@ -6437,11 +7779,11 @@
           },
           {
             "media": "",
-            "start": 354.56,
-            "length": 7.869,
+            "start": 439.459,
+            "length": 7.868,
             "content": {
               "kind": "text",
-              "text": "Failed: packets and support maps as general replacements for triangles\nPackets alone on this building: about 16 times slower than its triangles\nRepaired: overhang from 25% to 41% of the frame, down to 4% to 7%\nTown shadows: 3 to 6 times cheaper, identical picture",
+              "text": "Failed: packets and support maps as general replacements for triangles\nDirect light only: packets about 12 times slower than triangles\nSame dynamic lighting: about level with triangles ray traced in software\nRepaired: overhang from 25% to 41% of the frame, down to 4% to 7%\nTown shadows: 3 to 6 times cheaper, identical picture",
               "font": "Segoe UI",
               "size": 0.04,
               "colour": "#f1eee7",
@@ -6476,11 +7818,11 @@
           },
           {
             "media": "",
-            "start": 362.429,
-            "length": 3.329,
+            "start": 447.327,
+            "length": 3.33,
             "content": {
               "kind": "text",
-              "text": "Failed: packets and support maps as general replacements for triangles\nPackets alone on this building: about 16 times slower than its triangles\nRepaired: overhang from 25% to 41% of the frame, down to 4% to 7%\nTown shadows: 3 to 6 times cheaper, identical picture\nRecorded as negative results: slice-shaped cuts, occlusion culling, smaller tiles",
+              "text": "Failed: packets and support maps as general replacements for triangles\nDirect light only: packets about 12 times slower than triangles\nSame dynamic lighting: about level with triangles ray traced in software\nRepaired: overhang from 25% to 41% of the frame, down to 4% to 7%\nTown shadows: 3 to 6 times cheaper, identical picture\nRecorded as negative results: slice-shaped cuts, occlusion culling, smaller tiles",
               "font": "Segoe UI",
               "size": 0.04,
               "colour": "#f1eee7",
@@ -6515,8 +7857,8 @@
           },
           {
             "media": "",
-            "start": 366.158,
-            "length": 2.667,
+            "start": 451.057,
+            "length": 2.666,
             "content": {
               "kind": "text",
               "text": "No single technique here is new",
@@ -6554,8 +7896,8 @@
           },
           {
             "media": "",
-            "start": 368.825,
-            "length": 4.345,
+            "start": 453.723,
+            "length": 4.346,
             "content": {
               "kind": "text",
               "text": "No single technique here is new\nTested: one representation serving several jobs",
@@ -6593,11 +7935,11 @@
           },
           {
             "media": "",
-            "start": 373.17,
-            "length": 5.619,
+            "start": 458.069,
+            "length": 6.816,
             "content": {
               "kind": "text",
-              "text": "No single technique here is new\nTested: one representation serving several jobs\nOwed: a path-traced reference; conventional bounced light on triangles",
+              "text": "No single technique here is new\nTested: one representation serving several jobs\nOwed: a native engine with hardware ray tracing; a textured, per-pixel reference",
               "font": "Segoe UI",
               "size": 0.04,
               "colour": "#f1eee7",
@@ -6632,11 +7974,11 @@
           },
           {
             "media": "",
-            "start": 378.789,
-            "length": 5.438,
+            "start": 464.885,
+            "length": 5.439,
             "content": {
               "kind": "text",
-              "text": "No single technique here is new\nTested: one representation serving several jobs\nOwed: a path-traced reference; conventional bounced light on triangles\nREADME, \"Reproduce the numbers\" · github.com/Pryme8/perception-rendering-lab",
+              "text": "No single technique here is new\nTested: one representation serving several jobs\nOwed: a native engine with hardware ray tracing; a textured, per-pixel reference\nREADME, \"Reproduce the numbers\" · github.com/Pryme8/perception-rendering-lab",
               "font": "Segoe UI",
               "size": 0.04,
               "colour": "#f1eee7",
@@ -6671,11 +8013,11 @@
           },
           {
             "media": "",
-            "start": 384.627,
+            "start": 470.724,
             "length": 8.6,
             "content": {
               "kind": "text",
-              "text": "Architect and director: Andrew V. Butt Sr., aka Pryme8 (pronounced \"Primate\")\nOrchestration, checking, script and narration: Claude, an AI model made by Anthropic, working as Claude Code\nSponza pages, hall of mirrors and buffer views: built by a second AI agent; claims reviewed by a third (Grok)\nEvery figure shown was re-run by the orchestrating session before it was recorded\nSponza model: Khronos glTF sample assets\nVoice: the Kokoro speech model (Apache-2.0), run on the same computer\nOverlays, edit and music bed: MusicMachine\nCode, demos, notes: github.com/Pryme8/perception-rendering-lab",
+              "text": "Architect and director: Andrew V. Butt Sr., aka Pryme8 (pronounced \"Primate\")\nOrchestration, checking, script and narration: Claude, an AI model made by Anthropic, working as Claude Code\nSponza pages, hall of mirrors, buffer views, triangle baselines and the path-traced reference: built by a second AI agent\nEarlier claims reviewed by a third AI agent (Grok)\nEvery figure shown was re-run by the orchestrating session before it was recorded\nSponza model: Khronos glTF sample assets\nVoice: the Kokoro speech model (Apache-2.0), run on the same computer\nOverlays, edit and music bed: MusicMachine\nCode, demos, notes: github.com/Pryme8/perception-rendering-lab",
               "font": "Segoe UI",
               "size": 0.034,
               "colour": "#f1eee7",
@@ -6856,7 +8198,7 @@
           {
             "media": "",
             "start": 138.896,
-            "length": 10.168,
+            "length": 12.102,
             "content": {
               "kind": "shape",
               "shape": "rounded_rectangle",
@@ -6885,8 +8227,8 @@
           },
           {
             "media": "",
-            "start": 149.464,
-            "length": 8.856,
+            "start": 151.398,
+            "length": 8.857,
             "content": {
               "kind": "shape",
               "shape": "rounded_rectangle",
@@ -6915,8 +8257,8 @@
           },
           {
             "media": "",
-            "start": 171.684,
-            "length": 11.564,
+            "start": 173.619,
+            "length": 11.563,
             "content": {
               "kind": "shape",
               "shape": "rounded_rectangle",
@@ -6945,7 +8287,7 @@
           },
           {
             "media": "",
-            "start": 237.12,
+            "start": 239.054,
             "length": 11.119,
             "content": {
               "kind": "shape",
@@ -6975,8 +8317,38 @@
           },
           {
             "media": "",
-            "start": 248.639,
-            "length": 6.739,
+            "start": 250.573,
+            "length": 7.94,
+            "content": {
+              "kind": "shape",
+              "shape": "rounded_rectangle",
+              "width": 0.86,
+              "height": 0.075,
+              "radius": 0.012,
+              "fill": "#0e1013d8",
+              "stroke": "#000000"
+            },
+            "transform": {
+              "x": 0.025,
+              "y": 0.895,
+              "scale": 1.0,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.0,
+              "anchor_y": 0.0,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 258.913,
+            "length": 19.573,
             "content": {
               "kind": "shape",
               "shape": "rounded_rectangle",
@@ -7020,8 +8392,8 @@
           },
           {
             "media": "",
-            "start": 149.264,
-            "length": 9.256,
+            "start": 151.198,
+            "length": 9.257,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\img\\sponza-fixed.png",
@@ -7030,8 +8402,8 @@
           },
           {
             "media": "",
-            "start": 171.484,
-            "length": 11.964,
+            "start": 173.419,
+            "length": 11.963,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\img\\cross-cuts.png",
@@ -7040,8 +8412,8 @@
           },
           {
             "media": "",
-            "start": 329.024,
-            "length": 7.594,
+            "start": 374.976,
+            "length": 7.595,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\img\\atrium-mirror.png",
@@ -7359,7 +8731,7 @@
           {
             "media": "t09-sponza-split",
             "start": 138.696,
-            "length": 10.568,
+            "length": 12.502,
             "speed": 1.0,
             "transform": {
               "x": 0.5,
@@ -7380,8 +8752,8 @@
           },
           {
             "media": "",
-            "start": 149.264,
-            "length": 9.256,
+            "start": 151.198,
+            "length": 9.257,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -7392,7 +8764,7 @@
           },
           {
             "media": "t22-cross-no-cuts",
-            "start": 158.52,
+            "start": 160.455,
             "length": 7.234,
             "speed": 1.0,
             "transform": {
@@ -7414,7 +8786,7 @@
           },
           {
             "media": "t23-cross-cuts",
-            "start": 165.754,
+            "start": 167.689,
             "length": 5.73,
             "speed": 1.0,
             "transform": {
@@ -7436,8 +8808,8 @@
           },
           {
             "media": "",
-            "start": 171.484,
-            "length": 11.964,
+            "start": 173.419,
+            "length": 11.963,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -7448,7 +8820,7 @@
           },
           {
             "media": "t20-bumpy-flat-16k",
-            "start": 183.448,
+            "start": 185.382,
             "length": 9.465,
             "speed": 1.0,
             "transform": {
@@ -7470,7 +8842,7 @@
           },
           {
             "media": "t21-bumpy-curved-4k",
-            "start": 192.913,
+            "start": 194.847,
             "length": 11.879,
             "speed": 1.0,
             "transform": {
@@ -7492,7 +8864,7 @@
           },
           {
             "media": "",
-            "start": 204.792,
+            "start": 206.726,
             "length": 15.328,
             "content": {
               "kind": "fill",
@@ -7504,7 +8876,7 @@
           },
           {
             "media": "t09b-sponza-bounce-only",
-            "start": 220.12,
+            "start": 222.054,
             "length": 9.089,
             "speed": 1.0,
             "transform": {
@@ -7526,7 +8898,7 @@
           },
           {
             "media": "t11-hybrid-surfels",
-            "start": 229.209,
+            "start": 231.143,
             "length": 3.796,
             "speed": 1.0,
             "transform": {
@@ -7548,7 +8920,7 @@
           },
           {
             "media": "t10-hybrid-bounce-only",
-            "start": 233.005,
+            "start": 234.939,
             "length": 3.915,
             "speed": 1.0,
             "transform": {
@@ -7570,7 +8942,7 @@
           },
           {
             "media": "t12-hybrid-tri-plus-bounce",
-            "start": 236.92,
+            "start": 238.854,
             "length": 5.983,
             "speed": 1.0,
             "transform": {
@@ -7592,7 +8964,7 @@
           },
           {
             "media": "t12-hybrid-tri-plus-bounce",
-            "start": 242.903,
+            "start": 244.837,
             "length": 5.536,
             "offset": 5.883,
             "freeze": true,
@@ -7615,7 +8987,7 @@
           },
           {
             "media": "t17b-hybrid-split",
-            "start": 248.439,
+            "start": 250.373,
             "length": 5.983,
             "speed": 1.0,
             "transform": {
@@ -7637,8 +9009,8 @@
           },
           {
             "media": "t17b-hybrid-split",
-            "start": 254.422,
-            "length": 1.156,
+            "start": 256.356,
+            "length": 2.357,
             "offset": 5.883,
             "freeze": true,
             "transform": {
@@ -7659,9 +9031,9 @@
             }
           },
           {
-            "media": "t10-hybrid-bounce-only",
-            "start": 255.578,
-            "length": 5.983,
+            "media": "t24-sponza-tri-bvh",
+            "start": 258.713,
+            "length": 17.95,
             "speed": 1.0,
             "transform": {
               "x": 0.5,
@@ -7681,10 +9053,10 @@
             }
           },
           {
-            "media": "t10-hybrid-bounce-only",
-            "start": 261.561,
-            "length": 2.359,
-            "offset": 5.883,
+            "media": "t24-sponza-tri-bvh",
+            "start": 276.663,
+            "length": 2.023,
+            "offset": 17.85,
             "freeze": true,
             "transform": {
               "x": 0.5,
@@ -7704,8 +9076,64 @@
             }
           },
           {
+            "media": "t06-sponza-packets-fixed",
+            "start": 278.686,
+            "length": 1.971,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 280.657,
+            "length": 18.056,
+            "content": {
+              "kind": "fill",
+              "colour": "#1a2030",
+              "colour2": "#0b0d12",
+              "angle": 90.0,
+              "radial": true
+            }
+          },
+          {
+            "media": "t24-sponza-tri-bvh",
+            "start": 298.713,
+            "length": 11.159,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
             "media": "t18b-atrium-mirror",
-            "start": 263.92,
+            "start": 309.872,
             "length": 7.983,
             "speed": 1.0,
             "transform": {
@@ -7727,8 +9155,8 @@
           },
           {
             "media": "t18b-atrium-mirror",
-            "start": 271.903,
-            "length": 3.179,
+            "start": 317.855,
+            "length": 3.18,
             "offset": 7.883,
             "freeze": true,
             "transform": {
@@ -7750,8 +9178,8 @@
           },
           {
             "media": "t13-hybrid-ids",
-            "start": 275.082,
-            "length": 4.497,
+            "start": 321.035,
+            "length": 4.496,
             "speed": 1.0,
             "transform": {
               "x": 0.5,
@@ -7772,7 +9200,7 @@
           },
           {
             "media": "t14-hybrid-normals",
-            "start": 279.579,
+            "start": 325.531,
             "length": 2.857,
             "speed": 1.0,
             "transform": {
@@ -7794,7 +9222,7 @@
           },
           {
             "media": "t15-hybrid-shadowtiles",
-            "start": 282.436,
+            "start": 328.388,
             "length": 2.698,
             "speed": 1.0,
             "transform": {
@@ -7816,7 +9244,7 @@
           },
           {
             "media": "t16-hybrid-grid",
-            "start": 285.134,
+            "start": 331.086,
             "length": 4.983,
             "speed": 1.0,
             "transform": {
@@ -7838,8 +9266,8 @@
           },
           {
             "media": "t16-hybrid-grid",
-            "start": 290.117,
-            "length": 0.058,
+            "start": 336.069,
+            "length": 0.059,
             "offset": 4.883,
             "freeze": true,
             "transform": {
@@ -7861,7 +9289,7 @@
           },
           {
             "media": "t19b-atrium-normals",
-            "start": 290.175,
+            "start": 336.128,
             "length": 3.983,
             "speed": 1.0,
             "transform": {
@@ -7883,7 +9311,7 @@
           },
           {
             "media": "t19b-atrium-normals",
-            "start": 294.158,
+            "start": 340.111,
             "length": 3.423,
             "offset": 3.883,
             "freeze": true,
@@ -7906,7 +9334,7 @@
           },
           {
             "media": "t19-atrium-ids",
-            "start": 297.581,
+            "start": 343.534,
             "length": 3.983,
             "speed": 1.0,
             "transform": {
@@ -7928,8 +9356,8 @@
           },
           {
             "media": "t19-atrium-ids",
-            "start": 301.564,
-            "length": 2.14,
+            "start": 347.517,
+            "length": 2.139,
             "offset": 3.883,
             "freeze": true,
             "transform": {
@@ -7951,8 +9379,8 @@
           },
           {
             "media": "t01-hybrid-full",
-            "start": 303.704,
-            "length": 7.397,
+            "start": 349.656,
+            "length": 7.398,
             "speed": 1.0,
             "transform": {
               "x": 0.5,
@@ -7973,7 +9401,7 @@
           },
           {
             "media": "t17-hybrid-layers",
-            "start": 311.101,
+            "start": 357.054,
             "length": 5.983,
             "speed": 1.0,
             "transform": {
@@ -7995,7 +9423,7 @@
           },
           {
             "media": "t17-hybrid-layers",
-            "start": 317.084,
+            "start": 363.037,
             "length": 2.362,
             "offset": 5.883,
             "freeze": true,
@@ -8018,7 +9446,7 @@
           },
           {
             "media": "t18-atrium-hall",
-            "start": 319.446,
+            "start": 365.399,
             "length": 7.983,
             "speed": 1.0,
             "transform": {
@@ -8040,8 +9468,8 @@
           },
           {
             "media": "t18-atrium-hall",
-            "start": 327.429,
-            "length": 1.595,
+            "start": 373.382,
+            "length": 1.594,
             "offset": 7.883,
             "freeze": true,
             "transform": {
@@ -8063,8 +9491,87 @@
           },
           {
             "media": "",
-            "start": 329.024,
-            "length": 7.594,
+            "start": 374.976,
+            "length": 7.595,
+            "content": {
+              "kind": "fill",
+              "colour": "#1a2030",
+              "colour2": "#0b0d12",
+              "angle": 90.0,
+              "radial": true
+            }
+          },
+          {
+            "media": "t26-balls-support-maps",
+            "start": 382.571,
+            "length": 7.983,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "t26-balls-support-maps",
+            "start": 390.554,
+            "length": 0.768,
+            "offset": 7.883,
+            "freeze": true,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "t25-balls-tri-parity",
+            "start": 391.322,
+            "length": 6.977,
+            "speed": 1.0,
+            "transform": {
+              "x": 0.5,
+              "y": 0.5,
+              "scale": 1.1111,
+              "scale_x": 1.0,
+              "scale_y": 1.0,
+              "rotation": 0.0,
+              "anchor_x": 0.5,
+              "anchor_y": 0.5,
+              "opacity": 1.0,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "blend": "normal"
+            }
+          },
+          {
+            "media": "",
+            "start": 398.299,
+            "length": 19.689,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -8075,8 +9582,8 @@
           },
           {
             "media": "",
-            "start": 336.618,
-            "length": 29.34,
+            "start": 417.988,
+            "length": 32.869,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -8087,8 +9594,8 @@
           },
           {
             "media": "",
-            "start": 365.958,
-            "length": 18.469,
+            "start": 450.857,
+            "length": 19.667,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -8099,7 +9606,7 @@
           },
           {
             "media": "",
-            "start": 384.427,
+            "start": 470.524,
             "length": 9.0,
             "content": {
               "kind": "fill",
@@ -8476,20 +9983,20 @@
         "normalised_db": 3.64
       },
       {
-        "text": "It is still about sixteen times slower than the triangles, and thin parts are still missing in places.",
+        "text": "With direct light on both sides, it is still about twelve times slower than the triangles, and thin parts are still missing in places.",
         "start": 143.101835,
-        "length": 6.162167,
-        "seconds": 6.162167,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l031-d4f81bb5.wav",
+        "length": 8.096375,
+        "seconds": 8.096375,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l031-b235030d.wav",
         "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L031.wav",
         "track": "Narration 31",
         "gain_db": 0.0,
-        "lufs": -16.12,
-        "normalised_db": 3.98
+        "lufs": -16.04,
+        "normalised_db": 3.79
       },
       {
         "text": "Between a third and three quarters of the overhang that remains is a disc running past an edge, onto another surface.",
-        "start": 149.564002,
+        "start": 151.49821,
         "length": 7.756333,
         "seconds": 7.756333,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l032-b6762965.wav",
@@ -8501,7 +10008,7 @@
       },
       {
         "text": "To find out why, we went back to shapes where the exact answer is known.",
-        "start": 158.820335,
+        "start": 160.754543,
         "length": 4.432458,
         "seconds": 4.432458,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l033-704677ed.wav",
@@ -8513,7 +10020,7 @@
       },
       {
         "text": "A notched plate, drawn without cuts.",
-        "start": 163.552793,
+        "start": 165.487001,
         "length": 2.201667,
         "seconds": 2.201667,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l034-c53e9b89.wav",
@@ -8525,7 +10032,7 @@
       },
       {
         "text": "And with them.",
-        "start": 166.05446,
+        "start": 167.988668,
         "length": 0.912125,
         "seconds": 0.912125,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l035-c991d5dd.wav",
@@ -8537,7 +10044,7 @@
       },
       {
         "text": "Two straight cuts per packet remove the overhang almost completely.",
-        "start": 167.266585,
+        "start": 169.200793,
         "length": 4.21775,
         "seconds": 4.21775,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l036-70afc525.wav",
@@ -8549,7 +10056,7 @@
       },
       {
         "text": "A more elaborate, slice-shaped cut, which we expected to help at inside corners, changed nothing at all, to the pixel.",
-        "start": 171.784335,
+        "start": 173.718543,
         "length": 7.845875,
         "seconds": 7.845875,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l037-7ac72c19.wav",
@@ -8561,7 +10068,7 @@
       },
       {
         "text": "That is a negative result, and we keep it.",
-        "start": 179.93021,
+        "start": 181.864418,
         "length": 2.517458,
         "seconds": 2.517458,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l038-a534ea15.wav",
@@ -8573,7 +10080,7 @@
       },
       {
         "text": "The second test: let each packet store how the surface bends, not only where it is.",
-        "start": 183.747668,
+        "start": 185.681876,
         "length": 5.210542,
         "seconds": 5.210542,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l039-a39cf69d.wav",
@@ -8585,7 +10092,7 @@
       },
       {
         "text": "Here is a bumpy sphere, from fifteen thousand flat packets.",
-        "start": 189.25821,
+        "start": 191.192418,
         "length": 3.654792,
         "seconds": 3.654792,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l040-7da8199d.wav",
@@ -8597,7 +10104,7 @@
       },
       {
         "text": "And from under four thousand curved ones.",
-        "start": 193.213002,
+        "start": 195.14721,
         "length": 2.248917,
         "seconds": 2.248917,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l041-cd52375d.wav",
@@ -8609,7 +10116,7 @@
       },
       {
         "text": "They look the same, and they should: both errors are far below a pixel.",
-        "start": 195.761919,
+        "start": 197.696127,
         "length": 4.499,
         "seconds": 4.499,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l042-a6f4eca9.wav",
@@ -8621,7 +10128,7 @@
       },
       {
         "text": "The second uses a quarter of the packets, and a little over half the time.",
-        "start": 200.560919,
+        "start": 202.495127,
         "length": 4.231208,
         "seconds": 4.231208,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l043-e4ba729d.wav",
@@ -8633,7 +10140,7 @@
       },
       {
         "text": "That gain holds on smooth shapes, with enough packets to resolve them.",
-        "start": 205.092127,
+        "start": 207.026335,
         "length": 4.200458,
         "seconds": 4.200458,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l044-f400cde5.wav",
@@ -8645,7 +10152,7 @@
       },
       {
         "text": "On a building made of flat walls, it buys little.",
-        "start": 209.592585,
+        "start": 211.526793,
         "length": 2.904458,
         "seconds": 2.904458,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l045-c935fec1.wav",
@@ -8657,7 +10164,7 @@
       },
       {
         "text": "Storing curvature at a point is a published idea; what we add is the measurement in this renderer.",
-        "start": 212.797043,
+        "start": 214.731251,
         "length": 6.123,
         "seconds": 6.123,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l046-1e9dbaa5.wav",
@@ -8669,7 +10176,7 @@
       },
       {
         "text": "The same packets carry something triangles do not.",
-        "start": 220.420043,
+        "start": 222.354251,
         "length": 2.7155,
         "seconds": 2.7155,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l047-18770d89.wav",
@@ -8681,7 +10188,7 @@
       },
       {
         "text": "Each one is a small patch of surface with a colour, so each can receive light, and pass it on.",
-        "start": 223.435543,
+        "start": 225.369751,
         "length": 5.773458,
         "seconds": 5.773458,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l048-294d7045.wav",
@@ -8693,7 +10200,7 @@
       },
       {
         "text": "Put a few thousand in a coarse grid, and let them trade light.",
-        "start": 229.509001,
+        "start": 231.443209,
         "length": 3.496208,
         "seconds": 3.496208,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l049-4aa94cfd.wav",
@@ -8705,7 +10212,7 @@
       },
       {
         "text": "This is that bounced light on its own.",
-        "start": 233.305209,
+        "start": 235.239417,
         "length": 2.014333,
         "seconds": 2.014333,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l050-01098e4d.wav",
@@ -8717,7 +10224,7 @@
       },
       {
         "text": "So keep the triangles for what is seen, and use packets only for the light that bounces.",
-        "start": 237.219542,
+        "start": 239.15375,
         "length": 5.2385,
         "seconds": 5.2385,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l051-b82e31a5.wav",
@@ -8729,7 +10236,7 @@
       },
       {
         "text": "Same building, same sharp edges.",
-        "start": 242.758042,
+        "start": 244.69225,
         "length": 2.242125,
         "seconds": 2.242125,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l052-b295aa55.wav",
@@ -8741,7 +10248,7 @@
       },
       {
         "text": "The bounced light costs about a tenth of a millisecond.",
-        "start": 245.300167,
+        "start": 247.234375,
         "length": 3.138333,
         "seconds": 3.138333,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l053-0cee60e5.wav",
@@ -8753,7 +10260,7 @@
       },
       {
         "text": "It agrees closely with a slow reference, that fires five hundred and twelve rays from each of the same packets.",
-        "start": 248.7385,
+        "start": 250.672708,
         "length": 6.839917,
         "seconds": 6.839917,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l054-d885e945.wav",
@@ -8764,313 +10271,517 @@
         "normalised_db": 0.44
       },
       {
-        "text": "We have not compared it with a path-traced picture, or with the usual ways of doing this job on triangles.",
-        "start": 255.878417,
-        "length": 6.841208,
-        "seconds": 6.841208,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l055-5b003cf5.wav",
+        "text": "Until here, we compared packets that bounce light with triangles that do not.",
+        "start": 259.012625,
+        "length": 4.710625,
+        "seconds": 4.710625,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l055-3c791095.wav",
         "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L055.wav",
         "track": "Narration 55",
         "gain_db": 0.0,
-        "lufs": -17.1,
-        "normalised_db": 2.92
+        "lufs": -16.81,
+        "normalised_db": 3.6
+      },
+      {
+        "text": "That is not a fair fight.",
+        "start": 264.02325,
+        "length": 1.417333,
+        "seconds": 1.417333,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l056-12072ff5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L056.wav",
+        "track": "Narration 56",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.13
+      },
+      {
+        "text": "So we built the triangle renderer that does the same job: a sun shadow, three shadowed lanterns, and bounced light from rays traced through every triangle.",
+        "start": 265.740583,
+        "length": 10.094208,
+        "seconds": 10.094208,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l057-88574efd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L057.wav",
+        "track": "Narration 57",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.92
+      },
+      {
+        "text": "It costs two point one milliseconds a frame.",
+        "start": 276.134791,
+        "length": 2.5515,
+        "seconds": 2.5515,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l058-678961c9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L058.wav",
+        "track": "Narration 58",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 4.01
+      },
+      {
+        "text": "Packets alone cost the same.",
+        "start": 278.986291,
+        "length": 1.670583,
+        "seconds": 1.670583,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l059-6dc857ad.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L059.wav",
+        "track": "Narration 59",
+        "gain_db": 0.0,
+        "lufs": -18.56,
+        "normalised_db": 0.71
+      },
+      {
+        "text": "Not twelve times slower: level.",
+        "start": 280.956874,
+        "length": 2.201458,
+        "seconds": 2.201458,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l060-7d6efea9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L060.wav",
+        "track": "Narration 60",
+        "gain_db": 0.0,
+        "lufs": -16.65,
+        "normalised_db": 2.82
+      },
+      {
+        "text": "But against a path-traced reference, the triangle light is the more accurate one, with about a third of our error.",
+        "start": 283.458332,
+        "length": 6.767875,
+        "seconds": 6.767875,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l061-c086f889.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L061.wav",
+        "track": "Narration 61",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 4.14
+      },
+      {
+        "text": "Triangles with packet light are the fastest of all, about two to three times faster than the triangle renderer, and less accurate.",
+        "start": 290.526207,
+        "length": 8.187167,
+        "seconds": 8.187167,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l062-3a49e441.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L062.wav",
+        "track": "Narration 62",
+        "gain_db": 0.0,
+        "lufs": -17.12,
+        "normalised_db": 3.41
+      },
+      {
+        "text": "All of this is ray tracing in software, because a browser has no hardware for it.",
+        "start": 299.013374,
+        "length": 5.251458,
+        "seconds": 5.251458,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l063-7e372c8d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L063.wav",
+        "track": "Narration 63",
+        "gain_db": 0.0,
+        "lufs": -16.16,
+        "normalised_db": 3.85
+      },
+      {
+        "text": "A native engine would trace faster, and we have not compared with one.",
+        "start": 304.564832,
+        "length": 4.107458,
+        "seconds": 4.107458,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l064-a98f377d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L064.wav",
+        "track": "Narration 64",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 3.86
       },
       {
         "text": "The third method handles what moves.",
-        "start": 264.219625,
+        "start": 310.17229,
         "length": 2.130958,
         "seconds": 2.130958,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l056-04cbd8f5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L056.wav",
-        "track": "Narration 56",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l065-04cbd8f5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L065.wav",
+        "track": "Narration 65",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.53
       },
       {
         "text": "Each body is one function.",
-        "start": 266.650583,
+        "start": 312.603248,
         "length": 1.767792,
         "seconds": 1.767792,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l057-e4236c79.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L057.wav",
-        "track": "Narration 57",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l066-e4236c79.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L066.wav",
+        "track": "Narration 66",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 2.64
       },
       {
         "text": "The same function draws it, finds its collisions, casts its soft shadow, and traces its reflection.",
-        "start": 268.718375,
+        "start": 314.67104,
         "length": 6.364,
         "seconds": 6.364,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l058-5d4c415d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L058.wav",
-        "track": "Narration 58",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l067-5d4c415d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L067.wav",
+        "track": "Narration 67",
         "gain_db": 0.0,
         "lufs": -17.76,
         "normalised_db": 2.14
       },
       {
         "text": "Here are the buffers: which body owns each pixel.",
-        "start": 275.382375,
+        "start": 321.33504,
         "length": 2.996458,
         "seconds": 2.996458,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l059-ab502385.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L059.wav",
-        "track": "Narration 59",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l068-ab502385.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L068.wav",
+        "track": "Narration 68",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.32
       },
       {
         "text": "Its surface direction.",
-        "start": 279.878833,
+        "start": 325.831498,
         "length": 1.356792,
         "seconds": 1.356792,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l060-1ad61da5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L060.wav",
-        "track": "Narration 60",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l069-1ad61da5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L069.wav",
+        "track": "Narration 69",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 2.4
       },
       {
         "text": "The shadow tiles.",
-        "start": 282.735625,
+        "start": 328.68829,
         "length": 1.198125,
         "seconds": 1.198125,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l061-e800d0ad.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L061.wav",
-        "track": "Narration 61",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l070-e800d0ad.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L070.wav",
+        "track": "Narration 70",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 2.07
       },
       {
         "text": "And the grid that finds neighbours, for collisions and for light.",
-        "start": 285.43375,
+        "start": 331.386415,
         "length": 3.541708,
         "seconds": 3.541708,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l062-08ead025.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L062.wav",
-        "track": "Narration 62",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l071-08ead025.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L071.wav",
+        "track": "Narration 71",
         "gain_db": 0.0,
         "lufs": -16.18,
         "normalised_db": 3.45
       },
       {
         "text": "A triangle engine keeps a mesh for drawing, a second shape for physics, and a separate structure for reflections.",
-        "start": 290.475458,
+        "start": 336.428123,
         "length": 7.105417,
         "seconds": 7.105417,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l063-0d2c6931.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L063.wav",
-        "track": "Narration 63",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l072-0d2c6931.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L072.wav",
+        "track": "Narration 72",
         "gain_db": 0.0,
         "lufs": -16.6,
         "normalised_db": 3.28
       },
       {
         "text": "Here it is one description, and nothing is rebuilt when a body changes shape.",
-        "start": 297.880875,
+        "start": 343.83354,
         "length": 4.622833,
         "seconds": 4.622833,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l064-cddfc0d9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L064.wav",
-        "track": "Narration 64",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l073-cddfc0d9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L073.wav",
+        "track": "Narration 73",
         "gain_db": 0.0,
         "lufs": -16.36,
         "normalised_db": 3.29
       },
       {
         "text": "Together: triangles for walls, packets for bounced light, support maps for five hundred colliding bodies.",
-        "start": 304.003708,
+        "start": 349.956373,
         "length": 7.097667,
         "seconds": 7.097667,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l065-5bc5bb89.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L065.wav",
-        "track": "Narration 65",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l074-5bc5bb89.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L074.wav",
+        "track": "Narration 74",
         "gain_db": 0.0,
         "lufs": -17.01,
         "normalised_db": 3.29
       },
       {
         "text": "They share one depth buffer, shown here coloured by which method drew each pixel.",
-        "start": 311.401375,
+        "start": 357.35404,
         "length": 4.764833,
         "seconds": 4.764833,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l066-b7d53df9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L066.wav",
-        "track": "Narration 66",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l075-b7d53df9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L075.wav",
+        "track": "Narration 75",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.7
       },
       {
         "text": "Three and a half milliseconds a frame.",
-        "start": 316.466208,
+        "start": 362.418873,
         "length": 1.979875,
         "seconds": 1.979875,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l067-ed59e235.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L067.wav",
-        "track": "Narration 67",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l076-ed59e235.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L076.wav",
+        "track": "Narration 76",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.46
       },
       {
         "text": "And a hall built only from support maps: a thousand moving bodies, and mirrors that reflect up to three times.",
-        "start": 319.746083,
+        "start": 365.698748,
         "length": 7.331917,
         "seconds": 7.331917,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l068-62dd28e1.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L068.wav",
-        "track": "Narration 68",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l077-62dd28e1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L077.wav",
+        "track": "Narration 77",
         "gain_db": 0.0,
         "lufs": -17.15,
         "normalised_db": 2.91
       },
       {
         "text": "Five milliseconds a frame.",
-        "start": 327.378,
+        "start": 373.330665,
         "length": 1.645667,
         "seconds": 1.645667,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l069-a59396e5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L069.wav",
-        "track": "Narration 69",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l078-a59396e5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L078.wav",
+        "track": "Narration 78",
         "gain_db": 0.0,
         "lufs": -17.62,
         "normalised_db": 1.31
       },
       {
         "text": "The limits show: shapes must be convex, so the building is blocky, and the reflections are noisy.",
-        "start": 329.323667,
+        "start": 375.276332,
         "length": 6.09475,
         "seconds": 6.09475,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l070-ed3d9de5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L070.wav",
-        "track": "Narration 70",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l079-ed3d9de5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L079.wav",
+        "track": "Narration 79",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.55
       },
       {
+        "text": "The same test, on moving bodies.",
+        "start": 382.871082,
+        "length": 2.186917,
+        "seconds": 2.186917,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l080-e1d8eb05.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L080.wav",
+        "track": "Narration 80",
+        "gain_db": 0.0,
+        "lufs": -16.32,
+        "normalised_db": 3.32
+      },
+      {
+        "text": "Sixteen thousand of them, a thousand glowing, all colliding, lit and reflected, every frame.",
+        "start": 385.357999,
+        "length": 5.964292,
+        "seconds": 5.964292,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l081-83321d31.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L081.wav",
+        "track": "Narration 81",
+        "gain_db": 0.0,
+        "lufs": -16.39,
+        "normalised_db": 3.48
+      },
+      {
+        "text": "And the same scene from triangles, with level of detail, and a ray-tracing tree rebuilt every frame.",
+        "start": 391.622291,
+        "length": 6.676583,
+        "seconds": 6.676583,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l082-4f610855.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L082.wav",
+        "track": "Narration 82",
+        "gain_db": 0.0,
+        "lufs": -19.02,
+        "normalised_db": 1.06
+      },
+      {
+        "text": "The cost is level: within five percent at sixteen thousand bodies.",
+        "start": 398.598874,
+        "length": 4.292333,
+        "seconds": 4.292333,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l083-25ff1865.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L083.wav",
+        "track": "Narration 83",
+        "gain_db": 0.0,
+        "lufs": -16.31,
+        "normalised_db": 3.81
+      },
+      {
+        "text": "At a quarter of a million bodies, the triangles are about a fifth cheaper.",
+        "start": 403.191207,
+        "length": 4.418708,
+        "seconds": 4.418708,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l084-69457c65.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L084.wav",
+        "track": "Narration 84",
+        "gain_db": 0.0,
+        "lufs": -18.02,
+        "normalised_db": 2.23
+      },
+      {
+        "text": "For direct light alone, triangles are faster at every count.",
+        "start": 407.909915,
+        "length": 3.837833,
+        "seconds": 3.837833,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l085-c0570ab5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L085.wav",
+        "track": "Narration 85",
+        "gain_db": 0.0,
+        "lufs": -16.08,
+        "normalised_db": 4.01
+      },
+      {
+        "text": "Support maps are the more accurate, with half the error, and they need less memory.",
+        "start": 412.047748,
+        "length": 4.74075,
+        "seconds": 4.74075,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l086-144c538d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L086.wav",
+        "track": "Narration 86",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 4.01
+      },
+      {
         "text": "What failed: packets and support maps as general replacements for triangles.",
-        "start": 336.918417,
+        "start": 418.288498,
         "length": 5.018125,
         "seconds": 5.018125,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l071-794aa241.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L071.wav",
-        "track": "Narration 71",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l087-794aa241.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L087.wav",
+        "track": "Narration 87",
         "gain_db": 0.0,
         "lufs": -18.63,
         "normalised_db": 1.41
       },
       {
-        "text": "On static scenes they are slower; on this building, packets alone are about sixteen times slower.",
-        "start": 342.236542,
-        "length": 6.300667,
-        "seconds": 6.300667,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l072-96a7f741.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L072.wav",
-        "track": "Narration 72",
+        "text": "With direct light only they are slower: on this building, about twelve times.",
+        "start": 423.606623,
+        "length": 4.623625,
+        "seconds": 4.623625,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l088-0ee35151.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L088.wav",
+        "track": "Narration 88",
         "gain_db": 0.0,
-        "lufs": -18.57,
-        "normalised_db": 1.6
+        "lufs": -16.0,
+        "normalised_db": 3.52
+      },
+      {
+        "text": "With the same moving lights and bounced light on both sides, they cost about the same.",
+        "start": 428.530248,
+        "length": 4.905625,
+        "seconds": 4.905625,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l089-1717d881.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L089.wav",
+        "track": "Narration 89",
+        "gain_db": 0.0,
+        "lufs": -16.0,
+        "normalised_db": 4.2
       },
       {
         "text": "What improved this round: the packet picture of a real building went from broken to close.",
-        "start": 348.837209,
+        "start": 433.735873,
         "length": 5.523208,
         "seconds": 5.523208,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l073-1c424b15.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L073.wav",
-        "track": "Narration 73",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l090-1c424b15.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L090.wav",
+        "track": "Narration 90",
         "gain_db": 0.0,
         "lufs": -18.18,
         "normalised_db": 1.91
       },
       {
         "text": "The shadows on our town scene got three to six times cheaper, with an identical picture.",
-        "start": 354.660417,
+        "start": 439.559081,
         "length": 5.261958,
         "seconds": 5.261958,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l074-4baa5ce1.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L074.wav",
-        "track": "Narration 74",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l091-4baa5ce1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L091.wav",
+        "track": "Narration 91",
         "gain_db": 0.0,
         "lufs": -16.27,
         "normalised_db": 3.83
       },
       {
         "text": "And we know where the remaining error is.",
-        "start": 360.222375,
+        "start": 445.121039,
         "length": 2.006375,
         "seconds": 2.006375,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l075-ee188e69.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L075.wav",
-        "track": "Narration 75",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l092-ee188e69.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L092.wav",
+        "track": "Narration 92",
         "gain_db": 0.0,
         "lufs": -17.92,
         "normalised_db": 2.62
       },
       {
         "text": "What we tried that did not help is written down too.",
-        "start": 362.52875,
+        "start": 447.427414,
         "length": 2.629292,
         "seconds": 2.629292,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l076-30a9c319.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L076.wav",
-        "track": "Narration 76",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l093-30a9c319.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L093.wav",
+        "track": "Narration 93",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 4.3
       },
       {
         "text": "None of the individual techniques is new.",
-        "start": 366.258042,
+        "start": 451.156706,
         "length": 2.366625,
         "seconds": 2.366625,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l077-293a3071.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L077.wav",
-        "track": "Narration 77",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l094-293a3071.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L094.wav",
+        "track": "Narration 94",
         "gain_db": 0.0,
         "lufs": -17.97,
         "normalised_db": 2.08
       },
       {
         "text": "What we tested is one representation serving several jobs.",
-        "start": 368.924667,
+        "start": 453.823331,
         "length": 4.045375,
         "seconds": 4.045375,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l078-ae098391.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L078.wav",
-        "track": "Narration 78",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l095-ae098391.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L095.wav",
+        "track": "Narration 95",
         "gain_db": 0.0,
         "lufs": -17.54,
         "normalised_db": 2.7
       },
       {
-        "text": "Still owed: a path-traced reference, and a comparison with conventional bounced light.",
-        "start": 373.270042,
-        "length": 5.3185,
-        "seconds": 5.3185,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l079-60839381.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L079.wav",
-        "track": "Narration 79",
+        "text": "Still owed: a comparison with a native engine and hardware ray tracing, and a per-pixel reference.",
+        "start": 458.168706,
+        "length": 6.51675,
+        "seconds": 6.51675,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l096-de44722d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L096.wav",
+        "track": "Narration 96",
         "gain_db": 0.0,
-        "lufs": -16.0,
-        "normalised_db": 4.04
+        "lufs": -17.48,
+        "normalised_db": 2.53
       },
       {
         "text": "The code and every number are public, and you can re-run them.",
-        "start": 378.888542,
+        "start": 464.985456,
         "length": 3.538542,
         "seconds": 3.538542,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l080-46ab98dd.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L080.wav",
-        "track": "Narration 80",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\three\\m2\\samples/narration/l097-46ab98dd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\three\\voice\\L097.wav",
+        "track": "Narration 97",
         "gain_db": 0.0,
         "lufs": -16.0,
         "normalised_db": 3.85

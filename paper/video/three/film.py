@@ -128,7 +128,8 @@ def main():
     text(tr["note"], end + 0.2, credits - 0.4, "\n".join([
         "Architect and director: Andrew V. Butt Sr., aka Pryme8 (pronounced \"Primate\")",
         "Orchestration, checking, script and narration: Claude, an AI model made by Anthropic, working as Claude Code",
-        "Sponza pages, hall of mirrors and buffer views: built by a second AI agent; claims reviewed by a third (Grok)",
+        "Sponza pages, hall of mirrors, buffer views, triangle baselines and the path-traced reference: built by a second AI agent",
+        "Earlier claims reviewed by a third AI agent (Grok)",
         "Every figure shown was re-run by the orchestrating session before it was recorded",
         "Sponza model: Khronos glTF sample assets",
         "Voice: the Kokoro speech model (Apache-2.0), run on the same computer",

@@ -1,9 +1,10 @@
-# "Three methods, one frame": what we tried, what failed, what we repaired. Narration, third version, 2026-12-26.
+# "Three methods, one frame": what we tried, what failed, what we repaired. Narration, fourth version, 2026-12-26
+# (adds the comparisons at equal lighting: sections 7b and 10b; "sixteen times" replaced by the direct-light figure).
 # One sentence a line. [pause S] waits S seconds. Lines starting with # are notes, not spoken.
 # "> clip NAME | card | note", "> still IMAGE | card | note" and "> card TITLE" start a shot at the next spoken line
 # (" / " in a card is a line break). "+ text" adds a bullet to a card when the line above it is spoken.
 # Every figure is GPU time at 1280 by 800, one run, from the pages' own benchmarks; sources in PAPER_NOTES.md
-# (2026-12-26: three showcases, audits of hand-offs 29 to 37, curved packets, slice-shaped cuts).
+# (2026-12-26: three showcases, audits of hand-offs 29 to 42, curved packets, slice-shaped cuts, equal features).
 
 # --- 1. Open
 > clip t01-hybrid-full
@@ -68,9 +69,9 @@ The picture is the same, with between a half and a quarter of the packets tested
 > clip t06-sponza-packets-fixed | Wave packets only, repaired / 2.10 ms a frame | Overhang 4% to 7% of the frame (was 25% to 41%). Holes 1.4% to 4.6%.
 Overhang fell from between twenty-five and forty-one percent of the frame, to between four and seven.
 On four views of five, eighty-eight to ninety-five percent of pixels now agree in depth with the triangles.
-> clip t09-sponza-split | Triangles left · packets right | Triangles with direct light: 0.13 ms. Packets with bounced light: 2.10 ms.
+> clip t09-sponza-split | Triangles left · packets right | Direct light only: triangles 0.13 ms, packets 1.57 ms. Packets with bounced light: 2.10 ms.
 Here is the split: triangles on the left, packets on the right.
-It is still about sixteen times slower than the triangles, and thin parts are still missing in places.
+With direct light on both sides, it is still about twelve times slower than the triangles, and thin parts are still missing in places.
 > still sponza-fixed.png | What remains / 31% to 72% of the overhang is a disc / running past an edge onto another surface | Measured on five views. The rest is a small offset on the same surface.
 Between a third and three quarters of the overhang that remains is a disc running past an edge, onto another surface.
 [pause 1.2]
@@ -119,8 +120,28 @@ Same building, same sharp edges.
 The bounced light costs about a tenth of a millisecond.
 > clip t17b-hybrid-split | Left: direct light only / Right: bounced light and moving bodies | Correlation 0.995 with a 512-ray reference computed on the same packets. No path-traced reference.
 It agrees closely with a slow reference, that fires five hundred and twelve rays from each of the same packets.
-> clip t10-hybrid-bounce-only | Not yet compared with a path-traced picture / or with conventional bounced light |
-We have not compared it with a path-traced picture, or with the usual ways of doing this job on triangles.
+[pause 1.2]
+
+# --- 7b. The same lighting on both sides
+> clip t24-sponza-tri-bvh | Triangles with their own bounced light / rays through a tree over 262,267 triangles | Sun shadow, three shadowed lanterns, bounced light redone every frame. Ray tracing in a shader: browsers have no hardware ray tracing.
+Until here, we compared packets that bounce light with triangles that do not.
+That is not a fair fight.
+So we built the triangle renderer that does the same job: a sun shadow, three shadowed lanterns, and bounced light from rays traced through every triangle.
+It costs two point one milliseconds a frame.
+> clip t06-sponza-packets-fixed | Packets alone, the same lighting / 2.10 ms a frame |
+Packets alone cost the same.
+> card The same lighting on both sides
+Not twelve times slower: level.
++ Triangles, direct light only: 0.13 ms
++ Triangles, ray-traced bounced light: 2.10 ms · lighting error 0.051
++ Packets alone: 2.10 ms · lighting error 0.137
+But against a path-traced reference, the triangle light is the more accurate one, with about a third of our error.
++ Triangles with packet light: 0.79 ms · lighting error 0.137
+Triangles with packet light are the fastest of all, about two to three times faster than the triangle renderer, and less accurate.
++ Error: against 512 rays and 4 bounces from 7,340 surface points
+> clip t24-sponza-tri-bvh | All of it is ray tracing in software / a native engine with hardware ray tracing would be faster |
+All of this is ray tracing in software, because a browser has no hardware for it.
+A native engine would trace faster, and we have not compared with one.
 [pause 1.2]
 
 # --- 8. Support maps: moving bodies
@@ -162,12 +183,32 @@ Five milliseconds a frame.
 The limits show: shapes must be convex, so the building is blocky, and the reflections are noisy.
 [pause 1.2]
 
+# --- 10b. Many bodies, and the same test
+> clip t26-balls-support-maps | Support maps: 16,384 bodies, 1,024 glowing / 11.6 ms a frame, physics included |
+The same test, on moving bodies.
+Sixteen thousand of them, a thousand glowing, all colliding, lit and reflected, every frame.
+> clip t25-balls-tri-parity | The same scene from triangles / culling, three levels of detail, a ray-tracing tree rebuilt every frame |
+And the same scene from triangles, with level of detail, and a ray-tracing tree rebuilt every frame.
+> card Support maps against triangles, same lighting
+The cost is level: within five percent at sixteen thousand bodies.
++ All lighting, physics aside, 16,384 bodies: support maps 10.6 ms, triangles 11.0 ms
+At a quarter of a million bodies, the triangles are about a fifth cheaper.
++ 262,144 bodies: support maps 17.7 ms, triangles 13.9 ms
+For direct light alone, triangles are faster at every count.
++ Direct light alone: triangles 2.4 to 3.8 times faster
+Support maps are the more accurate, with half the error, and they need less memory.
++ Error against a 64-ray reference: support maps 0.024, triangles 0.048
++ Memory: triangles need 18 to 136 MB more
+[pause 1.2]
+
 # --- 11. What is true and what is not
 > card What failed, and what improved
 What failed: packets and support maps as general replacements for triangles.
 + Failed: packets and support maps as general replacements for triangles
-On static scenes they are slower; on this building, packets alone are about sixteen times slower.
-+ Packets alone on this building: about 16 times slower than its triangles
+With direct light only they are slower: on this building, about twelve times.
++ Direct light only: packets about 12 times slower than triangles
+With the same moving lights and bounced light on both sides, they cost about the same.
++ Same dynamic lighting: about level with triangles ray traced in software
 What improved this round: the packet picture of a real building went from broken to close.
 + Repaired: overhang from 25% to 41% of the frame, down to 4% to 7%
 The shadows on our town scene got three to six times cheaper, with an identical picture.
@@ -181,7 +222,7 @@ None of the individual techniques is new.
 + No single technique here is new
 What we tested is one representation serving several jobs.
 + Tested: one representation serving several jobs
-Still owed: a path-traced reference, and a comparison with conventional bounced light.
-+ Owed: a path-traced reference; conventional bounced light on triangles
+Still owed: a comparison with a native engine and hardware ray tracing, and a per-pixel reference.
++ Owed: a native engine with hardware ray tracing; a textured, per-pixel reference
 The code and every number are public, and you can re-run them.
 + README, "Reproduce the numbers" · github.com/Pryme8/perception-rendering-lab

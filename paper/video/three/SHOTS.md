@@ -41,9 +41,13 @@ moving bodies are never reversed. Three shots are stills from `paper/figures/` w
 | 26 | 10 | Hall of mirrors buffers: ids, normals, shadow tiles, grid | atrium, views 3, 2, 4, 5 | `t19-`, `t19b-`, `t19c-`, `t19d-atrium-*` | 4 s each |
 | 27 | 11 | Table card: what failed, what was repaired, what is owed | to make in MusicMachine | | |
 | 28 | 11 | Credit card | to make in MusicMachine | | |
+| 29 | 7b | Triangles with their own bounced light (BVH rays, lantern shadow maps), slow walk forward | `resonant/sponza.html?view=tridp&hideui=1` | `t24-sponza-tri-bvh` | 9 s, plays forward then back |
+| 30 | 10b | Ball scene from triangles: culling, level of detail, two-level BVH | `wild/balls.html?view=triParity&hideui=1` | `t25-balls-tri-parity` | 8 s |
+| 31 | 10b | Ball scene from support maps, same camera | `wild/balls.html?hideui=1` | `t26-balls-support-maps` | 8 s |
 
 Not recorded: the town's shadows before and after (the picture is identical, only the time changed; a table
-card is enough), and the ball scene (its files are held back until the default size is as fast as before).
+card is enough). The ball scene was added on 2026-12-26 after the second agent's fix (clips 30 and 31), with
+the cards of sections 7b and 10b (comparisons at equal lighting).
 
 Notes for the edit: in clips 5 and 7 the camera walks forward from the courtyard position; 13 and 14 look the
 same on purpose (both errors are far below a pixel) and need their packet counts and times as captions; clip

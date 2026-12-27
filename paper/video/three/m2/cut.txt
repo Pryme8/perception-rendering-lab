@@ -10,32 +10,38 @@ L21   89.7- 102.8  still: sponza-before.png
 L23  102.8- 114.3  t08-sponza-discs  cut at 11.4 of 13.9 s
 L26  114.3- 125.3  t07-sponza-tile-heatmap  cut at 11.1 of 13.9 s
 L28  125.3- 138.7  t06-sponza-packets-fixed  cut at 13.4 of 13.9 s
-L30  138.7- 149.3  t09-sponza-split  cut at 10.6 of 13.9 s
-L32  149.3- 158.5  still: sponza-fixed.png
-L33  158.5- 165.8  t22-cross-no-cuts  cut at 7.2 of 11.9 s
-L35  165.8- 171.5  t23-cross-cuts  cut at 5.7 of 6.0 s
-L37  171.5- 183.4  still: cross-cuts.png
-L39  183.4- 192.9  t20-bumpy-flat-16k  cut at 9.5 of 11.9 s
-L41  192.9- 204.8  t21-bumpy-curved-4k  cut at 11.9 of 11.9 s
-L44  204.8- 220.1  card: Curved packets
-L47  220.1- 229.2  t09b-sponza-bounce-only  cut at 9.1 of 13.9 s
-L49  229.2- 233.0  t11-hybrid-surfels  cut at 3.8 of 6.0 s
-L50  233.0- 236.9  t10-hybrid-bounce-only  cut at 3.9 of 6.0 s
-L51  236.9- 248.4  t12-hybrid-tri-plus-bounce  held 5.5 s
-L54  248.4- 255.6  t17b-hybrid-split  held 1.2 s
-L55  255.6- 263.9  t10-hybrid-bounce-only  held 2.4 s
-L56  263.9- 275.1  t18b-atrium-mirror  held 3.2 s
-L59  275.1- 279.6  t13-hybrid-ids  cut at 4.5 of 5.0 s
-L60  279.6- 282.4  t14-hybrid-normals  cut at 2.9 of 5.0 s
-L61  282.4- 285.1  t15-hybrid-shadowtiles  cut at 2.7 of 5.0 s
-L62  285.1- 290.2  t16-hybrid-grid  held 0.1 s
-L63  290.2- 297.6  t19b-atrium-normals  held 3.4 s
-L64  297.6- 303.7  t19-atrium-ids  held 2.1 s
-L65  303.7- 311.1  t01-hybrid-full  cut at 7.4 of 8.0 s
-L66  311.1- 319.4  t17-hybrid-layers  held 2.4 s
-L68  319.4- 329.0  t18-atrium-hall  held 1.6 s
-L70  329.0- 336.6  still: atrium-mirror.png
-L71  336.6- 366.0  card: What failed, and what improved
-L77  366.0- 384.4  card: What this is not
-credits 384.4-393.4
-ends 393.4 s
+L30  138.7- 151.2  t09-sponza-split  cut at 12.5 of 13.9 s
+L32  151.2- 160.5  still: sponza-fixed.png
+L33  160.5- 167.7  t22-cross-no-cuts  cut at 7.2 of 11.9 s
+L35  167.7- 173.4  t23-cross-cuts  cut at 5.7 of 6.0 s
+L37  173.4- 185.4  still: cross-cuts.png
+L39  185.4- 194.8  t20-bumpy-flat-16k  cut at 9.5 of 11.9 s
+L41  194.8- 206.7  t21-bumpy-curved-4k  cut at 11.9 of 11.9 s
+L44  206.7- 222.1  card: Curved packets
+L47  222.1- 231.1  t09b-sponza-bounce-only  cut at 9.1 of 13.9 s
+L49  231.1- 234.9  t11-hybrid-surfels  cut at 3.8 of 6.0 s
+L50  234.9- 238.9  t10-hybrid-bounce-only  cut at 3.9 of 6.0 s
+L51  238.9- 250.4  t12-hybrid-tri-plus-bounce  held 5.5 s
+L54  250.4- 258.7  t17b-hybrid-split  held 2.4 s
+L55  258.7- 278.7  t24-sponza-tri-bvh  held 2.0 s
+L59  278.7- 280.7  t06-sponza-packets-fixed  cut at 2.0 of 13.9 s
+L60  280.7- 298.7  card: The same lighting on both sides
+L63  298.7- 309.9  t24-sponza-tri-bvh  cut at 11.2 of 17.9 s
+L65  309.9- 321.0  t18b-atrium-mirror  held 3.2 s
+L68  321.0- 325.5  t13-hybrid-ids  cut at 4.5 of 5.0 s
+L69  325.5- 328.4  t14-hybrid-normals  cut at 2.9 of 5.0 s
+L70  328.4- 331.1  t15-hybrid-shadowtiles  cut at 2.7 of 5.0 s
+L71  331.1- 336.1  t16-hybrid-grid  held 0.1 s
+L72  336.1- 343.5  t19b-atrium-normals  held 3.4 s
+L73  343.5- 349.7  t19-atrium-ids  held 2.1 s
+L74  349.7- 357.1  t01-hybrid-full  cut at 7.4 of 8.0 s
+L75  357.1- 365.4  t17-hybrid-layers  held 2.4 s
+L77  365.4- 375.0  t18-atrium-hall  held 1.6 s
+L79  375.0- 382.6  still: atrium-mirror.png
+L80  382.6- 391.3  t26-balls-support-maps  held 0.8 s
+L82  391.3- 398.3  t25-balls-tri-parity  cut at 7.0 of 8.0 s
+L83  398.3- 418.0  card: Support maps against triangles, same lighting
+L87  418.0- 450.9  card: What failed, and what improved
+L94  450.9- 470.5  card: What this is not
+credits 470.5-479.5
+ends 479.5 s
