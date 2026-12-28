@@ -2761,3 +2761,20 @@ Four new pages by the second agent. Every `?bench=1` re-run once on a quiet GPU 
 Half against full resolution: 43.11 dB (RMS 0.0070) at 640 x 400, as handed off. All six on/off differences between the coupled media are identical to the handed-off ones, 554 active bricks, 39.53 MB, no GPU errors.
 
 Corrections: the half-resolution march is 2.3 (1280 x 800) and 2.8 times (1080p) faster than the full one, not 3.2 to 3.8; the handed-off full-resolution rows were taken while something else used the GPU. The on/off differences show that the media light each other, not that the light is right: the page has no path-traced reference and no baseline.
+
+## Papers, report and landing page updated, 2026-12-28 (orchestrator)
+
+No new measurements. Report Sections 3.8 to 3.11 and both held drafts now carry the results of hand-offs 84 to 87 and of the kit check. Figures were copied from the audits above.
+
+Jungle scene (local, `game/`), timed on the RTX 5080 at 1376 by 768, high quality, one session, median GPU ms with and without each part in the opening view:
+
+| Part | With | Without |
+|---|---:|---:|
+| Falling water | 10.68 | 7.73 |
+| Soft foliage | 11.14 | 8.72 |
+| Mist and flames | 10.49 | 9.24 |
+| River mirror | 10.75 | 9.76 |
+| Pausing falls that are out of view | 10.75 | 11.93 |
+| Skipping things out of view (processor ms) | 8.7 | 12.6 |
+
+Nine places take 4.3 to 11.6 ms. No accuracy reference exists for the scene. Not tested on another graphics card.

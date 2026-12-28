@@ -57,7 +57,8 @@ tracing); the fastest stack we measured in the browser draws triangles and takes
 grid of surface elements, at a lighting accuracy between two triangle-traced lights (Section 3.1). In a native
 test against ray-tracing hardware on the same building that grid is 2.4 to 4.6 times slower and 3 to 5 times
 less accurate on a still scene and 3.6 times smaller; when geometry changes the hardware stays cheaper or level in
-all but one of the cases tried (Section 3.2). Each method makes something else cheap or free that triangles need separate systems for. We state what is proved, what is measured, what is only seen, and what
+all but one of the cases tried (Section 3.2). Against light probes it is the more accurate in a kilometre-wide world and the less
+accurate in a small courtyard (Sections 3.3 and 3.9). Each method makes something else cheap or free that triangles need separate systems for. We state what is proved, what is measured, what is only seen, and what
 is not new.
 
 ## 1. Aim and scope
@@ -1034,6 +1035,80 @@ Half of the water is through after 11.7 to 12.0 time units the easy way and 18.3
 there is no air, and the liquid stands for one about 7 times as thick as water in an 8 mm channel. Tables and limits are in
 `flow/POUR.md`.
 
+### 3.8 The drop-in kit: light grid and smoke in one frame (added 2026-12-28)
+
+`resonant/bit-kit/` packs the light grid of Section 3.1 and the cone lighting of Section 3.4 as two modules that light each
+other: smoke shades surfaces, and lit walls, sky and fires light the smoke. A path tracer that follows the scene's triangles and
+the same smoke, with no grid and no cones (`reference.js`), scores them in one courtyard at one instant, 320 by 200.
+"Brightness" is the ratio of totals, "error" the relative RMS.
+
+| Bounced light on surfaces, no smoke | From above: brightness / error | Inside the vaulted walk |
+|---|---:|---:|
+| Before | 0.70 / 0.41 | 0.52 / 0.56 |
+| After four faults were repaired | 0.97 / 0.12 | 0.97 / 0.14 |
+
+The faults were in the bookkeeping: sample points buried in walls, surface pieces that ignored how much of their cell they
+cover, coarse sun shadows, and moving boxes that read light from the wrong place. Clouds seen from above have 0.95 of the right
+brightness and mist 1.00; seen from inside the walk, mist is 32% too bright, and smoke just above flames up to twice too bright.
+The torch scene takes 1.88 ms a frame at 1280 by 800.
+
+### 3.9 A small scene, where probes win (added 2026-12-28)
+
+`resonant/rc3d-bitfield.html` lights a 24 m courtyard in three ways that trace through the same 96 KB of occupancy bits. PSNR
+in dB against a 20-bounce reference, one run; the denser probe grid and that reference are the main session's control rows,
+made in a temporary copy.
+
+| | Light grid | Radiance cascades | Probes, 65,536 rays | Probes, 221,184 rays |
+|---|---:|---:|---:|---:|
+| Courtyard | 26.7 | 28.9 | 22.7 | **30.0** |
+| Colonnade | 25.5 | 27.6 | 24.8 | **29.6** |
+| Breach | 27.8 | 29.1 | 22.8 | **31.4** |
+| Alcove | 19.9 | 28.0 | 31.3 | **32.3** |
+| Frames to 90% after a wall opens / a lantern jumps | 16 / over 24 | **2 / 4** | over 24 | over 24 |
+| ms, 1280 by 800 / 1080p | 1.98 / 2.72 | 1.39 / 2.23 | **1.01 / 1.75** | 1.35 / 2.10 |
+
+The light grid's lead over probes in Section 3.3 belongs to the open world. Here a denser probe grid is more accurate on every
+view and faster. Radiance cascades, an established method, are not the most accurate either, but settle in 2 to 4 frames with almost
+no noise. Denser probes were not tried in the kilometre world.
+
+### 3.10 Smoke that travels, and translucent solids (added 2026-12-28)
+
+Two follow-ups to Section 3.4 by the second agent, each re-run once; all baselines are our own.
+
+*Smoke without a fixed block* (`resonant/moving-smoke-grids.html`, `resonant/sparse-brick-smoke.html`; 32,768 particles). Three
+small boxes that follow the plumes have 26% to 40% lower error than one fixed grid over the scene. One pool of small bricks, found by
+a hash and present only where there is smoke, has 1.7 times lower error again than such boxes at their best size (RMSE 0.018 to 0.024
+on three views) and 1.8 to 2.6 times lower than two nested grids around the camera, for 1.2 to 1.4 times the boxes' time (2.6 to 3.0 ms
+at 1280 by 800). Sparse grids for smoke are established.
+
+*Wax, jade, leaves and cloudy water* (`resonant/unified-sss-media.html`) share one volume and one radiance pyramid with mist and a torch.
+
+| PSNR in dB, 512 paths and up to 96 bounces | One volume | Screen-space blur | The same with light through thin parts | Single scattering |
+|---|---:|---:|---:|---:|
+| Overview | **25.6** | 14.5 | 15.9 | 14.9 |
+| Statue against the light | **25.8** | 11.3 | 16.8 | 13.2 |
+| Leaves and water | **26.0** | 17.7 | 18.8 | 17.3 |
+| Torch out of view | **27.4** | 9.7 | 17.3 | 14.3 |
+| ms, 1280 by 800 / 1080p | 3.64 / 5.51 | **0.89 / 1.77** | not timed | 2.49 / 3.94 |
+
+Against the stronger blur, to which the main session added light through thin parts, that is 2.3 to 3.2 times lower error for 2.6
+to 2.9 times the time. Edges finer than the 12 cm cells go soft. One scene, one lighting setup, no score in motion.
+`resonant/sparse-unified-world.html` puts simulated fire and fog in the same pool of bricks as these solids at 2.16 / 3.34 ms; it has
+no reference and no baseline.
+
+### 3.11 A finished scene (added 2026-12-28)
+
+These parts were put to work in a jungle river at dusk, built to look like a set of concept drawings rather than to win a test. It is
+not in the repository yet, because of the licence of the generator its rocks, trees and ruins were shaped with. Solid things are
+triangles, about 1,500 to a model, blended into each other with Babylon.js. The light grid carries skylight, moonlight and the light
+of fires and mushrooms (24,110 surface points, 8 rays each, every second frame). The kit's cones light simulated mist, smoke and
+flames. Waterfalls are particles that run over rocks given by support functions. Bushes and tree crowns are soft distance shapes
+in place of triangles. No wave packets are used: for solid surfaces they are still several times slower than triangles.
+
+A frame takes 10.8 ms of GPU time from the opening view and 4.3 to 11.6 ms over nine places (1376 by 768, RTX 5080, one session).
+Switching parts off in the opening view shows what they cost: falling water 3.0 ms, soft foliage 2.4 ms, mist and flames 1.3 ms.
+Accuracy was not measured. The scene shows that the parts run together in one frame, and nothing more than that.
+
 ## 4. Support maps
 
 ### 4.1 Definition and standard facts
@@ -1720,7 +1795,8 @@ sum; a renderer that draws convex parts directly from support-point images; Prop
 progressive file order serving as detail level, light cache and occluder set.
 
 **Added 2026-12-27.** The methods of Sections 2.12, 3.1 to 3.4 and 4.6 are our versions of established ones,
-named here from memory and not searched or read for this report: bounced light from grids of surface elements
+named here from memory and not searched or read for this report (this also holds for the radiance cascades, sparse smoke grids and
+screen-space subsurface blur of Sections 3.9 and 3.10): bounced light from grids of surface elements
 and from voxel cone tracing; clipmaps and cascaded voxel or distance-field lighting; photon mapping for
 caustics; ray-marched and screen-space fluid surfaces; Beer-powder cloud marching, froxel fog and multi-octave
 scattering approximations; compute-shader point rasterisation and software rasterisation of very small
@@ -1906,7 +1982,7 @@ and the settings behind it. `thread/packet_order.mjs` and `thread/relational_com
 compression tables with Node. Each demo exposes its measurement functions on `window` (`rs`, `eng`, `wild`, `col`,
 `sdf`); the accuracy and timing tables come from those functions, not from offline tools.
 
-The pages of Sections 2.10 to 2.12, 3.1, 3.3, 3.4, 4.5 and 4.6 print their tables when opened with `?bench=1`
+The pages of Sections 2.10 to 2.12, 3.1, 3.3, 3.4, 3.9, 3.10, 4.5 and 4.6 print their tables when opened with `?bench=1`
 (add `&hideui=1` to hide the controls); the result is also left in `window.__BENCH_RESULT__` on the newer ones.
 The Sponza pages need the Sponza model in `thread/external/sponza/`, which is not in the repository. The
 native tests of Section 3.2 build and run with `native/dxr_bench/build_and_run.ps1` and
@@ -1948,6 +2024,9 @@ native tests of Section 3.2 build and run with `native/dxr_bench/build_and_run.p
     The cloud, fog, marching-cubes and triangle-ray baselines are our implementations, not an engine's. The
     native test is one scene on one GPU against our own hardware-ray renderer. The one engine baseline
     (Godot 4.8, Section 3.5) compares cost only, at default settings, with no accuracy figure.
+14. **Work added on 2026-12-28** (Sections 3.8 to 3.11). One scene and one run for each test, scored on still pictures except
+    where frames are named. Several control rows were made in temporary copies that are not in the repository. The finished
+    scene of Section 3.11 has no accuracy figure, and its times come from one session.
 
 ## 11. Contributions
 
