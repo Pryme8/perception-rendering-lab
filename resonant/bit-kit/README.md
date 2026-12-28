@@ -80,7 +80,34 @@ ${BitSurfelGI.WGSL_SAMPLE_SNIPPET}
 }
 ```
 
-### 3. Units and Multi-Bounce Feedback
+### 3. Letting Smoke, Fire and Scene Light Each Other
+
+On their own the two modules do not see each other. Connect them once:
+
+```js
+bitVol.connectScene({ shadowMap: sunShadowDepthView, airView: bitGI.airView });
+bitGI.connectMedium(bitVol.getMedium());
+```
+
+Then split the smoke step in two, in this order each frame:
+
+```js
+drawSunShadowMap(enc);
+bitVol.stepLighting(enc, { ...volOpts, sunShadowMatrix, sunShadowBias: 0.002 }); // walls and boxes cut shafts
+bitGI.step(enc, { ...giOpts, mediumId: presetNumber });                         // fire and smoke light the grid
+drawScene(enc);
+bitVol.composite(enc, { width, height, sceneColorTex, sceneDepthTex, outputColorTex });
+```
+
+In the surface shader add `BitSurfelGI.wgslMediumSnippet(1, 3)`, bind `bitGI.getMediumBindGroupEntries(3)`, multiply the sun by `sampleSmokeSun(worldPos)` and add `albedo / PI * sampleFireLight(worldPos, normal)`. Call `bitVol.clearMedium()` on frames without smoke.
+
+- The shadow matrix maps world space to clip space with depth 0 to 1, nearer is smaller.
+- The fire is reduced to four soft lights measured from the volume every frame. A second fire far from the first would be merged with it.
+- Fire shadows come from a 48 x 24 x 48 grid, so they are soft; a quarter of it refreshes each frame.
+- Smoke behind a wall can still pass a little scattered light through the wall.
+- `stepAndComposite()` still works for smoke on its own.
+
+### 4. Units and Multi-Bounce Feedback
 
 - `sunColor`, `skyColor`, `skyBottom` and `emissive` are **irradiance** (pi times radiance), and `sampleBitSurfelGI` returns irradiance, so the `1 / pi` above belongs there. If your renderer stores sky or emissive as radiance, multiply by pi first.
 - `multiBounceFeedback` defaults to `1.0` (with an internal `min(alb, 0.92)` bounce-albedo cap to prevent runaway feedback on unit-albedo meshes). Pass a smaller value only if you want damped bounces.
@@ -199,10 +226,12 @@ Measured in headless Chromium (Dawn WebGPU, hardware `timestamp-query`, 3 interl
 
 | Mode | `1280×800` Total (ms) | `1280×800` Marginal (ms) | `1920×1080` Total (ms) | `1920×1080` Marginal (ms) |
 |---|---:|---:|---:|---:|
-| `direct_tris_only` (baseline raster + `2048²` shadow) | `0.084` | — | `0.133` | — |
-| `tris_plus_bit_gi` (`+ BitSurfelGI`) | `0.434` | **`+0.350`** (`0.342` GI) | `0.493` | **`+0.360`** (`0.345` GI) |
-| `tris_plus_bit_vol` (`+ BitMipVolumetrics`, 8 bounces) | `0.960` | **`+0.876`** (`0.876` Vol) | `1.144` | **`+1.011`** (`1.011` Vol) |
-| `tris_plus_both_modules` (full drop-in stack) | **`1.319`** | **`+1.235`** | **`1.507`** | **`+1.374`** |
+| `direct_tris_only` (baseline raster + `2048²` shadow) | `0.066` | — | `0.131` | — |
+| `tris_plus_bit_gi` (`+ BitSurfelGI`) | `0.524` | **`+0.458`** (`0.393` GI) | `0.590` | **`+0.459`** (`0.393` GI) |
+| `tris_plus_bit_vol` (`+ BitMipVolumetrics`, 8 bounces) | `1.311` | **`+1.245`** (`1.180` Vol) | `1.507` | **`+1.376`** (`1.376` Vol) |
+| `tris_plus_both_modules` (both, lighting each other) | **`1.802`** | **`+1.736`** | **`2.195`** | **`+2.064`** |
+
+These rows are one later run in the app's browser pane with the modules connected (timer steps of about 0.066 ms).
 
 - Startup time (`bootMs`, including mesh build, watertight conservative voxelization, and all async pipeline compiles): **`1.36 s`** (`< 4 s`).
 
@@ -215,24 +244,25 @@ Measured in headless Chromium (Dawn WebGPU, hardware `timestamp-query`, 3 interl
 | | Surfel cache (`68,062` surfels × `12 B/surfel`) | `0.779 MB` |
 | | 6-face `rgba16float` Ambient-Cube `probeTex` (`48×24×36×6`) | `1.898 MB` |
 | | Eval surfels + spatial cell table + ping-pong irrad | `1.213 MB` |
-| | **`BitSurfelGI` Total** | **`4.322 MB`** |
+| | Fire visibility and open-air light (`rgba16float`) | `1.922 MB` |
+| | **`BitSurfelGI` Total** | **`6.244 MB`** |
 | **`BitMipVolumetrics`** | 2-level 64-bit brick + coarse bitmask | **`16.25 KB`** |
 | | 26-neighbor dilated brick mask | `16.00 KB` |
 | | `128×64×128` volField + `64×32×64` sunTrans (`rgba16float`) | `9.000 MB` |
 | | Ping-pong 4-level 6-face directional radiance pyramid | `13.711 MB` |
-| | **`BitMipVolumetrics` Total** | **`22.749 MB`** |
-| **Combined Stack** | Both drop-in modules together | **`27.071 MB`** |
+| | **`BitMipVolumetrics` Total** (with fire-light buffers) | **`22.812 MB`** |
+| **Combined Stack** | Both drop-in modules together | **`29.056 MB`** |
 
 ### Verified GPU Ablation & Dynamic Topology Deltas (`1280×800`)
 
 | Metric | Measured Value | What It Proves |
 |---|---:|---|
-| `giVsDirectRms` | `0.1909` | `BitSurfelGI` produces a strong, visible lighting lift over direct-only triangles. |
-| `volVsDirectRms` | `0.1836` | `BitMipVolumetrics` visibly composites fire & smoke over the triangle frame. |
-| `bothVsDirectRms` | `0.2658` | Combined stack visibly changes both shadowed architecture and air volume. |
-| `mbVsSingleScatterRms` | `0.1162` | 8× 14-cone Voronoi HG multi-bounce measurably differs from single scattering. |
+| `giVsDirectRms` | `0.1923` | `BitSurfelGI` produces a strong, visible lighting lift over direct-only triangles. |
+| `volVsDirectRms` | `0.2503` | `BitMipVolumetrics` visibly composites fire & smoke over the triangle frame. |
+| `bothVsDirectRms` | `0.2799` | Combined stack visibly changes both shadowed architecture and air volume. |
+| `mbVsSingleScatterRms` | `0.0925` | 8× 14-cone Voronoi HG multi-bounce measurably differs from single scattering. |
 | `breachGiLiftPct` | **`+39.7%`** | Blasting 4 wall breaches raises shadowed West Cloister GI luminance from `0.265` → `0.370` (after 160 frames) with zero BVH rebuild. |
-| `crateColorBounceDelta` | `0.0471` RMS | Toggling the 6 dynamic colored crates injects measurable live color bleed into the GI buffer. |
+| `crateColorBounceDelta` | `0.0457` RMS | Toggling the 6 dynamic colored crates injects measurable live color bleed into the GI buffer. |
 
 ---
 

@@ -98,6 +98,7 @@
       <button id="btnGi" class="on">BitSurfelGI: ON</button>
       <button id="btnVol" class="on">BitMipVol: ON</button>
       <button id="btnMb" class="on">Vol Multi-Bounce: ON</button>
+      <button id="btnLink" class="on">Smoke and Scene Linked: ON</button>
     </div>
     <div class="sec-h" style="margin-top:6px;">View / Before-After Compare</div>
     <div class="row">
@@ -150,6 +151,11 @@
       <input id="slGiGain" type="range" min="0.0" max="2.2" step="0.05" value="1.25" />
       <span id="valGiGain">1.25</span>
     </div>
+    <div class="slider-row">
+      <label>Sun and Sky</label>
+      <input id="slSun" type="range" min="0.0" max="1" step="0.05" value="1" />
+      <span id="valSun">1.00</span>
+    </div>
   </div>
 
   <div class="sec">
@@ -190,6 +196,7 @@ import { BitMipVolumetrics } from './bit-mip-volumetrics.js';
 
 const QS = new URLSearchParams(location.search);
 const IS_BENCH = QS.get('bench') === '1';
+const QS_LINK = new URLSearchParams(location.search).get('link') !== '0';
 const HIDE_UI = QS.get('hideui') === '1';
 
 const canvas = document.getElementById('c');
@@ -690,6 +697,7 @@ struct SceneU {
 
 // ---- Drop-In BitSurfelGI WGSL Snippet (15 lines, @group(1) @binding(0..2)) ----
 ${BitSurfelGI.WGSL_SAMPLE_SNIPPET}
+${BitSurfelGI.wgslMediumSnippet(1, 3)}
 
 struct VIn {
   @location(0) p: vec3f,
@@ -831,7 +839,8 @@ fn sampleShadowPcf(wp: vec3f, n: vec3f) -> f32 {
   let specPow = mix(96.0, 10.0, rough);
   let spec = pow(ndh, specPow) * mix(0.32, 0.04, rough);
 
-  let direct = (alb * (1.0 / 3.14159265) + vec3f(spec)) * sc.sunCol_giOn.rgb * (ndl * sh);
+  let direct = (alb * (1.0 / 3.14159265) + vec3f(spec)) * sc.sunCol_giOn.rgb * (ndl * sh * sampleSmokeSun(f.wp))
+    + alb * (1.0 / 3.14159265) * sampleFireLight(f.wp, n) * sc.breachCount_pad.z;
 
   let viewMode = u32(sc.skyCol_mode.w + 0.5);
   let splitPx = sc.split_time.x * sc.split_time.z;
@@ -844,7 +853,7 @@ fn sampleShadowPcf(wp: vec3f, n: vec3f) -> f32 {
     giIrr = sampleBitSurfelGI(f.wp, n);
   } else {
     // Minimal dark un-bounced baseline ambient when GI is OFF so shadowed cloister is legible
-    giIrr = mix(vec3f(0.03, 0.035, 0.045), sc.skyCol_mode.rgb * 0.14, n.y * 0.5 + 0.5);
+    giIrr = mix(vec3f(0.03, 0.035, 0.045) * sc.breachCount_pad.w, sc.skyCol_mode.rgb * 0.14, n.y * 0.5 + 0.5);
   }
 
   let giContrib = alb * (1.0 / 3.14159265) * giIrr;
@@ -896,12 +905,12 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
   let rd = normalize(cam.camFwd.xyz + cam.camRight.xyz * (ndc.x * cam.camRight.w * cam.camFwd.w) + cam.camUp.xyz * (ndc.y * cam.camFwd.w));
   let up = clamp(rd.y, 0.0, 1.0);
   let zenith = sc.skyCol_mode.rgb * 0.72;
-  let horizon = vec3f(0.76, 0.80, 0.86);
+  let horizon = vec3f(0.76, 0.80, 0.86) * sc.breachCount_pad.w;
   var col = mix(horizon, zenith, pow(up, 0.62));
   let cosS = max(dot(rd, sc.sunDir_elev.xyz), 0.0);
   col += sc.sunCol_giOn.rgb * (pow(cosS, 14.0) * 0.14 + pow(cosS, 180.0) * 1.4);
   if (rd.y < 0.0) {
-    col = mix(horizon * 0.45, vec3f(0.14, 0.12, 0.10), clamp(-rd.y * 4.5, 0.0, 1.0));
+    col = mix(horizon * 0.45, vec3f(0.14, 0.12, 0.10) * sc.breachCount_pad.w, clamp(-rd.y * 4.5, 0.0, 1.0));
   }
   return vec4f(col, 1.0);
 }
@@ -959,6 +968,8 @@ const state = {
   giOn: true,
   volOn: true,
   mbOn: true,
+  sunGain: 1, // strength of sun and sky, turn it down to see the fire light the courtyard
+  linkOn: QS_LINK, // smoke, fire and scene light each other (?link=0 to start with it off)
   viewMode: 0, // 0=Full, 1=DirectOnly, 2=Split, 3=GiOnly, 4=VolOnly
   breaches: [],
   curatedIdx: 0,
@@ -1027,9 +1038,9 @@ function getSunState() {
   const lightVP = mat4Mul(ortho, lLook.mat);
   return {
     sunDir,
-    sunColor: [4.2, 3.6, 2.75],
-    skyColor: [0.36, 0.58, 1.02],
-    skyBottom: [0.24, 0.19, 0.14],
+    sunColor: [4.2, 3.6, 2.75].map(v => v * state.sunGain),
+    skyColor: [0.36, 0.58, 1.02].map(v => v * state.sunGain),
+    skyBottom: [0.24, 0.19, 0.14].map(v => v * state.sunGain),
     lightVP,
   };
 }
@@ -1124,6 +1135,10 @@ async function boot() {
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
   });
   const shadowView = shadowTex.createView();
+  // Let the two modules light each other: smoke gets the shadow map and the light from surfaces,
+  // surfaces get the fire and the smoke's shadow.
+  bitVol.connectScene({ shadowMap: shadowView, airView: bitGI.airView });
+  bitGI.connectMedium(bitVol.getMedium());
   const shadowSamp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
   const linSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
@@ -1182,7 +1197,7 @@ async function boot() {
   // Drop-in BitSurfelGI bind group at @group(1)!
   const bgForwardGi = device.createBindGroup({
     layout: pipeForward.getBindGroupLayout(1),
-    entries: bitGI.getBindGroupEntries(0),
+    entries: [...bitGI.getBindGroupEntries(0), ...bitGI.getMediumBindGroupEntries(3)],
   });
   const bgSky = device.createBindGroup({
     layout: pipeSky.getBindGroupLayout(0),
@@ -1238,7 +1253,7 @@ async function boot() {
   }
 
   // GPU Timestamp Query Infrastructure (slots 0..1: Shadow+Tri, 2..3: BitSurfelGI, 4..5: BitMipVol, 6..7: Display)
-  const TS_COUNT = 8;
+  const TS_COUNT = 12; // 8..9: smoke drawn over the scene, 10: end of the shadow map, 11: start of the scene pass
   const tsQuerySet = hasTimestamp ? device.createQuerySet({ type: 'timestamp', count: TS_COUNT }) : null;
   const tsResolveBuf = hasTimestamp ? device.createBuffer({ size: TS_COUNT * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) : null;
   const tsReadBuf = hasTimestamp ? device.createBuffer({ size: TS_COUNT * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }) : null;
@@ -1267,7 +1282,7 @@ async function boot() {
     sf[44] = sun.skyColor[0]; sf[45] = sun.skyColor[1]; sf[46] = sun.skyColor[2]; sf[47] = state.viewMode;
     sf[48] = state.splitX; sf[49] = state.time; sf[50] = curW; sf[51] = curH;
     const hasFire = state.volOn && (state.preset === 'torch_smoke_plume' || state.preset === 'volcanic_fire_ash');
-    sf[52] = state.breaches.length; sf[53] = hasFire ? state.fireIntensity : 0; sf[54] = 0; sf[55] = 0;
+    sf[52] = state.breaches.length; sf[53] = hasFire ? state.fireIntensity : 0; sf[54] = state.giOn ? 1 : 0; sf[55] = state.sunGain;
     for (let i = 0; i < 8; i++) {
       const b = state.breaches[i];
       if (b) {
@@ -1286,26 +1301,12 @@ async function boot() {
 
     const runVol = state.volOn && state.viewMode !== 1 && state.viewMode !== 3;
     const runGi = state.giOn && state.viewMode !== 1;
+    const lightVol = state.volOn && state.viewMode !== 1;
     device.queue.writeBuffer(dispUBuf, 0, new Float32Array([
       state.splitX, state.viewMode, runVol ? 1.0 : 0.0, 1.05,
     ]));
 
     const enc = device.createCommandEncoder();
-
-    // ---- Module 1: BitSurfelGI step (runs BEFORE triangle pass so probeTex is fresh this frame!) ----
-    if (runGi) {
-      bitGI.step(enc, {
-        sunDir: sun.sunDir,
-        sunColor: sun.sunColor,
-        skyColor: sun.skyColor,
-        skyBottom: sun.skyBottom,
-        bounceGain: state.giGain,
-        raysPerSurfel: 8,
-        frameIndex: state.frameIdx,
-        timestampQuerySet: captureTs ? tsQuerySet : null,
-        timestampStartIndex: 2,
-      });
-    }
 
     // ---- Standard Triangle Pass A: 2048^2 Hardware Shadow Map ----
     {
@@ -1317,7 +1318,7 @@ async function boot() {
           depthLoadOp: 'clear',
           depthStoreOp: 'store',
         },
-        ...(captureTs ? { timestampWrites: { querySet: tsQuerySet, beginningOfPassWriteIndex: 0 } } : {}),
+        ...(captureTs ? { timestampWrites: { querySet: tsQuerySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 10 } } : {}),
       });
       pass.setPipeline(pipeShadow);
       pass.setBindGroup(0, bgShadow);
@@ -1329,6 +1330,47 @@ async function boot() {
         pass.draw(dynVerts);
       }
       pass.end();
+    }
+
+    // ---- Smoke lighting: after the shadow map (shafts), before the light grid (fire, smoke shadow) ----
+    if (lightVol) {
+      bitVol.stepLighting(enc, {
+        width: curW,
+        height: curH,
+        camera: cam,
+        sunDir: sun.sunDir,
+        sunColor: sun.sunColor,
+        skyColor: sun.skyColor,
+        time: state.time,
+        fireIntensity: state.fireIntensity,
+        cloudDensity: state.density,
+        smokeAlbedo: 0.58,
+        multiBounceOn: state.mbOn,
+        viewMode: state.viewMode === 4 ? 1 : 0,
+        sunShadowMatrix: state.linkOn ? sun.lightVP : null,
+        surfaceLight: state.linkOn && runGi,
+        lightScene: state.linkOn,
+        timestampQuerySet: captureTs ? tsQuerySet : null,
+        timestampStartIndex: 4,
+      });
+    } else {
+      bitVol.clearMedium();
+    }
+
+    // ---- Module 1: BitSurfelGI step (runs BEFORE triangle pass so probeTex is fresh this frame!) ----
+    if (runGi) {
+      bitGI.step(enc, {
+        sunDir: sun.sunDir,
+        sunColor: sun.sunColor,
+        skyColor: sun.skyColor,
+        skyBottom: sun.skyBottom,
+        bounceGain: state.giGain,
+        raysPerSurfel: 8,
+        frameIndex: state.frameIdx,
+        mediumId: lightVol && state.linkOn ? 1 + selPreset.selectedIndex : 0,
+        timestampQuerySet: captureTs ? tsQuerySet : null,
+        timestampStartIndex: 2,
+      });
     }
 
     // ---- Standard Triangle Pass B: Forward PBR + Drop-In sampleBitSurfelGI() + Sky ----
@@ -1346,7 +1388,7 @@ async function boot() {
           depthLoadOp: 'clear',
           depthStoreOp: 'store',
         },
-        ...(captureTs ? { timestampWrites: { querySet: tsQuerySet, endOfPassWriteIndex: 1 } } : {}),
+        ...(captureTs ? { timestampWrites: { querySet: tsQuerySet, beginningOfPassWriteIndex: 11, endOfPassWriteIndex: 1 } } : {}),
       });
       pass.setPipeline(pipeForward);
       pass.setBindGroup(0, bgForward0);
@@ -1364,26 +1406,16 @@ async function boot() {
       pass.end();
     }
 
-    // ---- Module 2: BitMipVolumetrics stepAndComposite (depth-aware composite over sceneColorTex!) ----
+    // ---- Module 2: BitMipVolumetrics, smoke drawn over the scene with its depth ----
     if (runVol) {
-      bitVol.stepAndComposite(enc, {
+      bitVol.composite(enc, {
         width: curW,
         height: curH,
-        camera: cam,
-        sunDir: sun.sunDir,
-        sunColor: sun.sunColor,
-        skyColor: sun.skyColor,
-        time: state.time,
-        fireIntensity: state.fireIntensity,
-        cloudDensity: state.density,
-        smokeAlbedo: 0.58,
-        multiBounceOn: state.mbOn,
-        viewMode: state.viewMode === 4 ? 1 : 0,
         sceneColorTex: sceneColorView,
         sceneDepthTex: sceneDepthView,
         outputColorTex: compColorView,
         timestampQuerySet: captureTs ? tsQuerySet : null,
-        timestampStartIndex: 4,
+        timestampStartIndex: 8,
       });
     }
 
@@ -1425,9 +1457,9 @@ async function boot() {
     const arr = new BigUint64Array(tsReadBuf.getMappedRange().slice(0));
     tsReadBuf.unmap();
     const dt = (a, b) => (b > a ? Number(b - a) * 1e-6 : 0);
-    const triMs = dt(arr[0], arr[1]);
+    const triMs = dt(arr[0], arr[10]) + dt(arr[11], arr[1]);
     const giMs = runGi ? dt(arr[2], arr[3]) : 0;
-    const volMs = runVol ? dt(arr[4], arr[5]) : 0;
+    const volMs = runVol ? dt(arr[4], arr[5]) + dt(arr[8], arr[9]) : 0;
     const dispMs = dt(arr[6], arr[7]);
     return { triMs, giMs, volMs, dispMs, totalMs: triMs + giMs + volMs + dispMs };
   }
@@ -1477,6 +1509,7 @@ async function boot() {
   const btnGi = document.getElementById('btnGi');
   const btnVol = document.getElementById('btnVol');
   const btnMb = document.getElementById('btnMb');
+  const btnLink = document.getElementById('btnLink');
   const btnBreach = document.getElementById('btnBreach');
   const btnResetBreach = document.getElementById('btnResetBreach');
   const btnCrates = document.getElementById('btnCrates');
@@ -1488,6 +1521,8 @@ async function boot() {
     btnVol.classList.toggle('on', state.volOn);
     btnVol.textContent = `BitMipVol: ${state.volOn ? 'ON' : 'OFF'}`;
     btnMb.classList.toggle('on', state.mbOn);
+    btnLink.classList.toggle('on', state.linkOn);
+    btnLink.textContent = `Smoke and Scene Linked: ${state.linkOn ? 'ON' : 'OFF'}`;
     btnMb.textContent = `Vol Multi-Bounce: ${state.mbOn ? 'ON' : 'OFF'}`;
     btnCrates.classList.toggle('on', state.cratesOn);
     btnCrates.textContent = `Dynamic Colored Crates: ${state.cratesOn ? 'ON' : 'OFF'}`;
@@ -1502,6 +1537,7 @@ async function boot() {
   btnGi.onclick = () => { state.giOn = !state.giOn; syncUi(); };
   btnVol.onclick = () => { state.volOn = !state.volOn; syncUi(); };
   btnMb.onclick = () => { state.mbOn = !state.mbOn; syncUi(); };
+  btnLink.onclick = () => { state.linkOn = !state.linkOn; syncUi(); };
   btnCrates.onclick = () => { state.cratesOn = !state.cratesOn; syncUi(); };
   btnBreach.onclick = () => {
     if (state.curatedIdx < CURATED_BREACHES.length) {
@@ -1537,6 +1573,7 @@ async function boot() {
   wireSlider('slDensity', 'valDensity', v => v.toFixed(2), v => { state.density = v; });
   wireSlider('slFire', 'valFire', v => v.toFixed(2), v => { state.fireIntensity = v; });
   wireSlider('slGiGain', 'valGiGain', v => v.toFixed(2), v => { state.giGain = v; });
+  wireSlider('slSun', 'valSun', v => v.toFixed(2), v => { state.sunGain = v; });
 
   document.querySelectorAll('.camBtn').forEach(b => {
     b.onclick = () => {

@@ -347,6 +347,38 @@ fn sampleProbeTexInternal(
 }
 `;
 
+// Smoke and fire from BitMipVolumetrics.getMedium(), as surfaces see them.
+const wgslMedium = (group, buf, sun, vis, samp) => /* wgsl */`
+struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, pos: array<vec4f, 4>, rad: array<vec4f, 4> };
+@group(${group}) @binding(${buf}) var<uniform> medium: Medium;
+@group(${group}) @binding(${sun}) var mediumSunTex: texture_3d<f32>;
+@group(${group}) @binding(${vis}) var fireVisTex: texture_3d<f32>;
+@group(${group}) @binding(${samp}) var mediumSamp: sampler;
+
+// Share of the sun that gets through the smoke to this point.
+fn sampleSmokeSun(p: vec3f) -> f32 {
+  if (medium.bounds_on.w < 0.5) { return 1.0; }
+  let uvw = (p - medium.bounds_on.xyz) * medium.invSize.xyz;
+  if (any(uvw < vec3f(-0.02)) || any(uvw > vec3f(1.0))) { return 1.0; }
+  let t = textureSampleLevel(mediumSunTex, mediumSamp, uvw, 0.0).g;
+  return t * t;
+}
+
+// Light from the fire on a surface at p facing n, in the units of sunColor * dot(n, sunDir).
+fn sampleFireLight(p: vec3f, n: vec3f) -> vec3f {
+  if (medium.bounds_on.w < 0.5 || medium.rad[1].r + medium.rad[2].r <= 0.0) { return vec3f(0.0); }
+  let cell = 1.0 / (medium.invSize.xyz * vec3f(textureDimensions(fireVisTex)));
+  let vis = textureSampleLevel(fireVisTex, mediumSamp, (p + n * cell * 0.5 - medium.bounds_on.xyz) * medium.invSize.xyz, 0.0);
+  var e = vec3f(0.0);
+  for (var k = 0u; k < 4u; k++) {
+    let d = medium.pos[k].xyz - p;
+    let r2 = dot(d, d) + medium.pos[k].w;
+    e += medium.rad[k].rgb * (max(dot(d, n), 0.0) * vis[k] / (r2 * sqrt(r2)));
+  }
+  return e;
+}
+`;
+
 // Pass 1: Live GPU Dynamic-Topology 64-Bit Bitfield Updater (< 0.02 ms)
 const SHADER_BIT_UPDATE_DYN = WGSL_BIT_PACK + WGSL_DYN_STRUCTS + /* wgsl */`
 @group(0) @binding(0) var<uniform> du: DynU;
@@ -633,7 +665,7 @@ const SHADER_BIT_RELIGHT = WGSL_GI_COMMON + WGSL_BREACH_HELPER + WGSL_BIT_SHADOW
 @group(0) @binding(6) var<storage, read_write> dirtyBrickMask: array<atomic<u32>>;
 @group(0) @binding(7) var probeTexIn: texture_3d<f32>;
 @group(0) @binding(8) var probeSamp: sampler;
-
+${wgslMedium(0, 9, 10, 11, 12)}
 @compute @workgroup_size(64)
 fn csBitRelight(@builtin(global_invocation_id) id: vec3u) {
   let q = id.x;
@@ -670,8 +702,9 @@ fn csBitRelight(@builtin(global_invocation_id) id: vec3u) {
   var dirIrr = vec3f(0.0);
   if (ndl > 0.0) {
     let vis = traceBitSunVis(p, n, sunDir, gu, du, &bitGridMeta);
-    dirIrr = gu.sunCol_pad.rgb * (gu.sunDir_int.w * ndl * vis);
+    dirIrr = gu.sunCol_pad.rgb * (gu.sunDir_int.w * ndl * vis * sampleSmokeSun(p));
   }
+  dirIrr += sampleFireLight(p, n);
 
   var indIrr = vec3f(0.0);
   if (gu.cfg.z > 0.01) {
@@ -700,7 +733,7 @@ const SHADER_BIT_RELIGHT_DYN = WGSL_GI_COMMON + /* wgsl */`
 @group(0) @binding(2) var<storage, read_write> bitGridMeta: array<u32>;
 @group(0) @binding(3) var probeTexIn: texture_3d<f32>;
 @group(0) @binding(4) var probeSamp: sampler;
-
+${wgslMedium(0, 9, 10, 11, 12)}
 // Sun shadow visibility for dynamic box micro-surfels: tests carved static occupancy + other dynamic OBBs
 // (skips selfBoxIdx so a box never self-shadows against its own inflated live occupancy bits).
 fn traceBitSunVisForDyn(p: vec3f, n: vec3f, sunDir: vec3f, selfBoxIdx: u32) -> f32 {
@@ -845,8 +878,9 @@ fn csBitRelightDyn(@builtin(global_invocation_id) id: vec3u) {
   var dirIrr = vec3f(0.0);
   if (ndl > 0.0) {
     let vis = traceBitSunVisForDyn(p, n, sunDir, sIdx);
-    dirIrr = gu.sunCol_pad.rgb * (gu.sunDir_int.w * ndl * vis);
+    dirIrr = gu.sunCol_pad.rgb * (gu.sunDir_int.w * ndl * vis * sampleSmokeSun(p));
   }
+  dirIrr += sampleFireLight(p, n);
   var indIrr = vec3f(0.0);
   if (gu.cfg.z > 0.01) {
     indIrr = sampleProbeTexInternal(p, n, gu, probeTexIn, probeSamp) * gu.cfg.z;
@@ -868,6 +902,56 @@ const SHADER_BIT_GI_TRACE = WGSL_GI_COMMON + WGSL_BREACH_HELPER + /* wgsl */`
 @group(0) @binding(7) var<storage, read> bitSurfRad: array<u32>;
 @group(0) @binding(8) var<storage, read> giIrradPrev: array<vec4f>;
 @group(0) @binding(9) var<storage, read_write> giIrradOut: array<vec4f>;
+struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, pos: array<vec4f, 4>, rad: array<vec4f, 4> };
+@group(0) @binding(10) var<uniform> medium: Medium;
+@group(0) @binding(11) var volFieldTex: texture_3d<f32>;
+@group(0) @binding(12) var mediumSunTex: texture_3d<f32>;
+@group(0) @binding(13) var scatPX: texture_3d<f32>;
+@group(0) @binding(14) var scatNX: texture_3d<f32>;
+@group(0) @binding(15) var scatPY: texture_3d<f32>;
+@group(0) @binding(16) var scatNY: texture_3d<f32>;
+@group(0) @binding(17) var scatPZ: texture_3d<f32>;
+@group(0) @binding(18) var scatNZ: texture_3d<f32>;
+@group(0) @binding(19) var mediumSamp: sampler;
+
+const SMOKE_TAPS: i32 = 6;
+
+// A light ray crosses the smoke before it reaches a sample: it is dimmed, and picks up the light the smoke
+// scatters. The fire's own glow is left out here because sampleFireLight() already delivers it.
+fn throughSmoke(o: vec3f, d: vec3f, tHit: f32, rad: vec3f, jit: f32) -> vec3f {
+  if (medium.bounds_on.w < 0.5) { return rad; }
+  let size = 1.0 / medium.invSize.xyz;
+  let inv = 1.0 / select(d, select(vec3f(-1e-6), vec3f(1e-6), d >= vec3f(0.0)), abs(d) < vec3f(1e-6));
+  let a = (medium.bounds_on.xyz - o) * inv;
+  let b = (medium.bounds_on.xyz + size - o) * inv;
+  let hi = max(a, b);
+  var tEnd = min(hi.x, min(hi.y, hi.z));
+  if (tHit > 0.0) { tEnd = min(tEnd, tHit); }
+  if (tEnd <= 0.0) { return rad; }
+  let g = medium.cfg.x;
+  let den = 1.0 + g * g - 2.0 * g * dot(gu.sunDir_int.xyz, d);
+  let phase = (1.0 - g * g) * 0.0795775 / (den * sqrt(den));
+  let dt = tEnd / f32(SMOKE_TAPS);
+  let w = d * d;
+  var trans = 1.0;
+  var acc = vec3f(0.0);
+  for (var i = 0; i < SMOKE_TAPS; i++) {
+    let uvw = (o + d * ((f32(i) + jit) * dt) - medium.bounds_on.xyz) * medium.invSize.xyz;
+    let vf = textureSampleLevel(volFieldTex, mediumSamp, uvw, 0.0);
+    if (vf.r < 1e-4) { continue; }
+    var src = gu.sunCol_pad.rgb * (textureSampleLevel(mediumSunTex, mediumSamp, uvw, 0.0).r * phase);
+    if (medium.cfg.y > 0.5) { // light leaving the smoke towards the sample travels along -d
+      src += select(textureSampleLevel(scatPX, mediumSamp, uvw, 0.0).rgb, textureSampleLevel(scatNX, mediumSamp, uvw, 0.0).rgb, d.x > 0.0) * w.x
+           + select(textureSampleLevel(scatPY, mediumSamp, uvw, 0.0).rgb, textureSampleLevel(scatNY, mediumSamp, uvw, 0.0).rgb, d.y > 0.0) * w.y
+           + select(textureSampleLevel(scatPZ, mediumSamp, uvw, 0.0).rgb, textureSampleLevel(scatNZ, mediumSamp, uvw, 0.0).rgb, d.z > 0.0) * w.z;
+    }
+    let st = exp(-vf.r * dt);
+    acc += trans * (1.0 - st) * vf.g * src;
+    trans *= st;
+  }
+  // Surfaces here carry radiance times pi, the smoke carries radiance
+  return acc * 3.14159265 + trans * rad;
+}
 
 var<workgroup> shSum: array<vec3f, 32>;
 var<workgroup> shDirty: array<u32, 32>;
@@ -875,6 +959,7 @@ var<workgroup> shDirty: array<u32, 32>;
 struct BitTraceRes {
   rad: vec3f,
   touchedDirty: u32,
+  t: f32, // distance to the surface hit, negative when the ray leaves the grid
 };
 
 fn traceBitSurfelCache(kp: vec3f, kn: vec3f, rd: vec3f, tMax: f32) -> BitTraceRes {
@@ -903,7 +988,7 @@ fn traceBitSurfelCache(kp: vec3f, kn: vec3f, rd: vec3f, tMax: f32) -> BitTraceRe
   let tEnter = max(max(tlo.x, tlo.y), max(tlo.z, 0.0));
   let tExit = min(min(thi.x, thi.y), min(thi.z, tMax));
   if (tEnter >= tExit) {
-    return BitTraceRes(evalSkyEnv(rd, gu), 0u);
+    return BitTraceRes(evalSkyEnv(rd, gu), 0u, -1.0);
   }
 
   let stepSign = vec3i(select(-1, 1, (rd.x >= 0.0)), select(-1, 1, (rd.y >= 0.0)), select(-1, 1, (rd.z >= 0.0)));
@@ -1047,9 +1132,9 @@ fn traceBitSurfelCache(kp: vec3f, kn: vec3f, rd: vec3f, tMax: f32) -> BitTraceRe
   }
 
   if (!hasHit) {
-    return BitTraceRes(evalSkyEnv(rd, gu), touchedDirty);
+    return BitTraceRes(evalSkyEnv(rd, gu), touchedDirty, -1.0);
   }
-  return BitTraceRes(bestRad, touchedDirty);
+  return BitTraceRes(bestRad, touchedDirty, bestT);
 }
 
 fn isLocalBrickDirty(p: vec3f) -> bool {
@@ -1106,7 +1191,8 @@ fn csBitGiTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id)
         let phi = 6.2831853 * fract((f32(gx) + j1) * 0.25 + f32(frame) * 0.61803399);
         let dir = sampleHemiCos(s.n_ds.xyz, u1, phi);
         let tr = traceBitSurfelCache(s.p_r.xyz, s.n_ds.xyz, dir, gu.cfg.w);
-        contrib += tr.rad;
+        let hj = fract(hashU32(i * 3571u + rayId * 7879u + 53u) + f32(frame) * 0.61803399);
+        contrib += throughSmoke(s.p_r.xyz, dir, tr.t, tr.rad, hj);
         dirtyRay |= tr.touchedDirty;
       }
     }
@@ -1150,6 +1236,158 @@ fn csBitGiTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id)
   }
 }
 `;
+
+// Pass 5: how much of each of the fire's four lights reaches a point, past walls, boxes and smoke.
+// A quarter of the cells is refreshed each frame.
+const SHADER_FIRE_VIS = WGSL_GI_COMMON + /* wgsl */`
+struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, pos: array<vec4f, 4>, rad: array<vec4f, 4> };
+@group(0) @binding(0) var<uniform> gu: GiU;
+@group(0) @binding(1) var<uniform> du: DynU;
+@group(0) @binding(2) var<storage, read> bitGridMeta: array<u32>;
+@group(0) @binding(3) var<uniform> medium: Medium;
+@group(0) @binding(4) var volFieldTex: texture_3d<f32>;
+@group(0) @binding(5) var mediumSamp: sampler;
+@group(0) @binding(6) var fireVisOut: texture_storage_3d<rgba16float, write>;
+
+fn insideBox(p: vec3f, k: u32) -> bool {
+  let b = du.boxes[k];
+  let r = p - b.center_hx.xyz;
+  let l = abs(vec3f(dot(r, b.ax_hy.xyz), dot(r, b.ay_hz.xyz), dot(r, b.az_idx.xyz)));
+  return all(l <= vec3f(b.center_hx.w, b.ax_hy.w, b.ay_hz.w));
+}
+
+// Whole-cell walk from p towards the light. A cell inside a wall or a box is judged from where the ray leaves
+// it, so surfaces do not darken themselves.
+fn segmentVis(p: vec3f, rd: vec3f, tMax: f32) -> f32 {
+  let gMin = gu.gridMin.xyz;
+  let cellSz = 1.0 / gu.fineInv.xyz;
+  let dim = vec3i(gu.fineDim.xyz);
+  let inv = 1.0 / select(rd, select(vec3f(-1e-6), vec3f(1e-6), rd >= vec3f(0.0)), abs(rd) < vec3f(1e-6));
+  let up = rd >= vec3f(0.0);
+  var cell = clamp(vec3i(floor((p - gMin) * gu.fineInv.xyz)), vec3i(0), dim - vec3i(1));
+  var left = false;
+  var tested = 0u;
+  for (var it = 0; it < 120; it++) {
+    let b = cell >> vec3u(2u);
+    let id = u32((b.z * i32(gu.coarseDim.y) + b.y) * i32(gu.coarseDim.x) + b.x);
+    var dm = bitGridMeta[du.metaOff0.z + id] & 0x0fffu & (~tested);
+    while (dm != 0u) {
+      let k = countTrailingZeros(dm);
+      dm &= dm - 1u;
+      tested |= 1u << k;
+      if (!insideBox(p, k) && intersectDynObb(p, rd, 0.01, tMax, du.boxes[k]).hit) { return 0.0; }
+    }
+    let m = vec2u(bitGridMeta[du.metaOff0.w + id * 2u] & bitGridMeta[du.metaOff1.x + id * 2u],
+                  bitGridMeta[du.metaOff0.w + id * 2u + 1u] & bitGridMeta[du.metaOff1.x + id * 2u + 1u]);
+    var lo = cell;
+    var size = 1;
+    if ((m.x | m.y) == 0u) {
+      lo = b * 4;
+      size = 4;
+      left = true;
+    } else {
+      let l = vec3u(cell & vec3i(3));
+      let bit = (l.z << 4u) | (l.y << 2u) | l.x;
+      if (((select(m.y, m.x, bit < 32u) >> (bit & 31u)) & 1u) == 0u) { left = true; }
+      else if (left) { return 0.0; }
+    }
+    let hi = lo + vec3i(size);
+    let te = (gMin + vec3f(select(lo, hi, up)) * cellSz - p) * inv;
+    let t = min(te.x, min(te.y, te.z));
+    if (t >= tMax) { return 1.0; }
+    var c = clamp(vec3i(floor((p + rd * t - gMin) * gu.fineInv.xyz)), lo, hi - vec3i(1));
+    if (te.x <= te.y && te.x <= te.z) { c.x = select(lo.x - 1, hi.x, up.x); }
+    else if (te.y <= te.z) { c.y = select(lo.y - 1, hi.y, up.y); }
+    else { c.z = select(lo.z - 1, hi.z, up.z); }
+    if (any(c < vec3i(0)) || any(c >= dim)) { return 1.0; }
+    cell = c;
+  }
+  return 1.0;
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn csFireVis(@builtin(global_invocation_id) gid: vec3u) {
+  let dim = textureDimensions(fireVisOut);
+  if (any(gid >= dim)) { return; }
+  let turn = (gid.x & 1u) + 2u * ((gid.y + gid.z) & 1u);
+  if (gu.cfg.y < 0.24 && turn != (u32(gu.counts.w + 0.5) & 3u)) { return; }
+  if (medium.bounds_on.w < 0.5 || medium.rad[1].r + medium.rad[2].r <= 0.0) { return; }
+  let p = medium.bounds_on.xyz + (vec3f(gid) + vec3f(0.5)) / vec3f(dim) / medium.invSize.xyz;
+  var v = vec4f(0.0);
+  for (var k = 0u; k < 4u; k++) {
+    let d = medium.pos[k].xyz - p;
+    let len = max(length(d), 1e-3);
+    if (medium.rad[k].r <= 0.0) { continue; }
+    let vis = segmentVis(p, d / len, len);
+    if (vis <= 0.0) { continue; }
+    // Smoke in front of the flames dims all of it. Inside the flames, light from the near side leaves more
+    // easily than light from the far side, so there the loss is averaged over where the emission sits.
+    let rd = d / len;
+    let r = 4.0 * sqrt(medium.pos[k].w);
+    let near = max(len - r, 0.0);
+    var tau = 0.0;
+    for (var i = 0; i < 5; i++) {
+      tau += textureSampleLevel(volFieldTex, mediumSamp, (p + rd * (near * (f32(i) + 0.5) * 0.2) - medium.bounds_on.xyz) * medium.invSize.xyz, 0.0).r * near * 0.2;
+    }
+    let dt = (len + r - near) / 12.0;
+    var seen = 0.0;
+    var all = 1e-6;
+    for (var i = 0; i < 12; i++) {
+      let vf = textureSampleLevel(volFieldTex, mediumSamp, (p + rd * (near + (f32(i) + 0.5) * dt) - medium.bounds_on.xyz) * medium.invSize.xyz, 0.0);
+      tau += vf.r * dt * 0.5;
+      seen += vf.a * exp(-tau);
+      all += vf.a;
+      tau += vf.r * dt * 0.5;
+    }
+    v[k] = seen / all;
+  }
+  textureStore(fireVisOut, vec3i(gid), v);
+}
+`;
+
+// Pass 6: light arriving in open air from six sides, for the smoke (radiance, from surfaces and from the same
+// sky the surfaces see). A quarter of the cells traces each frame, blended like the surface samples.
+const makeAirShader = () => {
+  const a = SHADER_BIT_GI_TRACE.indexOf('struct BitTraceRes');
+  const b = SHADER_BIT_GI_TRACE.indexOf('fn isLocalBrickDirty');
+  return WGSL_GI_COMMON + WGSL_BREACH_HELPER + /* wgsl */`
+@group(0) @binding(0) var<uniform> gu: GiU;
+@group(0) @binding(1) var<uniform> du: DynU;
+@group(0) @binding(2) var<storage, read> bitGridMeta: array<u32>;
+@group(0) @binding(3) var<storage, read> dirtyBrickMask: array<u32>;
+@group(0) @binding(4) var<storage, read> occCellRange: array<u32>;
+@group(0) @binding(5) var<storage, read> bitSurfGeom: array<vec2u>;
+@group(0) @binding(6) var<storage, read> bitSurfRad: array<u32>;
+@group(0) @binding(7) var airPrev: texture_3d<f32>;
+@group(0) @binding(8) var airOut: texture_storage_3d<rgba16float, write>;
+` + SHADER_BIT_GI_TRACE.slice(a, b) + /* wgsl */`
+@compute @workgroup_size(4, 4, 4)
+fn csAirTrace(@builtin(global_invocation_id) gid: vec3u) {
+  let dim = vec3u(32u, 16u, 32u);
+  if (any(gid >= dim)) { return; }
+  let frame = u32(gu.counts.w + 0.5);
+  let turn = (gid.x & 1u) + 2u * ((gid.y + gid.z) & 1u);
+  let mine = gu.cfg.y >= 0.24 || turn == (frame & 3u);
+  let p = gu.gridMin.xyz + (vec3f(gid) + vec3f(0.5)) / vec3f(dim) / gu.gridSpanInv.xyz;
+  let alpha = clamp(gu.cfg.y, 0.0, 1.0);
+  let id = (gid.z * 16u + gid.y) * 32u + gid.x;
+  for (var f = 0u; f < 6u; f++) {
+    let c = vec3i(vec2i(gid.xy), i32(f * 32u + gid.z));
+    var v = textureLoad(airPrev, c, 0);
+    if (mine) {
+      var ax = vec3f(0.0);
+      ax[f >> 1u] = select(1.0, -1.0, (f & 1u) == 1u);
+      let u1 = fract(hashU32(id * 1973u + f * 26699u + 7u) + f32(frame) * 0.754877666);
+      let u2 = fract(hashU32(id * 7919u + f * 104729u + 3u) + f32(frame) * 0.569840291);
+      let d = sampleHemiCos(ax, u1 * 0.6, 6.2831853 * u2);
+      let tr = traceBitSurfelCache(p, d, d, gu.cfg.w);
+      v = mix(v, vec4f(tr.rad / 3.14159265, 1.0), alpha);
+    }
+    textureStore(airOut, c, v);
+  }
+}
+`;
+};
 
 // Pass 4: Backside-Aware 6-Face Ambient-Cube Probe Bake -> rgba16float 3D Texture [PX, PY, PZ * 6]
 const SHADER_PROBE_BAKE = WGSL_GI_COMMON + /* wgsl */`
@@ -1273,6 +1511,11 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
   return (cx * n2.x + cy * n2.y + cz * n2.z) * bitGiParams.boundsMin.w;
 }
 `;
+  }
+
+  /** WGSL for surface shaders: sampleSmokeSun(p) and sampleFireLight(p, n). Bind with getMediumBindGroupEntries(). */
+  static wgslMediumSnippet(group = 1, baseBinding = 3) {
+    return wgslMedium(group, baseBinding, baseBinding + 1, baseBinding + 2, baseBinding + 3);
   }
 
   static async create(device, options = {}) {
@@ -1430,6 +1673,24 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       addressModeW: 'clamp-to-edge',
     });
 
+    // Links to BitMipVolumetrics, with stand-ins until connectMedium() is called
+    const tex3 = (label, size, usage) => {
+      const t = d.createTexture({ label, size, dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | usage });
+      this._textures.push(t);
+      return t;
+    };
+    this._fireVisTex = tex3('BitSurfelGI.fireVis', [48, 24, 48], GPUTextureUsage.STORAGE_BINDING);
+    this._airTex = tex3('BitSurfelGI.air', [32, 16, 192], GPUTextureUsage.COPY_DST);
+    this._airNextTex = tex3('BitSurfelGI.airNext', [32, 16, 192], GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC);
+    this._fireVisView = this._fireVisTex.createView();
+    this.airView = this._airTex.createView();
+    const none = tex3('BitSurfelGI.noMedium', [1, 1, 1], 0).createView();
+    this._medium = {
+      buffer: this._createBuf({ label: 'BitSurfelGI.noMediumU', size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+      volFieldView: none, sunTransView: none, scatterViews: [none, none, none, none, none, none], sampler: null,
+    };
+    this._hasMedium = false;
+
     // Placeholder empty static buffers so step() is safe even before setStaticMesh()
     this._allocEmptyStaticBuffers();
     this._writeSampleUniform(1.0);
@@ -1482,19 +1743,68 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       this._pipeRelightDyn,
       this._pipeGiTrace,
       this._pipeProbeBake,
+      this._pipeFireVis,
+      this._pipeAir,
     ] = await Promise.all([
       mkPipe('BitSurfelGI.updateDyn', SHADER_BIT_UPDATE_DYN, 'csBitUpdateDyn'),
       mkPipe('BitSurfelGI.relight', SHADER_BIT_RELIGHT, 'csBitRelight'),
       mkPipe('BitSurfelGI.relightDyn', SHADER_BIT_RELIGHT_DYN, 'csBitRelightDyn'),
       mkPipe('BitSurfelGI.giTrace', SHADER_BIT_GI_TRACE, 'csBitGiTrace'),
       mkPipe('BitSurfelGI.probeBake', SHADER_PROBE_BAKE, 'csProbeBake'),
+      mkPipe('BitSurfelGI.fireVis', SHADER_FIRE_VIS, 'csFireVis'),
+      mkPipe('BitSurfelGI.air', makeAirShader(), 'csAirTrace'),
     ]);
 
     this._rebuildBindGroups();
   }
 
+  /** Lets smoke and fire light the scene. Pass BitMipVolumetrics.getMedium(), or null to disconnect. */
+  connectMedium(medium) {
+    if (!this._noMedium) this._noMedium = this._medium;
+    this._medium = medium || this._noMedium;
+    this._hasMedium = !!medium;
+    this._rebuildBindGroups();
+  }
+
+  /** Four entries matching wgslMediumSnippet(). */
+  getMediumBindGroupEntries(baseBinding = 3) {
+    return [
+      { binding: baseBinding, resource: { buffer: this._medium.buffer } },
+      { binding: baseBinding + 1, resource: this._medium.sunTransView },
+      { binding: baseBinding + 2, resource: this._fireVisView },
+      { binding: baseBinding + 3, resource: this.probeSampler },
+    ];
+  }
+
   _rebuildBindGroups() {
     const d = this.device;
+    const med = this._medium;
+    this._bgFireVis = d.createBindGroup({
+      layout: this._pipeFireVis.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this._giUBuf } },
+        { binding: 1, resource: { buffer: this._dynUBuf } },
+        { binding: 2, resource: { buffer: this._bitGridMetaBuf } },
+        { binding: 3, resource: { buffer: med.buffer } },
+        { binding: 4, resource: med.volFieldView },
+        { binding: 5, resource: this.probeSampler },
+        { binding: 6, resource: this._fireVisView },
+      ],
+    });
+    this._bgAir = d.createBindGroup({
+      layout: this._pipeAir.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this._giUBuf } },
+        { binding: 1, resource: { buffer: this._dynUBuf } },
+        { binding: 2, resource: { buffer: this._bitGridMetaBuf } },
+        { binding: 3, resource: { buffer: this._dirtyMaskBuf } },
+        { binding: 4, resource: { buffer: this._occCellRangeBuf } },
+        { binding: 5, resource: { buffer: this._bitSurfGeomBuf } },
+        { binding: 6, resource: { buffer: this._bitSurfRadBuf } },
+        { binding: 7, resource: this.airView },
+        { binding: 8, resource: this._airNextTex.createView() },
+      ],
+    });
     this._bgUpdateDyn = d.createBindGroup({
       layout: this._pipeUpdateDyn.getBindGroupLayout(0),
       entries: [
@@ -1516,6 +1826,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
         { binding: 6, resource: { buffer: this._dirtyMaskBuf } },
         { binding: 7, resource: this.probeView },
         { binding: 8, resource: this.probeSampler },
+        ...this.getMediumBindGroupEntries(9),
       ],
     });
     this._bgRelightDyn = d.createBindGroup({
@@ -1526,6 +1837,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
         { binding: 2, resource: { buffer: this._bitGridMetaBuf } },
         { binding: 3, resource: this.probeView },
         { binding: 4, resource: this.probeSampler },
+        ...this.getMediumBindGroupEntries(9),
       ],
     });
     const mkTraceBG = (prevBuf, outBuf) => d.createBindGroup({
@@ -1541,6 +1853,11 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
         { binding: 7, resource: { buffer: this._bitSurfRadBuf } },
         { binding: 8, resource: { buffer: prevBuf } },
         { binding: 9, resource: { buffer: outBuf } },
+        { binding: 10, resource: { buffer: med.buffer } },
+        { binding: 11, resource: med.volFieldView },
+        { binding: 12, resource: med.sunTransView },
+        ...med.scatterViews.map((v, k) => ({ binding: 13 + k, resource: v })),
+        { binding: 19, resource: this.probeSampler },
       ],
     });
     this._bgGiTrace = [
@@ -2088,10 +2405,11 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     const raysPerSurfel = Math.max(4, Math.min(16, (opts.raysPerSurfel ?? this.raysPerSurfel) | 0));
     const frameIndex = (opts.frameIndex ?? this._frameCounter++) | 0;
     // Light is blended over about 1 / emaAlpha frames, which hides the noise of 8 rays a sample. When a wall
-    // opens the old light is dropped at once; when the sun, sky or bounce strength or the number of boxes changes it is blended out
+    // opens the old light is dropped at once; when the sun, sky or bounce strength or the number of boxes changes, or
+    // another kind of smoke is chosen (mediumId), it is blended out
     // quickly, so dragging a slider does not show raw noise. Both taper back over the following frames.
     // Moving boxes do not restart it.
-    const litBy = [...sunDir, ...sunColor, ...skyColor, ...skyBottom, bounceGain, this._nBoxes];
+    const litBy = [...sunDir, ...sunColor, ...skyColor, ...skyBottom, bounceGain, this._nBoxes, opts.mediumId ?? 0];
     const wallChanged = this._breaches.some((b, i) => b.some((v, k) => Math.abs(v - this._prevBreaches[i][k]) > 1e-4));
     const lightChanged = !!this._litBy && litBy.some((v, i) => Math.abs(v - this._litBy[i]) > 1e-4);
     this._litBy = litBy;
@@ -2187,6 +2505,15 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       pass.end();
     }
 
+    // Which of the fire's lights reaches where (needs this frame's boxes and openings)
+    if (this._hasMedium) {
+      const pass = commandEncoder.beginComputePass();
+      pass.setPipeline(this._pipeFireVis);
+      pass.setBindGroup(0, this._bgFireVis);
+      pass.dispatchWorkgroups(12, 6, 12);
+      pass.end();
+    }
+
     // Pass 2: csBitRelight + csBitRelightDyn (reads previous probeTex for multi-bounce feedback)
     if (this._nCacheSurfels > 0 || this._nBoxes > 0) {
       const pass = commandEncoder.beginComputePass();
@@ -2211,6 +2538,16 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       pass.setBindGroup(0, this._bgGiTrace[pp]);
       pass.dispatchWorkgroups(Math.ceil(this._nEvalSurfels / 4));
       pass.end();
+    }
+
+    // Light from surfaces and sky in open air, for next frame's smoke
+    if (this._hasMedium) {
+      const pass = commandEncoder.beginComputePass();
+      pass.setPipeline(this._pipeAir);
+      pass.setBindGroup(0, this._bgAir);
+      pass.dispatchWorkgroups(8, 4, 8);
+      pass.end();
+      commandEncoder.copyTextureToTexture({ texture: this._airNextTex }, { texture: this._airTex }, [32, 16, 192]);
     }
 
     // Pass 4: csProbeBake (writes probeTex)
@@ -2253,6 +2590,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       this._vram.surfelCacheBytes +
       this._vram.probeGridBytes +
       this._vram.evalAndAuxBytes +
+      (48 * 24 * 48 + 2 * 32 * 16 * 192) * 8 +
       256 + 144 * 16 + 48;
     return {
       bitOccupancyKB: +(this._vram.bitOccupancyBytes / 1024).toFixed(2),

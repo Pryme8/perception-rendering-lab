@@ -2338,3 +2338,26 @@ Three grids are still better on two courtyard views and one flight view, so four
 | Smoke, ms at 777 by 949: torch / clouds / volcanic / mist | 0.92 / 0.85 / 1.05 / 1.44 | 0.92 / 0.85 / 1.05 / 1.57 |
 
 The flicker measure is not the one of hand-off 73 and the figures cannot be compared. Repeating the ray directions every 4 to 16 frames cut slow wobble but biased the light two to four times more, and was dropped. Tried with one scene and one camera for flicker. The older cloud pages use the bordered mask but still have the old stepping, so thin tears are possible there; not checked.
+
+### Smoke, fire and scene light each other in the drop-in kit, 2026-12-27 (orchestrator, at the owner's request)
+
+`resonant/bit-kit/`, RTX 5080, 1280 by 800, one session, one run a row. Before, the fire lit only its own smoke, smoke ignored walls and boxes, and surfaces ignored smoke. Now: the scene's shadow map cuts shafts in the smoke; smoke dims the sun on surfaces; the light grid's rays are dimmed by smoke and pick up its scattered light; surfaces and sky seen from open air light the smoke; the fire is reduced on the GPU to four soft lights that light surfaces with shadows from the wall grid. Button "Smoke and Scene Linked", `?link=0`; slider "Sun and Sky".
+
+Fire light on 48 surface points per row, against 4,096 rays a point marched through the volume and the wall grid (light arriving directly from the flames only, not the glow of smoke lit by them):
+
+| Preset, two moments | Facing the fire: exact / ours | Floor: exact / ours | 4 m up, facing down: exact / ours | Correlation |
+|---|---|---|---|---|
+| Torch | 0.159 / 0.143, 0.139 / 0.125 | 0.036 / 0.027, 0.033 / 0.020 | 0.077 / 0.078, 0.065 / 0.064 | 0.93 to 0.995 |
+| Volcanic | 0.134 / 0.146, 0.076 / 0.086 | 0.041 / 0.036, 0.027 / 0.027 | 0.052 / 0.044, 0.027 / 0.023 | 0.81 to 0.97 |
+
+A first version dimmed each light as if it came from the middle of the flames and gave 0.6 of the torch and 0.1 of the volcanic light. The smoke's shadow on surfaces is within 0.004 to 0.009 of an exact march on average, 0.23 at worst.
+
+| Preset | Frame before the change, ms | Now, linked, ms |
+|---|---:|---:|
+| Torch / clouds / volcanic / mist | 1.38 / 1.31 / 1.51 / 2.23 | 1.84 / 1.57 / 2.03 / 2.62 |
+
+Memory 27.1 to 29.1 MB.
+
+- **Sky.** Smoke took about three times (pi) more skylight than surfaces did, which washed out the shafts. Both now read the same sky. The darkest 5% of the fog falls to 0.53 of its unshadowed brightness (0.64 before), 0.40 with a sun at 25 degrees and denser mist (0.56 before).
+- **Flicker with everything frozen, not linked / linked, of 255 levels:** volcanic 0.024 / 0.125, mist 0.017 / 0.021. The volcanic noise comes from few rays meeting the bright core. Capping a ray removes it but takes 24% to 52% of the bounced light there, so it is not used.
+- Not measured: the bounced light under smoke, and the shafts themselves, against a path tracer; other scenes; a second fire. The established parts (shadow-mapped shafts, point lights standing in for a flame) were not searched for prior art; no novelty is claimed.

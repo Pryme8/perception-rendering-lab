@@ -118,6 +118,8 @@ struct VolParams {
   u0: vec4u,    // width, height, presetId, faceGroup
   u1: vec4u,    // mipSrcW, mipSrcH, mipSrcD, flags (bit0=isFinalMs)
   invVP: mat4x4f,
+  sunVP: mat4x4f, // world -> the scene's sun shadow map
+  link: vec4f,    // x: 1 = scene shadow map bound, y: its depth bias, z: 1 = light from surfaces bound, w: 0
 };
 
 fn ign(px: u32, py: u32) -> f32 {
@@ -165,13 +167,14 @@ fn intersectBox(ro: vec3f, rd: vec3f, bmin: vec3f, bmax: vec3f) -> vec2f {
 
 fn skyEnvCol(rd: vec3f, sunDir: vec3f, skyCol: vec3f, sunCol: vec3f) -> vec3f {
   let up = clamp(rd.y, 0.0, 1.0);
-  let horizon = mix(skyCol * 1.35, vec3f(0.95, 0.90, 0.82), 0.42);
+  let day = min(dot(skyCol, vec3f(0.6, 1.2, 0.2)), 1.0); // haze and ground fade with a dark sky
+  let horizon = mix(skyCol * 1.35, vec3f(0.95, 0.90, 0.82) * day, 0.42);
   var col = mix(horizon, skyCol * 0.95, pow(up, 0.60));
   let cosS = max(0.0, dot(rd, sunDir));
   col += sunCol * (pow(cosS, 8.0) * 0.10 + pow(cosS, 42.0) * 0.16);
   if (rd.y < 0.0) {
     // Warm sunlit limestone courtyard ground bounce under clouds!
-    col = mix(horizon * 0.65, vec3f(0.42, 0.36, 0.28), clamp(-rd.y * 3.0, 0.0, 1.0));
+    col = mix(horizon * 0.65, vec3f(0.42, 0.36, 0.28) * day, clamp(-rd.y * 3.0, 0.0, 1.0));
   }
   return col;
 }
@@ -237,6 +240,20 @@ fn coarseBrickTest(bx: u32, by: u32, bz: u32, coarseBuf: ptr<storage, array<vec2
   let mask = (*coarseBuf)[cIdx];
   let word = select(mask.y, mask.x, (bitIdx < 32u));
   return ((word >> (bitIdx & 31u)) & 1u) != 0u;
+}
+`;
+
+// The scene's own sun shadow map, so walls and boxes cut shafts through the smoke.
+const wgslSceneSun = (tex, samp) => /* wgsl */`
+@group(0) @binding(${tex}) var sceneShadowTex: texture_depth_2d;
+@group(0) @binding(${samp}) var sceneShadowSamp: sampler_comparison;
+fn sceneSunVis(p: vec3f) -> f32 {
+  if (params.link.x < 0.5) { return 1.0; }
+  let h = params.sunVP * vec4f(p, 1.0);
+  let q = h.xyz / h.w;
+  let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || q.z <= 0.0 || q.z >= 1.0) { return 1.0; }
+  return textureSampleCompareLevel(sceneShadowTex, sceneShadowSamp, uv, q.z - params.link.y);
 }
 `;
 
@@ -608,7 +625,7 @@ const SHADER_VOL_SUN_TRANS = WGSL_VOL_COMMON + /* wgsl */`
 @group(0) @binding(2) var linSamp: sampler;
 @group(0) @binding(3) var<storage, read> brickMask: array<vec2u>;
 @group(0) @binding(5) var sunTransOut: texture_storage_3d<rgba16float, write>;
-
+${wgslSceneSun(6, 7)}
 fn marchSunTauBitmask(pStart: vec3f, sunDir: vec3f) -> f32 {
   let bMin = params.v7.xyz;
   let bMax = params.v8.xyz;
@@ -655,7 +672,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let p = params.v7.xyz + (vec3f(gid) + vec3f(0.5)) * mipCellSz;
   let tauSun = marchSunTauBitmask(p, params.v4.xyz);
   let tSun = exp(-tauSun);
-  textureStore(sunTransOut, vec3i(gid), vec4f(tSun, sqrt(tSun), 0.0, 1.0));
+  // r: sun reaching this cell through smoke and past walls (feeds scattering), g: sqrt of the smoke part alone
+  var vis = 0.0;
+  for (var k = 0u; k < 8u; k++) {
+    let o = vec3f(f32(k & 1u), f32((k >> 1u) & 1u), f32(k >> 2u)) * 0.5 - vec3f(0.25);
+    vis += sceneSunVis(p + o * mipCellSz);
+  }
+  textureStore(sunTransOut, vec3i(gid), vec4f(tSun * vis * 0.125, sqrt(tSun), 0.0, 1.0));
 }
 `;
 
@@ -786,6 +809,17 @@ const SHADER_VOL_MULTIBOUNCE = WGSL_VOL_COMMON + /* wgsl */`
 @group(0) @binding(11) var outFace0: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(12) var outFace1: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(13) var outFace2: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(14) var airTex: texture_3d<f32>; // from BitSurfelGI: light from surfaces and sky, 6 directions
+
+var<private> airFace: array<vec4f, 6>;
+
+// What a cone sees behind the smoke: with a scene connected, its lit surfaces and its sky; alone, this module's sky.
+fn envLight(dir: vec3f) -> vec3f {
+  if (params.link.z < 0.5) { return skyEnvCol(dir, params.v4.xyz, params.v6.xyz, params.v5.xyz); }
+  let w = dir * dir;
+  let a = airFace[select(1u, 0u, dir.x >= 0.0)] * w.x + airFace[select(3u, 2u, dir.y >= 0.0)] * w.y + airFace[select(5u, 4u, dir.z >= 0.0)] * w.z;
+  return a.rgb;
+}
 
 fn sampleFaceMip(faceIdx: u32, uvw: vec3f, mip: f32) -> vec4f {
   switch (faceIdx) {
@@ -849,7 +883,7 @@ fn traceDiagCone(cellOrigin: vec3f, uvwOrigin: vec3f, coneDir: vec3f) -> vec3f {
     }
   }
   if (trans > 0.015) {
-    let envCol = skyEnvCol(coneDir, params.v4.xyz, params.v6.xyz, params.v5.xyz);
+    let envCol = envLight(coneDir);
     accRad += trans * envCol;
   }
   return accRad;
@@ -886,7 +920,7 @@ fn traceAxisCone(cellOrigin: vec3f, uvwOrigin: vec3f, coneDir: vec3f, propFaceId
     }
   }
   if (trans > 0.01) {
-    let envCol = skyEnvCol(coneDir, params.v4.xyz, params.v6.xyz, params.v5.xyz);
+    let envCol = envLight(coneDir);
     accRad += trans * envCol;
   }
   return accRad;
@@ -907,6 +941,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   let cellOrigin = vec3f(gid) + vec3f(0.5);
   let uvwOrigin = cellOrigin / vec3f(64.0, 32.0, 64.0);
+
+  if (params.link.z > 0.5) {
+    let hz = 0.5 / 32.0;
+    let zc = clamp(uvwOrigin.z, hz, 1.0 - hz);
+    for (var f = 0u; f < 6u; f++) {
+      airFace[f] = textureSampleLevel(airTex, linSamp, vec3f(uvwOrigin.xy, (f32(f) + zc) / 6.0), 0.0);
+    }
+  }
 
   let inFromPX = traceAxisCone(cellOrigin, uvwOrigin, vec3f( 1.0,  0.0,  0.0), 1u);
   let inFromNX = traceAxisCone(cellOrigin, uvwOrigin, vec3f(-1.0,  0.0,  0.0), 0u);
@@ -1000,7 +1042,7 @@ const SHADER_VOL_COMPOSITE = WGSL_VOL_COMMON + /* wgsl */`
 @group(0) @binding(11) var sceneColorTex: texture_2d<f32>;
 @group(0) @binding(12) var sceneDepthTex: texture_depth_2d;
 @group(0) @binding(13) var outputColorTex: texture_storage_2d<rgba16float, write>;
-
+${wgslSceneSun(14, 15)}
 fn sampleDirMs(uvw: vec3f, propDir: vec3f) -> vec3f {
   let w = propDir * propDir;
   let cx = select(
@@ -1118,7 +1160,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
           let sigmaS = sigmaT * vf.g;
           // Mach-band-free sqrt(tSun) lookup
           let tSunSqrt = textureSampleLevel(sunTransTex, linSamp, uvw, 0.0).g;
-          let tSun = tSunSqrt * tSunSqrt;
+          let tSun = tSunSqrt * tSunSqrt * sceneSunVis(ps);
           let emitCol = select(vec3f(0.0), blackbodyRGB(vf.b) * emitPow, (emitPow > 1e-4));
 
           var msRad = vec3f(0.0);
@@ -1148,6 +1190,86 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     outCol = accRad + trans * vec3f(0.03, 0.04, 0.06);
   }
   textureStore(outputColorTex, pix, vec4f(outCol, 1.0 - trans));
+}
+`;
+
+// The fire as four soft lights, measured from the volume itself every frame.
+// Pass 6: emitted power and its centre for each 4x4x4 brick.
+const SHADER_FIRE_BRICKS = WGSL_VOL_COMMON + /* wgsl */`
+@group(0) @binding(0) var<uniform> params: VolParams;
+@group(0) @binding(1) var volFieldTex: texture_3d<f32>;
+@group(0) @binding(2) var linSamp: sampler;
+@group(0) @binding(3) var<storage, read> brickMask: array<vec2u>;
+@group(0) @binding(4) var<storage, read_write> brickFire: array<array<vec4f, 2>, 2048>;
+var<workgroup> wPow: array<vec3f, 64>;
+var<workgroup> wPos: array<vec4f, 64>;
+
+@compute @workgroup_size(4, 4, 4)
+fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) li: u32) {
+  let cellSz = (params.v8.xyz - params.v7.xyz) / vec3f(64.0, 32.0, 64.0);
+  var e = vec3f(0.0);
+  if (brickBitTest(vec3i(gid), &brickMask)) {
+    let vf = textureSampleLevel(volFieldTex, linSamp, (vec3f(gid) + vec3f(0.5)) / vec3f(64.0, 32.0, 64.0), 0.0);
+    if (vf.a > 1e-4) { e = blackbodyRGB(vf.b) * vf.a * (cellSz.x * cellSz.y * cellSz.z); }
+  }
+  let lum = dot(e, vec3f(0.299, 0.587, 0.114));
+  wPow[li] = e;
+  wPos[li] = vec4f((params.v7.xyz + (vec3f(gid) + vec3f(0.5)) * cellSz) * lum, lum);
+  workgroupBarrier();
+  if (li == 0u) {
+    var a = vec3f(0.0);
+    var b = vec4f(0.0);
+    for (var i = 0u; i < 64u; i++) { a += wPow[i]; b += wPos[i]; }
+    let id = wid.x + wid.y * 16u + wid.z * 128u;
+    brickFire[id][0] = vec4f(a, 0.0);
+    brickFire[id][1] = b;
+  }
+}
+`;
+
+// Pass 7: four lights stacked over the height of the fire. The split follows its mean height and spread,
+// so nothing jumps when the flames move.
+const SHADER_FIRE_LIGHTS = /* wgsl */`
+struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, pos: array<vec4f, 4>, rad: array<vec4f, 4> };
+@group(0) @binding(0) var<storage, read> brickFire: array<array<vec4f, 2>, 2048>;
+@group(0) @binding(1) var<storage, read_write> medium: Medium;
+
+@compute @workgroup_size(1)
+fn main() {
+  var w = 0.0; var m = 0.0; var v = 0.0;
+  for (var i = 0u; i < 2048u; i++) {
+    let b = brickFire[i][1];
+    if (b.w <= 0.0) { continue; }
+    let y = b.y / b.w;
+    w += b.w; m += b.w * y; v += b.w * y * y;
+  }
+  if (w <= 1e-5) {
+    for (var k = 0u; k < 4u; k++) { medium.pos[k] = vec4f(0.0, 0.0, 0.0, 1.0); medium.rad[k] = vec4f(0.0); }
+    return;
+  }
+  m /= w;
+  let sd = max(sqrt(max(v / w - m * m, 0.0)), 0.05);
+  var p: array<vec4f, 4>; var c: array<vec3f, 4>; var q: array<f32, 4>;
+  for (var i = 0u; i < 2048u; i++) {
+    let b = brickFire[i][1];
+    if (b.w <= 0.0) { continue; }
+    let x = b.xyz / b.w;
+    let s = clamp((x.y - m) / (0.9 * sd) + 1.5, 0.0, 2.9999);
+    let k = u32(s);
+    let f = s - f32(k);
+    for (var j = 0u; j < 2u; j++) {
+      let g = select(1.0 - f, f, j == 1u);
+      p[k + j] += vec4f(b.xyz, b.w) * g;
+      q[k + j] += dot(x, x) * b.w * g;
+      c[k + j] += brickFire[i][0].rgb * g;
+    }
+  }
+  for (var k = 0u; k < 4u; k++) {
+    let x = p[k].xyz / max(p[k].w, 1e-6);
+    let spread = max(q[k] / max(p[k].w, 1e-6) - dot(x, x), 0.0);
+    medium.pos[k] = vec4f(x, spread * 0.6667 + 0.12); // w: size of the light squared
+    medium.rad[k] = vec4f(c[k], 0.0);
+  }
 }
 `;
 
@@ -1201,7 +1323,7 @@ export class BitMipVolumetrics {
     //  9..10: multiBounce intermediate (fg 0, 1)
     //  11..12: multiBounce finalMs (fg 0, 1)
     //  13: composite
-    this._paramStride = 512; // 320 B struct padded to 512 B (>= minUniformBufferOffsetAlignment 256)
+    this._paramStride = 512; // 400 B struct padded to 512 B (>= minUniformBufferOffsetAlignment 256)
     this._numSlots = 14;
     const uBytes = this._paramStride * this._numSlots;
     this._paramBuf = d.createBuffer({
@@ -1270,6 +1392,20 @@ export class BitMipVolumetrics {
     }
     this._vram.pyramidBytes = pyrBytes;
 
+    // Links to the scene: the fire's lights and the volume's bounds, and stand-ins until a scene is connected
+    this._scene = { shadowMap: null, airView: null };
+    this._msSet = 0;
+    this._mediumBuf = d.createBuffer({ label: 'BitMipVolumetrics.medium', size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    this._brickFireBuf = d.createBuffer({ label: 'BitMipVolumetrics.brickFire', size: 2048 * 32, usage: GPUBufferUsage.STORAGE });
+    this._buffers.push(this._mediumBuf, this._brickFireBuf);
+    this._vram.uniformBytes = (this._vram.uniformBytes || 0) + 176 + 2048 * 32;
+    const noShadow = d.createTexture({ size: [1, 1], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+    const noAir = d.createTexture({ size: [1, 1, 1], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
+    this._textures.push(noShadow, noAir);
+    this._noShadowView = noShadow.createView();
+    this._noAirView = noAir.createView();
+    this._cmpSamp = d.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
+
     this._linSamp = d.createSampler({
       label: 'BitMipVolumetrics.linSamp',
       magFilter: 'linear',
@@ -1306,6 +1442,8 @@ export class BitMipVolumetrics {
       this._pipeMipBuild,
       this._pipeMultiBounce,
       this._pipeComposite,
+      this._pipeFireBricks,
+      this._pipeFireLights,
     ] = await Promise.all([
       mkPipe('BitMipVolumetrics.clear', SHADER_CLEAR_MASKS),
       mkPipe('BitMipVolumetrics.generate', SHADER_VOL_GENERATE),
@@ -1315,13 +1453,15 @@ export class BitMipVolumetrics {
       mkPipe('BitMipVolumetrics.mipBuild', SHADER_VOL_MIP_BUILD),
       mkPipe('BitMipVolumetrics.multiBounce', SHADER_VOL_MULTIBOUNCE),
       mkPipe('BitMipVolumetrics.composite', SHADER_VOL_COMPOSITE),
+      mkPipe('BitMipVolumetrics.fireBricks', SHADER_FIRE_BRICKS),
+      mkPipe('BitMipVolumetrics.fireLights', SHADER_FIRE_LIGHTS),
     ]);
 
     this._buildStaticBindGroups();
   }
 
   _paramBinding(slot) {
-    return { buffer: this._paramBuf, offset: slot * this._paramStride, size: 320 };
+    return { buffer: this._paramBuf, offset: slot * this._paramStride, size: 400 };
   }
 
   _buildStaticBindGroups() {
@@ -1358,6 +1498,25 @@ export class BitMipVolumetrics {
         { binding: 2, resource: this._linSamp },
         { binding: 3, resource: { buffer: this._dilatedMaskBuf } },
         { binding: 5, resource: this._sunTransView },
+        { binding: 6, resource: this._scene.shadowMap || this._noShadowView },
+        { binding: 7, resource: this._cmpSamp },
+      ],
+    });
+    this._bgFireBricks = d.createBindGroup({
+      layout: this._pipeFireBricks.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: this._paramBinding(0) },
+        { binding: 1, resource: this._volFieldView },
+        { binding: 2, resource: this._linSamp },
+        { binding: 3, resource: { buffer: this._brickMaskBuf } },
+        { binding: 4, resource: { buffer: this._brickFireBuf } },
+      ],
+    });
+    this._bgFireLights = d.createBindGroup({
+      layout: this._pipeFireLights.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this._brickFireBuf } },
+        { binding: 1, resource: { buffer: this._mediumBuf } },
       ],
     });
 
@@ -1415,6 +1574,7 @@ export class BitMipVolumetrics {
             { binding: 11, resource: this._radViewsMip[dstSet][fg * 3 + 0][0] },
             { binding: 12, resource: this._radViewsMip[dstSet][fg * 3 + 1][0] },
             { binding: 13, resource: this._radViewsMip[dstSet][fg * 3 + 2][0] },
+            { binding: 14, resource: this._scene.airView || this._noAirView },
           ],
         }))
       );
@@ -1465,6 +1625,8 @@ export class BitMipVolumetrics {
         { binding: 11, resource: scView },
         { binding: 12, resource: sdView },
         { binding: 13, resource: outView },
+        { binding: 14, resource: this._scene.shadowMap || this._noShadowView },
+        { binding: 15, resource: this._cmpSamp },
       ],
     });
     this._compositeBGCache = { msSet, sc: sceneColorTex, sd: sceneDepthTex, out: outputColorTex, bg };
@@ -1472,9 +1634,45 @@ export class BitMipVolumetrics {
   }
 
   /**
-   * Executes full volumetric pipeline and composites over sceneColorTex + sceneDepthTex onto outputColorTex.
+   * Whole pipeline in one call, for smoke that is lit on its own. To let smoke and scene light each other, call
+   * stepLighting() after the shadow map and before BitSurfelGI.step(), and composite() after the scene is drawn.
    */
   stepAndComposite(commandEncoder, opts) {
+    const i = opts.timestampStartIndex ?? 0;
+    this.stepLighting(commandEncoder, { ...opts, timestampStartIndex: i, timestampEndIndex: -1 });
+    this.composite(commandEncoder, { ...opts, timestampStartIndex: -1, timestampEndIndex: i + 1 });
+  }
+
+  /**
+   * Connects the scene. shadowMap: view of the sun's depth texture. airView: BitSurfelGI's `airView`.
+   */
+  connectScene({ shadowMap = null, airView = null } = {}) {
+    this._scene = { shadowMap, airView };
+    this._compositeBGCache = null;
+    this._buildStaticBindGroups();
+  }
+
+  /** What BitSurfelGI.connectMedium() and the surface shader need. */
+  getMedium() {
+    return {
+      buffer: this._mediumBuf,
+      volFieldView: this._volFieldView,
+      sunTransView: this._sunTransView,
+      scatterViews: this._radViewsFull[this.bounces % 2],
+      sampler: this._linSamp,
+    };
+  }
+
+  /** Call when no smoke is stepped this frame, so surfaces stop seeing the last one. */
+  clearMedium() {
+    this.device.queue.writeBuffer(this._mediumBuf, 12, new Float32Array([0]));
+  }
+
+  /**
+   * Smoke density, sun, scattering and the fire's lights. Takes the same options as stepAndComposite(), plus
+   * sunShadowMatrix (world to shadow-map clip space), sunShadowBias, surfaceLight and lightScene.
+   */
+  stepLighting(commandEncoder, opts) {
     const width = opts.width | 0;
     const height = opts.height | 0;
     const cam = opts.camera || {};
@@ -1501,6 +1699,10 @@ export class BitMipVolumetrics {
     const tsSet = opts.timestampQuerySet || null;
     const tsIdx = opts.timestampStartIndex ?? 0;
 
+    const sunVP = this._scene.shadowMap && opts.sunShadowMatrix ? opts.sunShadowMatrix : null;
+    const shadowBias = opts.sunShadowBias ?? 0.002;
+    const surfaceLight = !!this._scene.airView && opts.surfaceLight !== false;
+
     const span = [
       Math.max(this.boundsMax[0] - this.boundsMin[0], 1e-3),
       Math.max(this.boundsMax[1] - this.boundsMin[1], 1e-3),
@@ -1513,8 +1715,8 @@ export class BitMipVolumetrics {
     // Pack all 14 uniform slots in one upload
     const allBuf = new ArrayBuffer(this._paramStride * this._numSlots);
     const writeSlot = (slot, fg, mipW, mipH, mipD, flags) => {
-      const f = new Float32Array(allBuf, slot * this._paramStride, 80);
-      const u = new Uint32Array(allBuf, slot * this._paramStride, 80);
+      const f = new Float32Array(allBuf, slot * this._paramStride, 100);
+      const u = new Uint32Array(allBuf, slot * this._paramStride, 100);
       f[0] = camPos[0]; f[1] = camPos[1]; f[2] = camPos[2]; f[3] = time;
       f[4] = camFwd[0]; f[5] = camFwd[1]; f[6] = camFwd[2]; f[7] = tanHalfFov;
       f[8] = camRight[0]; f[9] = camRight[1]; f[10] = camRight[2]; f[11] = aspect;
@@ -1534,6 +1736,8 @@ export class BitMipVolumetrics {
       if (invVP) {
         for (let k = 0; k < 16; k++) f[64 + k] = invVP[k];
       }
+      if (sunVP) for (let k = 0; k < 16; k++) f[80 + k] = sunVP[k];
+      f[96] = sunVP ? 1 : 0; f[97] = shadowBias; f[98] = surfaceLight ? 1 : 0;
     };
 
     writeSlot(0, 0, 64, 32, 64, 0);
@@ -1551,9 +1755,15 @@ export class BitMipVolumetrics {
     writeSlot(12, 1, 64, 32, 64, 1);
     writeSlot(13, 0, 64, 32, 64, 0);
     this.device.queue.writeBuffer(this._paramBuf, 0, allBuf);
+    this.device.queue.writeBuffer(this._mediumBuf, 0, new Float32Array([
+      ...this.boundsMin, opts.lightScene === false ? 0 : 1,
+      1 / span[0], 1 / span[1], 1 / span[2], 0,
+      this.hgG, multiBounceOn ? 1 : 0, 0, 0,
+    ]));
 
     const passDescStart = tsSet ? { timestampWrites: { querySet: tsSet, beginningOfPassWriteIndex: tsIdx } } : {};
-    const passDescEnd = tsSet ? { timestampWrites: { querySet: tsSet, endOfPassWriteIndex: tsIdx + 1 } } : {};
+    const tsEnd = opts.timestampEndIndex ?? tsIdx + 1;
+    const passDescEnd = tsSet && tsEnd >= 0 ? { timestampWrites: { querySet: tsSet, endOfPassWriteIndex: tsEnd } } : {};
 
     // Pass 0: Clear masks -> Pass 1: Volume generate -> Pass 1b: Dilate mask -> Pass 2a: Sun transmittance
     {
@@ -1629,8 +1839,30 @@ export class BitMipVolumetrics {
       }
       msSet = curSet;
     }
+    this._msSet = msSet;
 
-    // Pass 5: Depth-aware primary raymarch + seamless composite onto outputColorTex
+    // Pass 6 and 7: the fire as lights for the scene
+    {
+      const pass = commandEncoder.beginComputePass(passDescEnd);
+      pass.setPipeline(this._pipeFireBricks);
+      pass.setBindGroup(0, this._bgFireBricks);
+      pass.dispatchWorkgroups(16, 8, 16);
+      pass.setPipeline(this._pipeFireLights);
+      pass.setBindGroup(0, this._bgFireLights);
+      pass.dispatchWorkgroups(1);
+      pass.end();
+    }
+  }
+
+  /** Draws the smoke lit by the last stepLighting() over sceneColorTex + sceneDepthTex into outputColorTex. */
+  composite(commandEncoder, opts) {
+    const width = opts.width | 0;
+    const height = opts.height | 0;
+    const msSet = this._msSet;
+    const tsSet = opts.timestampQuerySet || null;
+    const tsA = opts.timestampStartIndex ?? 0;
+    const tsB = opts.timestampEndIndex ?? tsA + 1;
+    const passDescEnd = tsSet ? { timestampWrites: { querySet: tsSet, ...(tsA >= 0 ? { beginningOfPassWriteIndex: tsA } : {}), endOfPassWriteIndex: tsB } } : {};
     {
       const bgComp = this._getCompositeBG(msSet, opts.sceneColorTex, opts.sceneDepthTex, opts.outputColorTex);
       const pass = commandEncoder.beginComputePass(passDescEnd);
