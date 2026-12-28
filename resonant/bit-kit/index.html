@@ -1,0 +1,1886 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<link rel="icon" href="data:," />
+<title>Bit-Kit — Drop-In BitSurfelGI & BitMipVolumetrics Artist Playground</title>
+<style>
+  :root {
+    --bg: #0c0e12;
+    --panel: rgba(15, 18, 25, 0.86);
+    --border: rgba(255, 255, 255, 0.12);
+    --text: #e9edf5;
+    --muted: #9aa5b8;
+    --accent: #f59e0b;
+    --accent2: #38bdf8;
+    --good: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+
+  #hud {
+    position: fixed; top: 12px; left: 12px; width: 316px; max-height: calc(100vh - 24px);
+    overflow-y: auto; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 13px; backdrop-filter: blur(10px);
+    font-size: 12px; line-height: 1.4; z-index: 10;
+  }
+  #hud.hidden { display: none; }
+  .title { font-size: 14px; font-weight: 700; letter-spacing: 0.02em; display: flex; justify-content: space-between; align-items: center; }
+  .badge { font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 4px; background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+  .sub { color: var(--muted); font-size: 11px; margin-top: 2px; margin-bottom: 10px; }
+  .sec { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--border); }
+  .sec-h { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 6px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  button, select {
+    background: rgba(255, 255, 255, 0.06); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 8px; font-size: 11px; cursor: pointer; transition: 120ms ease;
+  }
+  button:hover, select:hover { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.25); }
+  button.on { background: rgba(56, 189, 248, 0.22); border-color: rgba(56, 189, 248, 0.65); color: #e0f2fe; font-weight: 600; }
+  button.warm.on, button.warm:hover { background: rgba(245, 158, 11, 0.25); border-color: rgba(245, 158, 11, 0.7); color: #fef3c7; }
+  select { width: 100%; background: #141923; }
+  .slider-row { display: grid; grid-template-columns: 112px 1fr 38px; align-items: center; gap: 6px; margin-bottom: 5px; }
+  .slider-row label { color: var(--muted); font-size: 11px; }
+  .slider-row input[type=range] { width: 100%; accent-color: var(--accent); }
+  .slider-row span { text-align: right; font-variant-numeric: tabular-nums; font-size: 11px; }
+
+  #telemetry {
+    position: fixed; top: 12px; right: 12px; width: 274px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px; backdrop-filter: blur(10px);
+    font-size: 11px; font-variant-numeric: tabular-nums; z-index: 10;
+  }
+  #telemetry.hidden { display: none; }
+  .t-grid { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; }
+  .t-k { color: var(--muted); }
+  .t-v { font-weight: 600; text-align: right; }
+  .t-v.good { color: var(--good); }
+  .t-v.acc { color: var(--accent2); }
+  .t-v.warm { color: #fbbf24; }
+  .t-sep { grid-column: 1 / -1; border-top: 1px solid var(--border); margin: 4px 0; }
+
+  #splitLabel {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    background: rgba(12, 14, 18, 0.82); border: 1px solid var(--border);
+    border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 600;
+    pointer-events: none; display: none; z-index: 10;
+  }
+  #statusBanner {
+    position: fixed; bottom: 12px; right: 12px; background: rgba(15, 18, 25, 0.88);
+    border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px;
+    font-size: 11px; color: var(--muted); z-index: 10;
+  }
+  #statusBanner.hidden { display: none; }
+  #benchOut {
+    position: fixed; bottom: 12px; left: 12px; right: 12px; max-height: 45vh; overflow: auto;
+    background: rgba(8, 10, 14, 0.94); border: 1px solid #38bdf8; border-radius: 8px;
+    padding: 10px; font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+    color: #a7f3d0; display: none; z-index: 30; white-space: pre-wrap;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div class="title">
+    <span>Bit-Kit Drop-In Playground</span>
+    <span class="badge">Zero-Dep WebGPU</span>
+  </div>
+  <div class="sub">Standard triangle courtyard + drop-in <b>BitSurfelGI</b> &amp; <b>BitMipVolumetrics</b>. Drag to orbit, click wall to breach.</div>
+
+  <div class="sec">
+    <div class="sec-h">Drop-In Pass Toggles</div>
+    <div class="row">
+      <button id="btnGi" class="on">BitSurfelGI: ON</button>
+      <button id="btnVol" class="on">BitMipVol: ON</button>
+      <button id="btnMb" class="on">Vol Multi-Bounce: ON</button>
+    </div>
+    <div class="sec-h" style="margin-top:6px;">View / Before-After Compare</div>
+    <div class="row">
+      <button class="vm on" data-mode="0">Full Drop-In</button>
+      <button class="vm" data-mode="1">Direct Tris Only</button>
+      <button class="vm" data-mode="2">Split: Full | Direct</button>
+      <button class="vm" data-mode="3">GI Bounce Only</button>
+      <button class="vm" data-mode="4">Volumetric Only</button>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">Live Scene Editing (Zero BVH Rebuild)</div>
+    <div class="row">
+      <button id="btnBreach" class="warm">Blast Next Wall Breach (0/4)</button>
+      <button id="btnResetBreach">Reset Breaches</button>
+    </div>
+    <div class="row">
+      <button id="btnCrates" class="on">Dynamic Colored Crates: ON</button>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">Volumetric Preset &amp; Look Controls</div>
+    <div class="row">
+      <select id="selPreset">
+        <option value="torch_smoke_plume">Torch Smoke &amp; Fire Plume</option>
+        <option value="sunlit_clouds">Sunlit Cumulus Overhead</option>
+        <option value="volcanic_fire_ash">Volcanic Fire &amp; Ash</option>
+        <option value="courtyard_mist">Courtyard Mist</option>
+      </select>
+    </div>
+    <div class="slider-row">
+      <label>Sun Elevation</label>
+      <input id="slSunElev" type="range" min="15" max="78" step="1" value="40" />
+      <span id="valSunElev">40°</span>
+    </div>
+    <div class="slider-row">
+      <label>Cloud / Smoke Dens</label>
+      <input id="slDensity" type="range" min="0.2" max="2.0" step="0.05" value="1.05" />
+      <span id="valDensity">1.05</span>
+    </div>
+    <div class="slider-row">
+      <label>Fire Intensity</label>
+      <input id="slFire" type="range" min="0.0" max="2.2" step="0.05" value="1.15" />
+      <span id="valFire">1.15</span>
+    </div>
+    <div class="slider-row">
+      <label>GI Bounce Gain</label>
+      <input id="slGiGain" type="range" min="0.0" max="2.2" step="0.05" value="1.25" />
+      <span id="valGiGain">1.25</span>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">Camera Views</div>
+    <div class="row">
+      <button class="camBtn" data-cam="hero">Courtyard Hero</button>
+      <button class="camBtn" data-cam="breach">Cloister Breach</button>
+      <button class="camBtn" data-cam="clouds">Cumulus Sky</button>
+    </div>
+  </div>
+</div>
+
+<div id="telemetry">
+  <div class="sec-h" style="margin-bottom:5px;">Live GPU Telemetry</div>
+  <div class="t-grid" id="telGrid">
+    <span class="t-k">Resolution</span><span class="t-v" id="tRes">—</span>
+    <span class="t-k">Scene Triangles</span><span class="t-v" id="tTris">—</span>
+    <div class="t-sep"></div>
+    <span class="t-k">Tri Primary + Shadow</span><span class="t-v" id="tTriMs">—</span>
+    <span class="t-k">BitSurfelGI</span><span class="t-v acc" id="tGiMs">—</span>
+    <span class="t-k">BitMipVolumetrics</span><span class="t-v warm" id="tVolMs">—</span>
+    <span class="t-k">Total GPU Frame</span><span class="t-v good" id="tTotMs">—</span>
+    <div class="t-sep"></div>
+    <span class="t-k">GI Occupancy / Cache</span><span class="t-v acc" id="tGiMem">—</span>
+    <span class="t-k">GI Total VRAM</span><span class="t-v acc" id="tGiTot">—</span>
+    <span class="t-k">Vol Bitmask / Total</span><span class="t-v warm" id="tVolMem">—</span>
+    <span class="t-k">Active Breaches / Crates</span><span class="t-v" id="tDyn">—</span>
+  </div>
+</div>
+
+<div id="splitLabel">LEFT: Full Drop-In (BitSurfelGI + BitMipVolumetrics) &nbsp;|&nbsp; RIGHT: Direct Triangles Only</div>
+<div id="statusBanner">Initializing WebGPU…</div>
+<pre id="benchOut"></pre>
+
+<script type="module">
+import { BitSurfelGI } from './bit-surfel-gi.js';
+import { BitMipVolumetrics } from './bit-mip-volumetrics.js';
+
+const QS = new URLSearchParams(location.search);
+const IS_BENCH = QS.get('bench') === '1';
+const HIDE_UI = QS.get('hideui') === '1';
+
+const canvas = document.getElementById('c');
+const hud = document.getElementById('hud');
+const tel = document.getElementById('telemetry');
+const statusBanner = document.getElementById('statusBanner');
+const splitLabel = document.getElementById('splitLabel');
+const benchOut = document.getElementById('benchOut');
+
+if (HIDE_UI || IS_BENCH) {
+  hud.classList.add('hidden');
+  tel.classList.add('hidden');
+  statusBanner.classList.add('hidden');
+}
+
+// ============================================================================
+// 1. Minimal Math Helpers
+// ============================================================================
+const norm3 = (v) => {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+};
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross3 = (a, b) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+function mat4PerspectiveZO(fovY, aspect, near, far) {
+  const f = 1.0 / Math.tan(fovY * 0.5);
+  const nf = 1.0 / (near - far);
+  const m = new Float32Array(16);
+  m[0] = f / aspect;
+  m[5] = f;
+  m[10] = far * nf;
+  m[11] = -1;
+  m[14] = far * near * nf;
+  return m;
+}
+
+function mat4LookAt(eye, target, up) {
+  const z = norm3(sub3(eye, target)); // camera +Z points backward
+  const x = norm3(cross3(up, z));
+  const y = cross3(z, x);
+  const m = new Float32Array(16);
+  m[0] = x[0]; m[1] = y[0]; m[2] = z[0]; m[3] = 0;
+  m[4] = x[1]; m[5] = y[1]; m[6] = z[1]; m[7] = 0;
+  m[8] = x[2]; m[9] = y[2]; m[10] = z[2]; m[11] = 0;
+  m[12] = -dot3(x, eye);
+  m[13] = -dot3(y, eye);
+  m[14] = -dot3(z, eye);
+  m[15] = 1;
+  return { mat: m, right: x, up: y, forward: [-z[0], -z[1], -z[2]] };
+}
+
+function mat4Mul(a, b) {
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      out[c * 4 + r] =
+        a[0 * 4 + r] * b[c * 4 + 0] +
+        a[1 * 4 + r] * b[c * 4 + 1] +
+        a[2 * 4 + r] * b[c * 4 + 2] +
+        a[3 * 4 + r] * b[c * 4 + 3];
+    }
+  }
+  return out;
+}
+
+function mat4Invert(m) {
+  const out = new Float32Array(16);
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+  const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (Math.abs(det) < 1e-10) return out;
+  det = 1.0 / det;
+  out[0]  = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  out[1]  = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  out[2]  = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  out[3]  = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  out[4]  = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  out[5]  = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  out[6]  = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  out[7]  = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  out[8]  = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  out[9]  = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return out;
+}
+
+function eulerBasis(yaw, pitch, roll) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const cr = Math.cos(roll), sr = Math.sin(roll);
+  return [
+    [cy * cr + sy * sp * sr, cp * sr, -sy * cr + cy * sp * sr],
+    [-cy * sr + sy * sp * cr, cp * cr, sy * sr + cy * sp * cr],
+    [sy * cp, -sp, cy * cp],
+  ];
+}
+
+// ============================================================================
+// 2. Procedural Standard-Triangle Sunlit Ruin Courtyard Builder (~20k Tris)
+// ============================================================================
+const MAT_PALETTE = [
+  [0.64, 0.59, 0.50], // 0: Courtyard sandstone flagstones
+  [0.72, 0.67, 0.57], // 1: Dressed travertine columns, arches, cloister interior
+  [0.76, 0.25, 0.14], // 2: Mediterranean terracotta stucco wall (rich warm GI bounce!)
+  [0.18, 0.34, 0.16], // 3: Courtyard moss & lichen trim
+  [0.24, 0.20, 0.15], // 4: Weathered bronze brazier rim & capitals
+  [0.68, 0.54, 0.36], // 5: Ochre vault soffit & cornice
+  [0.14, 0.36, 0.62], // 6: Aegean cobalt fresco alcove panel
+];
+
+const CURATED_BREACHES = [
+  { center: [-11.0, 3.0,  0.4], radius: 2.35, label: 'West Cloister Sun Wall' },
+  { center: [ -0.2, 3.1, 11.0], radius: 2.40, label: 'North Cloister Arcade Wall' },
+  { center: [ -8.2, 5.9,  3.2], radius: 2.25, label: 'West Cloister Roof Skylight' },
+  { center: [-11.0, 2.9, -4.5], radius: 2.15, label: 'South-West Cloister Wall' },
+];
+
+function buildRuinCourtyardMesh() {
+  const positions = [];
+  const normals = [];
+  const colors = [];
+  const matIds = [];
+  const indices = [];
+
+  const pushVert = (px, py, pz, nx, ny, nz, matId) => {
+    const idx = positions.length / 3;
+    positions.push(px, py, pz);
+    normals.push(nx, ny, nz);
+    const c = MAT_PALETTE[matId] || MAT_PALETTE[1];
+    colors.push(c[0], c[1], c[2]);
+    matIds.push(matId);
+    return idx;
+  };
+
+  const addSubdivQuad = (p0, p1, p2, p3, n, matId, su, sv) => {
+    const base = positions.length / 3;
+    const e1 = sub3(p1, p0);
+    const e2 = sub3(p2, p0);
+    const flip = dot3(cross3(e1, e2), n) < 0;
+    for (let iv = 0; iv <= sv; iv++) {
+      const v = iv / sv;
+      for (let iu = 0; iu <= su; iu++) {
+        const u = iu / su;
+        const x = (1 - u) * (1 - v) * p0[0] + u * (1 - v) * p1[0] + u * v * p2[0] + (1 - u) * v * p3[0];
+        const y = (1 - u) * (1 - v) * p0[1] + u * (1 - v) * p1[1] + u * v * p2[1] + (1 - u) * v * p3[1];
+        const z = (1 - u) * (1 - v) * p0[2] + u * (1 - v) * p1[2] + u * v * p2[2] + (1 - u) * v * p3[2];
+        pushVert(x, y, z, n[0], n[1], n[2], matId);
+      }
+    }
+    const stride = su + 1;
+    for (let iv = 0; iv < sv; iv++) {
+      for (let iu = 0; iu < su; iu++) {
+        const a = base + iv * stride + iu;
+        const b = a + 1;
+        const c = a + stride + 1;
+        const d = a + stride;
+        if (flip) indices.push(a, c, b, a, d, c);
+        else indices.push(a, b, c, a, c, d);
+      }
+    }
+  };
+
+  const addBox = (x0, y0, z0, x1, y1, z1, matId, cellSize = 0.75) => {
+    const sx = Math.max(1, Math.min(24, Math.ceil((x1 - x0) / cellSize)));
+    const sy = Math.max(1, Math.min(18, Math.ceil((y1 - y0) / cellSize)));
+    const sz = Math.max(1, Math.min(24, Math.ceil((z1 - z0) / cellSize)));
+    // +Y
+    addSubdivQuad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0], matId, sx, sz);
+    // -Y
+    if (y0 > 0.02) addSubdivQuad([x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], [0, -1, 0], matId, sx, sz);
+    // +X
+    addSubdivQuad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], [1, 0, 0], matId, sz, sy);
+    // -X
+    addSubdivQuad([x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [-1, 0, 0], matId, sz, sy);
+    // +Z
+    addSubdivQuad([x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [0, 0, 1], matId, sx, sy);
+    // -Z
+    addSubdivQuad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [0, 0, -1], matId, sx, sy);
+  };
+
+  const addCylinder = (cx, y0, cz, rBot, rTop, h, segs, stacks, matId, fluted = false) => {
+    const base = positions.length / 3;
+    for (let j = 0; j <= stacks; j++) {
+      const t = j / stacks;
+      const y = y0 + t * h;
+      const rBase = rBot + (rTop - rBot) * t;
+      for (let i = 0; i <= segs; i++) {
+        const ang = (i / segs) * Math.PI * 2;
+        const flute = fluted ? (1.0 - 0.045 * Math.pow(Math.max(0, Math.sin(ang * 12)), 1.5)) : 1.0;
+        const r = rBase * flute;
+        const nx = Math.cos(ang), nz = Math.sin(ang);
+        pushVert(cx + nx * r, y, cz + nz * r, nx, 0, nz, matId);
+      }
+    }
+    const stride = segs + 1;
+    for (let j = 0; j < stacks; j++) {
+      for (let i = 0; i < segs; i++) {
+        const a = base + j * stride + i;
+        const b = a + 1;
+        const c = a + stride + 1;
+        const d = a + stride;
+        indices.push(a, d, c, a, c, b);
+      }
+    }
+    // Top cap
+    const topCenter = pushVert(cx, y0 + h, cz, 0, 1, 0, matId);
+    const ringStart = positions.length / 3;
+    for (let i = 0; i <= segs; i++) {
+      const ang = (i / segs) * Math.PI * 2;
+      pushVert(cx + Math.cos(ang) * rTop, y0 + h, cz + Math.sin(ang) * rTop, 0, 1, 0, matId);
+    }
+    for (let i = 0; i < segs; i++) {
+      indices.push(topCenter, ringStart + i + 1, ringStart + i);
+    }
+  };
+
+  // Semicircular masonry arch spanning between two columns along either Z or X
+  const addArch = (cx, ySpring, cz, spanAxis, radius, thickness, depth, segs, matId) => {
+    const rIn = radius;
+    const rOut = radius + thickness;
+    const halfD = depth * 0.5;
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI;
+      const a1 = ((i + 1) / segs) * Math.PI;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0);
+      const c1 = Math.cos(a1), s1 = Math.sin(a1);
+      const pt = (r, ca, sa, dOff) => spanAxis === 'z'
+        ? [cx + dOff, ySpring + sa * r, cz + ca * r]
+        : [cx + ca * r, ySpring + sa * r, cz + dOff];
+      const p0iF = pt(rIn, c0, s0, halfD), p1iF = pt(rIn, c1, s1, halfD);
+      const p0oF = pt(rOut, c0, s0, halfD), p1oF = pt(rOut, c1, s1, halfD);
+      const p0iB = pt(rIn, c0, s0, -halfD), p1iB = pt(rIn, c1, s1, -halfD);
+      const p0oB = pt(rOut, c0, s0, -halfD), p1oB = pt(rOut, c1, s1, -halfD);
+
+      const nF = spanAxis === 'z' ? [1, 0, 0] : [0, 0, 1];
+      const nB = spanAxis === 'z' ? [-1, 0, 0] : [0, 0, -1];
+      const midA = 0.5 * (a0 + a1);
+      const nIn = spanAxis === 'z' ? [0, -Math.sin(midA), -Math.cos(midA)] : [-Math.cos(midA), -Math.sin(midA), 0];
+      const nOut = [-nIn[0], -nIn[1], -nIn[2]];
+
+      addSubdivQuad(p0iF, p1iF, p1oF, p0oF, nF, matId, 1, 1);
+      addSubdivQuad(p1iB, p0iB, p0oB, p1oB, nB, matId, 1, 1);
+      addSubdivQuad(p0iB, p1iB, p1iF, p0iF, nIn, matId, 1, 1);
+      addSubdivQuad(p0oF, p1oF, p1oB, p0oB, nOut, matId, 1, 1);
+    }
+  };
+
+  // --- A. Courtyard Flagstone Floor (-12..12) ---
+  addSubdivQuad([-12, 0, -12], [12, 0, -12], [12, 0, 12], [-12, 0, 12], [0, 1, 0], 0, 32, 32);
+
+  // Raised Cloister Walkways (West & North)
+  addBox(-11.4, 0.0, -9.2, -5.2, 0.25, 11.4, 1, 1.0);
+  addBox(-5.2, 0.0,  5.2, 10.6, 0.25, 11.4, 1, 1.0);
+  // Mossy stone plinth border along cloister edge
+  addBox(-5.35, 0.25, -8.8, -5.15, 0.42, 5.2, 3, 1.2);
+  addBox(-5.15, 0.25,  5.15, 10.2, 0.42, 5.35, 3, 1.2);
+
+  // --- B. Central Carved Stone Fire Brazier Plinth (at 0, 0, 0) ---
+  addCylinder(0, 0.0, 0, 2.25, 2.05, 0.26, 24, 1, 1);
+  addCylinder(0, 0.26, 0, 1.65, 1.48, 0.34, 24, 2, 1);
+  addCylinder(0, 0.60, 0, 1.32, 1.42, 0.38, 24, 2, 4); // Bronze fire bowl
+  addCylinder(0, 0.96, 0, 1.08, 1.02, 0.06, 20, 1, 2); // Ember grate bed
+
+  // --- C. West Cloister Perimeter Wall (breachable! High tessellation for crisp breach edges) ---
+  addBox(-11.4, 0.25, -9.2, -10.6, 6.2, 11.4, 1, 0.55);
+  // Warm terracotta fresco dado panels inside West Cloister wall (bright warm bounce!)
+  addBox(-10.6, 0.25, -8.4, -10.42, 3.8, 10.2, 2, 0.75);
+  // West Cloister Roof Slab (casts deep shadow into West Cloister; Breach 2 opens skylight!)
+  addBox(-11.5, 5.65, -9.2, -5.0, 6.35, 11.5, 5, 0.65);
+
+  // --- D. North Cloister Perimeter Wall & Roof (Breach 1 on North wall!) ---
+  addBox(-10.6, 0.25, 10.6, 10.6, 6.2, 11.4, 1, 0.55);
+  // Aegean cobalt fresco accent alcove panel inside North wall
+  addBox(-4.2, 0.45, 10.42, 4.2, 4.2, 10.6, 6, 0.85);
+  // North Cloister Roof Slab
+  addBox(-5.0, 5.65, 5.0, 10.7, 6.35, 11.5, 5, 0.75);
+
+  // --- E. West Colonnade (6 Fluted Columns + Capitals + 5 Arches + Spandrel Entablature) ---
+  const westColZ = [-8.2, -5.4, -2.6, 0.2, 3.0, 5.8];
+  for (let i = 0; i < westColZ.length; i++) {
+    const cz = westColZ[i];
+    addBox(-6.02, 0.25, cz - 0.42, -5.18, 0.55, cz + 0.42, 1, 0.5);
+    addCylinder(-5.6, 0.55, cz, 0.30, 0.26, 3.55, 24, 6, 1, true);
+    addBox(-6.02, 4.10, cz - 0.42, -5.18, 4.42, cz + 0.42, 4, 0.5);
+    if (i < westColZ.length - 1) {
+      const midZ = 0.5 * (cz + westColZ[i + 1]);
+      addArch(-5.6, 4.35, midZ, 'z', 1.12, 0.36, 0.64, 14, 1);
+    }
+  }
+  // West Upper Entablature & Ruined Parapet Merlons
+  addBox(-5.98, 5.35, -8.8, -5.22, 5.85, 6.3, 1, 0.9);
+  for (let z = -8.0; z <= 5.0; z += 2.6) {
+    addBox(-5.95, 6.35, z - 0.45, -5.25, 6.85 + (Math.abs(z) % 0.6), z + 0.45, 1, 0.5);
+  }
+
+  // --- F. North Colonnade (5 Fluted Columns + Capitals + 4 Arches) ---
+  const northColX = [-2.6, 0.4, 3.4, 6.4, 9.4];
+  for (let i = 0; i < northColX.length; i++) {
+    const cx = northColX[i];
+    addBox(cx - 0.42, 0.25, 5.18, cx + 0.42, 0.55, 6.02, 1, 0.5);
+    addCylinder(cx, 0.55, 5.6, 0.30, 0.26, 3.55, 24, 6, 1, true);
+    addBox(cx - 0.42, 4.10, 5.18, cx + 0.42, 4.42, 6.02, 4, 0.5);
+    if (i < northColX.length - 1) {
+      const midX = 0.5 * (cx + northColX[i + 1]);
+      addArch(midX, 4.35, 5.6, 'x', 1.22, 0.36, 0.64, 14, 1);
+    }
+  }
+  // Connect corner arch from (-5.6, 5.6) to (-2.6, 5.6)
+  addArch(-4.1, 4.35, 5.6, 'x', 1.22, 0.36, 0.64, 14, 1);
+  addBox(-5.4, 5.35, 5.22, 10.2, 5.85, 5.98, 1, 0.9);
+
+  // --- G. Sunlit East Terracotta Ruin Wall (faces the West sun -> glows warm orange & bounces GI into courtyard!) ---
+  addBox(9.8, 0.0, -3.5, 10.6, 4.4, 5.4, 2, 0.7);
+  addBox(9.65, 0.0, -3.8, 10.75, 0.55, 5.6, 1, 0.9);
+  addBox(9.75, 4.4, -1.8, 10.65, 5.3, 4.8, 1, 0.7); // Broken upper stone course
+  // Sunlit moss-topped stone garden benches
+  addBox(-3.6, 0.0, -4.6, -2.5, 0.62, -1.6, 1, 0.6);
+  addBox( 2.8, 0.0,  2.4,  5.6, 0.62,  3.4, 1, 0.6);
+  addBox( 7.6, 0.0, -2.6,  9.6, 0.75, -1.4, 3, 0.6);
+
+  // Fallen broken fluted column drum on the courtyard floor
+  addCylinder(4.6, 0.0, -5.2, 0.42, 0.42, 1.35, 18, 2, 1, true);
+  addBox(-7.8, 0.25, -2.0, -6.9, 1.15, -1.1, 1, 0.45); // Stone altar inside west cloister (shows breach light!)
+
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    colors: new Float32Array(colors),
+    matIds: new Float32Array(matIds),
+    indices: new Uint32Array(indices),
+    nVerts: positions.length / 3,
+    nTris: indices.length / 3,
+  };
+}
+
+// ============================================================================
+// 3. Dynamic Colored Crates (6 Vivid Boxes -> Triangles + BitSurfelGI OBBs)
+// ============================================================================
+const CRATE_SPECS = [
+  { basePos: [-3.4, 1.15,  2.6], halfExt: [0.68, 0.68, 0.68], color: [0.98, 0.32, 0.04], emit: [0.22, 0.05, 0.0], speed: 0.75, phase: 0.0 }, // Vivid Tangerine
+  { basePos: [ 2.2, 1.25,  3.8], halfExt: [0.64, 0.72, 0.64], color: [0.04, 0.86, 0.96], emit: [0.0, 0.16, 0.22], speed: -0.68, phase: 1.2 }, // Electric Cyan
+  { basePos: [-3.2, 1.30, -2.2], halfExt: [0.62, 0.62, 0.62], color: [0.98, 0.76, 0.06], emit: [0.18, 0.12, 0.0], speed: 0.82, phase: 2.3 }, // Sunburst Gold
+  { basePos: [ 4.2, 1.10,  1.2], halfExt: [0.58, 0.66, 0.58], color: [0.96, 0.12, 0.24], emit: [0.18, 0.02, 0.04], speed: -0.60, phase: 3.1 }, // Crimson
+  { basePos: [-7.6, 1.35,  1.6], halfExt: [0.56, 0.56, 0.56], color: [0.08, 0.92, 0.36], emit: [0.02, 0.18, 0.06], speed: 0.72, phase: 4.0 }, // Emerald inside cloister
+  { basePos: [ 0.4, 1.20,  7.4], halfExt: [0.62, 0.58, 0.62], color: [0.16, 0.42, 0.98], emit: [0.02, 0.08, 0.22], speed: -0.65, phase: 5.1 }, // Cobalt in north cloister
+];
+
+function computeDynamicCrates(t, enabled) {
+  if (!enabled) return [];
+  return CRATE_SPECS.map((sp, i) => {
+    const cx = sp.basePos[0] + Math.sin(t * 0.55 + sp.phase) * 0.48;
+    const cy = sp.basePos[1] + Math.sin(t * 1.15 + sp.phase) * 0.24;
+    const cz = sp.basePos[2] + Math.cos(t * 0.50 + sp.phase) * 0.42;
+    const yaw = t * sp.speed + sp.phase;
+    const pitch = 0.25 * Math.sin(t * 0.85 + i);
+    const roll = 0.20 * Math.cos(t * 0.75 + i);
+    const axes = eulerBasis(yaw, pitch, roll);
+    return {
+      center: [cx, cy, cz],
+      halfExtents: sp.halfExt,
+      axes,
+      color: sp.color,
+      emissive: sp.emit,
+    };
+  });
+}
+
+// Build dynamic crate VBO (6 boxes * 12 tris * 3 verts * 10 floats = 2160 floats)
+const DYN_CRATE_MAX_VERTS = CRATE_SPECS.length * 36;
+const dynCrateVboData = new Float32Array(DYN_CRATE_MAX_VERTS * 10);
+
+function updateDynamicCrateVbo(crates) {
+  let vo = 0;
+  const emitQuad = (p0, p1, p2, p3, n, col) => {
+    const pushV = (p) => {
+      dynCrateVboData[vo++] = p[0]; dynCrateVboData[vo++] = p[1]; dynCrateVboData[vo++] = p[2];
+      dynCrateVboData[vo++] = n[0]; dynCrateVboData[vo++] = n[1]; dynCrateVboData[vo++] = n[2];
+      dynCrateVboData[vo++] = col[0]; dynCrateVboData[vo++] = col[1]; dynCrateVboData[vo++] = col[2];
+      dynCrateVboData[vo++] = -1.0; // negative matId = dynamic crate (never breached!)
+    };
+    const flip = dot3(cross3(sub3(p1, p0), sub3(p2, p0)), n) < 0;
+    if (flip) {
+      pushV(p0); pushV(p2); pushV(p1);
+      pushV(p0); pushV(p3); pushV(p2);
+    } else {
+      pushV(p0); pushV(p1); pushV(p2);
+      pushV(p0); pushV(p2); pushV(p3);
+    }
+  };
+  for (const b of crates) {
+    const [cx, cy, cz] = b.center;
+    const [hx, hy, hz] = b.halfExtents;
+    const [ax, ay, az] = b.axes;
+    const pt = (sx, sy, sz) => [
+      cx + ax[0] * sx * hx + ay[0] * sy * hy + az[0] * sz * hz,
+      cy + ax[1] * sx * hx + ay[1] * sy * hy + az[1] * sz * hz,
+      cz + ax[2] * sx * hx + ay[2] * sy * hy + az[2] * sz * hz,
+    ];
+    const c = b.color;
+    emitQuad(pt(1,-1,-1), pt(1,-1,1), pt(1,1,1), pt(1,1,-1), ax, c);
+    emitQuad(pt(-1,-1,1), pt(-1,-1,-1), pt(-1,1,-1), pt(-1,1,1), [-ax[0],-ax[1],-ax[2]], c);
+    emitQuad(pt(-1,1,-1), pt(1,1,-1), pt(1,1,1), pt(-1,1,1), ay, c);
+    emitQuad(pt(-1,-1,1), pt(1,-1,1), pt(1,-1,-1), pt(-1,-1,-1), [-ay[0],-ay[1],-ay[2]], c);
+    emitQuad(pt(1,-1,1), pt(-1,-1,1), pt(-1,1,1), pt(1,1,1), az, c);
+    emitQuad(pt(-1,-1,-1), pt(1,-1,-1), pt(1,1,-1), pt(-1,1,-1), [-az[0],-az[1],-az[2]], c);
+  }
+  return crates.length * 36;
+}
+
+// ============================================================================
+// 4. Standard Triangle Shaders (Shadow Map + PBR Forward + Drop-In BitSurfelGI + Display)
+// ============================================================================
+const SHADER_SHADOW = /* wgsl */`
+struct SceneU {
+  vp: mat4x4f,
+  lightVP: mat4x4f,
+  camPos: vec4f,
+  sunDir_elev: vec4f,
+  sunCol_giOn: vec4f,
+  skyCol_mode: vec4f,
+  split_time: vec4f,
+  breachCount_pad: vec4f,
+  breaches: array<vec4f, 8>,
+};
+@group(0) @binding(0) var<uniform> sc: SceneU;
+
+struct VIn {
+  @location(0) p: vec3f,
+  @location(1) n: vec3f,
+  @location(2) col_mat: vec4f,
+};
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) wp: vec3f,
+  @location(1) matId: f32,
+};
+
+@vertex fn vsMain(v: VIn) -> VOut {
+  var o: VOut;
+  o.pos = sc.lightVP * vec4f(v.p, 1.0);
+  o.wp = v.p;
+  o.matId = v.col_mat.w;
+  return o;
+}
+
+@fragment fn fsMain(f: VOut) {
+  if (f.matId >= 0.0) {
+    let nb = u32(sc.breachCount_pad.x + 0.5);
+    for (var i = 0u; i < 8u; i++) {
+      if (i >= nb) { break; }
+      let b = sc.breaches[i];
+      let d = f.wp - b.xyz;
+      let jag = 0.24 * sin(f.wp.x * 2.9 + f.wp.y * 3.7) * cos(f.wp.z * 2.5 - f.wp.y * 2.1);
+      let rr = max(0.0, b.w + jag);
+      if (b.w > 0.0 && dot(d, d) < rr * rr) { discard; }
+    }
+  }
+}
+`;
+
+const SHADER_TRI_FORWARD = /* wgsl */`
+struct SceneU {
+  vp: mat4x4f,
+  lightVP: mat4x4f,
+  camPos: vec4f,
+  sunDir_elev: vec4f,
+  sunCol_giOn: vec4f,
+  skyCol_mode: vec4f,
+  split_time: vec4f,
+  breachCount_pad: vec4f,
+  breaches: array<vec4f, 8>,
+};
+@group(0) @binding(0) var<uniform> sc: SceneU;
+@group(0) @binding(1) var shadowTex: texture_depth_2d;
+@group(0) @binding(2) var shadowSamp: sampler_comparison;
+
+// ---- Drop-In BitSurfelGI WGSL Snippet (15 lines, @group(1) @binding(0..2)) ----
+${BitSurfelGI.WGSL_SAMPLE_SNIPPET}
+
+struct VIn {
+  @location(0) p: vec3f,
+  @location(1) n: vec3f,
+  @location(2) col_mat: vec4f,
+};
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) wp: vec3f,
+  @location(1) wn: vec3f,
+  @location(2) col_mat: vec4f,
+};
+
+fn hash3(pIn: vec3f) -> f32 {
+  var p = fract(pIn * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+fn procNoise(p: vec3f) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = mix(hash3(i), hash3(i + vec3f(1,0,0)), u.x);
+  let b = mix(hash3(i + vec3f(0,1,0)), hash3(i + vec3f(1,1,0)), u.x);
+  let c = mix(hash3(i + vec3f(0,0,1)), hash3(i + vec3f(1,0,1)), u.x);
+  let d = mix(hash3(i + vec3f(0,1,1)), hash3(i + vec3f(1,1,1)), u.x);
+  return mix(mix(a, b, u.y), mix(c, d, u.y), u.z);
+}
+
+fn sampleShadowPcf(wp: vec3f, n: vec3f) -> f32 {
+  let lp = sc.lightVP * vec4f(wp + n * 0.05, 1.0);
+  let ndc = lp.xyz / lp.w;
+  let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  let z = ndc.z;
+  if (uv.x < 0.01 || uv.x > 0.99 || uv.y < 0.01 || uv.y > 0.99 || z <= 0.0 || z >= 1.0) {
+    return 1.0;
+  }
+  let texel = 1.0 / 2048.0;
+  var acc = 0.0;
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      acc += textureSampleCompareLevel(
+        shadowTex, shadowSamp,
+        uv + vec2f(f32(dx), f32(dy)) * texel * 1.4,
+        clamp(z - 0.0018, 0.0, 1.0)
+      );
+    }
+  }
+  return acc * (1.0 / 9.0);
+}
+
+@vertex fn vsMain(v: VIn) -> VOut {
+  var o: VOut;
+  o.pos = sc.vp * vec4f(v.p, 1.0);
+  o.wp = v.p;
+  o.wn = v.n;
+  o.col_mat = v.col_mat;
+  return o;
+}
+
+@fragment fn fsMain(f: VOut) -> @location(0) vec4f {
+  let matId = f.col_mat.w;
+  if (matId >= 0.0) {
+    let nb = u32(sc.breachCount_pad.x + 0.5);
+    for (var i = 0u; i < 8u; i++) {
+      if (i >= nb) { break; }
+      let b = sc.breaches[i];
+      let d = f.wp - b.xyz;
+      let jag = 0.24 * sin(f.wp.x * 2.9 + f.wp.y * 3.7) * cos(f.wp.z * 2.5 - f.wp.y * 2.1);
+      let rr = max(0.0, b.w + jag);
+      if (b.w > 0.0 && dot(d, d) < rr * rr) { discard; }
+    }
+  }
+
+  let n = normalize(f.wn);
+  let vDir = normalize(sc.camPos.xyz - f.wp);
+  let sunDir = sc.sunDir_elev.xyz;
+  var alb = f.col_mat.rgb;
+  var rough = 0.78;
+  var emit = vec3f(0.0);
+
+  // Subtle procedural stone/terracotta/moss variation
+  let n1 = procNoise(f.wp * 2.2);
+  let n2 = procNoise(f.wp * 7.5);
+  if (matId < 0.0) {
+    // Dynamic colored crate
+    rough = 0.34;
+    let edge = min(min(fract(f.wp.x * 1.2), 1.0 - fract(f.wp.x * 1.2)), min(fract(f.wp.y * 1.2), 1.0 - fract(f.wp.y * 1.2)));
+    alb *= (0.90 + 0.14 * n1) * (0.92 + 0.08 * smoothstep(0.0, 0.06, edge));
+    emit = alb * 0.14;
+  } else if (matId < 0.5) {
+    // Flagstone courtyard floor
+    let gx = abs(fract(f.wp.x * 0.65) - 0.5);
+    let gz = abs(fract(f.wp.z * 0.65) - 0.5);
+    let grout = smoothstep(0.45, 0.49, max(gx, gz));
+    let stoneVar = 0.86 + 0.24 * n1 + 0.08 * n2;
+    alb = mix(alb * stoneVar, vec3f(0.18, 0.21, 0.14), grout * 0.55);
+    rough = mix(0.72, 0.92, grout);
+  } else if (matId > 1.5 && matId < 2.5) {
+    // Terracotta stucco
+    alb *= (0.88 + 0.22 * n1);
+    rough = 0.82;
+    // Brazier ember glow at center
+    if (length(f.wp.xz) < 1.15 && f.wp.y > 0.85 && f.wp.y < 1.15) {
+      let pulse = 0.8 + 0.25 * sin(sc.split_time.y * 4.2 + n2 * 6.0);
+      emit = vec3f(2.4, 0.65, 0.08) * pulse * (0.5 + 0.5 * n2);
+    }
+  } else if (matId > 3.5 && matId < 4.5) {
+    // Weathered bronze
+    alb *= (0.85 + 0.25 * n2);
+    rough = 0.36;
+  } else {
+    // Travertine stone blocks / fresco
+    let blockY = smoothstep(0.46, 0.50, abs(fract(f.wp.y * 1.4) - 0.5));
+    let blockX = smoothstep(0.47, 0.50, abs(fract((f.wp.x + f.wp.z) * 0.7) - 0.5));
+    let seam = max(blockY, blockX * 0.6);
+    alb = mix(alb * (0.88 + 0.20 * n1 + 0.06 * n2), alb * 0.55, seam * 0.45);
+    rough = 0.78;
+  }
+
+  let sh = sampleShadowPcf(f.wp, n);
+  let ndl = max(dot(n, sunDir), 0.0);
+  let hVec = normalize(sunDir + vDir);
+  let ndh = max(dot(n, hVec), 0.0);
+  let specPow = mix(96.0, 10.0, rough);
+  let spec = pow(ndh, specPow) * mix(0.32, 0.04, rough);
+
+  let direct = (alb * (1.0 / 3.14159265) + vec3f(spec)) * sc.sunCol_giOn.rgb * (ndl * sh);
+
+  let viewMode = u32(sc.skyCol_mode.w + 0.5);
+  let splitPx = sc.split_time.x * sc.split_time.z;
+  let rightSideSplit = (viewMode == 2u) && (f.pos.x >= splitPx);
+  let useGi = (sc.sunCol_giOn.w > 0.5) && (viewMode != 1u) && !rightSideSplit;
+
+  // --- Drop-in BitSurfelGI evaluation (O(1) 3-tap trilinear lookup!) ---
+  var giIrr = vec3f(0.0);
+  if (useGi) {
+    giIrr = sampleBitSurfelGI(f.wp, n);
+  } else {
+    // Minimal dark un-bounced baseline ambient when GI is OFF so shadowed cloister is legible
+    giIrr = mix(vec3f(0.03, 0.035, 0.045), sc.skyCol_mode.rgb * 0.14, n.y * 0.5 + 0.5);
+  }
+
+  let giContrib = alb * (1.0 / 3.14159265) * giIrr;
+  if (viewMode == 3u) {
+    // GI Bounce Only inspection mode
+    return vec4f(giIrr * (1.0 / 3.14159265), 1.0);
+  }
+
+  let col = direct + giContrib + emit;
+  return vec4f(col, 1.0);
+}
+`;
+
+const SHADER_SKY_BG = /* wgsl */`
+struct SceneU {
+  vp: mat4x4f,
+  lightVP: mat4x4f,
+  camPos: vec4f,
+  sunDir_elev: vec4f,
+  sunCol_giOn: vec4f,
+  skyCol_mode: vec4f,
+  split_time: vec4f,
+  breachCount_pad: vec4f,
+  breaches: array<vec4f, 8>,
+};
+struct SkyCamU {
+  camFwd: vec4f,
+  camRight: vec4f,
+  camUp: vec4f,
+};
+@group(0) @binding(0) var<uniform> sc: SceneU;
+@group(0) @binding(1) var<uniform> cam: SkyCamU;
+
+struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+
+@vertex fn vsMain(@builtin(vertex_index) vid: u32) -> VOut {
+  var pts = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  var o: VOut;
+  let p = pts[vid];
+  o.pos = vec4f(p, 0.99999, 1.0);
+  o.uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+  return o;
+}
+
+@fragment fn fsMain(f: VOut) -> @location(0) vec4f {
+  let viewMode = u32(sc.skyCol_mode.w + 0.5);
+  if (viewMode == 3u) { return vec4f(0.02, 0.025, 0.035, 1.0); }
+  let ndc = vec2f(f.uv.x * 2.0 - 1.0, 1.0 - f.uv.y * 2.0);
+  let rd = normalize(cam.camFwd.xyz + cam.camRight.xyz * (ndc.x * cam.camRight.w * cam.camFwd.w) + cam.camUp.xyz * (ndc.y * cam.camFwd.w));
+  let up = clamp(rd.y, 0.0, 1.0);
+  let zenith = sc.skyCol_mode.rgb * 0.72;
+  let horizon = vec3f(0.76, 0.80, 0.86);
+  var col = mix(horizon, zenith, pow(up, 0.62));
+  let cosS = max(dot(rd, sc.sunDir_elev.xyz), 0.0);
+  col += sc.sunCol_giOn.rgb * (pow(cosS, 14.0) * 0.14 + pow(cosS, 180.0) * 1.4);
+  if (rd.y < 0.0) {
+    col = mix(horizon * 0.45, vec3f(0.14, 0.12, 0.10), clamp(-rd.y * 4.5, 0.0, 1.0));
+  }
+  return vec4f(col, 1.0);
+}
+`;
+
+const SHADER_DISPLAY = /* wgsl */`
+struct DispU {
+  splitX: f32,
+  viewMode: f32,
+  volEnabled: f32,
+  exposure: f32,
+};
+@group(0) @binding(0) var<uniform> du: DispU;
+@group(0) @binding(1) var sceneTex: texture_2d<f32>;
+@group(0) @binding(2) var compTex: texture_2d<f32>;
+@group(0) @binding(3) var linSamp: sampler;
+
+struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+
+@vertex fn vsMain(@builtin(vertex_index) vid: u32) -> VOut {
+  var pts = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  var o: VOut;
+  let p = pts[vid];
+  o.pos = vec4f(p, 0.0, 1.0);
+  o.uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+  return o;
+}
+
+fn acesTonemap(xIn: vec3f) -> vec3f {
+  let v = max(vec3f(0.0), xIn);
+  return clamp((v * (2.51 * v + vec3f(0.03))) / (v * (2.43 * v + vec3f(0.59)) + vec3f(0.14)), vec3f(0.0), vec3f(1.0));
+}
+
+@fragment fn fsMain(f: VOut) -> @location(0) vec4f {
+  let vm = u32(du.viewMode + 0.5);
+  let useComp = (du.volEnabled > 0.5) && (vm != 1u) && (vm != 3u) && !(vm == 2u && f.uv.x >= du.splitX);
+  let hdrScene = textureSampleLevel(sceneTex, linSamp, f.uv, 0.0).rgb;
+  let hdrComp = textureSampleLevel(compTex, linSamp, f.uv, 0.0).rgb;
+  var hdr = select(hdrScene, hdrComp, useComp);
+  if (vm == 4u && du.volEnabled < 0.5) {
+    hdr = vec3f(0.03, 0.04, 0.06);
+  }
+  var ldr = pow(acesTonemap(hdr * du.exposure), vec3f(1.0 / 2.2));
+  if (vm == 2u && abs(f.uv.x - du.splitX) < 0.0018) {
+    ldr = vec3f(0.98, 0.72, 0.16);
+  }
+  return vec4f(ldr, 1.0);
+}
+`;
+
+// ============================================================================
+// 5. Application State & WebGPU Boot
+// ============================================================================
+const state = {
+  giOn: true,
+  volOn: true,
+  mbOn: true,
+  viewMode: 0, // 0=Full, 1=DirectOnly, 2=Split, 3=GiOnly, 4=VolOnly
+  breaches: [],
+  curatedIdx: 0,
+  cratesOn: true,
+  preset: 'torch_smoke_plume',
+  sunElevDeg: 40,
+  density: 1.05,
+  fireIntensity: 1.15,
+  giGain: 1.25,
+  splitX: 0.5,
+  time: 0,
+  frameIdx: 0,
+  // Orbit camera
+  camYaw: -0.78,
+  camPitch: 0.24,
+  camDist: 15.2,
+  camTarget: [-1.4, 2.4, 1.2],
+};
+
+const CAM_PRESETS = {
+  hero:   { yaw: -0.78, pitch: 0.24, dist: 15.2, target: [-1.4, 2.4, 1.2] },
+  breach: { yaw: -1.35, pitch: 0.08, dist: 8.6,  target: [-8.4, 2.7, 0.4] },
+  clouds: { yaw: -0.68, pitch: -0.06, dist: 15.6, target: [-1.0, 5.2, 2.0] },
+};
+
+function getCameraState(width, height) {
+  const cp = Math.cos(state.camPitch), sp = Math.sin(state.camPitch);
+  const cy = Math.cos(state.camYaw), sy = Math.sin(state.camYaw);
+  const eye = [
+    state.camTarget[0] - sy * cp * state.camDist,
+    Math.max(0.8, state.camTarget[1] + sp * state.camDist),
+    state.camTarget[2] - cy * cp * state.camDist,
+  ];
+  const fovY = 52 * Math.PI / 180;
+  const near = 0.15, far = 120.0;
+  const aspect = width / Math.max(1, height);
+  const look = mat4LookAt(eye, state.camTarget, [0, 1, 0]);
+  const proj = mat4PerspectiveZO(fovY, aspect, near, far);
+  const vp = mat4Mul(proj, look.mat);
+  const invVP = mat4Invert(vp);
+  return {
+    position: eye,
+    forward: look.forward,
+    right: look.right,
+    up: look.up,
+    fovY, aspect, near, far, vp, invViewProj: invVP,
+  };
+}
+
+function getSunState() {
+  const elev = state.sunElevDeg * Math.PI / 180;
+  const azim = 252 * Math.PI / 180; // Sun from West-South-West so West wall shades cloister deeply until breached!
+  const sunDir = norm3([
+    Math.sin(azim) * Math.cos(elev),
+    Math.sin(elev),
+    Math.cos(azim) * Math.cos(elev),
+  ]);
+  // Light ortho VP covering [-15, 15] box
+  const up = Math.abs(sunDir[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0];
+  const lPos = [sunDir[0] * 26, sunDir[1] * 26 + 2.0, sunDir[2] * 26];
+  const lLook = mat4LookAt(lPos, [0, 2.5, 0], up);
+  const half = 16.5, zn = 1.0, zf = 58.0;
+  const ortho = new Float32Array(16);
+  ortho[0] = 1 / half; ortho[5] = 1 / half;
+  ortho[10] = -1 / (zf - zn); ortho[14] = -zn / (zf - zn); ortho[15] = 1;
+  const lightVP = mat4Mul(ortho, lLook.mat);
+  return {
+    sunDir,
+    sunColor: [4.2, 3.6, 2.75],
+    skyColor: [0.36, 0.58, 1.02],
+    skyBottom: [0.24, 0.19, 0.14],
+    lightVP,
+  };
+}
+
+async function boot() {
+  const tBoot0 = performance.now();
+  if (!navigator.gpu) {
+    statusBanner.textContent = 'WebGPU unavailable in this browser.';
+    return;
+  }
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) {
+    statusBanner.textContent = 'No WebGPU adapter found.';
+    return;
+  }
+  const hasTimestamp = adapter.features.has('timestamp-query');
+  const device = await adapter.requestDevice({
+    requiredFeatures: hasTimestamp ? ['timestamp-query'] : [],
+  });
+  device.addEventListener('uncapturederror', (ev) => {
+    console.error('[WebGPU uncapturederror]', ev.error?.message || ev.error);
+  });
+  device.lost.then(info => { statusBanner.textContent = `GPU lost: ${info.message}`; });
+
+  const ctx = canvas.getContext('webgpu');
+  const presentFmt = navigator.gpu.getPreferredCanvasFormat();
+
+  // ---- 1. Build standard triangle courtyard mesh (~20k triangles) ----
+  const mesh = buildRuinCourtyardMesh();
+  const staticVboArr = new Float32Array(mesh.nVerts * 10);
+  for (let i = 0; i < mesh.nVerts; i++) {
+    const o = i * 10;
+    staticVboArr[o + 0] = mesh.positions[i * 3];
+    staticVboArr[o + 1] = mesh.positions[i * 3 + 1];
+    staticVboArr[o + 2] = mesh.positions[i * 3 + 2];
+    staticVboArr[o + 3] = mesh.normals[i * 3];
+    staticVboArr[o + 4] = mesh.normals[i * 3 + 1];
+    staticVboArr[o + 5] = mesh.normals[i * 3 + 2];
+    staticVboArr[o + 6] = mesh.colors[i * 3];
+    staticVboArr[o + 7] = mesh.colors[i * 3 + 1];
+    staticVboArr[o + 8] = mesh.colors[i * 3 + 2];
+    staticVboArr[o + 9] = mesh.matIds[i];
+  }
+  const staticVbo = device.createBuffer({
+    size: staticVboArr.byteLength,
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+  });
+  device.queue.writeBuffer(staticVbo, 0, staticVboArr);
+
+  const staticIbo = device.createBuffer({
+    size: mesh.indices.byteLength,
+    usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+  });
+  device.queue.writeBuffer(staticIbo, 0, mesh.indices);
+
+  const dynVbo = device.createBuffer({
+    size: dynCrateVboData.byteLength,
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+  });
+
+  // ---- 2. Initialize BOTH Drop-In ES Modules! ----
+  const BOUNDS_MIN = [-12, 0, -12];
+  const BOUNDS_MAX = [12, 12, 12];
+
+  const [bitGI, bitVol] = await Promise.all([
+    BitSurfelGI.create(device, {
+      boundsMin: BOUNDS_MIN,
+      boundsMax: BOUNDS_MAX,
+      gridDim: [128, 64, 96],
+      probeDim: [48, 24, 36],
+      raysPerSurfel: 8,
+      maxSurfels: 8192,
+    }),
+    BitMipVolumetrics.create(device, {
+      boundsMin: BOUNDS_MIN,
+      boundsMax: BOUNDS_MAX,
+      volDim: [128, 64, 128],
+      hgG: 0.65,
+      bounces: 8,
+    }),
+  ]);
+  bitGI.setStaticMesh(mesh.positions, mesh.indices, mesh.colors);
+  bitVol.setPreset(state.preset);
+
+  // ---- 3. Standard Triangle Pipelines + Shadow Map + Render Targets ----
+  const sceneUBuf = device.createBuffer({ size: 22 * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const skyCamUBuf = device.createBuffer({ size: 3 * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const dispUBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+
+  const shadowTex = device.createTexture({
+    size: [2048, 2048], format: 'depth32float',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const shadowView = shadowTex.createView();
+  const shadowSamp = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
+  const linSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+  const vertLayout = {
+    arrayStride: 40,
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x3' },
+      { shaderLocation: 1, offset: 12, format: 'float32x3' },
+      { shaderLocation: 2, offset: 24, format: 'float32x4' },
+    ],
+  };
+
+  const mkMod = (label, code) => device.createShaderModule({ label, code });
+  const [pipeShadow, pipeForward, pipeSky, pipeDisp] = await Promise.all([
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mkMod('shadow', SHADER_SHADOW), entryPoint: 'vsMain', buffers: [vertLayout] },
+      fragment: { module: mkMod('shadow', SHADER_SHADOW), entryPoint: 'fsMain', targets: [] },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mkMod('forward', SHADER_TRI_FORWARD), entryPoint: 'vsMain', buffers: [vertLayout] },
+      fragment: { module: mkMod('forward', SHADER_TRI_FORWARD), entryPoint: 'fsMain', targets: [{ format: 'rgba16float' }] },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      primitive: { topology: 'triangle-list', cullMode: 'back' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mkMod('sky', SHADER_SKY_BG), entryPoint: 'vsMain' },
+      fragment: { module: mkMod('sky', SHADER_SKY_BG), entryPoint: 'fsMain', targets: [{ format: 'rgba16float' }] },
+      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'less-equal' },
+      primitive: { topology: 'triangle-list' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: mkMod('disp', SHADER_DISPLAY), entryPoint: 'vsMain' },
+      fragment: { module: mkMod('disp', SHADER_DISPLAY), entryPoint: 'fsMain', targets: [{ format: presentFmt }] },
+      primitive: { topology: 'triangle-list' },
+    }),
+  ]);
+
+  const bgShadow = device.createBindGroup({
+    layout: pipeShadow.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: sceneUBuf } }],
+  });
+  const bgForward0 = device.createBindGroup({
+    layout: pipeForward.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: sceneUBuf } },
+      { binding: 1, resource: shadowView },
+      { binding: 2, resource: shadowSamp },
+    ],
+  });
+  // Drop-in BitSurfelGI bind group at @group(1)!
+  const bgForwardGi = device.createBindGroup({
+    layout: pipeForward.getBindGroupLayout(1),
+    entries: bitGI.getBindGroupEntries(0),
+  });
+  const bgSky = device.createBindGroup({
+    layout: pipeSky.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: sceneUBuf } },
+      { binding: 1, resource: { buffer: skyCamUBuf } },
+    ],
+  });
+
+  // Resizable HDR + Depth targets
+  let curW = 0, curH = 0;
+  let sceneColorTex = null, sceneDepthTex = null, compColorTex = null;
+  let sceneColorView = null, sceneDepthView = null, compColorView = null;
+  let bgDisp = null;
+
+  function ensureSize(w, h) {
+    w = Math.max(64, w | 0);
+    h = Math.max(64, h | 0);
+    if (w === curW && h === curH) return;
+    curW = w; curH = h;
+    canvas.width = w; canvas.height = h;
+    ctx.configure({ device, format: presentFmt, alphaMode: 'opaque', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+
+    if (sceneColorTex) sceneColorTex.destroy();
+    if (sceneDepthTex) sceneDepthTex.destroy();
+    if (compColorTex) compColorTex.destroy();
+
+    sceneColorTex = device.createTexture({
+      size: [w, h], format: 'rgba16float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
+    });
+    sceneDepthTex = device.createTexture({
+      size: [w, h], format: 'depth32float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    compColorTex = device.createTexture({
+      size: [w, h], format: 'rgba16float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
+    });
+    sceneColorView = sceneColorTex.createView();
+    sceneDepthView = sceneDepthTex.createView();
+    compColorView = compColorTex.createView();
+
+    bgDisp = device.createBindGroup({
+      layout: pipeDisp.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: dispUBuf } },
+        { binding: 1, resource: sceneColorView },
+        { binding: 2, resource: compColorView },
+        { binding: 3, resource: linSamp },
+      ],
+    });
+  }
+
+  // GPU Timestamp Query Infrastructure (slots 0..1: Shadow+Tri, 2..3: BitSurfelGI, 4..5: BitMipVol, 6..7: Display)
+  const TS_COUNT = 8;
+  const tsQuerySet = hasTimestamp ? device.createQuerySet({ type: 'timestamp', count: TS_COUNT }) : null;
+  const tsResolveBuf = hasTimestamp ? device.createBuffer({ size: TS_COUNT * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) : null;
+  const tsReadBuf = hasTimestamp ? device.createBuffer({ size: TS_COUNT * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }) : null;
+  let tsPending = false;
+  let lastTimings = { triMs: 0, giMs: 0, volMs: 0, dispMs: 0, totalMs: 0 };
+
+  function renderFrame(opts = {}) {
+    const captureTs = hasTimestamp && (opts.captureTs ?? false);
+    const cam = getCameraState(curW, curH);
+    const sun = getSunState();
+    const crates = computeDynamicCrates(state.time, state.cratesOn);
+    const dynVerts = updateDynamicCrateVbo(crates);
+    if (dynVerts > 0) device.queue.writeBuffer(dynVbo, 0, dynCrateVboData, 0, dynVerts * 10);
+
+    // Sync dynamic topology to BitSurfelGI
+    bitGI.setBreachSpheres(state.breaches);
+    bitGI.setDynamicBoxes(crates);
+
+    // Upload SceneU
+    const sf = new Float32Array(22 * 4);
+    sf.set(cam.vp, 0);
+    sf.set(sun.lightVP, 16);
+    sf[32] = cam.position[0]; sf[33] = cam.position[1]; sf[34] = cam.position[2]; sf[35] = 1.0;
+    sf[36] = sun.sunDir[0]; sf[37] = sun.sunDir[1]; sf[38] = sun.sunDir[2]; sf[39] = state.sunElevDeg;
+    sf[40] = sun.sunColor[0]; sf[41] = sun.sunColor[1]; sf[42] = sun.sunColor[2]; sf[43] = state.giOn ? 1.0 : 0.0;
+    sf[44] = sun.skyColor[0]; sf[45] = sun.skyColor[1]; sf[46] = sun.skyColor[2]; sf[47] = state.viewMode;
+    sf[48] = state.splitX; sf[49] = state.time; sf[50] = curW; sf[51] = curH;
+    sf[52] = state.breaches.length; sf[53] = 0; sf[54] = 0; sf[55] = 0;
+    for (let i = 0; i < 8; i++) {
+      const b = state.breaches[i];
+      if (b) {
+        sf[56 + i * 4 + 0] = b.center[0]; sf[56 + i * 4 + 1] = b.center[1];
+        sf[56 + i * 4 + 2] = b.center[2]; sf[56 + i * 4 + 3] = b.radius;
+      }
+    }
+    device.queue.writeBuffer(sceneUBuf, 0, sf);
+
+    const skyF = new Float32Array([
+      cam.forward[0], cam.forward[1], cam.forward[2], Math.tan(cam.fovY * 0.5),
+      cam.right[0], cam.right[1], cam.right[2], cam.aspect,
+      cam.up[0], cam.up[1], cam.up[2], 0,
+    ]);
+    device.queue.writeBuffer(skyCamUBuf, 0, skyF);
+
+    const runVol = state.volOn && state.viewMode !== 1 && state.viewMode !== 3;
+    const runGi = state.giOn && state.viewMode !== 1;
+    device.queue.writeBuffer(dispUBuf, 0, new Float32Array([
+      state.splitX, state.viewMode, runVol ? 1.0 : 0.0, 1.05,
+    ]));
+
+    const enc = device.createCommandEncoder();
+
+    // ---- Module 1: BitSurfelGI step (runs BEFORE triangle pass so probeTex is fresh this frame!) ----
+    if (runGi) {
+      bitGI.step(enc, {
+        sunDir: sun.sunDir,
+        sunColor: sun.sunColor,
+        skyColor: sun.skyColor,
+        skyBottom: sun.skyBottom,
+        bounceGain: state.giGain,
+        raysPerSurfel: 8,
+        frameIndex: state.frameIdx,
+        timestampQuerySet: captureTs ? tsQuerySet : null,
+        timestampStartIndex: 2,
+      });
+    }
+
+    // ---- Standard Triangle Pass A: 2048^2 Hardware Shadow Map ----
+    {
+      const pass = enc.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: {
+          view: shadowView,
+          depthClearValue: 1.0,
+          depthLoadOp: 'clear',
+          depthStoreOp: 'store',
+        },
+        ...(captureTs ? { timestampWrites: { querySet: tsQuerySet, beginningOfPassWriteIndex: 0 } } : {}),
+      });
+      pass.setPipeline(pipeShadow);
+      pass.setBindGroup(0, bgShadow);
+      pass.setVertexBuffer(0, staticVbo);
+      pass.setIndexBuffer(staticIbo, 'uint32');
+      pass.drawIndexed(mesh.indices.length);
+      if (dynVerts > 0) {
+        pass.setVertexBuffer(0, dynVbo);
+        pass.draw(dynVerts);
+      }
+      pass.end();
+    }
+
+    // ---- Standard Triangle Pass B: Forward PBR + Drop-In sampleBitSurfelGI() + Sky ----
+    {
+      const pass = enc.beginRenderPass({
+        colorAttachments: [{
+          view: sceneColorView,
+          clearValue: { r: 0, g: 0, b: 0, a: 1 },
+          loadOp: 'clear',
+          storeOp: 'store',
+        }],
+        depthStencilAttachment: {
+          view: sceneDepthView,
+          depthClearValue: 1.0,
+          depthLoadOp: 'clear',
+          depthStoreOp: 'store',
+        },
+        ...(captureTs ? { timestampWrites: { querySet: tsQuerySet, endOfPassWriteIndex: 1 } } : {}),
+      });
+      pass.setPipeline(pipeForward);
+      pass.setBindGroup(0, bgForward0);
+      pass.setBindGroup(1, bgForwardGi);
+      pass.setVertexBuffer(0, staticVbo);
+      pass.setIndexBuffer(staticIbo, 'uint32');
+      pass.drawIndexed(mesh.indices.length);
+      if (dynVerts > 0) {
+        pass.setVertexBuffer(0, dynVbo);
+        pass.draw(dynVerts);
+      }
+      pass.setPipeline(pipeSky);
+      pass.setBindGroup(0, bgSky);
+      pass.draw(3);
+      pass.end();
+    }
+
+    // ---- Module 2: BitMipVolumetrics stepAndComposite (depth-aware composite over sceneColorTex!) ----
+    if (runVol) {
+      bitVol.stepAndComposite(enc, {
+        width: curW,
+        height: curH,
+        camera: cam,
+        sunDir: sun.sunDir,
+        sunColor: sun.sunColor,
+        skyColor: sun.skyColor,
+        time: state.time,
+        fireIntensity: state.fireIntensity,
+        cloudDensity: state.density,
+        smokeAlbedo: 0.58,
+        multiBounceOn: state.mbOn,
+        viewMode: state.viewMode === 4 ? 1 : 0,
+        sceneColorTex: sceneColorView,
+        sceneDepthTex: sceneDepthView,
+        outputColorTex: compColorView,
+        timestampQuerySet: captureTs ? tsQuerySet : null,
+        timestampStartIndex: 4,
+      });
+    }
+
+    // ---- Display Tonemap Pass ----
+    const swapTex = ctx.getCurrentTexture();
+    {
+      const pass = enc.beginRenderPass({
+        colorAttachments: [{
+          view: swapTex.createView(),
+          loadOp: 'clear',
+          storeOp: 'store',
+        }],
+        ...(captureTs ? { timestampWrites: { querySet: tsQuerySet, beginningOfPassWriteIndex: 6, endOfPassWriteIndex: 7 } } : {}),
+      });
+      pass.setPipeline(pipeDisp);
+      pass.setBindGroup(0, bgDisp);
+      pass.draw(3);
+      pass.end();
+    }
+
+    if (opts.copyToBuffer) {
+      enc.copyTextureToBuffer({ texture: swapTex }, { buffer: opts.copyToBuffer, bytesPerRow: opts.copyBytesPerRow }, [curW, curH]);
+    }
+
+    if (captureTs) {
+      enc.resolveQuerySet(tsQuerySet, 0, TS_COUNT, tsResolveBuf, 0);
+      enc.copyBufferToBuffer(tsResolveBuf, 0, tsReadBuf, 0, TS_COUNT * 8);
+    }
+
+    device.queue.submit([enc.finish()]);
+    state.frameIdx++;
+    return { runGi, runVol, swapTex };
+  }
+
+  async function readTimestampsSync(runGi, runVol) {
+    if (!hasTimestamp) return { triMs: 0, giMs: 0, volMs: 0, dispMs: 0, totalMs: 0 };
+    await device.queue.onSubmittedWorkDone();
+    await tsReadBuf.mapAsync(GPUMapMode.READ);
+    const arr = new BigUint64Array(tsReadBuf.getMappedRange().slice(0));
+    tsReadBuf.unmap();
+    const dt = (a, b) => (b > a ? Number(b - a) * 1e-6 : 0);
+    const triMs = dt(arr[0], arr[1]);
+    const giMs = runGi ? dt(arr[2], arr[3]) : 0;
+    const volMs = runVol ? dt(arr[4], arr[5]) : 0;
+    const dispMs = dt(arr[6], arr[7]);
+    return { triMs, giMs, volMs, dispMs, totalMs: triMs + giMs + volMs + dispMs };
+  }
+
+  // Readback helper for GPU ablation RMS & breach/crate GI measurements (copies inside same frame encoder!)
+  async function renderAndCaptureRGBA8() {
+    const bytesPerRow = Math.ceil((curW * 4) / 256) * 256;
+    const buf = device.createBuffer({ size: bytesPerRow * curH, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    renderFrame({ captureTs: false, copyToBuffer: buf, copyBytesPerRow: bytesPerRow });
+    await device.queue.onSubmittedWorkDone();
+    await buf.mapAsync(GPUMapMode.READ);
+    const raw = new Uint8Array(buf.getMappedRange());
+    const out = new Uint8Array(curW * curH * 4);
+    const isBgra = presentFmt === 'bgra8unorm';
+    for (let y = 0; y < curH; y++) {
+      const sOff = y * bytesPerRow;
+      const dOff = y * curW * 4;
+      for (let x = 0; x < curW; x++) {
+        const s = sOff + x * 4;
+        const d = dOff + x * 4;
+        out[d + 0] = isBgra ? raw[s + 2] : raw[s + 0];
+        out[d + 1] = raw[s + 1];
+        out[d + 2] = isBgra ? raw[s + 0] : raw[s + 2];
+        out[d + 3] = raw[s + 3];
+      }
+    }
+    buf.unmap();
+    buf.destroy();
+    return out;
+  }
+
+  function computeRms(a, b) {
+    let sum = 0;
+    const nPix = a.length / 4;
+    for (let i = 0; i < a.length; i += 4) {
+      const dr = (a[i] - b[i]) / 255;
+      const dg = (a[i + 1] - b[i + 1]) / 255;
+      const db = (a[i + 2] - b[i + 2]) / 255;
+      sum += (dr * dr + dg * dg + db * db) / 3;
+    }
+    return Math.sqrt(sum / Math.max(1, nPix));
+  }
+
+  // ============================================================================
+  // 6. UI Wiring & Click-to-Breach Interaction
+  // ============================================================================
+  const btnGi = document.getElementById('btnGi');
+  const btnVol = document.getElementById('btnVol');
+  const btnMb = document.getElementById('btnMb');
+  const btnBreach = document.getElementById('btnBreach');
+  const btnResetBreach = document.getElementById('btnResetBreach');
+  const btnCrates = document.getElementById('btnCrates');
+  const selPreset = document.getElementById('selPreset');
+
+  function syncUi() {
+    btnGi.classList.toggle('on', state.giOn);
+    btnGi.textContent = `BitSurfelGI: ${state.giOn ? 'ON' : 'OFF'}`;
+    btnVol.classList.toggle('on', state.volOn);
+    btnVol.textContent = `BitMipVol: ${state.volOn ? 'ON' : 'OFF'}`;
+    btnMb.classList.toggle('on', state.mbOn);
+    btnMb.textContent = `Vol Multi-Bounce: ${state.mbOn ? 'ON' : 'OFF'}`;
+    btnCrates.classList.toggle('on', state.cratesOn);
+    btnCrates.textContent = `Dynamic Colored Crates: ${state.cratesOn ? 'ON' : 'OFF'}`;
+    btnBreach.textContent = state.curatedIdx < CURATED_BREACHES.length
+      ? `Blast Next Wall Breach (${state.curatedIdx}/4)`
+      : `Reset Breaches (${state.breaches.length} active)`;
+    document.querySelectorAll('.vm').forEach(b => b.classList.toggle('on', Number(b.dataset.mode) === state.viewMode));
+    splitLabel.style.display = (state.viewMode === 2 && !HIDE_UI && !IS_BENCH) ? 'block' : 'none';
+    selPreset.value = state.preset;
+  }
+
+  btnGi.onclick = () => { state.giOn = !state.giOn; syncUi(); };
+  btnVol.onclick = () => { state.volOn = !state.volOn; syncUi(); };
+  btnMb.onclick = () => { state.mbOn = !state.mbOn; syncUi(); };
+  btnCrates.onclick = () => { state.cratesOn = !state.cratesOn; syncUi(); };
+  btnBreach.onclick = () => {
+    if (state.curatedIdx < CURATED_BREACHES.length) {
+      const b = CURATED_BREACHES[state.curatedIdx++];
+      state.breaches.push({ center: b.center.slice(), radius: b.radius });
+    } else {
+      state.breaches = [];
+      state.curatedIdx = 0;
+    }
+    syncUi();
+  };
+  btnResetBreach.onclick = () => { state.breaches = []; state.curatedIdx = 0; syncUi(); };
+  document.querySelectorAll('.vm').forEach(b => {
+    b.onclick = () => {
+      state.viewMode = Number(b.dataset.mode);
+      if (state.viewMode === 3) state.giOn = true;
+      if (state.viewMode === 4) state.volOn = true;
+      syncUi();
+    };
+  });
+  selPreset.onchange = () => {
+    state.preset = selPreset.value;
+    bitVol.setPreset(state.preset);
+    syncUi();
+  };
+
+  const wireSlider = (id, valId, fmt, setter) => {
+    const el = document.getElementById(id);
+    const out = document.getElementById(valId);
+    el.oninput = () => { const v = parseFloat(el.value); setter(v); out.textContent = fmt(v); };
+  };
+  wireSlider('slSunElev', 'valSunElev', v => `${v}°`, v => { state.sunElevDeg = v; });
+  wireSlider('slDensity', 'valDensity', v => v.toFixed(2), v => { state.density = v; });
+  wireSlider('slFire', 'valFire', v => v.toFixed(2), v => { state.fireIntensity = v; });
+  wireSlider('slGiGain', 'valGiGain', v => v.toFixed(2), v => { state.giGain = v; });
+
+  document.querySelectorAll('.camBtn').forEach(b => {
+    b.onclick = () => {
+      const p = CAM_PRESETS[b.dataset.cam];
+      if (!p) return;
+      state.camYaw = p.yaw; state.camPitch = p.pitch; state.camDist = p.dist; state.camTarget = p.target.slice();
+    };
+  });
+
+  // Orbit drag + click-to-breach on wall hit
+  let dragging = false, moved = false, lastX = 0, lastY = 0;
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = true; moved = false; lastX = e.clientX; lastY = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    if (Math.hypot(dx, dy) > 3) moved = true;
+    lastX = e.clientX; lastY = e.clientY;
+    state.camYaw -= dx * 0.0065;
+    state.camPitch = Math.max(-0.25, Math.min(1.15, state.camPitch + dy * 0.0065));
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    if (!dragging) return;
+    dragging = false;
+    if (!moved) {
+      // Raycast click onto breachable West/North walls or Cloister roof
+      const rect = canvas.getBoundingClientRect();
+      const uvx = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const uvy = (e.clientY - rect.top) / Math.max(1, rect.height);
+      const cam = getCameraState(curW, curH);
+      const ndcX = uvx * 2 - 1, ndcY = 1 - uvy * 2;
+      const thf = Math.tan(cam.fovY * 0.5);
+      const rd = norm3([
+        cam.forward[0] + cam.right[0] * ndcX * cam.aspect * thf + cam.up[0] * ndcY * thf,
+        cam.forward[1] + cam.right[1] * ndcX * cam.aspect * thf + cam.up[1] * ndcY * thf,
+        cam.forward[2] + cam.right[2] * ndcX * cam.aspect * thf + cam.up[2] * ndcY * thf,
+      ]);
+      const ro = cam.position;
+      let bestT = 1e9, hitP = null;
+      const testPlaneX = (px, zMin, zMax, yMin, yMax) => {
+        if (Math.abs(rd[0]) < 1e-5) return;
+        const t = (px - ro[0]) / rd[0];
+        if (t > 0.2 && t < bestT) {
+          const y = ro[1] + rd[1] * t, z = ro[2] + rd[2] * t;
+          if (y >= yMin && y <= yMax && z >= zMin && z <= zMax) { bestT = t; hitP = [px, y, z]; }
+        }
+      };
+      const testPlaneZ = (pz, xMin, xMax, yMin, yMax) => {
+        if (Math.abs(rd[2]) < 1e-5) return;
+        const t = (pz - ro[2]) / rd[2];
+        if (t > 0.2 && t < bestT) {
+          const x = ro[0] + rd[0] * t, y = ro[1] + rd[1] * t;
+          if (y >= yMin && y <= yMax && x >= xMin && x <= xMax) { bestT = t; hitP = [x, y, pz]; }
+        }
+      };
+      const testPlaneY = (py, xMin, xMax, zMin, zMax) => {
+        if (Math.abs(rd[1]) < 1e-5) return;
+        const t = (py - ro[1]) / rd[1];
+        if (t > 0.2 && t < bestT) {
+          const x = ro[0] + rd[0] * t, z = ro[2] + rd[2] * t;
+          if (x >= xMin && x <= xMax && z >= zMin && z <= zMax) { bestT = t; hitP = [x, py, z]; }
+        }
+      };
+      testPlaneX(-10.8, -9.2, 11.4, 0.5, 6.0);
+      testPlaneZ(10.8, -10.6, 10.6, 0.5, 6.0);
+      testPlaneX(10.2, -3.5, 5.4, 0.5, 4.8);
+      testPlaneY(6.0, -11.5, -5.0, -9.2, 11.5);
+      testPlaneY(6.0, -5.0, 10.7, 5.0, 11.5);
+      if (hitP) {
+        if (state.breaches.length >= 8) state.breaches.shift();
+        state.breaches.push({ center: hitP, radius: 2.1 });
+        syncUi();
+      }
+    }
+  });
+  canvas.addEventListener('pointercancel', () => { dragging = false; });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    state.camDist = Math.max(5.5, Math.min(26.0, state.camDist * (1 + e.deltaY * 0.001)));
+  }, { passive: false });
+
+  // Debug / Automation Handle
+  window.bitKitDebug = {
+    state,
+    bitGI,
+    bitVol,
+    setState(patch) {
+      Object.assign(state, patch);
+      if (patch.preset) bitVol.setPreset(patch.preset);
+      syncUi();
+    },
+    blastBreaches(count) {
+      state.breaches = CURATED_BREACHES.slice(0, Math.min(4, count)).map(b => ({ center: b.center.slice(), radius: b.radius }));
+      state.curatedIdx = state.breaches.length;
+      syncUi();
+    },
+    setCamPreset(name) {
+      const p = CAM_PRESETS[name];
+      if (!p) return;
+      state.camYaw = p.yaw; state.camPitch = p.pitch; state.camDist = p.dist; state.camTarget = p.target.slice();
+    },
+    async stepFrames(n = 12, dt = 0.016) {
+      for (let i = 0; i < n; i++) {
+        state.time += dt;
+        renderFrame({ captureTs: false });
+      }
+      await device.queue.onSubmittedWorkDone();
+    },
+    getStats() {
+      return {
+        tris: mesh.nTris,
+        gi: bitGI.getStats(),
+        vol: bitVol.getStats(),
+        timings: lastTimings,
+      };
+    },
+  };
+
+  const giStats = bitGI.getStats();
+  const volStats = bitVol.getStats();
+  document.getElementById('tTris').textContent = `${mesh.nTris.toLocaleString()} + ${CRATE_SPECS.length * 12} dyn`;
+  document.getElementById('tGiMem').textContent = `${giStats.bitOccupancyKB} KB / ${giStats.surfelCacheMB} MB`;
+  document.getElementById('tGiTot').textContent = `${giStats.totalVramMB} MB (${giStats.activeSurfels} eval)`;
+  document.getElementById('tVolMem').textContent = `${volStats.bitmaskKB} KB / ${volStats.totalVramMB} MB`;
+
+  const bootMs = +(performance.now() - tBoot0).toFixed(1);
+  statusBanner.textContent = `Ready in ${bootMs} ms • ${mesh.nTris.toLocaleString()} static tris`;
+  syncUi();
+
+  // ============================================================================
+  // 7. Benchmark Harness (?bench=1 — Pauses rAF, 3 Interleaved Rounds @ 800p & 1080p)
+  // ============================================================================
+  if (IS_BENCH) {
+    benchOut.style.display = 'block';
+    benchOut.textContent = 'Running Bit-Kit ?bench=1 (3 interleaved rounds @ 1280x800 & 1920x1080 + GPU ablations)...';
+
+    const resolutions = [[1280, 800], [1920, 1080]];
+    const modes = [
+      { key: 'direct_tris_only',       giOn: false, volOn: false, mbOn: true },
+      { key: 'tris_plus_bit_gi',       giOn: true,  volOn: false, mbOn: true },
+      { key: 'tris_plus_bit_vol',      giOn: false, volOn: true,  mbOn: true },
+      { key: 'tris_plus_both_modules', giOn: true,  volOn: true,  mbOn: true },
+    ];
+    const median = (arr) => {
+      const s = arr.slice().sort((a, b) => a - b);
+      const m = s.length >> 1;
+      return s.length & 1 ? s[m] : 0.5 * (s[m - 1] + s[m]);
+    };
+
+    const results = {
+      bootMs,
+      hasTimestampQuery: hasTimestamp,
+      staticTriangles: mesh.nTris,
+      dynamicCrateTriangles: CRATE_SPECS.length * 12,
+      vram: {
+        bitSurfelGI: bitGI.getStats(),
+        bitMipVolumetrics: bitVol.getStats(),
+        combinedTotalVramMB: +(bitGI.getStats().totalVramMB + bitVol.getStats().totalVramMB).toFixed(3),
+      },
+      timings: {},
+      ablation: {},
+      dynamicEffects: {},
+    };
+
+    // Deterministic hero pose + 1 breach + dynamic crates + torch_smoke_plume
+    state.camYaw = CAM_PRESETS.hero.yaw;
+    state.camPitch = CAM_PRESETS.hero.pitch;
+    state.camDist = CAM_PRESETS.hero.dist;
+    state.camTarget = CAM_PRESETS.hero.target.slice();
+    state.preset = 'torch_smoke_plume';
+    bitVol.setPreset(state.preset);
+    state.breaches = [CURATED_BREACHES[0]];
+    state.cratesOn = true;
+    state.viewMode = 0;
+    state.time = 1.5;
+
+    for (const [rw, rh] of resolutions) {
+      ensureSize(rw, rh);
+      const resKey = `${rw}x${rh}`;
+      const buckets = {};
+      for (const m of modes) buckets[m.key] = { triMs: [], giMs: [], volMs: [], dispMs: [], totalMs: [] };
+
+      // 3 interleaved rounds, 4 warmup + 6 timed frames per mode per round
+      for (let round = 0; round < 3; round++) {
+        for (const m of modes) {
+          state.giOn = m.giOn; state.volOn = m.volOn; state.mbOn = m.mbOn;
+          for (let w = 0; w < 4; w++) { state.time += 0.016; renderFrame({ captureTs: false }); }
+          await device.queue.onSubmittedWorkDone();
+          for (let k = 0; k < 6; k++) {
+            state.time += 0.016;
+            const { runGi, runVol } = renderFrame({ captureTs: true });
+            const t = await readTimestampsSync(runGi, runVol);
+            buckets[m.key].triMs.push(t.triMs);
+            buckets[m.key].giMs.push(t.giMs);
+            buckets[m.key].volMs.push(t.volMs);
+            buckets[m.key].dispMs.push(t.dispMs);
+            buckets[m.key].totalMs.push(t.totalMs);
+          }
+        }
+      }
+
+      results.timings[resKey] = {};
+      for (const m of modes) {
+        const b = buckets[m.key];
+        results.timings[resKey][m.key] = {
+          triMs: +median(b.triMs).toFixed(3),
+          giMs: +median(b.giMs).toFixed(3),
+          volMs: +median(b.volMs).toFixed(3),
+          dispMs: +median(b.dispMs).toFixed(3),
+          totalMs: +median(b.totalMs).toFixed(3),
+        };
+      }
+      const base = results.timings[resKey].direct_tris_only.totalMs;
+      results.timings[resKey].marginalCostMs = {
+        bitSurfelGI: +(results.timings[resKey].tris_plus_bit_gi.totalMs - base).toFixed(3),
+        bitMipVolumetrics: +(results.timings[resKey].tris_plus_bit_vol.totalMs - base).toFixed(3),
+        bothCombined: +(results.timings[resKey].tris_plus_both_modules.totalMs - base).toFixed(3),
+      };
+    }
+
+    // ---- GPU Ablation Pixel RMS at 1280x800 ----
+    ensureSize(1280, 800);
+    state.time = 2.0;
+    state.viewMode = 0;
+    state.breaches = [CURATED_BREACHES[0]];
+    state.cratesOn = true;
+
+    const captureMode = async (giOn, volOn, mbOn, warmup = 10) => {
+      state.giOn = giOn; state.volOn = volOn; state.mbOn = mbOn;
+      for (let i = 0; i < warmup; i++) renderFrame({ captureTs: false });
+      return renderAndCaptureRGBA8();
+    };
+    const pxDirect = await captureMode(false, false, true, 2);
+    const pxGi = await captureMode(true, false, true, 14);
+    const pxVol = await captureMode(false, true, true, 4);
+    const pxVolSs = await captureMode(false, true, false, 4);
+    const pxBoth = await captureMode(true, true, true, 10);
+
+    results.ablation = {
+      giVsDirectRms: +computeRms(pxGi, pxDirect).toFixed(4),
+      volVsDirectRms: +computeRms(pxVol, pxDirect).toFixed(4),
+      bothVsDirectRms: +computeRms(pxBoth, pxDirect).toFixed(4),
+      mbVsSingleScatterRms: +computeRms(pxVol, pxVolSs).toFixed(4),
+    };
+
+    // ---- Dynamic Topology GI Measurements: breachGiLiftPct & crateColorBounceDelta ----
+    // 1. Breach GI Lift inside the shadowed West Cloister (camera looking deep into West Cloister soffit & wall)
+    state.camYaw = -1.48;
+    state.camPitch = -0.06;
+    state.camDist = 5.4;
+    state.camTarget = [-8.6, 3.0, 0.4];
+    state.sunElevDeg = 32;
+    state.viewMode = 3; // GI Bounce Only
+    state.giOn = true; state.volOn = false; state.cratesOn = false;
+
+    const meanLuma = (buf) => {
+      let s = 0, c = 0;
+      const x0 = Math.floor(curW * 0.15), x1 = Math.floor(curW * 0.85);
+      const y0 = Math.floor(curH * 0.15), y1 = Math.floor(curH * 0.85);
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const idx = (y * curW + x) * 4;
+          s += (0.299 * buf[idx] + 0.587 * buf[idx + 1] + 0.114 * buf[idx + 2]) / 255;
+          c++;
+        }
+      }
+      return s / Math.max(1, c);
+    };
+
+    state.breaches = [];
+    for (let i = 0; i < 18; i++) renderFrame({ captureTs: false });
+    const pxBreach0 = await renderAndCaptureRGBA8();
+    const luma0 = meanLuma(pxBreach0);
+
+    state.breaches = CURATED_BREACHES.map(b => ({ center: b.center.slice(), radius: b.radius }));
+    for (let i = 0; i < 18; i++) renderFrame({ captureTs: false });
+    const pxBreach4 = await renderAndCaptureRGBA8();
+    const luma4 = meanLuma(pxBreach4);
+    const breachGiLiftPct = ((luma4 - luma0) / Math.max(1e-4, luma0)) * 100.0;
+    state.sunElevDeg = 40;
+
+    // 2. Dynamic Colored Crates GI Bounce Delta (Hero View, GI Bounce Only)
+    state.camYaw = CAM_PRESETS.hero.yaw;
+    state.camPitch = CAM_PRESETS.hero.pitch;
+    state.camDist = CAM_PRESETS.hero.dist;
+    state.camTarget = CAM_PRESETS.hero.target.slice();
+    state.breaches = [CURATED_BREACHES[0]];
+
+    state.cratesOn = false;
+    for (let i = 0; i < 16; i++) renderFrame({ captureTs: false });
+    const pxCratesOff = await renderAndCaptureRGBA8();
+
+    state.cratesOn = true;
+    for (let i = 0; i < 16; i++) renderFrame({ captureTs: false });
+    const pxCratesOn = await renderAndCaptureRGBA8();
+    const crateColorBounceDelta = computeRms(pxCratesOn, pxCratesOff);
+
+    results.dynamicEffects = {
+      cloisterGiLuma0Breaches: +luma0.toFixed(4),
+      cloisterGiLuma4Breaches: +luma4.toFixed(4),
+      breachGiLiftPct: +breachGiLiftPct.toFixed(2),
+      crateColorBounceDelta: +crateColorBounceDelta.toFixed(4),
+    };
+
+    // Restore nice hero view for post-bench inspection
+    state.viewMode = 0; state.giOn = true; state.volOn = true; state.mbOn = true;
+    for (let i = 0; i < 4; i++) renderFrame({ captureTs: false });
+    await device.queue.onSubmittedWorkDone();
+
+    benchOut.textContent = JSON.stringify(results, null, 2);
+    benchOut.dataset.done = '1';
+    return;
+  }
+
+  // ============================================================================
+  // 8. Interactive Animation Loop
+  // ============================================================================
+  let lastT = performance.now();
+  let hudTick = 0;
+
+  async function pollTs(runGi, runVol) {
+    if (!hasTimestamp || tsPending) return;
+    tsPending = true;
+    try {
+      lastTimings = await readTimestampsSync(runGi, runVol);
+    } finally {
+      tsPending = false;
+    }
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
+    lastT = now;
+    state.time += dt;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.floor(window.innerWidth * dpr);
+    const h = Math.floor(window.innerHeight * dpr);
+    ensureSize(w, h);
+
+    const wantTs = hasTimestamp && !tsPending && (hudTick % 6 === 0);
+    const { runGi, runVol } = renderFrame({ captureTs: wantTs });
+    if (wantTs) pollTs(runGi, runVol);
+
+    if (++hudTick % 12 === 0 && !HIDE_UI) {
+      document.getElementById('tRes').textContent = `${curW}×${curH}`;
+      document.getElementById('tTriMs').textContent = hasTimestamp ? `${lastTimings.triMs.toFixed(2)} ms` : 'n/a';
+      document.getElementById('tGiMs').textContent = runGi ? (hasTimestamp ? `${lastTimings.giMs.toFixed(2)} ms` : 'ON') : 'OFF';
+      document.getElementById('tVolMs').textContent = runVol ? (hasTimestamp ? `${lastTimings.volMs.toFixed(2)} ms` : 'ON') : 'OFF';
+      document.getElementById('tTotMs').textContent = hasTimestamp ? `${lastTimings.totalMs.toFixed(2)} ms` : 'n/a';
+      document.getElementById('tDyn').textContent = `${state.breaches.length} / ${state.cratesOn ? CRATE_SPECS.length : 0}`;
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+boot().catch(err => {
+  statusBanner.textContent = `Error: ${err.message}`;
+  console.error(err);
+});
+</script>
+</body>
+</html>

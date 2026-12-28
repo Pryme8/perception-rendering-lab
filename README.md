@@ -430,25 +430,32 @@ One run each on one machine unless the notes say otherwise; details and settings
 - **Clouds against game-style methods** ([`resonant/bit-clouds-game.html`](resonant/bit-clouds-game.html),
   second agent, audited): on three scenes the cone method has 1.6 to 2.0 times lower error than a multi-octave
   Beer-powder march and a froxel grid, both our own implementations, at 1.57 to 1.77 ms against 1.18 to 1.57
-  and 0.92 to 1.05 ms (1280 by 800). Level with the Beer-powder row at 1080p; the froxel grid stays 1.5 to 1.7
+  and 0.92 to 1.05 ms (1280 by 800). It keeps the lead on six unseen views (1.2 to 2.6 times over the better
+  one) and against a Beer-powder march fitted to the very picture it is scored on (1.5 to 1.8 times). Level with the Beer-powder row at 1080p; the froxel grid stays 1.5 to 1.7
   times faster. Scored at 320 by 200 on one volume.
 - **Native test, changing geometry** ([`native/dxr_crossover/`](native/dxr_crossover/), second agent, rebuilt
   and re-run by the orchestrator): hardware ray tracing pays at least 0.13 ms (refit) or 0.29 ms (rebuild) for
   any change, however small, so the surfel grid's whole step is cheaper from the first changed chunk at 58,000
   rays a frame (0.14 against 0.19 or 0.35 ms) and cheaper than a rebuild but not a refit at 233,000, at about
-  5 times the error. Hardware rays for the first bounce with the grid for the rest cost 0.11 to 0.14 ms, about
-  1.9 times less than hardware rays for every bounce on a fixed building (0.20 to 0.27 ms, orchestrator's row)
-  at 1.2 to 1.6 times its error; the handed-off 4.4 to 4.9 times is against a row that rebuilds 30 chunks a
-  frame. Discs written with an atomic minimum overtake hardware triangles only above 2.2 million primitives at
+  5 times the error. With one part changed the grid is cheaper below about 0.15 million rays a frame (refit)
+  or 0.5 million (rebuild). Hardware rays for the first bounce with the grid for the rest cost 0.11 to 0.14 ms at
+  3.3% to 2.8% error. Hardware rays throughout, with the moving boxes as instances, cost 0.11 to 0.18 ms at 2.7%
+  to 1.8%, so the mix has no advantage there; it is about 1.9 times cheaper only when the moving parts cannot be
+  instanced. Discs written with an atomic minimum overtake hardware triangles only above 2.2 million primitives at
   1280 by 800 (four to a pixel), not at 1080p: a known effect, and nearest hard discs, not the packet method.
 - **Support maps drawn as a mesh** ([`wild/`](wild/), "Draw with: Support maps, as a mesh"): depth is the Legendre transform of a support map, and that transform can be evaluated by drawing the map's own texels as triangles. As accurate as the per-pixel search or more so, 2.8 to 7 times faster on scenes of up to 17 parts at 1280 by 800 without shadows, level on 100 shapes and slower when they are small. It is a triangle mesh fed by the map; ordinary meshes are level or faster.
 - **The light grid beside a game engine** (`native/godot_baseline/`, orchestrator): the same Sponza scene in Godot 4.8 on the same GPU. Godot's two real-time bounced-light methods add 0.31 to 0.46 ms a frame (SDFGI) and 0.06 to 0.38 ms (VoxelGI); our grid adds 0.20 ms in the browser and 0.13 ms natively, and whole frames are level (0.79 against 0.61 to 0.92 ms at 1280 by 800). No speed advantage. VoxelGI needs a 1.4 s re-bake when fixed geometry changes; the grid updates in under 0.02 ms. Accuracy is not compared.
 - **Light grid over a kilometre** ([`resonant/clipmap-world.html`](resonant/clipmap-world.html), second agent,
   audited): four nested grids around the camera (cells from 12.5 cm to 8 m, 12 MB in all) give bounced light
-  over a 1 km world of analytic shapes at 3.8 ms a frame at 1280 by 800 and 7.0 ms at 1080p, with an error of
-  about 0.075 against a path-traced reference where no bounced light scores 0.20 to 0.27. In the orchestrator's
-  control rows three grids were more accurate than four (0.057 and 0.047), so the coarsest grid does harm as
-  built. No baseline from outside the method, and nested camera-centred grids are an established idea.
+  over a 1 km world of analytic shapes at 3.6 ms a frame at 1280 by 800 and 6.7 ms at 1080p, with an error of
+  0.044 and 0.025 on two views against a path-traced reference where no bounced light scores 0.20 to 0.27. On ten
+  unseen views it averages 0.027, against 0.036 for four nested probe grids with the same number of rays; the
+  probe grids cost about half as much a frame. Nested camera-centred grids are an established idea.
+- **Drop-in light and smoke modules** ([`resonant/bit-kit/`](resonant/bit-kit/), second agent, audited): the
+  light grid and the cloud method as two JavaScript files for any WebGPU triangle renderer, adding 1.2 / 1.4 ms
+  together and using 27 MB. In simple rooms with known answers the light is 1% to 5% low (17% low half a metre
+  from a wall) and does not leak through walls; pass `multiBounceFeedback: 1`, because the default darkens
+  bright rooms by about a quarter.
 - **Tearing cloth** ([`wild/soft-tear.html`](wild/soft-tear.html), second agent, audited): a tie on time with
   triangle cloth that splits its vertices (0.82 / 1.44 ms); triangles match the collider far better (0.04
   against 12 mm), the bit-mask version needs no vertex pool.

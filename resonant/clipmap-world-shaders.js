@@ -773,9 +773,12 @@ fn main(
   let halfDiag = length(vSize) * 0.56;
 
   let hit = sceneSdf(pWorld, breachOpen);
-  // Tight surface fit: occupy inside solid and within 0.42*diag of surface (prevents bloated walls!)
-  var occupied = (hit.dist <= halfDiag * 0.65);
-  var isShell = (hit.dist >= -halfDiag * 1.15 && hit.dist <= halfDiag * 0.65);
+  // Undo the 0.50 conservative raymarch Lipschitz scale on MAT_TERRAIN so L1/L2/L3 terrain is never bloated 2x upward!
+  let effDist = select(hit.dist, hit.dist * 2.0, (hit.mat == MAT_TERRAIN));
+  // Tight surface fit: preserve thin banners in L0 (0.55*halfDiag), stay strictly tight on coarse L1..L3 (0.25*halfDiag)
+  let occThresh = select(halfDiag * 0.25, halfDiag * 0.55, (casc == 0u));
+  var occupied = (effDist <= occThresh);
+  var isShell = (effDist >= -halfDiag * 1.15 && effDist <= occThresh);
   var matId = hit.mat;
 
   // In L2/L3, also voxelize the drifting cumulus cloud deck directly into the 64-bit clipmap!
@@ -1155,11 +1158,11 @@ fn main(
         // Ray hitting face f with outward normal cFaceDirs[f] travels along rayDir = -cFaceDirs[f]
         let rayDir = select(
           normalize(vec3f(-cFaceDirs[f].x, 0.38, -cFaceDirs[f].z)),
-          vec3f(0.0, 1.0, 0.0),
+          normalize(vec3f(sunDir.x * 0.32, 0.88, sunDir.z * 0.32)),
           (f == 3u)
         );
         let clS = evalCloudShadow(vec3f(cellCenter.x, 120.0, cellCenter.z), rayDir, cloudTime);
-        cRad = evalSkyRadiance(rayDir, sunDir, false) * mix(0.65, 0.90, clS);
+        cRad = evalSkyRadiance(rayDir, sunDir, false) * mix(0.68, 1.0, clS);
       }
       radCache[radBase + f] = packRgb9e5(cRad);
     }
@@ -1372,7 +1375,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
 
     let vSz = params.cascVoxSize[rayCasc].xyz;
-    let bias = max(vSz.x, vSz.y) * 1.28;
+    let biasMult = select(1.48, 1.28, (rayCasc == 0u));
+    let bias = max(vSz.x, vSz.y) * biasMult;
     let rayStart = hitPos + n * bias + dir * (bias * 0.25);
 
     let gh = traceGiBitDDA(rayStart, dir, rayCasc, maxC, sunDir);
@@ -1781,18 +1785,21 @@ fn main(
 
   let sunDir = params.sunDirBreach.xyz;
   let passIdx = params.misc1.w;
+  let nRays = select(64u, 32u, (params.misc2.x == 32u));
   let rotRad = f32(passIdx) * 1.61803398875 * 2.0 * PI + f32(hashU32(probeIdx * 7919u + 13u) & 1023u) * (2.0 * PI / 1024.0);
-  let d = fibonacciSphereDir(lid.x, 64u, rotRad);
+  if (lid.x < nRays) {
+    let d = fibonacciSphereDir(lid.x, nRays, rotRad);
+    let startOff = max(vSize.x, vSize.y) * 0.45;
+    let rayStart = probePos + d * startOff;
+    let gh = traceGiBitDDA(rayStart, d, casc, 3u, sunDir);
 
-  let rayStart = probePos + d * (max(vSize.x, vSize.y) * 0.45);
-  let gh = traceGiBitDDA(rayStart, d, casc, 3u, sunDir);
-
-  wgRad[lid.x] = gh.radiance;
-  wgDir[lid.x] = d;
-  wgDist[lid.x] = select(maxDist, min(gh.t, maxDist), gh.hit);
+    wgRad[lid.x] = gh.radiance;
+    wgDir[lid.x] = d;
+    wgDist[lid.x] = select(maxDist, min(gh.t + startOff, maxDist), gh.hit);
+  }
   workgroupBarrier();
 
-  // First 6 threads reduce the 64 rays into the 6 directional faces (irradiance + Chebyshev moments)
+  // First 6 threads reduce the nRays rays into the 6 directional faces (irradiance + Chebyshev moments)
   if (lid.x < 6u) {
     var faceDirs = array<vec3f, 6>(
       vec3f( 1.0,  0.0,  0.0),
@@ -1809,7 +1816,7 @@ fn main(
     var d2Sum = 0.0;
     var dDen = 0.0;
 
-    for (var r = 0u; r < 64u; r++) {
+    for (var r = 0u; r < nRays; r++) {
       let rd = wgDir[r];
       let cosW = max(dot(rd, fd), 0.0);
       if (cosW > 0.001) {

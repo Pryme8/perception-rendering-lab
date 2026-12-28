@@ -774,12 +774,16 @@ A hybrid uses hardware rays for the first bounce and the grid for the rest (24 m
 0.109 / 0.137 ms at 3.3% / 2.8% error. The handed-off comparison had the hardware row rebuild 30 carved chunks
 a frame; with the building left fixed and openings tested per hit, as the suite's own reference does (main
 session's variant), hardware rays throughout cost 0.202 / 0.265 ms at 2.7% / 1.8%. The hybrid is therefore
-about 1.9 times cheaper at 1.2 to 1.6 times the error. With the boxes as instances the hardware row is
-estimated at about 0.10 / 0.16 ms, which would be level; that row was not run (only its top-level rebuild was
-timed, 0.021 ms).
+about 1.9 times cheaper at 1.2 to 1.6 times the error. That holds only when the moving parts cannot be
+instanced. With the boxes as instances, hardware rays throughout cost 0.114 / 0.177 ms at 2.7% / 1.8% (added to
+the suite later and re-run by the main session), so hardware at 8 rays has both a lower time and a lower error
+than the hybrid at 32, and the hybrid has no advantage on this scene.
 
-Limits. One scene, one GPU, our own hardware-ray renderer and not an engine's. The estimate above is
-arithmetic on one measured part.
+A sweep of the ray count with one of 60 chunks changed puts the break-even at 0.15 million rays a frame against a
+refit, 0.52 million against rebuilding that chunk and 0.97 million against rebuilding everything. The grid is
+cheaper below those counts, at about five times the error.
+
+Limits. One scene, one GPU, our own hardware-ray renderer and not an engine's.
 
 ### 3.3 Nested grids over a kilometre (added 2026-12-27)
 
@@ -787,15 +791,15 @@ One grid covers one building. `resonant/clipmap-world.html` (second agent) nests
 cells around the camera, with cells of 0.125, 0.5, 2 and 8 m, and scrolls them as the camera moves, rebuilding
 only the slices that enter (1,489 of 49,152 bricks a frame at 60 m/s). The world is 1,024 m square and made of
 analytic shapes drawn by sphere tracing: no triangles and no packets. Occupancy takes 384 KB and the radiance
-and surface caches bring the grids to 12.4 MB. Re-run once by the main session on a quiet GPU: 3.80 ms a frame
-at 1280 by 800 and 6.95 ms at 1080p (primary rays 1.57, bounced light 1.97, filter 0.13 ms at the smaller
-size); over 64 frames of flight the peak is 3.87 / 7.60 ms.
+and surface caches bring the grids to 12.4 MB. Re-run once by the main session on a quiet GPU: 3.61 ms a frame
+at 1280 by 800 and 6.70 ms at 1080p, of which bounced light is 2.03 ms at the smaller size; over 64 frames of
+flight the peak is 4.59 / 8.19 ms.
 
 RGB RMSE against the page's own reference (256 paths a pixel, two bounces, traced against the analytic scene
 at 512 by 320; direct light and primary rays are the same code on both sides). Rows marked * were added by the
 main session in a temporary copy.
 
-| Grids traced | Courtyard | Valley |
+| Grids traced, first version | Courtyard | Valley |
 |---|---:|---:|
 | All four (the method) | 0.076 | 0.074 |
 | Finest three * | 0.057 | 0.047 |
@@ -810,8 +814,25 @@ worse as built: three grids beat four on both views. A single middle grid matche
 the same grid on both; those starred single-grid rows read radiance lit with all four grids present and are
 favoured. Opening a 4 m hole in a wall raises interior bounced light by 5.3% where the reference rises 9.5%.
 
-Limits. Nothing from outside the method is compared: no triangle scene, probe grid, screen-space method or
-hardware rays. Camera-centred nested grids with wrap-around addressing are established (clipmaps for textures
+**Second version.** The coarse grids were then repaired (how full a cell must be to count, the distance to the
+terrain, ray offsets, sky weights), and a baseline was added: four nested grids of light probes with visibility,
+8,192 probes in all, traced against the same data with the same number of rays. Error is now 0.044 in the courtyard
+and 0.025 in the valley, against 0.060 and 0.029 for the probes. The repair was tuned on those two views, so the
+main session scored ten others:
+
+| Ten unseen views | Mean RGB RMSE | Four grids lower on |
+|---|---:|---:|
+| Four grids, second version | 0.027 | |
+| Four grids, first version | 0.040 | 9 of 10 |
+| Four nested probe grids, equal rays | 0.036 | 9 of 10 |
+| Finest three grids, second version | 0.033 | 7 of 10 |
+
+The lead is in accuracy only: the probe grids' bounced light costs 0.33 ms against 2.03 ms, and their whole frame
+1.91 / 3.20 ms against 3.61 / 6.70. Opening the wall now raises interior light by 11.9% where the reference rises
+9.5%.
+
+Limits. The probe grid is the second agent's own implementation, traced against our data. Nothing else from
+outside is compared: no triangle scene, screen-space method or hardware rays. Camera-centred nested grids with wrap-around addressing are established (clipmaps for textures
 and terrain, cascaded voxel lighting and distance-field cascades in games; from memory, not searched).
 
 ### 3.4 Other grids: a fluid surface, clouds, caustics (added 2026-12-27)
@@ -846,7 +867,10 @@ path-traced reference, scored at 320 by 200 on one volume:
 The cone method has 1.6 to 2.0 times lower error than the two game-style methods, at up to 1.3 times the cost
 of one and 1.5 to 1.7 times the cost of the other; under a moving camera its error changes least, by a small
 margin (0.016 to 0.026 against 0.018 to 0.030). Both baselines are the second agent's own implementations with
-its own settings, not an engine's.
+its own settings, not an engine's. The main session added two tests. On six unseen views (other camera
+directions, times and suns) the cone method scores 0.031 to 0.046, 1.2 to 2.6 times lower than the better of the
+two. Against a Beer-powder march whose gains are fitted by least squares to the very picture it is scored on, it
+is still 1.5 to 1.8 times lower.
 
 **Caustics** (`resonant/bit-caustics.html`). Six analytic lenses over a height-field water surface, 262,144
 photons a frame: 1.18 / 1.84 ms. This is photon mapping with analytic shapes. Its triangle row ray-traces

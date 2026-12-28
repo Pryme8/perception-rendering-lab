@@ -2255,3 +2255,64 @@ Whole frames with it at 65,536 bodies, 1280 by 800 / 1080p, overview (`?bench=1`
 ratio to the two cheaper triangle rows grows from 1.2 to 1.45 times to 1.3 to 2.1 times; against 1,280 a body support maps are 2.2 to 2.5 times faster (was 1.7 to 1.9). At 4,096 and 16,384 bodies triangles with 320 a body are 2.6 to 5.2 times faster.
 
 Not checked: the pictures of the swap rows by eye, the unseen views under the changed references, the f32 path, other graphics cards, how piles settle with the browser solver beyond the second agent's 1,000-step run.
+
+## Audit of hand-offs 64 to 68, 2026-12-27 (orchestrator)
+
+RTX 5080, app browser pane, one run each on an otherwise idle card. Every handed-off figure reproduces. Temporary variant pages were deleted afterwards.
+
+**64, drop-in kit (`resonant/bit-kit/`).** `?bench=1`: triangles 0.131 / 0.131 ms, with the light grid 0.459 / 0.524, with volumetrics 0.983 / 1.114, with both 1.343 / 1.507 ms at 1280 by 800 / 1080p; 27.07 MB; no errors.
+The handed-off page has no accuracy test, so the light module was run alone against scenes with known answers (sky only, no sun, 160 steps, values in the kit's own units):
+
+| Scene | Kit | Exact |
+|---|---:|---:|
+| Open floor, four points | 1.106 to 1.107 | 1.108 |
+| Sealed room under a bright sky, four points | 0 | 0 |
+| Black wall 0.5, 1.2, 2.7, 5.7, 8.7 m away | 0.485, 0.590, 0.688, 0.823, 0.913 | 0.581, 0.619, 0.696, 0.828, 0.922 |
+| Black pit open at the top, three points | 0.235, 0.206, 0.200 | 0.246, 0.212, 0.208 |
+| Same pit, albedo 0.8, bounce feedback 1 | 0.576, 0.549, 0.566 | 0.601, 0.568, 0.592 |
+| Same pit, default feedback 0.82 | 0.444, 0.411, 0.427 | 0.601, 0.568, 0.592 |
+
+So the module is sound: no leak through 0.4 m walls, 1% to 5% low, and 17% low half a metre from a wall. Its default bounce feedback of 0.82 makes bright rooms 26% to 28% too dark; pass `multiBounceFeedback: 1` for correct light.
+Sun, sky and emissive colours are irradiance (pi times radiance), which the guide did not say; the playground draws its sky about 2.3 times brighter than it lights the scene. The volumetric module was not tested against an exact answer here. Not tested: the Babylon.js material step, other browsers, large meshes.
+
+**65, clouds (`resonant/bit-clouds-game.html?ablate=1`).** Reproduces (29.55 / 25.62 / 26.28 dB). Two variants: six unseen views (camera turned, other times, other sun directions), and a baseline whose octave, ambient and fire gains are fitted to the reference by least squares.
+RGB RMSE:
+
+| View | Cones (ours) | Beer-powder, tuned | Froxel grid | Beer-powder fitted to this same view |
+|---|---:|---:|---:|---:|
+| Sunlit cloud | 0.033 | 0.056 | 0.052 | 0.050 |
+| Fire and ash | 0.053 | 0.094 | 0.086 | 0.079 |
+| Canyon | 0.049 | 0.096 | 0.088 | 0.086 |
+| Six unseen views | 0.031 to 0.046 | 0.045 to 0.092 | 0.049 to 0.081 | not fitted there |
+
+The lead over the better baseline is 1.6 to 1.8 times on the three scenes and 1.2 to 2.6 times on the unseen ones, and it survives a baseline fitted to the very picture it is scored on (1.5 to 1.8 times). Gains fitted to one view do worse than the tuned ones on unseen views. This is the best supported of the five hand-offs.
+Two cautions. The row called "strictly published" shares our own sky, ground and fire terms, so call it "our implementation of". On the two fire scenes error rises again from 8 bounces to 12, although the reference traces 12, and on the sunlit one it keeps falling; so 8 is partly a lucky match.
+
+**66, native crossover (`native/dxr_crossover/`).** Rebuilt from source, 26 s, exit 0.
+
+- Break-even ray counts with one of 60 chunks changed: 0.15 million rays a frame against a refit, 0.52 million against rebuilding that chunk, 0.97 million against rebuilding everything (0.99 handed off). The grid is cheaper below them, at about 5 times the error (0.0187 against 0.0035).
+- The row owed since the last audit, hardware rays with the building fixed and the boxes as instances, is now measured: 0.114 / 0.177 ms at 2.71% / 1.76% error (8 / 32 rays) against the hybrid's 0.109 / 0.137 ms at 3.28% / 2.78%.
+**So hardware at 8 rays costs less than the hybrid at 32 and is more accurate.** The hybrid's 1.9 times holds only when the moving parts cannot be instanced (0.202 / 0.264 ms).
+- Hard discs overtake shaded triangles at 2.1 million primitives at 1280 by 800 (3.4 million against unshaded ones), never at 1080p. No level of detail or culling on either side.
+
+**66, kilometre grid (`resonant/clipmap-world.html`).** Reproduces: RGB RMSE 0.044 (courtyard) and 0.025 (valley), from 0.076 and 0.074 before the fix to the coarse grids; 3.61 / 6.70 ms, flight peak 4.59 / 8.19 ms.
+There is now a baseline: four nested probe grids traced against the same data with the same number of rays, 0.060 and 0.029 at 1.91 / 3.20 ms. The fix was tuned on the two views it is scored on, so ten unseen views were scored:
+
+| Ten unseen views | Mean RGB RMSE | Four grids lower on |
+|---|---:|---:|
+| Four grids, after the fix | 0.027 | |
+| Four grids, before the fix | 0.040 | 9 of 10 |
+| Four nested probe grids, equal rays | 0.036 | 9 of 10 |
+| Finest three grids | 0.033 | 7 of 10 |
+
+The fix is real, the fourth grid now helps on average, and the lead over the probe grid holds. The price: bounced light alone costs 2.03 ms against 0.33 ms, and the whole frame about twice the probe grid's. "Equal rays" is for the accuracy table only.
+Three grids are still better on two courtyard views and one flight view, so four are not better everywhere. Opening a wall lifts interior light by 11.9% against the reference's 9.5% (5.3% before).
+
+**67 and 68, two paper drafts (`papers/`, not committed).** The figures match the runs. Not ready to submit:
+
+- Both print the owner's name and email address; neither says how much of the work was done by AI agents.
+- Draft 68 (light grid against hardware): the abstract and conclusion say the hybrid is 1.30 times faster than instanced hardware at 32 rays, and leave out that 8-ray hardware has both lower time and lower error than the 32-ray hybrid (it is only in a figure caption). The break-evens appear without the 5 times error.
+"Improving strictly over three grids" does not hold on unseen views. "The literature lacks" has no search behind it. "Zero external downloads" is wrong: Sponza is not in the repository.
+- Draft 67 (clouds): "published" baseline as above; the unseen views and the fitted baseline belong in it.
+- References: 18 of 22 checked were found in OpenAlex. Not found there, which is not proof of error: Majercik 2019, Sannikov 2023, Halen 2021, Woodcock 1965. The GI-1.0 report has more authors than listed (arXiv 2310.19855). Halen 2021 is a real talk but its authors are Halen, Brinck, Hayward and Bei (EA SEED page); the draft lists Stachowiak and leaves out Brinck and Bei.
+- Neither has been compiled with TeX.

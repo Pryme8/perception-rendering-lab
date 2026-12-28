@@ -341,6 +341,7 @@ inline bool writePngWic(const std::string& path, uint32_t W, uint32_t H, const s
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))))
         return false;
 
+    DeleteFileA(path.c_str());
     std::wstring wpath(path.begin(), path.end());
     ComPtr<IWICStream> stream;
     if (FAILED(factory->CreateStream(&stream))) return false;
@@ -368,6 +369,7 @@ inline bool writePngWic(const std::string& path, uint32_t W, uint32_t H, const s
     if (FAILED(frame->WritePixels(H, stride, static_cast<UINT>(bgr.size()), bgr.data()))) return false;
     if (FAILED(frame->Commit())) return false;
     if (FAILED(encoder->Commit())) return false;
+    stream->Commit(STGC_DEFAULT);
     return true;
 }
 

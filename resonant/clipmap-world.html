@@ -1008,8 +1008,8 @@ async function start() {
     return slot;
   }
 
-  function encodeDdgiUpdate(enc, cfg, passIdx, slot, tsPair = null) {
-    writeParamSlot(slot, { ...cfg, gtPassIdx: passIdx });
+  function encodeDdgiUpdate(enc, cfg, passIdx, slot, tsPair = null, raysPerPass = 64) {
+    writeParamSlot(slot, { ...cfg, gtPassIdx: passIdx, gtSppPerPass: raysPerPass });
     const cp = enc.beginComputePass(tsPair ? tsPassDesc(tsPair[0], tsPair[1]) : undefined);
     cp.setPipeline(pDdgiUpdate.pipe);
     cp.setBindGroup(0, bgDdgiUpdate, [slot * SLOT_STRIDE]);
@@ -1228,8 +1228,10 @@ async function start() {
           totalProbes: DDGI_TOTAL_PROBES,
           raysPerProbePerFrame: 64,
           raysPerFrame: DDGI_TOTAL_PROBES * 64,
-          accuracyConvergePasses: 2,
-          accuracyTotalRays: DDGI_TOTAL_PROBES * 128,
+          accuracyConvergePasses: 5,
+          accuracyRaysPerPass: 32,
+          accuracyTotalRays: DDGI_TOTAL_PROBES * 160,
+          clipmapAccuracyRays512x320: GT_W * GT_H * 8,
           format: '6-face RGB9E5 irradiance + 6-face Chebyshev (E[d], E[d^2]) moments (576 KB)',
         },
       },
@@ -1253,20 +1255,18 @@ async function start() {
       setStatus(`Bench: Timing ${res.name} (60 m/s flight + 3 interleaved rounds)…`);
       const sc = ensureScreenSize(res.w, res.h);
 
-      // Initialize at flight start
-      setFlightPose(0.0);
-      await buildFullConvergedClipmap(res.w, res.h);
-
       // 3 interleaved rounds: toroidal scroll vs naive full rebuild + primary + GI + denoise + DDGI baseline
       const rScroll = [], rNaive = [], rPrimary = [], rGi = [], rDenoise = [], rTotal = [];
       const rDdgiUpd = [], rDdgiSamp = [], rDdgiTot = [];
-      let fStepDist = 0.0;
 
       for (let round = 0; round < 3; round++) {
-        // Take 5 active 60 m/s steps per round (1.0 m/frame @ 60 fps) so L0/L1/L2 slabs scroll genuinely!
+        // Reset to identical flight start each round and average over a full 8-frame L0/L1/L2 brick cycle (8 m = 1 L2 brick)!
+        let fStepDist = 48.0;
+        setFlightPose(fStepDist);
+        await buildFullConvergedClipmap(res.w, res.h);
         const roundScrolls = [], roundNaives = [], roundPrims = [], roundGis = [], roundDens = [];
         const roundDdgiU = [], roundDdgiS = [];
-        for (let k = 0; k < 5; k++) {
+        for (let k = 0; k < 8; k++) {
           fStepDist += 1.0; // 60 m/s * (1/60 s) = 1.0 m/frame
           setFlightPose(fStepDist);
           const nextOrig = computeDesiredOrigins(cam.pos);
@@ -1306,7 +1306,7 @@ async function start() {
           }
 
           // C) Timed Naive Full 4-Cascade Rebuild Baseline on the exact same frame!
-          if (k === 2) {
+          if (k === 3) {
             const fullPlan = buildToroidalSlabJobs(null, curOrigins, true);
             const encFull = device.createCommandEncoder();
             const sFull = encodeSlabUpdate(encFull, cfg, fullPlan.jobs, fullPlan.totalBricks, 0, true, [0, 1]);
@@ -1314,7 +1314,7 @@ async function start() {
             roundNaives.push(tsFull.times[0]);
           }
         }
-        const mS = median(roundScrolls);
+        const mS = roundScrolls.reduce((a, b) => a + b, 0) / roundScrolls.length;
         const mN = median(roundNaives);
         const mP = median(roundPrims);
         const mG = median(roundGis);
@@ -1454,11 +1454,12 @@ async function start() {
         modeMetrics.no_bounce = compareImages(img, gtImg, expo);
       }
 
-      // C) ddgi_4cascade (External published-family baseline: 4-cascade 16x8x16 Majercik-style probes, 2 passes x 64 = 128 rpp = 1.05M rays)
+      // C) ddgi_4cascade (External published-family baseline: 4-cascade 16x8x16 Majercik-style probes,
+      //    5 passes x 32 = 160 rpp = 1,310,720 rays — EXACT equal ray budget to 512x320x8 clipmap!)
       {
-        for (let p = 0; p < 2; p++) {
+        for (let p = 0; p < 5; p++) {
           const encU = device.createCommandEncoder();
-          const sU = encodeDdgiUpdate(encU, cfg, p, 0, null);
+          const sU = encodeDdgiUpdate(encU, cfg, p, 0, null, 32);
           device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, sU * SLOT_STRIDE);
           device.queue.submit([encU.finish()]);
           await device.queue.onSubmittedWorkDone();
@@ -2007,9 +2008,11 @@ async function start() {
       const gtNote = needsGt
         ? (gtPassNext < GT_TOTAL_PASSES ? `\nGT: converging ${gtBuiltSpp}/256 spp…` : `\nGT: 256-spp ready`)
         : '';
+      const giSubLine = (mode === 'ddgi_4cascade')
+        ? `     DDGI upd ${lastGpuMs.gi.toFixed(2)} ms · sample ${lastGpuMs.denoise.toFixed(2)} ms · TOTAL ${lastGpuMs.total.toFixed(2)} ms`
+        : `     GI ${lastGpuMs.gi.toFixed(2)} ms · denoise ${lastGpuMs.denoise.toFixed(2)} ms · TOTAL ${lastGpuMs.total.toFixed(2)} ms`;
       const gpuLine = hasTs
-        ? `GPU: scroll ${lastGpuMs.scroll.toFixed(2)} ms · primary ${lastGpuMs.primary.toFixed(2)} ms\n` +
-          `     GI ${lastGpuMs.gi.toFixed(2)} ms · denoise ${lastGpuMs.denoise.toFixed(2)} ms · TOTAL ${lastGpuMs.total.toFixed(2)} ms`
+        ? `GPU: scroll ${lastGpuMs.scroll.toFixed(2)} ms · primary ${lastGpuMs.primary.toFixed(2)} ms\n` + giSubLine
         : `CPU frame: ${cpuFrameMsEma.toFixed(2)} ms (timestamp-query unavailable)`;
       setStatus(
         `${cw}×${ch} · ${mode} · compile ${compileMs.toFixed(0)} ms\n` +

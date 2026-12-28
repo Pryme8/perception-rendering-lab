@@ -1,0 +1,243 @@
+# Bit-Kit — Drop-In WebGPU `BitSurfelGI` & `BitMipVolumetrics`
+
+Two standalone, zero-dependency WebGPU ES modules that drop on top of **any standard rasterized triangle renderer** (raw WebGPU or Babylon.js `WebGPUEngine`):
+
+1. **`bit-surfel-gi.js` (`BitSurfelGI`)** — Multi-bounce dynamic-topology diffuse GI backed by a **`96 KB`** 2-level 64-bit brick occupancy bitfield (`128×64×96`) and a **`12 B/surfel`** `RGB9E5` oriented surface cache, baked into a 6-face `rgba16float` Ambient-Cube `probeTex` for O(1) 3-tap trilinear lookup in any triangle fragment shader. Wall breaches and moving colored boxes update the 64-bit bitfield on the GPU in `< 0.02 ms` with **zero BVH rebuild**.
+2. **`bit-mip-volumetrics.js` (`BitMipVolumetrics`)** — Real-time multi-bounce clouds, smoke, mist, and fire backed by a **`16.25 KB`** 2-level 64-bit occupancy bitmask and a 4-level 6-face directional radiance mip pyramid (`8×` 14-cone Voronoi Henyey-Greenstein bounces + Mach-band-free `sqrt(tSun)` transmittance), depth-aware raymarched and composited directly over any scene's `sceneColorTex` + `sceneDepthTex`.
+
+Live interactive playground (standard 15.9k-triangle sunlit ruin courtyard + `2048²` shadow map + both drop-in modules):
+- `http://localhost:8123/resonant/bit-kit/index.html`
+- Benchmark mode: `http://localhost:8123/resonant/bit-kit/index.html?bench=1`
+- Clean viewport (no HUD): `http://localhost:8123/resonant/bit-kit/index.html?hideui=1`
+
+---
+
+## Quick Start: Raw WebGPU (~20 Lines JS + 5 Lines WGSL)
+
+### 1. JavaScript Setup & Per-Frame Calls
+
+```js
+import { BitSurfelGI } from './bit-surfel-gi.js';
+import { BitMipVolumetrics } from './bit-mip-volumetrics.js';
+
+// Create both drop-in modules over your scene's world AABB
+const bounds = { boundsMin: [-12, 0, -12], boundsMax: [12, 12, 12] };
+const bitGI = await BitSurfelGI.create(device, {
+  ...bounds,
+  gridDim: [128, 64, 96],
+  probeDim: [48, 24, 36],
+  raysPerSurfel: 8,
+  maxSurfels: 8192,
+});
+const bitVol = await BitMipVolumetrics.create(device, {
+  ...bounds,
+  volDim: [128, 64, 128],
+  hgG: 0.65,
+  bounces: 8,
+});
+
+// Voxelize ANY standard indexed (or non-indexed) triangle mesh once on load
+bitGI.setStaticMesh(positionsFloat32, indicesUint32, colorsFloat32OrMaterialFn);
+bitVol.setPreset('torch_smoke_plume'); // or 'sunlit_clouds' | 'volcanic_fire_ash' | 'courtyard_mist'
+
+// Bind BitSurfelGI's 3 resources (probeTex, sampler, uniform) to @group(1) of your triangle pipeline
+const giBindGroup = device.createBindGroup({
+  layout: yourTrianglePipeline.getBindGroupLayout(1),
+  entries: bitGI.getBindGroupEntries(0),
+});
+
+// Per-frame (inside your existing render loop):
+bitGI.setBreachSpheres(activeBreaches);   // optional: instant GPU 64-bit wall carving
+bitGI.setDynamicBoxes(movingColoredBoxes);// optional: instant GPU dynamic OBB bounce
+
+const enc = device.createCommandEncoder();
+bitGI.step(enc, { sunDir, sunColor, skyColor, skyBottom, bounceGain: 1.25, frameIndex });
+
+// ... run your normal shadow map & triangle render pass into sceneColorTex (rgba16float) + sceneDepthTex (depth32float)
+//     with pass.setBindGroup(1, giBindGroup) ...
+
+bitVol.stepAndComposite(enc, {
+  width, height, camera, sunDir, sunColor, skyColor, time,
+  fireIntensity: 1.15, cloudDensity: 1.05, smokeAlbedo: 0.58, multiBounceOn: true,
+  sceneColorTex, sceneDepthTex, outputColorTex: compColorTex,
+});
+// ... tonemap/blit compColorTex to your swapchain ...
+device.queue.submit([enc.finish()]);
+```
+
+### 2. WGSL Fragment Shader Integration (5 Lines)
+
+Embed `BitSurfelGI.WGSL_SAMPLE_SNIPPET` (defaults to `@group(1) @binding(0..2)`; call `BitSurfelGI.wgslSampleSnippet(group, baseBinding)` to relocate) and call `sampleBitSurfelGI(worldPos, worldNormal)` inside your existing PBR/Lambert shader:
+
+```wgsl
+${BitSurfelGI.WGSL_SAMPLE_SNIPPET}
+
+@fragment fn fsMain(in: FragIn) -> @location(0) vec4f {
+  let direct = evalDirectSunAndShadows(in.worldPos, in.worldNormal, albedo);
+  let giIrradiance = sampleBitSurfelGI(in.worldPos, in.worldNormal); // O(1) 3-tap trilinear lookup
+  let indirect = albedo * (1.0 / 3.14159265) * giIrradiance;
+  return vec4f(direct + indirect, 1.0);
+}
+```
+
+### 3. Units, and one setting to change
+
+- `sunColor`, `skyColor`, `skyBottom` and `emissive` are **irradiance** (pi times radiance), and `sampleBitSurfelGI` returns irradiance, so the `1 / pi` above belongs there. If your renderer stores sky or emissive as radiance, multiply by pi first.
+- Pass `multiBounceFeedback: 1` to `step()` for correct brightness. The default of 0.82 makes bright rooms about a quarter too dark.
+- Checked against known answers with sky light only: exact on an open floor, zero in a sealed room with 0.4 m walls, 1% to 5% low in an open pit, 17% low half a metre from a tall wall.
+
+---
+
+## Quick Start: Babylon.js (`WebGPUEngine`) Integration
+
+Babylon.js `WebGPUEngine` exposes the underlying `GPUDevice` and lets you plug both modules into standard Babylon meshes and render targets:
+
+```js
+import { BitSurfelGI } from './bit-surfel-gi.js';
+import { BitMipVolumetrics } from './bit-mip-volumetrics.js';
+
+// 1. After awaiting engine.initAsync():
+const device = engine._device; // underlying WebGPU GPUDevice
+const bitGI = await BitSurfelGI.create(device, {
+  boundsMin: [-12, 0, -12], boundsMax: [12, 12, 12],
+});
+const bitVol = await BitMipVolumetrics.create(device, {
+  boundsMin: [-12, 0, -12], boundsMax: [12, 12, 12],
+});
+
+// 2. Feed static Babylon.js mesh geometry directly (world-baked positions & indices):
+const merged = BABYLON.Mesh.MergeMeshes(staticMeshes, false, true);
+const pos = new Float32Array(merged.getVerticesData(BABYLON.VertexBuffer.PositionKind));
+const idx = new Uint32Array(merged.getIndices());
+const col = merged.getVerticesData(BABYLON.VertexBuffer.ColorKind); // optional Float32Array
+bitGI.setStaticMesh(pos, idx, (p, n, triIdx) => [0.72, 0.67, 0.57]);
+
+// 3. Wrap BitSurfelGI's probeTex as a Babylon ExternalTexture or bind via WGSL ShaderMaterial:
+//    In a WGSL ShaderMaterial (shaderLanguage: BABYLON.ShaderLanguage.WGSL), include
+//    BitSurfelGI.wgslSampleSnippet(1, 0) and attach bitGI.probeTex / bitGI.probeSampler / bitGI._sampleUBuf,
+//    or sample bitGI.probeTex inside a Babylon WebGPU custom material / render-pass hook.
+
+// 4. Before scene.render(), advance BitSurfelGI on a WebGPU command encoder:
+scene.onBeforeRenderObservable.add(() => {
+  const enc = device.createCommandEncoder();
+  bitGI.step(enc, {
+    sunDir: [-0.73, 0.64, -0.24],
+    sunColor: [4.2, 3.6, 2.75],
+    skyColor: [0.36, 0.58, 1.02],
+    skyBottom: [0.24, 0.19, 0.14],
+    bounceGain: 1.25,
+    frameIndex: engine.frameId,
+  });
+  device.queue.submit([enc.finish()]);
+});
+
+// 5. Composite BitMipVolumetrics after rendering your scene to an HDR RenderTargetTexture
+//    with depth-stencil (in Babylon.js v9, extract underlying GPUTextures from
+//    rtt.renderTarget._textures[0] and rtt.renderTarget._depthStencilTexture — BitMipVolumetrics
+//    automatically creates a 'depth-only' view for depth24plus-stencil8 textures!):
+engine.onEndFrameObservable.add(() => {
+  const colorGpuTex = rtt.renderTarget?._textures?.[0]?._hardwareTexture?.underlyingResource;
+  const depthGpuTex = rtt.renderTarget?._depthStencilTexture?._hardwareTexture?.underlyingResource;
+  if (!colorGpuTex || !depthGpuTex) return;
+  const enc = device.createCommandEncoder();
+  bitVol.stepAndComposite(enc, {
+    width, height,
+    camera: {
+      position: camera.position.asArray(),
+      invViewProj: BABYLON.Matrix.Invert(camera.getTransformationMatrix()).m,
+    },
+    sunDir: [-0.73, 0.64, -0.24],
+    sunColor: [4.2, 3.6, 2.75],
+    skyColor: [0.36, 0.58, 1.02],
+    time: performance.now() * 0.001,
+    sceneColorTex: colorGpuTex,
+    sceneDepthTex: depthGpuTex,
+    outputColorTex: compGpuTex,
+  });
+  device.queue.submit([enc.finish()]);
+});
+```
+
+> **Verification note:** Steps 1, 2, 4, and 5 above (`BABYLON.WebGPUEngine`, `engine._device`, `Mesh.MergeMeshes` → `BitSurfelGI.setStaticMesh` + `step`, `RenderTargetTexture` `rgba16float` + `depth24plus-stencil8` extraction, `BABYLON.Matrix.Invert(camera.getTransformationMatrix()).m`, and `BitMipVolumetrics.stepAndComposite`) were verified live against `node_modules/babylonjs` (`v9.40.0`) in headless Chromium WebGPU with `0` GPU errors and `12,845` composited volumetric pixels over a `256×256` RTT. Step 3 (attaching `bitGI.probeTex` inside a Babylon `ShaderMaterial` custom bind group) was not run in a separate Babylon material harness — only raw WebGPU WGSL integration was executed end-to-end.
+
+---
+
+## API Reference
+
+### `BitSurfelGI` (`resonant/bit-kit/bit-surfel-gi.js`)
+
+| Member | Signature / Purpose |
+|---|---|
+| `BitSurfelGI.create(device, options)` | Async factory. Options: `boundsMin`, `boundsMax`, `gridDim` (default `[128,64,96]`), `probeDim` (default `[48,24,36]`), `raysPerSurfel` (`4..16`, default `8`), `maxSurfels` (default `8192`). |
+| `setStaticMesh(positions, indices, colorsOrFn)` | Area-weighted deterministic eval-surfel scatter + `128×64×96` 2-level 64-bit occupancy voxelizer + `12 B/surfel` cache. Accepts indexed or non-indexed meshes, per-vertex RGB, per-triangle RGB, or `(pos, nor, triIdx) => [r,g,b]`. |
+| `setBreachSpheres(spheres)` | Up to 8 spherical breaches (`{ center, radius }` or `[x,y,z,r]`). Carves the `96 KB` 64-bit occupancy bitfield on the GPU with zero BVH rebuild. |
+| `setDynamicBoxes(boxes)` | Up to 12 oriented boxes (`{ center, halfExtents, axes?, yaw?, pitch?, roll?, color, emissive? }`). Injected into occupancy + `1,152` dynamic `RGB9E5` micro-surfels. |
+| `step(commandEncoder, opts)` | Runs `csBitUpdateDyn` → `csBitRelight` (+ `csBitRelightDyn`) → `csBitGiTrace` → `csProbeBake`, updating `this.probeTex` (`rgba16float`, `[PX, PY, PZ * 6]`). Options: `sunDir`, `sunColor`, `skyColor`, `skyBottom`, `bounceGain`, `raysPerSurfel`, `frameIndex`, `emaAlpha`, `multiBounceFeedback`. |
+| `getBindGroupEntries(baseBinding)` | Returns 3 `GPUBindGroupEntry` items (`probeView`, `probeSampler`, `sampleUBuf`) matching `WGSL_SAMPLE_SNIPPET`. |
+| `BitSurfelGI.WGSL_SAMPLE_SNIPPET` | 15-line WGSL helper defining `sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f` at `@group(1) @binding(0..2)`. Use `wgslSampleSnippet(group, baseBinding)` to relocate. |
+| `getStats()` | Exact tracked VRAM (`bitOccupancyKB`, `bitMetaTotalKB`, `surfelCacheMB`, `probeGridMB`, `totalVramMB`, `activeSurfels`, `cacheSurfels`, `occupiedCells`). |
+| `destroy()` | Releases all GPU buffers and textures. |
+
+### `BitMipVolumetrics` (`resonant/bit-kit/bit-mip-volumetrics.js`)
+
+| Member | Signature / Purpose |
+|---|---|
+| `BitMipVolumetrics.create(device, options)` | Async factory. Options: `boundsMin`, `boundsMax`, `volDim` (fixed `[128,64,128]`), `hgG` (default `0.65`), `bounces` (`1..12`, default `8`). Computes exact Voronoi 14-cone HG weights for any `hgG`. |
+| `setPreset(name)` | Switches live procedural preset: `'torch_smoke_plume'`, `'sunlit_clouds'`, `'volcanic_fire_ash'`, or `'courtyard_mist'`. Throws on unknown name. |
+| `stepAndComposite(commandEncoder, opts)` | Runs clear → volume generate + `16.25 KB` bitmask → 26-neighbor dilation → bitmask `sunTrans` (`sqrt(tSun)`) → 4-level 6-face directional pyramid × `bounces` 14-cone HG passes → depth-aware primary raymarch composited onto `outputColorTex` (`rgba16float` storage texture). Accepts `camera` with `position` + either `invViewProj` or `(forward, right, up, fovY, near, far)`. |
+| `getStats()` | Exact tracked VRAM (`bitmaskKB`, `dilatedMaskKB`, `volFieldMB`, `pyramidMB`, `totalVramMB`, `preset`, `bounces`, `hgG`). |
+| `destroy()` | Releases all GPU buffers and textures. |
+
+---
+
+## Measured Performance & VRAM (`?bench=1`)
+
+Measured in headless Chromium (Dawn WebGPU, hardware `timestamp-query`, 3 interleaved rounds, median of 18 timed frames per mode per resolution) on the `15,916` static + `72` dynamic triangle courtyard with a `2048²` shadow map, `1` active wall breach, `6` dynamic colored crates, `BitSurfelGI` (`8` rays/surfel, `8,192` eval surfels, `68,062` cache surfels), and `BitMipVolumetrics` (`torch_smoke_plume`, `8` multi-bounce passes):
+
+### GPU Frame Time (Timestamp Queries)
+
+| Mode | `1280×800` Total (ms) | `1280×800` Marginal (ms) | `1920×1080` Total (ms) | `1920×1080` Marginal (ms) |
+|---|---:|---:|---:|---:|
+| `direct_tris_only` (baseline raster + `2048²` shadow) | `0.084` | — | `0.133` | — |
+| `tris_plus_bit_gi` (`+ BitSurfelGI`) | `0.434` | **`+0.350`** (`0.342` GI) | `0.493` | **`+0.360`** (`0.345` GI) |
+| `tris_plus_bit_vol` (`+ BitMipVolumetrics`, 8 bounces) | `0.960` | **`+0.876`** (`0.876` Vol) | `1.144` | **`+1.011`** (`1.011` Vol) |
+| `tris_plus_both_modules` (full drop-in stack) | **`1.319`** | **`+1.235`** | **`1.507`** | **`+1.374`** |
+
+- Startup time (`bootMs`, including mesh build, watertight conservative voxelization, and all async pipeline compiles): **`1.36 s`** (`< 4 s`).
+
+### Tracked GPU VRAM Breakdown
+
+| Module | Component | Size |
+|---|---|---:|
+| **`BitSurfelGI`** | Live 64-bit brick occupancy (`128×64×96`) | **`96.00 KB`** |
+| | Full bit-meta + prev-state + dirty mask | `439.50 KB` |
+| | Surfel cache (`68,062` surfels × `12 B/surfel`) | `0.779 MB` |
+| | 6-face `rgba16float` Ambient-Cube `probeTex` (`48×24×36×6`) | `1.898 MB` |
+| | Eval surfels + spatial cell table + ping-pong irrad | `1.213 MB` |
+| | **`BitSurfelGI` Total** | **`4.322 MB`** |
+| **`BitMipVolumetrics`** | 2-level 64-bit brick + coarse bitmask | **`16.25 KB`** |
+| | 26-neighbor dilated brick mask | `16.00 KB` |
+| | `128×64×128` volField + `64×32×64` sunTrans (`rgba16float`) | `9.000 MB` |
+| | Ping-pong 4-level 6-face directional radiance pyramid | `13.711 MB` |
+| | **`BitMipVolumetrics` Total** | **`22.749 MB`** |
+| **Combined Stack** | Both drop-in modules together | **`27.071 MB`** |
+
+### Verified GPU Ablation & Dynamic Topology Deltas (`1280×800`)
+
+| Metric | Measured Value | What It Proves |
+|---|---:|---|
+| `giVsDirectRms` | `0.1909` | `BitSurfelGI` produces a strong, visible lighting lift over direct-only triangles. |
+| `volVsDirectRms` | `0.1836` | `BitMipVolumetrics` visibly composites fire & smoke over the triangle frame. |
+| `bothVsDirectRms` | `0.2658` | Combined stack visibly changes both shadowed architecture and air volume. |
+| `mbVsSingleScatterRms` | `0.1162` | 8× 14-cone Voronoi HG multi-bounce measurably differs from single scattering. |
+| `breachGiLiftPct` | **`+44.92%`** | Blasting 4 wall breaches raises shadowed West Cloister GI luminance from `0.2490` → `0.3609` with zero BVH rebuild. |
+| `crateColorBounceDelta` | `0.0471` RMS | Toggling the 6 dynamic colored crates injects measurable live color bleed into the GI buffer. |
+
+---
+
+## Limitations & Trade-Offs
+
+- **Grid Resolution (`BitSurfelGI`)**: Occupancy & shadow rays run at the configured voxel grid (`128×64×96` over `24×12×24 m` = `18.75 cm` cells). Very thin geometry (e.g., `< 10 cm` curtains or railings) can leak or thicken slightly in indirect bounce; keep `boundsMin..boundsMax` tight around the play area.
+- **Direct Light Model inside `BitSurfelGI`**: Cache surfels trace sun visibility through the `96 KB` bitfield (no external shadow map required). Point lights or emissive static meshes are not yet parameterized in `step()` (dynamic box `emissive` is supported).
+- **Fixed Volume Grid (`BitMipVolumetrics`)**: Currently uses a fixed `128×64×128` density volume and `64×32×64` 4-level directional pyramid (`22.75 MB`), stretched to `boundsMin..boundsMax`. Custom user density fields require swapping the `csVolGenerate` kernel (currently 4 built-in procedural artist presets).
+- **WebGPU Feature Requirements**: Both modules use `rgba16float` 3D storage textures (core WebGPU) and stay within default WebGPU limits (`<= 8` storage buffers/stage, `<= 3` storage textures/stage, `<= 16 KB` workgroup memory). GPU timing readouts in `index.html` use `timestamp-query` when available and gracefully degrade to `n/a` when absent.

@@ -653,6 +653,7 @@ struct TlasObj {
     ComPtr<ID3D12Resource> instBuf;
     uint64_t tlasBytes = 0;
     uint64_t scratchBytes = 0;
+    uint64_t instBufBytes = 0;
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
 };
 
@@ -690,20 +691,13 @@ static BlasObj prepareBlas(Dx12Ctx& dx, D3D12_GPU_VIRTUAL_ADDRESS vertBaseAddr, 
     return b;
 }
 
-static TlasObj buildTlas(Dx12Ctx& dx, const std::vector<ID3D12Resource*>& blasPtrs) {
+static TlasObj buildTlasCustom(Dx12Ctx& dx, const std::vector<D3D12_RAYTRACING_INSTANCE_DESC>& insts,
+                               D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE) {
     TlasObj t{};
-    std::vector<D3D12_RAYTRACING_INSTANCE_DESC> insts(blasPtrs.size());
-    for (size_t i = 0; i < blasPtrs.size(); i++) {
-        auto& d = insts[i];
-        std::memset(&d, 0, sizeof(d));
-        d.Transform[0][0] = 1.0f; d.Transform[1][1] = 1.0f; d.Transform[2][2] = 1.0f;
-        d.InstanceID = static_cast<UINT>(i);
-        d.InstanceMask = 0xFF;
-        d.AccelerationStructure = blasPtrs[i]->GetGPUVirtualAddress();
-    }
-    t.instBuf = dx.uploadBufferData(insts.data(), insts.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    t.instBufBytes = insts.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC);
+    t.instBuf = dx.uploadBufferData(insts.data(), t.instBufBytes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     t.inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-    t.inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+    t.inputs.Flags = flags;
     t.inputs.NumDescs = static_cast<UINT>(insts.size());
     t.inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
     t.inputs.InstanceDescs = t.instBuf->GetGPUVirtualAddress();
@@ -724,6 +718,19 @@ static TlasObj buildTlas(Dx12Ctx& dx, const std::vector<ID3D12Resource*>& blasPt
     dx.uavBarrier(t.tlas.Get());
     dx.execAndWait();
     return t;
+}
+
+static TlasObj buildTlas(Dx12Ctx& dx, const std::vector<ID3D12Resource*>& blasPtrs) {
+    std::vector<D3D12_RAYTRACING_INSTANCE_DESC> insts(blasPtrs.size());
+    for (size_t i = 0; i < blasPtrs.size(); i++) {
+        auto& d = insts[i];
+        std::memset(&d, 0, sizeof(d));
+        d.Transform[0][0] = 1.0f; d.Transform[1][1] = 1.0f; d.Transform[2][2] = 1.0f;
+        d.InstanceID = static_cast<UINT>(i);
+        d.InstanceMask = 0xFF;
+        d.AccelerationStructure = blasPtrs[i]->GetGPUVirtualAddress();
+    }
+    return buildTlasCustom(dx, insts);
 }
 
 static std::string getExeDir() {
@@ -837,7 +844,7 @@ int main(int argc, char** argv) {
     auto chunkTriDataBuf = dx.uploadBufferData(chunked.triData.data(), chunked.triData.size() * sizeof(TriData), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     auto chunkGeomBaseBuf = dx.uploadBufferData(chunked.geomBases.data(), chunked.geomBases.size() * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
-    // Build Monolithic Static FAST_TRACE BLAS + TLAS
+    // Build Monolithic Static FAST_TRACE BLAS + TLAS AND Monolithic FAST_BUILD BLAS + TLAS (for Test 1 ray-budget sweep)
     BlasObj monoBlasFT = prepareBlas(dx, monoBlasPosBuf->GetGPUVirtualAddress(), 0, sc.nOpaque, sc.nAlphaMask, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE, false);
     {
         auto scBuf = dx.createBuffer(monoBlasFT.scratchBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -851,6 +858,20 @@ int main(int argc, char** argv) {
         dx.execAndWait();
     }
     TlasObj monoTlasFT = buildTlas(dx, { monoBlasFT.blas.Get() });
+
+    BlasObj monoBlasFB = prepareBlas(dx, monoBlasPosBuf->GetGPUVirtualAddress(), 0, sc.nOpaque, sc.nAlphaMask, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD, false);
+    auto monoScratchFB = dx.createBuffer(monoBlasFB.scratchBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    {
+        dx.resetCmd();
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+        bd.DestAccelerationStructureData = monoBlasFB.blas->GetGPUVirtualAddress();
+        bd.Inputs = monoBlasFB.inputs();
+        bd.ScratchAccelerationStructureData = monoScratchFB->GetGPUVirtualAddress();
+        dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+        dx.uavBarrier(monoBlasFB.blas.Get());
+        dx.execAndWait();
+    }
+    TlasObj monoTlasFB = buildTlas(dx, { monoBlasFB.blas.Get() });
 
     // Build Chunked Multi-BLAS pools: FAST_TRACE, FAST_BUILD, ALLOW_UPDATE (each with non-overlapping parallel scratch pool!)
     std::vector<BlasObj> chunkBlasFT(N_CHUNKS), chunkBlasFB(N_CHUNKS), chunkBlasUpd(N_CHUNKS);
@@ -950,6 +971,74 @@ int main(int argc, char** argv) {
     uint32_t t2GtGeomBases[4] = { 0u, sc.nOpaque, sc.nT, sc.nT };
     auto t2GtGeomBaseBuf = dx.uploadBufferData(t2GtGeomBases, sizeof(t2GtGeomBases), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
+    // (d) Fair Fixed-Building Instanced-Box TLAS (dxr_fixed_bldg_instboxes):
+    //     Frozen static Sponza FAST_TRACE BLAS (Instance 0) + 1 frozen unit-box [-1,+1]^3 BLAS instanced 24x via TLAS transforms (25 instances, 0 BLAS rebuilds!)
+    std::vector<float> unitBoxPos;
+    unitBoxPos.reserve(12 * 9);
+    {
+        static const int faceIdx[6][4] = {
+            { 1, 5, 7, 3 }, { 4, 0, 2, 6 }, { 2, 3, 7, 6 },
+            { 4, 5, 1, 0 }, { 5, 4, 6, 7 }, { 0, 1, 3, 2 },
+        };
+        float uc[8][3];
+        for (int c = 0; c < 8; c++) {
+            uc[c][0] = (c & 1) ? 1.0f : -1.0f;
+            uc[c][1] = (c & 2) ? 1.0f : -1.0f;
+            uc[c][2] = (c & 4) ? 1.0f : -1.0f;
+        }
+        for (int f = 0; f < 6; f++) {
+            int tv[2][3] = { { faceIdx[f][0], faceIdx[f][1], faceIdx[f][2] }, { faceIdx[f][0], faceIdx[f][2], faceIdx[f][3] } };
+            for (int t2 = 0; t2 < 2; t2++) {
+                for (int k = 0; k < 3; k++) {
+                    const float* vp = uc[tv[t2][k]];
+                    unitBoxPos.push_back(vp[0]); unitBoxPos.push_back(vp[1]); unitBoxPos.push_back(vp[2]);
+                }
+            }
+        }
+    }
+    auto unitBoxPosBuf = dx.uploadBufferData(unitBoxPos.data(), unitBoxPos.size() * sizeof(float), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    BlasObj unitBoxBlas = prepareBlas(dx, unitBoxPosBuf->GetGPUVirtualAddress(), 0, 12u, 0, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE, false);
+    {
+        auto scBuf = dx.createBuffer(unitBoxBlas.scratchBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.resetCmd();
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+        bd.DestAccelerationStructureData = unitBoxBlas.blas->GetGPUVirtualAddress();
+        bd.Inputs = unitBoxBlas.inputs();
+        bd.ScratchAccelerationStructureData = scBuf->GetGPUVirtualAddress();
+        dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+        dx.uavBarrier(unitBoxBlas.blas.Get());
+        dx.execAndWait();
+    }
+    std::vector<D3D12_RAYTRACING_INSTANCE_DESC> t2InstBoxDescs(1u + DynamicMatterSet::N_BOXES);
+    std::vector<uint32_t> t2InstBoxGeomBases((1u + DynamicMatterSet::N_BOXES) * 2u);
+    {
+        auto& d0 = t2InstBoxDescs[0];
+        std::memset(&d0, 0, sizeof(d0));
+        d0.Transform[0][0] = 1.0f; d0.Transform[1][1] = 1.0f; d0.Transform[2][2] = 1.0f;
+        d0.InstanceID = 0u;
+        d0.InstanceMask = 0xFF;
+        d0.AccelerationStructure = sponzaAllNonOpaqueBlas.blas->GetGPUVirtualAddress();
+        t2InstBoxGeomBases[0] = 0u;
+        t2InstBoxGeomBases[1] = sc.nOpaque;
+
+        for (uint32_t bi = 0; bi < DynamicMatterSet::N_BOXES; bi++) {
+            const auto& b = dyn32.boxes[bi];
+            float hx = b.ax_hx[3], hy = b.ay_hy[3], hz = b.az_hz[3];
+            auto& db = t2InstBoxDescs[1u + bi];
+            std::memset(&db, 0, sizeof(db));
+            db.Transform[0][0] = b.ax_hx[0] * hx; db.Transform[0][1] = b.ay_hy[0] * hy; db.Transform[0][2] = b.az_hz[0] * hz; db.Transform[0][3] = b.center_pad[0];
+            db.Transform[1][0] = b.ax_hx[1] * hx; db.Transform[1][1] = b.ay_hy[1] * hy; db.Transform[1][2] = b.az_hz[1] * hz; db.Transform[1][3] = b.center_pad[1];
+            db.Transform[2][0] = b.ax_hx[2] * hx; db.Transform[2][1] = b.ay_hy[2] * hy; db.Transform[2][2] = b.az_hz[2] * hz; db.Transform[2][3] = b.center_pad[2];
+            db.InstanceID = 1u + bi;
+            db.InstanceMask = 0xFF;
+            db.AccelerationStructure = unitBoxBlas.blas->GetGPUVirtualAddress();
+            t2InstBoxGeomBases[(1u + bi) * 2u + 0u] = sc.nT + bi * 12u;
+            t2InstBoxGeomBases[(1u + bi) * 2u + 1u] = sc.nT + bi * 12u;
+        }
+    }
+    TlasObj t2InstBoxTlas = buildTlasCustom(dx, t2InstBoxDescs, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD);
+    auto t2InstBoxGeomBaseBuf = dx.uploadBufferData(t2InstBoxGeomBases.data(), t2InstBoxGeomBases.size() * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
     // Carved 60-chunk FAST_BUILD Sponza + 24-box dynamic BLAS = 61-instance TLAS for Test 2 dxr_full_2bounce_dynamic
     // (Rebuild timing AND trace timing/accuracy use the EXACT SAME 61-instance chunked FAST_BUILD TLAS!)
     auto carvedChunked = buildCarvedChunkedScene(chunked, dyn32);
@@ -1026,11 +1115,12 @@ int main(int argc, char** argv) {
     auto dynBoxRadBuf = dx.uploadBufferData(zero48KB.data(), 256ull * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
 
     const uint32_t P_PROBES = 48u * 24u * 36u;
+    const uint32_t PT_ACCUM_ELEMS = std::max<uint32_t>(NK * 8u, 65536u);
     auto probeGridBuf = dx.createBuffer(P_PROBES * 6ull * 8ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     auto giIrradBuf = dx.createBuffer(NK * 16ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    auto ptAccumBuf = dx.createBuffer(NK * 16ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    auto zeroIrradStg = dx.createBuffer(NK * 16ull, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
-    { void* p = nullptr; D3D12_RANGE rr{ 0, 0 }; HR_CHECK(zeroIrradStg->Map(0, &rr, &p)); std::memset(p, 0, NK * 16ull); zeroIrradStg->Unmap(0, nullptr); }
+    auto ptAccumBuf = dx.createBuffer(static_cast<uint64_t>(PT_ACCUM_ELEMS) * 16ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    auto zeroIrradStg = dx.createBuffer(static_cast<uint64_t>(PT_ACCUM_ELEMS) * 16ull, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    { void* p = nullptr; D3D12_RANGE rr{ 0, 0 }; HR_CHECK(zeroIrradStg->Map(0, &rr, &p)); std::memset(p, 0, static_cast<uint64_t>(PT_ACCUM_ELEMS) * 16ull); zeroIrradStg->Unmap(0, nullptr); }
 
     // 5. Shadow Map & Render Targets (1280x800 and 1920x1080)
     ComPtr<ID3D12Resource> shadowMapTex;
@@ -1120,17 +1210,21 @@ int main(int argc, char** argv) {
     const UINT T12_SRV_T2_CARVED = 120;
     const UINT T12_SRV_T2_HYBRID = 144;
     const UINT T12_UAV = 168;
+    const UINT T12_SRV_MONO_FB = 296;
+    const UINT T12_SRV_T2_INSTBOX = 320;
 
-    fillT12Srv(T12_SRV_MONO,        monoTlasFT.tlas.Get(),   monoTriDataBuf.Get(),   sc.nT,                                            monoGeomBaseBuf.Get(),     1,                    t1EditsBuf.Get(),    N_CHUNKS);
-    fillT12Srv(T12_SRV_CHUNKED,     chunkTlasFT.tlas.Get(),  chunkTriDataBuf.Get(),  sc.nT,                                            chunkGeomBaseBuf.Get(),    N_CHUNKS,             t1EditsBuf.Get(),    N_CHUNKS);
-    fillT12Srv(T12_SRV_CHUNKED_FB,  chunkTlasFB.tlas.Get(),  chunkTriDataBuf.Get(),  sc.nT,                                            chunkGeomBaseBuf.Get(),    N_CHUNKS,             t1EditsBuf.Get(),    N_CHUNKS);
-    fillT12Srv(T12_SRV_CHUNKED_UPD, chunkTlasUpd.tlas.Get(), chunkTriDataBuf.Get(),  sc.nT,                                            chunkGeomBaseBuf.Get(),    N_CHUNKS,             t1EditsBuf.Get(),    N_CHUNKS);
-    fillT12Srv(T12_SRV_T2_GT,       t2GtTlas.tlas.Get(),     t2GtTriDataBuf.Get(),   static_cast<UINT>(t2GtTris.size()),               t2GtGeomBaseBuf.Get(),     2,                    t2BreachesBuf.Get(), DynamicMatterSet::N_BREACHES);
-    fillT12Srv(T12_SRV_T2_CARVED,   t2CarvedTlas.tlas.Get(), carvedTriDataBuf.Get(), static_cast<UINT>(carvedChunked.triData.size()),  t2CarvedGeomBaseBuf.Get(), N_CARVED_CHUNKS + 1u, t2BreachesBuf.Get(), DynamicMatterSet::N_BREACHES);
-    fillT12Srv(T12_SRV_T2_HYBRID,   monoTlasFT.tlas.Get(),   monoTriDataBuf.Get(),   sc.nT,                                            monoGeomBaseBuf.Get(),     1,                    t2BreachesBuf.Get(), DynamicMatterSet::N_BREACHES);
+    fillT12Srv(T12_SRV_MONO,        monoTlasFT.tlas.Get(),   monoTriDataBuf.Get(),   sc.nT,                                            monoGeomBaseBuf.Get(),       1,                           t1EditsBuf.Get(),    N_CHUNKS);
+    fillT12Srv(T12_SRV_MONO_FB,     monoTlasFB.tlas.Get(),   monoTriDataBuf.Get(),   sc.nT,                                            monoGeomBaseBuf.Get(),       1,                           t1EditsBuf.Get(),    N_CHUNKS);
+    fillT12Srv(T12_SRV_CHUNKED,     chunkTlasFT.tlas.Get(),  chunkTriDataBuf.Get(),  sc.nT,                                            chunkGeomBaseBuf.Get(),      N_CHUNKS,                    t1EditsBuf.Get(),    N_CHUNKS);
+    fillT12Srv(T12_SRV_CHUNKED_FB,  chunkTlasFB.tlas.Get(),  chunkTriDataBuf.Get(),  sc.nT,                                            chunkGeomBaseBuf.Get(),      N_CHUNKS,                    t1EditsBuf.Get(),    N_CHUNKS);
+    fillT12Srv(T12_SRV_CHUNKED_UPD, chunkTlasUpd.tlas.Get(), chunkTriDataBuf.Get(),  sc.nT,                                            chunkGeomBaseBuf.Get(),      N_CHUNKS,                    t1EditsBuf.Get(),    N_CHUNKS);
+    fillT12Srv(T12_SRV_T2_GT,       t2GtTlas.tlas.Get(),     t2GtTriDataBuf.Get(),   static_cast<UINT>(t2GtTris.size()),               t2GtGeomBaseBuf.Get(),       2,                           t2BreachesBuf.Get(), DynamicMatterSet::N_BREACHES);
+    fillT12Srv(T12_SRV_T2_INSTBOX,  t2InstBoxTlas.tlas.Get(), t2GtTriDataBuf.Get(),  static_cast<UINT>(t2GtTris.size()),               t2InstBoxGeomBaseBuf.Get(),  1u + DynamicMatterSet::N_BOXES, t2BreachesBuf.Get(), DynamicMatterSet::N_BREACHES);
+    fillT12Srv(T12_SRV_T2_CARVED,   t2CarvedTlas.tlas.Get(), carvedTriDataBuf.Get(), static_cast<UINT>(carvedChunked.triData.size()),  t2CarvedGeomBaseBuf.Get(),   N_CARVED_CHUNKS + 1u,        t2BreachesBuf.Get(), DynamicMatterSet::N_BREACHES);
+    fillT12Srv(T12_SRV_T2_HYBRID,   monoTlasFT.tlas.Get(),   monoTriDataBuf.Get(),   sc.nT,                                            monoGeomBaseBuf.Get(),       1,                           t2BreachesBuf.Get(), DynamicMatterSet::N_BREACHES);
 
     dx.createStructUAV(T12_UAV + 0, giIrradBuf.Get(), NK, 16);
-    dx.createStructUAV(T12_UAV + 1, ptAccumBuf.Get(), NK, 16);
+    dx.createStructUAV(T12_UAV + 1, ptAccumBuf.Get(), PT_ACCUM_ELEMS, 16);
     dx.createStructUAV(T12_UAV + 2, bitSurfRadBuf.Get(), std::max(1u, bitGrid.nSurfels), 4);
     dx.createStructUAV(T12_UAV + 3, probeGridBuf.Get(), P_PROBES * 6u, 8);
     dx.createStructUAV(T12_UAV + 4, bitFineLive64Buf.Get(), 12288, 8);
@@ -1150,10 +1244,12 @@ int main(int argc, char** argv) {
     auto psoDynObjRelight   = dx.createComputePSO(dxilDir + "csDynObjRelight.dxil");
     auto psoDxrGi8          = dx.createComputePSO(dxilDir + "csDxrGi8.dxil");
     auto psoDxrGi32         = dx.createComputePSO(dxilDir + "csDxrGi32.dxil");
+    auto psoDxrGiSweep      = dx.createComputePSO(dxilDir + "csDxrGiSweep.dxil");
     auto psoDxrFull2B8      = dx.createComputePSO(dxilDir + "csDxrFull2Bounce8.dxil");
     auto psoDxrFull2B32     = dx.createComputePSO(dxilDir + "csDxrFull2Bounce32.dxil");
     auto psoBitGiU64_8      = dx.createComputePSO(dxilDir + "csBitGiU64_8.dxil");
     auto psoBitGiU64_32     = dx.createComputePSO(dxilDir + "csBitGiU64_32.dxil");
+    auto psoBitGiU64Sweep   = dx.createComputePSO(dxilDir + "csBitGiU64Sweep.dxil");
     auto psoHybrid8         = dx.createComputePSO(dxilDir + "csHybridDxr1BitMb8.dxil");
     auto psoHybrid32        = dx.createComputePSO(dxilDir + "csHybridDxr1BitMb32.dxil");
 
@@ -1186,7 +1282,7 @@ int main(int argc, char** argv) {
         { "TEXCOORD", 0, DXGI_FORMAT_R32_FLOAT,       0, 28, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
     };
 
-    ComPtr<ID3D12PipelineState> psoShadow, psoVisSponza, psoSky, psoMicroTri, psoMicroSky;
+    ComPtr<ID3D12PipelineState> psoShadow, psoVisSponza, psoSky, psoMicroTri, psoMicroTriUnshaded, psoMicroSky;
     auto makeGfxPso = [&](const std::string& vsFile, const std::string& psFile, const D3D12_INPUT_ELEMENT_DESC* il, UINT ilCnt,
                           D3D12_CULL_MODE cull, bool hasRtv, D3D12_COMPARISON_FUNC depthFunc, bool depthWrite) {
         auto vsB = readBinaryFile(dxilDir + vsFile);
@@ -1216,8 +1312,9 @@ int main(int argc, char** argv) {
     psoShadow    = makeGfxPso("vsShadow.dxil",    "psShadow.dxil",    sponzaLayout, 4, D3D12_CULL_MODE_NONE, false, D3D12_COMPARISON_FUNC_LESS,  true);
     psoVisSponza = makeGfxPso("vsVisSponza.dxil", "psVisSponza.dxil", sponzaLayout, 4, D3D12_CULL_MODE_NONE, true,  D3D12_COMPARISON_FUNC_LESS,  true);
     psoSky       = makeGfxPso("vsSky.dxil",       "psSky.dxil",       nullptr,      0, D3D12_CULL_MODE_NONE, true,  D3D12_COMPARISON_FUNC_EQUAL, false);
-    psoMicroTri  = makeGfxPso("vsMicroTri.dxil",  "psMicroTri.dxil",  microLayout,  4, D3D12_CULL_MODE_BACK, true,  D3D12_COMPARISON_FUNC_LESS,  true);
-    psoMicroSky  = makeGfxPso("vsMicroSky.dxil",  "psMicroSky.dxil",  nullptr,      0, D3D12_CULL_MODE_NONE, true,  D3D12_COMPARISON_FUNC_EQUAL, false);
+    psoMicroTri         = makeGfxPso("vsMicroTri.dxil",  "psMicroTri.dxil",         microLayout,  4, D3D12_CULL_MODE_BACK, true,  D3D12_COMPARISON_FUNC_LESS,  true);
+    psoMicroTriUnshaded = makeGfxPso("vsMicroTri.dxil",  "psMicroTriUnshaded.dxil", microLayout,  4, D3D12_CULL_MODE_BACK, true,  D3D12_COMPARISON_FUNC_LESS,  true);
+    psoMicroSky         = makeGfxPso("vsMicroSky.dxil",  "psMicroSky.dxil",         nullptr,      0, D3D12_CULL_MODE_NONE, true,  D3D12_COMPARISON_FUNC_EQUAL, false);
 
     D3D12_VERTEX_BUFFER_VIEW sponzaVbv{ vboBuf->GetGPUVirtualAddress(), static_cast<UINT>(sc.vbo.size() * sizeof(TriVertex)), sizeof(TriVertex) };
     D3D12_VERTEX_BUFFER_VIEW dynBoxVbv{ dynBoxVboBuf->GetGPUVirtualAddress(), static_cast<UINT>(dyn32.boxVbo.size() * sizeof(TriVertex)), sizeof(TriVertex) };
@@ -1676,6 +1773,227 @@ int main(int argc, char** argv) {
     printf("  >> Crossovers k* (Bit-Surfel <= Chunked DXR): Rebuild@8r=%.2f | Rebuild@32r=%.2f | Refit@8r=%.2f | Refit@32r=%.2f\n",
            kStarReb8, kStarReb32, kStarRef8, kStarRef32);
 
+    // 1.4 2D Ray-Budget Sweep (58k -> 1.87M rays/dispatch: raysPerSurfel in {8, 16, 32, 64, 128, 256})
+    //     Uses 2D dispatch (min(groups, 65535), ceil(groups / 65535), 1) so DX12's 65,535-group limit is never exceeded!
+    printf("\n  --- Test 1.4: 2D Ray-Budget Sweep (58k -> 1.87M rays/dispatch, k=1 dynamic vs monolithic rebuild) ---\n");
+
+    // Time Monolithic FAST_BUILD BLAS + 1-instance TLAS rebuild (3 interleaved rounds x 40 iters)
+    std::vector<double> monoFbRebR[3];
+    for (int round = 0; round < 3; round++) {
+        dx.resetCmd();
+        for (uint32_t w = 0; w < 2u; w++) {
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+            bd.DestAccelerationStructureData = monoBlasFB.blas->GetGPUVirtualAddress();
+            bd.Inputs = monoBlasFB.inputs();
+            bd.ScratchAccelerationStructureData = monoScratchFB->GetGPUVirtualAddress();
+            dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+            dx.uavBarrier(monoBlasFB.blas.Get());
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+            td.DestAccelerationStructureData = monoTlasFB.tlas->GetGPUVirtualAddress();
+            td.Inputs = monoTlasFB.inputs;
+            td.ScratchAccelerationStructureData = monoTlasFB.scratch->GetGPUVirtualAddress();
+            dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+            dx.uavBarrier(monoTlasFB.tlas.Get());
+        }
+        for (uint32_t it = 0; it < 40u; it++) {
+            dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+            bd.DestAccelerationStructureData = monoBlasFB.blas->GetGPUVirtualAddress();
+            bd.Inputs = monoBlasFB.inputs();
+            bd.ScratchAccelerationStructureData = monoScratchFB->GetGPUVirtualAddress();
+            dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+            dx.uavBarrier(monoBlasFB.blas.Get());
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+            td.DestAccelerationStructureData = monoTlasFB.tlas->GetGPUVirtualAddress();
+            td.Inputs = monoTlasFB.inputs;
+            td.ScratchAccelerationStructureData = monoTlasFB.scratch->GetGPUVirtualAddress();
+            dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+            dx.uavBarrier(monoTlasFB.tlas.Get());
+            dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+        }
+        dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 80, dx.tsReadback.Get(), 0);
+        dx.execAndWait();
+        std::vector<uint64_t> ticks; dx.readTimestamps(80, ticks);
+        for (uint32_t it = 0; it < 40u; it++) monoFbRebR[round].push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+    }
+    auto monoFbRebS = summarizeRounds(monoFbRebR);
+    printf("  Monolithic FAST_BUILD BLAS + TLAS rebuild: %.4f ms (spread=%.4f ms)\n", monoFbRebS.median, monoFbRebS.roundSpread);
+
+    // Restore k=1 dynamic bitfield state for honest bit_surfel_u32 tracing in the ray-budget sweep
+    CrossoverCB cbSweepK1 = baseCB;
+    cbSweepK1.misc0[0] = 1.0f;
+    {
+        dx.resetCmd();
+        dx.transition(bitFineLive64Buf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(bitCoarse32Buf.Get(),   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+        dx.cmd->SetPipelineState(psoBitUpdMulti.Get());
+        dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T12_SRV_MONO));
+        dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T12_UAV));
+        dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cbSweepK1));
+        dx.cmd->Dispatch(384u, 1, 1);
+        dx.transition(bitFineLive64Buf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(bitCoarse32Buf.Get(),   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(bitSurfRadBuf.Get(),    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.cmd->SetPipelineState(psoBitRelight.Get());
+        dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cbSweepK1));
+        dx.cmd->Dispatch((bitGrid.nSurfels + 63u) / 64u, 1, 1);
+        dx.transition(bitSurfRadBuf.Get(),    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.execAndWait();
+    }
+
+    auto timeComputePass2D = [&](ID3D12PipelineState* pso, UINT srvTbl, const CrossoverCB& cbIn, uint32_t totalGroups, uint32_t nIter, std::vector<double>& outMs) {
+        uint32_t gx = std::min<uint32_t>(totalGroups, 65535u);
+        uint32_t gy = (totalGroups + 65534u) / 65535u;
+        dx.resetCmd();
+        dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+        dx.cmd->SetPipelineState(pso);
+        dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(srvTbl));
+        dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T12_UAV));
+        for (uint32_t w = 0; w < 2u; w++) {
+            CrossoverCB cb = cbIn; cb.passCfg[0] = w;
+            dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cb));
+            dx.cmd->Dispatch(gx, gy, 1);
+            dx.uavBarrier(ptAccumBuf.Get());
+            dx.uavBarrier(giIrradBuf.Get());
+        }
+        for (uint32_t k = 0; k < nIter; k++) {
+            CrossoverCB cb = cbIn; cb.passCfg[0] = 10u + k;
+            dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cb));
+            dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, k * 2u);
+            dx.cmd->Dispatch(gx, gy, 1);
+            dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, k * 2u + 1u);
+            dx.uavBarrier(ptAccumBuf.Get());
+            dx.uavBarrier(giIrradBuf.Get());
+        }
+        dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, nIter * 2u, dx.tsReadback.Get(), 0);
+        dx.execAndWait();
+        std::vector<uint64_t> ticks; dx.readTimestamps(nIter * 2u, ticks);
+        for (uint32_t k = 0; k < nIter; k++) outMs.push_back(dx.ticksToMs(ticks[k * 2u], ticks[k * 2u + 1u]));
+    };
+
+    struct RayBudgetPoint {
+        uint32_t raysPerSurfel = 0;
+        uint32_t totalRays = 0;
+        uint32_t totalGroups = 0;
+        uint32_t dispatchX = 0, dispatchY = 0;
+        StatsSummary dxrStaticTrace;
+        StatsSummary dxrChunk1RebTrace;
+        StatsSummary dxrChunk1RefTrace;
+        StatsSummary dxrMonoRebTrace;
+        StatsSummary bitSurfelTrace;
+        double dxrStaticTotal = 0.0;
+        double dxrChunk1RebTotal = 0.0;
+        double dxrChunk1RefTotal = 0.0;
+        double dxrMonoRebTotal = 0.0;
+        double bitSurfelTotal = 0.0;
+    };
+    const uint32_t rpsList[6] = { 8u, 16u, 32u, 64u, 128u, 256u };
+    std::vector<RayBudgetPoint> raySweep(6);
+    // k=1 fixed dynamic update overhead from t1Curve[1] (kValues[1] == 1)
+    double k1ChunkRebUpdMs = t1Curve[1].dxrRebuildPlusTlas.median;
+    double k1ChunkRefUpdMs = t1Curve[1].dxrRefitPlusTlas.median;
+    double k1BitUpdMs      = t1Curve[1].bitUpdDyn.median + t1Curve[1].bitRelight.median;
+
+    for (size_t ri = 0; ri < 6; ri++) {
+        uint32_t rps = rpsList[ri];
+        uint32_t totalRays = NK * rps;
+        uint32_t totalGroups = (rps == 8u) ? ((NK + 3u) / 4u) : (rps == 16u ? ((NK + 1u) / 2u) : (NK * (rps / 32u)));
+        auto& rp = raySweep[ri];
+        rp.raysPerSurfel = rps;
+        rp.totalRays = totalRays;
+        rp.totalGroups = totalGroups;
+        rp.dispatchX = std::min<uint32_t>(totalGroups, 65535u);
+        rp.dispatchY = (totalGroups + 65534u) / 65535u;
+
+        CrossoverCB cbR = cbSweepK1;
+        cbR.passCfg[1] = 1u;
+        cbR.passCfg[2] = rps;
+        uint32_t nIter = (rps >= 128u) ? 24u : 40u;
+
+        std::vector<double> stR[3], c1FbR[3], c1UpdR[3], monoFbR[3], bitR[3];
+        for (int round = 0; round < 3; round++) {
+            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_MONO,        cbR, totalGroups, nIter, stR[round]);
+            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_CHUNKED_FB,  cbR, totalGroups, nIter, c1FbR[round]);
+            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_CHUNKED_UPD, cbR, totalGroups, nIter, c1UpdR[round]);
+            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_MONO_FB,     cbR, totalGroups, nIter, monoFbR[round]);
+            timeComputePass2D(psoBitGiU64Sweep.Get(), T12_SRV_MONO,        cbR, totalGroups, nIter, bitR[round]);
+        }
+
+        rp.dxrStaticTrace    = summarizeRounds(stR);
+        rp.dxrChunk1RebTrace = summarizeRounds(c1FbR);
+        rp.dxrChunk1RefTrace = summarizeRounds(c1UpdR);
+        rp.dxrMonoRebTrace   = summarizeRounds(monoFbR);
+        rp.bitSurfelTrace    = summarizeRounds(bitR);
+
+        rp.dxrStaticTotal    = rp.dxrStaticTrace.median    + probeBakeS.median;
+        rp.dxrChunk1RebTotal = rp.dxrChunk1RebTrace.median + k1ChunkRebUpdMs + probeBakeS.median;
+        rp.dxrChunk1RefTotal = rp.dxrChunk1RefTrace.median + k1ChunkRefUpdMs + probeBakeS.median;
+        rp.dxrMonoRebTotal   = rp.dxrMonoRebTrace.median   + monoFbRebS.median + probeBakeS.median;
+        rp.bitSurfelTotal    = rp.bitSurfelTrace.median    + k1BitUpdMs + probeBakeS.median;
+
+        printf("  rps=%3u (%7u rays, %5u grps [%ux%u]) | dxr_st=%.4f | c1_ref=%.4f (tr=%.4f) | c1_reb=%.4f (tr=%.4f) | mono_reb=%.4f (tr=%.4f) | bit_u32=%.4f (tr=%.4f) ms\n",
+               rps, totalRays, totalGroups, rp.dispatchX, rp.dispatchY,
+               rp.dxrStaticTotal,
+               rp.dxrChunk1RefTotal, rp.dxrChunk1RefTrace.median,
+               rp.dxrChunk1RebTotal, rp.dxrChunk1RebTrace.median,
+               rp.dxrMonoRebTotal,   rp.dxrMonoRebTrace.median,
+               rp.bitSurfelTotal,    rp.bitSurfelTrace.median);
+    }
+
+    // Verify zero out-of-bounds / NaN / unwritten chunks at 1.87M rays (256 rps -> 58,344 chunks)
+    uint32_t sweepVerifyBadDxr = 0, sweepVerifyBadBit = 0;
+    double sweepVerifyMeanLumDxr = 0.0, sweepVerifyMeanLumBit = 0.0;
+    {
+        uint32_t totalGroups256 = NK * 8u;
+        uint32_t gx = std::min<uint32_t>(totalGroups256, 65535u);
+        uint32_t gy = (totalGroups256 + 65534u) / 65535u;
+        CrossoverCB cbV = cbSweepK1; cbV.passCfg[0] = 7u; cbV.passCfg[1] = 1u; cbV.passCfg[2] = 256u;
+        auto verifySweepPass = [&](ID3D12PipelineState* pso, UINT srvTbl, uint32_t& badOut, double& meanLumOut) {
+            dx.resetCmd();
+            dx.transition(ptAccumBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+            dx.cmd->CopyBufferRegion(ptAccumBuf.Get(), 0, zeroIrradStg.Get(), 0, static_cast<uint64_t>(totalGroups256) * 16ull);
+            dx.transition(ptAccumBuf.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+            dx.cmd->SetPipelineState(pso);
+            dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(srvTbl));
+            dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T12_UAV));
+            dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cbV));
+            dx.cmd->Dispatch(gx, gy, 1);
+            dx.uavBarrier(ptAccumBuf.Get());
+            dx.execAndWait();
+            std::vector<float> buf(totalGroups256 * 4u);
+            dx.readbackBuffer(ptAccumBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, buf.data(), static_cast<uint64_t>(totalGroups256) * 16ull);
+            uint32_t bad = 0; double lumSum = 0.0;
+            for (uint32_t g = 0; g < totalGroups256; g++) {
+                float r = buf[g * 4 + 0], gr = buf[g * 4 + 1], b = buf[g * 4 + 2], w = buf[g * 4 + 3];
+                if (!std::isfinite(r) || !std::isfinite(gr) || !std::isfinite(b) || w < 0.5f) bad++;
+                else lumSum += 0.299 * r + 0.587 * gr + 0.114 * b;
+            }
+            badOut = bad;
+            meanLumOut = lumSum / std::max<uint32_t>(1u, totalGroups256 - bad);
+        };
+        verifySweepPass(psoDxrGiSweep.Get(),    T12_SRV_MONO, sweepVerifyBadDxr, sweepVerifyMeanLumDxr);
+        verifySweepPass(psoBitGiU64Sweep.Get(), T12_SRV_MONO, sweepVerifyBadBit, sweepVerifyMeanLumBit);
+        printf("  [1.87M Ray Sanity Check] 58,344 chunks: DXR bad=%u (meanLum=%.4f) | Bit-Surfel bad=%u (meanLum=%.4f)\n",
+               sweepVerifyBadDxr, sweepVerifyMeanLumDxr, sweepVerifyBadBit, sweepVerifyMeanLumBit);
+    }
+
+    // Break-even ray counts R* where DXR total <= Bit-Surfel total (k=1 dynamic)
+    std::vector<double> rayCountsD, rDxrC1RefV, rDxrC1RebV, rDxrMonoRebV, rBitV;
+    for (const auto& rp : raySweep) {
+        rayCountsD.push_back(static_cast<double>(rp.totalRays));
+        rDxrC1RefV.push_back(rp.dxrChunk1RefTotal);
+        rDxrC1RebV.push_back(rp.dxrChunk1RebTotal);
+        rDxrMonoRebV.push_back(rp.dxrMonoRebTotal);
+        rBitV.push_back(rp.bitSurfelTotal);
+    }
+    double rStarVsChunk1Refit   = findCrossoverX(rayCountsD, rDxrC1RefV,   rBitV, 0);
+    double rStarVsChunk1Rebuild = findCrossoverX(rayCountsD, rDxrC1RebV,   rBitV, 0);
+    double rStarVsMonoRebuild   = findCrossoverX(rayCountsD, rDxrMonoRebV, rBitV, 0);
+    printf("  >> Measured Break-Even Ray Counts R* (DXR <= Bit-Surfel @ k=1): vsChunk1Refit=%.0f | vsChunk1Rebuild=%.0f | vsMonoRebuild=%.0f rays\n",
+           rStarVsChunk1Refit, rStarVsChunk1Rebuild, rStarVsMonoRebuild);
+
     // ============================================================ TEST 2: HYBRID DXR 1ST-BOUNCE + BIT-SURFEL MULTI-BOUNCE & DYNAMIC MATTER
     printf("\n==================== TEST 2: Hybrid DXR 1st-Bounce + Bit-Surfel Multi-Bounce & 32 Live Dynamic Objects ====================\n");
 
@@ -1718,10 +2036,11 @@ int main(int argc, char** argv) {
     uint32_t nDynShad = classifyShadowed(T12_SRV_T2_GT, t2CB, dynShadowMask);
     printf("Dynamic 512-spp PT GT (Sponza + 24 OBBs + 8 breaches): %.2f ms (%u shadowed interior surfels)\n", dynGtMs, nDynShad);
 
-    // 2.2 Measure Quality vs Dynamic 512-spp PT GT for all 3 architectures (at 8 & 32 rps)
+    // 2.2 Measure Quality vs Dynamic 512-spp PT GT for all 5 architectures (at 8 & 32 rps)
     CrossoverCB t2CarvedCB = t2CB;
     t2CarvedCB.misc0[2] = 0.0f; // Carved OPAQUE BLAS -> full hardware OPAQUE RT speed, no per-hit breach check!
 
+    enum T2DynKind { T2_DYN_CHUNKED_CARVED = 0, T2_DYN_FIXED_BOXBLAS = 1, T2_DYN_FIXED_INSTBOX = 2, T2_DYN_BITFIELD = 3 };
     struct T2Method {
         const char* name;
         ID3D12PipelineState* pso;
@@ -1730,25 +2049,30 @@ int main(int argc, char** argv) {
         CrossoverCB cb;
         bool needBitRelight;
         bool needDynObjRelight;
-        bool isFullDxr;
+        T2DynKind dynKind;
         GiQual qual;
         std::vector<double> traceR[3];
         StatsSummary traceStats;
         double totalPerFrameMs = 0.0;
     };
-    T2Method t2Methods[6] = {
-        { "dxr_full_2bounce_dynamic_8",  psoDxrFull2B8.Get(),  8,  T12_SRV_T2_CARVED, t2CarvedCB, false, false, true,  {}, {}, {}, 0.0 },
-        { "bit_surfel_only_8",           psoBitGiU64_8.Get(),  8,  T12_SRV_T2_HYBRID, t2CB,       true,  true,  false, {}, {}, {}, 0.0 },
-        { "hybrid_dxr1_bitmb_8",         psoHybrid8.Get(),     8,  T12_SRV_T2_HYBRID, t2CB,       true,  true,  false, {}, {}, {}, 0.0 },
-        { "dxr_full_2bounce_dynamic_32", psoDxrFull2B32.Get(), 32, T12_SRV_T2_CARVED, t2CarvedCB, false, false, true,  {}, {}, {}, 0.0 },
-        { "bit_surfel_only_32",          psoBitGiU64_32.Get(), 32, T12_SRV_T2_HYBRID, t2CB,       true,  true,  false, {}, {}, {}, 0.0 },
-        { "hybrid_dxr1_bitmb_32",        psoHybrid32.Get(),    32, T12_SRV_T2_HYBRID, t2CB,       true,  true,  false, {}, {}, {}, 0.0 },
+    const int N_T2_METHODS = 10;
+    T2Method t2Methods[N_T2_METHODS] = {
+        { "dxr_full_2bounce_dynamic_8",   psoDxrFull2B8.Get(),  8,  T12_SRV_T2_CARVED,  t2CarvedCB, false, false, T2_DYN_CHUNKED_CARVED, {}, {}, {}, 0.0 },
+        { "dxr_fixed_bldg_boxblas_8",     psoDxrFull2B8.Get(),  8,  T12_SRV_T2_GT,      t2CB,       false, false, T2_DYN_FIXED_BOXBLAS,  {}, {}, {}, 0.0 },
+        { "dxr_fixed_bldg_instboxes_8",   psoDxrFull2B8.Get(),  8,  T12_SRV_T2_INSTBOX, t2CB,       false, false, T2_DYN_FIXED_INSTBOX,  {}, {}, {}, 0.0 },
+        { "bit_surfel_only_8",            psoBitGiU64_8.Get(),  8,  T12_SRV_T2_HYBRID,  t2CB,       true,  true,  T2_DYN_BITFIELD,       {}, {}, {}, 0.0 },
+        { "hybrid_dxr1_bitmb_8",          psoHybrid8.Get(),     8,  T12_SRV_T2_HYBRID,  t2CB,       true,  true,  T2_DYN_BITFIELD,       {}, {}, {}, 0.0 },
+        { "dxr_full_2bounce_dynamic_32",  psoDxrFull2B32.Get(), 32, T12_SRV_T2_CARVED,  t2CarvedCB, false, false, T2_DYN_CHUNKED_CARVED, {}, {}, {}, 0.0 },
+        { "dxr_fixed_bldg_boxblas_32",    psoDxrFull2B32.Get(), 32, T12_SRV_T2_GT,      t2CB,       false, false, T2_DYN_FIXED_BOXBLAS,  {}, {}, {}, 0.0 },
+        { "dxr_fixed_bldg_instboxes_32",  psoDxrFull2B32.Get(), 32, T12_SRV_T2_INSTBOX, t2CB,       false, false, T2_DYN_FIXED_INSTBOX,  {}, {}, {}, 0.0 },
+        { "bit_surfel_only_32",           psoBitGiU64_32.Get(), 32, T12_SRV_T2_HYBRID,  t2CB,       true,  true,  T2_DYN_BITFIELD,       {}, {}, {}, 0.0 },
+        { "hybrid_dxr1_bitmb_32",         psoHybrid32.Get(),    32, T12_SRV_T2_HYBRID,  t2CB,       true,  true,  T2_DYN_BITFIELD,       {}, {}, {}, 0.0 },
     };
 
-    for (int m = 0; m < 6; m++) {
+    for (int m = 0; m < N_T2_METHODS; m++) {
         t2Methods[m].qual = evalGiQual(t2Methods[m].pso, t2Methods[m].rays, t2Methods[m].needBitRelight, t2Methods[m].needDynObjRelight,
                                        t2Methods[m].srvTbl, t2Methods[m].cb, dynGtIrrad, dynShadowMask);
-        printf("  [T2 Qual] %-28s | RMSE_all=%.4f (%.2f%%) | RMSE_shad=%.4f (%.2f%%) | meanLum=%.4f\n",
+        printf("  [T2 Qual] %-30s | RMSE_all=%.4f (%.2f%%) | RMSE_shad=%.4f (%.2f%%) | meanLum=%.4f\n",
                t2Methods[m].name, t2Methods[m].qual.rmseAll, t2Methods[m].qual.relAllPct,
                t2Methods[m].qual.rmseShad, t2Methods[m].qual.relShadPct, t2Methods[m].qual.meanLum);
     }
@@ -1802,9 +2126,9 @@ int main(int argc, char** argv) {
     }
 
     // 2.3 Interleaved Timing (3 rounds x 40 iterations) for all Test 2 passes + dynamic updates
-    std::vector<double> t2DxrDynRebR[3], t2BitUpd32R[3], t2BitRelR[3], t2DynObjRelR[3];
+    std::vector<double> t2DxrDynRebR[3], t2DxrBoxBlasR[3], t2DxrInstTlasR[3], t2BitUpd32R[3], t2BitRelR[3], t2DynObjRelR[3];
     for (int round = 0; round < 3; round++) {
-        // Time DXR dynamic BLAS rebuild for Test 2: exact 34 touched carved FAST_BUILD chunks + 24-box dynamic BLAS + 61-instance t2CarvedTlas!
+        // Time DXR dynamic BLAS rebuild for Test 2: exact touched carved FAST_BUILD chunks + 24-box dynamic BLAS + 61-instance t2CarvedTlas!
         {
             dx.resetCmd();
             D3D12_GPU_VIRTUAL_ADDRESS sBase = t2CarvedScratchFB->GetGPUVirtualAddress();
@@ -1837,6 +2161,72 @@ int main(int argc, char** argv) {
             dx.execAndWait();
             std::vector<uint64_t> ticks; dx.readTimestamps(80, ticks);
             for (uint32_t it = 0; it < 40u; it++) t2DxrDynRebR[round].push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+        }
+
+        // Time Fair Fixed-Building + 24-Box BLAS rebuild + 2-instance TLAS rebuild (dxr_fixed_bldg_boxblas)
+        {
+            dx.resetCmd();
+            for (uint32_t w = 0; w < 2u; w++) {
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+                bd.DestAccelerationStructureData = dynBoxBlas.blas->GetGPUVirtualAddress();
+                bd.Inputs = dynBoxBlas.inputs();
+                bd.ScratchAccelerationStructureData = dynBoxScratch->GetGPUVirtualAddress();
+                dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+                dx.uavBarrier(dynBoxBlas.blas.Get());
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+                td.DestAccelerationStructureData = t2GtTlas.tlas->GetGPUVirtualAddress();
+                td.Inputs = t2GtTlas.inputs;
+                td.ScratchAccelerationStructureData = t2GtTlas.scratch->GetGPUVirtualAddress();
+                dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+                dx.uavBarrier(t2GtTlas.tlas.Get());
+            }
+            for (uint32_t it = 0; it < 40u; it++) {
+                dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+                bd.DestAccelerationStructureData = dynBoxBlas.blas->GetGPUVirtualAddress();
+                bd.Inputs = dynBoxBlas.inputs();
+                bd.ScratchAccelerationStructureData = dynBoxScratch->GetGPUVirtualAddress();
+                dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+                dx.uavBarrier(dynBoxBlas.blas.Get());
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+                td.DestAccelerationStructureData = t2GtTlas.tlas->GetGPUVirtualAddress();
+                td.Inputs = t2GtTlas.inputs;
+                td.ScratchAccelerationStructureData = t2GtTlas.scratch->GetGPUVirtualAddress();
+                dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+                dx.uavBarrier(t2GtTlas.tlas.Get());
+                dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+            }
+            dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 80, dx.tsReadback.Get(), 0);
+            dx.execAndWait();
+            std::vector<uint64_t> ticks; dx.readTimestamps(80, ticks);
+            for (uint32_t it = 0; it < 40u; it++) t2DxrBoxBlasR[round].push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+        }
+
+        // Time Fair Fixed-Building + 24 Instanced Unit Boxes = 25-instance TLAS-ONLY rebuild (dxr_fixed_bldg_instboxes)
+        {
+            dx.resetCmd();
+            for (uint32_t w = 0; w < 2u; w++) {
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+                td.DestAccelerationStructureData = t2InstBoxTlas.tlas->GetGPUVirtualAddress();
+                td.Inputs = t2InstBoxTlas.inputs;
+                td.ScratchAccelerationStructureData = t2InstBoxTlas.scratch->GetGPUVirtualAddress();
+                dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+                dx.uavBarrier(t2InstBoxTlas.tlas.Get());
+            }
+            for (uint32_t it = 0; it < 40u; it++) {
+                dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+                td.DestAccelerationStructureData = t2InstBoxTlas.tlas->GetGPUVirtualAddress();
+                td.Inputs = t2InstBoxTlas.inputs;
+                td.ScratchAccelerationStructureData = t2InstBoxTlas.scratch->GetGPUVirtualAddress();
+                dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+                dx.uavBarrier(t2InstBoxTlas.tlas.Get());
+                dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+            }
+            dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 80, dx.tsReadback.Get(), 0);
+            dx.execAndWait();
+            std::vector<uint64_t> ticks; dx.readTimestamps(80, ticks);
+            for (uint32_t it = 0; it < 40u; it++) t2DxrInstTlasR[round].push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
         }
 
         // Time csBitUpdateDyn32 (96 KB dynamic bitfield update for all 32 live objects!)
@@ -1875,47 +2265,67 @@ int main(int argc, char** argv) {
                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS, t2DynObjRelR[round]);
 
-        for (int m = 0; m < 6; m++) {
+        for (int m = 0; m < N_T2_METHODS; m++) {
             uint32_t groups = (t2Methods[m].rays == 8u) ? ((NK + 3u) / 4u) : NK;
             timeComputePass(t2Methods[m].pso, t2Methods[m].srvTbl, t2Methods[m].cb, groups, 40, giIrradBuf.Get(),
                             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, t2Methods[m].traceR[round]);
         }
     }
 
-    auto t2DxrDynRebS = summarizeRounds(t2DxrDynRebR);
-    auto t2BitUpd32S  = summarizeRounds(t2BitUpd32R);
-    auto t2BitRelS    = summarizeRounds(t2BitRelR);
-    auto t2DynObjRelS = summarizeRounds(t2DynObjRelR);
+    auto t2DxrDynRebS  = summarizeRounds(t2DxrDynRebR);
+    auto t2DxrBoxBlasS = summarizeRounds(t2DxrBoxBlasR);
+    auto t2DxrInstTlasS = summarizeRounds(t2DxrInstTlasR);
+    auto t2BitUpd32S   = summarizeRounds(t2BitUpd32R);
+    auto t2BitRelS     = summarizeRounds(t2BitRelR);
+    auto t2DynObjRelS  = summarizeRounds(t2DynObjRelR);
 
-    printf("  [T2 DynUpd] DXR (%zu chunks + 24 boxes + TLAS)=%.4f ms | BitUpdateDyn32=%.4f ms | BitRelight(+dynSh)=%.4f ms | DynObjRelight=%.4f ms\n",
-           dyn32.touchedChunks.size(), t2DxrDynRebS.median, t2BitUpd32S.median, t2BitRelS.median, t2DynObjRelS.median);
+    printf("  [T2 DynUpd] DXR_Chunk61=%.4f ms | DXR_FixedBoxBlas=%.4f ms | DXR_FixedInstTlas25=%.4f ms | BitUpd32=%.4f | BitRel=%.4f | DynObjRel=%.4f ms\n",
+           t2DxrDynRebS.median, t2DxrBoxBlasS.median, t2DxrInstTlasS.median,
+           t2BitUpd32S.median, t2BitRelS.median, t2DynObjRelS.median);
 
-    for (int m = 0; m < 6; m++) {
+    for (int m = 0; m < N_T2_METHODS; m++) {
         t2Methods[m].traceStats = summarizeRounds(t2Methods[m].traceR);
-        if (t2Methods[m].isFullDxr) {
+        if (t2Methods[m].dynKind == T2_DYN_CHUNKED_CARVED) {
             t2Methods[m].totalPerFrameMs = t2DxrDynRebS.median + t2Methods[m].traceStats.median + probeBakeS.median;
+        } else if (t2Methods[m].dynKind == T2_DYN_FIXED_BOXBLAS) {
+            t2Methods[m].totalPerFrameMs = t2DxrBoxBlasS.median + t2Methods[m].traceStats.median + probeBakeS.median;
+        } else if (t2Methods[m].dynKind == T2_DYN_FIXED_INSTBOX) {
+            t2Methods[m].totalPerFrameMs = t2DxrInstTlasS.median + t2Methods[m].traceStats.median + probeBakeS.median;
         } else {
             t2Methods[m].totalPerFrameMs = t2BitUpd32S.median + t2BitRelS.median + t2DynObjRelS.median + t2Methods[m].traceStats.median + probeBakeS.median;
         }
-        printf("  [T2 Time] %-28s | trace=%.4f ms (spread=%.4f) | total=%.4f ms | RMSE_all=%.4f (%.2f%%)\n",
+        printf("  [T2 Time] %-30s | trace=%.4f ms (spread=%.4f) | total=%.4f ms | RMSE_all=%.4f (%.2f%%)\n",
                t2Methods[m].name, t2Methods[m].traceStats.median, t2Methods[m].traceStats.roundSpread,
                t2Methods[m].totalPerFrameMs, t2Methods[m].qual.rmseAll, t2Methods[m].qual.relAllPct);
     }
 
-    // Transparent itemized VRAM accounting for Test 2 architectures
+    // Transparent itemized VRAM accounting for all 5 Test 2 architectures
+    // Separates incremental GI/AS+scratch structures from shared vertex/tri buffers!
     uint64_t t2DxrScratchBytes = t2CarvedScratchBytes + dynBoxBlas.scratchBytes + t2CarvedTlas.scratchBytes;
     uint64_t t2AtlasBytes = static_cast<uint64_t>(numTex) * 512ull * 512ull * 4ull;
     uint64_t t2ShadowMapBytes = 2048ull * 2048ull * 4ull;
     uint64_t t2ProbeGridBytes = static_cast<uint64_t>(P_PROBES) * 6ull * 8ull;
-    uint64_t t2DxrVramBytes = t2CarvedBlasBytes + t2CarvedTlas.tlasBytes + dynBoxBlas.blasBytes + t2DxrScratchBytes +
-                              carvedChunked.blasPos.size() * 4ull + carvedChunked.triData.size() * sizeof(TriData) +
-                              dyn32.boxBlasPos.size() * 4ull + t2ProbeGridBytes;
+    uint64_t t2SharedSponzaGeomBytes = sc.blasPos.size() * 4ull + sc.triData.size() * sizeof(TriData);
+    uint64_t t2CarvedGeomBytes = carvedChunked.blasPos.size() * 4ull + carvedChunked.triData.size() * sizeof(TriData) + dyn32.boxBlasPos.size() * 4ull;
+    uint64_t t2DxrChunkedAsScratchBytes = t2CarvedBlasBytes + t2CarvedTlas.tlasBytes + dynBoxBlas.blasBytes + t2DxrScratchBytes + t2ProbeGridBytes;
+    uint64_t t2DxrVramBytes = t2DxrChunkedAsScratchBytes + t2CarvedGeomBytes;
+
+    uint64_t t2FixedBoxBlasAsScratchBytes = sponzaAllNonOpaqueBlas.blasBytes + dynBoxBlas.blasBytes + t2GtTlas.tlasBytes +
+                                            dynBoxBlas.scratchBytes + t2GtTlas.scratchBytes + t2GtTlas.instBufBytes + t2ProbeGridBytes;
+    uint64_t t2FixedBoxBlasGeomBytes = sc.blasPos.size() * 4ull + t2GtTris.size() * sizeof(TriData) + dyn32.boxBlasPos.size() * 4ull;
+    uint64_t t2FixedBoxBlasVramBytes = t2FixedBoxBlasAsScratchBytes + t2FixedBoxBlasGeomBytes;
+
+    uint64_t t2FixedInstBoxAsScratchBytes = sponzaAllNonOpaqueBlas.blasBytes + unitBoxBlas.blasBytes + t2InstBoxTlas.tlasBytes +
+                                            t2InstBoxTlas.scratchBytes + t2InstBoxTlas.instBufBytes + t2ProbeGridBytes;
+    uint64_t t2FixedInstBoxGeomBytes = sc.blasPos.size() * 4ull + t2GtTris.size() * sizeof(TriData) + unitBoxPos.size() * 4ull;
+    uint64_t t2FixedInstBoxVramBytes = t2FixedInstBoxAsScratchBytes + t2FixedInstBoxGeomBytes;
+
     uint64_t bitBaseVramBytes = 12288ull * 8ull * 2ull + 384ull * 4ull + 12288ull * 4ull +
                                 bitGrid.occCellRange.size() * 4ull + bitGrid.nSurfels * 16ull;
     uint64_t dynBitfieldVramBytes = 12288ull * 8ull + 384ull * 4ull + 12288ull * 4ull + DynamicMatterSet::N_BOXES * sizeof(DynBoxGPU) + 256ull * 4ull;
     uint64_t t2BitOnlyVramBytes = bitBaseVramBytes + dynBitfieldVramBytes + t2ProbeGridBytes;
-    // Hybrid keeps static FAST_TRACE BLAS (0 dynamic scratch!) + static positions/TriData (needed for alpha-test & normal) + bit-surfel + 96 KB dyn bitfield + probe grid
-    uint64_t t2HybridVramBytes = monoBlasFT.blasBytes + monoTlasFT.tlasBytes + sc.blasPos.size() * 4ull + sc.triData.size() * sizeof(TriData) + t2BitOnlyVramBytes;
+    uint64_t t2HybridAsScratchBytes = monoBlasFT.blasBytes + monoTlasFT.tlasBytes + t2BitOnlyVramBytes;
+    uint64_t t2HybridVramBytes = t2HybridAsScratchBytes + t2SharedSponzaGeomBytes;
 
     // ============================================================ TEST 3: DENSE SUB-PIXEL MICROPOLYGON CROSSOVER (250k -> 4M)
     printf("\n==================== TEST 3: Dense Sub-Pixel Micropolygon Crossover (250k -> 4M Primitives) ====================\n");
@@ -1974,6 +2384,7 @@ int main(int argc, char** argv) {
         uint32_t hybTileRefs = 0, pureTileRefs = 0;
         double subPxPct = 0, tiny2x2Pct = 0, medPct = 0, largePct = 0;
         StatsSummary hwTri;
+        StatsSummary hwTriUnshaded;
         StatsSummary a64Clear, a64Splat, a64Resolve, a64Total;
         StatsSummary hybTotal, hybSplatBin, hybResolve;
         StatsSummary tileBin, tileResolve, tileTotal;
@@ -2025,7 +2436,7 @@ int main(int argc, char** argv) {
             uint32_t scanBlocks = (totalTileSlots + 1023u) / 1024u;
             uint32_t clearHybMax = std::max(totalPx, totalTileSlots);
 
-            auto execHwTri = [&](int nFrames, std::vector<double>* outMs) {
+            auto execHwTri = [&](int nFrames, std::vector<double>* outMs, bool unshaded = false) {
                 dx.resetCmd();
                 dx.transition(rt.outColor.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 D3D12_VIEWPORT vp{ 0, 0, static_cast<float>(rt.W), static_cast<float>(rt.H), 0.0f, 1.0f };
@@ -2044,12 +2455,14 @@ int main(int argc, char** argv) {
                     if (outMs) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, f * 2);
                     dx.cmd->ClearRenderTargetView(rtvH, clr, 0, nullptr);
                     dx.cmd->ClearDepthStencilView(dsvH, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-                    dx.cmd->SetPipelineState(psoMicroTri.Get());
+                    dx.cmd->SetPipelineState(unshaded ? psoMicroTriUnshaded.Get() : psoMicroTri.Get());
                     dx.cmd->IASetVertexBuffers(0, 1, &mVbv);
                     dx.cmd->IASetIndexBuffer(&mIbv);
                     dx.cmd->DrawIndexedInstanced(nTris * 3u, 1, 0, 0, 0);
-                    dx.cmd->SetPipelineState(psoMicroSky.Get());
-                    dx.cmd->DrawInstanced(3u, 1, 0, 0);
+                    if (!unshaded) {
+                        dx.cmd->SetPipelineState(psoMicroSky.Get());
+                        dx.cmd->DrawInstanced(3u, 1, 0, 0);
+                    }
                     if (outMs) dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, f * 2 + 1);
                 }
                 dx.transition(rt.outColor.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -2206,11 +2619,6 @@ int main(int argc, char** argv) {
                 }
             };
 
-            // Re-lock RTX 5080 to full P0 boost clock after CPU buildMicroHallScene() pause (~1-2s idle drops GPU to P8!)
-            execHwTri(40, nullptr);
-            execAtomic64(80, false, nullptr, nullptr, nullptr, nullptr);
-            execHwTri(40, nullptr);
-
             // Read exact primitive-size histogram
             execAtomic64(1, true, nullptr, nullptr, nullptr, nullptr);
             uint32_t stCpu[12] = {};
@@ -2233,30 +2641,43 @@ int main(int argc, char** argv) {
                 fprintf(stderr, "WARNING: pureTileRefs (%u) hit MAX_MICRO_TILE_REFS (%u)!\n", row.pureTileRefs, MAX_MICRO_TILE_REFS);
             }
 
+            // Re-lock RTX 5080 to full P0 boost clock (>=260 ms sustained GPU load AFTER CPU mesh build & readbacks!)
+            {
+                auto tWarm0 = std::chrono::steady_clock::now();
+                while (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tWarm0).count() < 260.0) {
+                    execHwTri(40, nullptr, false);
+                    execAtomic64(40, false, nullptr, nullptr, nullptr, nullptr);
+                    execTileOrHybrid(20, false, nullptr, nullptr, nullptr);
+                }
+            }
+
             // 3 interleaved rounds x 40 frames each (disable stats atomics during timing for clean zero-overhead measurement)
-            std::vector<double> hwR[3], aClrR[3], aSplR[3], aResR[3], aTotR[3], hSBR[3], hResR[3], hTotR[3], tBinR[3], tResR[3], tTotR[3];
+            std::vector<double> hwR[3], hwUnR[3], aClrR[3], aSplR[3], aResR[3], aTotR[3], hSBR[3], hResR[3], hTotR[3], tBinR[3], tResR[3], tTotR[3];
             for (int r = 0; r < 3; r++) {
-                execHwTri(40, &hwR[r]);
+                execHwTri(40, &hwR[r], false);
+                execHwTri(40, &hwUnR[r], true);
                 execAtomic64(40, false, &aClrR[r], &aSplR[r], &aResR[r], &aTotR[r]);
                 execTileOrHybrid(40, true,  &hSBR[r], &hResR[r], &hTotR[r]);
                 execTileOrHybrid(40, false, &tBinR[r], &tResR[r], &tTotR[r]);
             }
 
-            row.hwTri       = summarizeRounds(hwR);
-            row.a64Clear    = summarizeRounds(aClrR);
-            row.a64Splat    = summarizeRounds(aSplR);
-            row.a64Resolve  = summarizeRounds(aResR);
-            row.a64Total    = summarizeRounds(aTotR);
-            row.hybSplatBin = summarizeRounds(hSBR);
-            row.hybResolve  = summarizeRounds(hResR);
-            row.hybTotal    = summarizeRounds(hTotR);
-            row.tileBin     = summarizeRounds(tBinR);
-            row.tileResolve = summarizeRounds(tResR);
-            row.tileTotal   = summarizeRounds(tTotR);
+            row.hwTri         = summarizeRounds(hwR);
+            row.hwTriUnshaded = summarizeRounds(hwUnR);
+            row.a64Clear      = summarizeRounds(aClrR);
+            row.a64Splat      = summarizeRounds(aSplR);
+            row.a64Resolve    = summarizeRounds(aResR);
+            row.a64Total      = summarizeRounds(aTotR);
+            row.hybSplatBin   = summarizeRounds(hSBR);
+            row.hybResolve    = summarizeRounds(hResR);
+            row.hybTotal      = summarizeRounds(hTotR);
+            row.tileBin       = summarizeRounds(tBinR);
+            row.tileResolve   = summarizeRounds(tResR);
+            row.tileTotal     = summarizeRounds(tTotR);
 
-            printf("    [%ux%u] sub<=1px=%.1f%% tiny2x2=%.1f%% med=%.1f%% lrg=%.1f%% | hw_tri=%.3f | atomic64=%.3f (clr=%.3f spl=%.3f res=%.3f) | hybrid=%.3f | tile=%.3f ms\n",
+            printf("    [%ux%u] sub<=1px=%.1f%% tiny2x2=%.1f%% med=%.1f%% lrg=%.1f%% | hw_tri=%.3f (unsh=%.3f) | atomic64=%.3f (clr=%.3f spl=%.3f res=%.3f) | hybrid=%.3f | tile=%.3f ms\n",
                    rt.W, rt.H, row.subPxPct, row.tiny2x2Pct, row.medPct, row.largePct,
-                   row.hwTri.median, row.a64Total.median, row.a64Clear.median, row.a64Splat.median, row.a64Resolve.median,
+                   row.hwTri.median, row.hwTriUnshaded.median,
+                   row.a64Total.median, row.a64Clear.median, row.a64Splat.median, row.a64Resolve.median,
                    row.hybTotal.median, row.tileTotal.median);
 
             if (doAcc) {
@@ -2345,27 +2766,33 @@ int main(int argc, char** argv) {
     }
 
     // Compute Test 3 crossovers N* for 1280x800 and 1920x1080
-    auto calcT3Cross = [&](uint32_t W, double& nA64vsHw, double& nHybvsHw, double& nA64vsTile) {
-        std::vector<double> ns, hwV, a64V, hybV, tileV;
+    auto calcT3Cross = [&](uint32_t W, double& nA64vsHw, double& nA64TotVsHwUnsh, double& nA64VisVsHwUnsh, double& nHybvsHw, double& nA64vsTile) {
+        std::vector<double> ns, hwV, hwUnV, a64V, a64VisV, hybV, tileV;
         for (const auto& r : t3Rows) {
             if (r.W != W) continue;
             ns.push_back(static_cast<double>(r.actualTris));
             hwV.push_back(r.hwTri.median);
+            hwUnV.push_back(r.hwTriUnshaded.median);
             a64V.push_back(r.a64Total.median);
+            a64VisV.push_back(r.a64Clear.median + r.a64Splat.median);
             hybV.push_back(r.hybTotal.median);
             tileV.push_back(r.tileTotal.median);
         }
-        nA64vsHw   = findCrossoverX(ns, a64V, hwV);
-        nHybvsHw   = findCrossoverX(ns, hybV, hwV);
-        nA64vsTile = findCrossoverX(ns, a64V, tileV);
+        nA64vsHw        = findCrossoverX(ns, a64V,    hwV);
+        nA64TotVsHwUnsh = findCrossoverX(ns, a64V,    hwUnV);
+        nA64VisVsHwUnsh = findCrossoverX(ns, a64VisV, hwUnV);
+        nHybvsHw        = findCrossoverX(ns, hybV,    hwV);
+        nA64vsTile      = findCrossoverX(ns, a64V,    tileV);
     };
-    double n800A64Hw = -1, n800HybHw = -1, n800A64Tile = -1;
-    double n1080A64Hw = -1, n1080HybHw = -1, n1080A64Tile = -1;
-    calcT3Cross(1280, n800A64Hw, n800HybHw, n800A64Tile);
-    calcT3Cross(1920, n1080A64Hw, n1080HybHw, n1080A64Tile);
-    printf("\n  >> Test 3 Crossovers N* (negative = no crossover up to 4M):\n");
-    printf("     1280x800:  atomic64<=hw_tri: %.0f | hybrid<=hw_tri: %.0f | atomic64<=tile: %.0f\n", n800A64Hw, n800HybHw, n800A64Tile);
-    printf("     1920x1080: atomic64<=hw_tri: %.0f | hybrid<=hw_tri: %.0f | atomic64<=tile: %.0f\n", n1080A64Hw, n1080HybHw, n1080A64Tile);
+    double n800A64Hw = -1, n800A64TotHwUn = -1, n800A64VisHwUn = -1, n800HybHw = -1, n800A64Tile = -1;
+    double n1080A64Hw = -1, n1080A64TotHwUn = -1, n1080A64VisHwUn = -1, n1080HybHw = -1, n1080A64Tile = -1;
+    calcT3Cross(1280, n800A64Hw,  n800A64TotHwUn,  n800A64VisHwUn,  n800HybHw,  n800A64Tile);
+    calcT3Cross(1920, n1080A64Hw, n1080A64TotHwUn, n1080A64VisHwUn, n1080HybHw, n1080A64Tile);
+    printf("\n  >> Test 3 Hard-Disc Splatting Crossovers N* (negative = no crossover up to 4M; neither side uses mesh shaders, cluster culling, or LoD):\n");
+    printf("     1280x800:  atomic64<=hw_tri: %.0f | atomic64<=hw_unsh: %.0f (visOnly<=hw_unsh: %.0f) | hybrid<=hw_tri: %.0f | atomic64<=tile: %.0f\n",
+           n800A64Hw, n800A64TotHwUn, n800A64VisHwUn, n800HybHw, n800A64Tile);
+    printf("     1920x1080: atomic64<=hw_tri: %.0f | atomic64<=hw_unsh: %.0f (visOnly<=hw_unsh: %.0f) | hybrid<=hw_tri: %.0f | atomic64<=tile: %.0f\n",
+           n1080A64Hw, n1080A64TotHwUn, n1080A64VisHwUn, n1080HybHw, n1080A64Tile);
 
     // ============================================================ Write Verbatim RESULTS.json
     auto writeStatsJson = [](std::ofstream& j, const StatsSummary& s) {
@@ -2455,7 +2882,53 @@ int main(int argc, char** argv) {
         j << "        }\n";
         j << "      }" << (i + 1 < t1Curve.size() ? "," : "") << "\n";
     }
-    j << "    ]\n";
+    j << "    ],\n";
+    j << "    \"rayBudgetSweep\": {\n";
+    j << "      \"fixedDynamicUpdateMs\": {\n";
+    j << "        \"dxrChunk1RebuildPlusTlas\": " << k1ChunkRebUpdMs << ",\n";
+    j << "        \"dxrChunk1RefitPlusTlas\": " << k1ChunkRefUpdMs << ",\n";
+    j << "        \"dxrMonoRebuildPlusTlas\": "; writeStatsJson(j, monoFbRebS); j << ",\n";
+    j << "        \"bitSurfelK1UpdatePlusRelight\": " << k1BitUpdMs << ",\n";
+    j << "        \"probeBake\": " << probeBakeS.median << "\n";
+    j << "      },\n";
+    j << "      \"verificationAt1867kRays\": {\n";
+    j << "        \"chunksChecked\": " << (NK * 8u) << ",\n";
+    j << "        \"dxrBadChunks\": " << sweepVerifyBadDxr << ",\n";
+    j << "        \"dxrMeanLum\": " << sweepVerifyMeanLumDxr << ",\n";
+    j << "        \"bitSurfelBadChunks\": " << sweepVerifyBadBit << ",\n";
+    j << "        \"bitSurfelMeanLum\": " << sweepVerifyMeanLumBit << "\n";
+    j << "      },\n";
+    j << "      \"breakEvenRayCountRStar\": {\n";
+    j << "        \"dxrChunk1RefitVsBitSurfel\": "; writeNullableDouble(j, rStarVsChunk1Refit); j << ",\n";
+    j << "        \"dxrChunk1RebuildVsBitSurfel\": "; writeNullableDouble(j, rStarVsChunk1Rebuild); j << ",\n";
+    j << "        \"dxrMonoRebuildVsBitSurfel\": "; writeNullableDouble(j, rStarVsMonoRebuild); j << "\n";
+    j << "      },\n";
+    j << "      \"points\": [\n";
+    for (size_t ri = 0; ri < raySweep.size(); ri++) {
+        const auto& rp = raySweep[ri];
+        j << "        {\n";
+        j << "          \"raysPerSurfel\": " << rp.raysPerSurfel << ",\n";
+        j << "          \"totalRays\": " << rp.totalRays << ",\n";
+        j << "          \"totalGroups\": " << rp.totalGroups << ",\n";
+        j << "          \"dispatch2D\": [" << rp.dispatchX << "," << rp.dispatchY << "],\n";
+        j << "          \"traceMs\": {\n";
+        j << "            \"dxr_static\": "; writeStatsJson(j, rp.dxrStaticTrace); j << ",\n";
+        j << "            \"dxr_chunk1_rebuild\": "; writeStatsJson(j, rp.dxrChunk1RebTrace); j << ",\n";
+        j << "            \"dxr_chunk1_refit\": "; writeStatsJson(j, rp.dxrChunk1RefTrace); j << ",\n";
+        j << "            \"dxr_mono_rebuild\": "; writeStatsJson(j, rp.dxrMonoRebTrace); j << ",\n";
+        j << "            \"bit_surfel_u32\": "; writeStatsJson(j, rp.bitSurfelTrace); j << "\n";
+        j << "          },\n";
+        j << "          \"dynamicTotalMs\": {\n";
+        j << "            \"dxr_static\": " << rp.dxrStaticTotal << ",\n";
+        j << "            \"dxr_chunk1_rebuild\": " << rp.dxrChunk1RebTotal << ",\n";
+        j << "            \"dxr_chunk1_refit\": " << rp.dxrChunk1RefTotal << ",\n";
+        j << "            \"dxr_mono_rebuild\": " << rp.dxrMonoRebTotal << ",\n";
+        j << "            \"bit_surfel_u32\": " << rp.bitSurfelTotal << "\n";
+        j << "          }\n";
+        j << "        }" << (ri + 1 < raySweep.size() ? "," : "") << "\n";
+    }
+    j << "      ]\n";
+    j << "    }\n";
     j << "  },\n";
 
     // Test 2 JSON
@@ -2465,13 +2938,25 @@ int main(int argc, char** argv) {
     j << "    \"dynamicBreaches\": " << DynamicMatterSet::N_BREACHES << ",\n";
     j << "    \"breachTouchedChunks\": " << carvedChunked.touchedChunkIds.size() << ",\n";
     j << "    \"carvedTlasInstances\": " << (N_CARVED_CHUNKS + 1u) << ",\n";
+    j << "    \"instancedBoxTlasInstances\": " << (1u + DynamicMatterSet::N_BOXES) << ",\n";
     j << "    \"ptGt512SppDynamicMs\": " << dynGtMs << ",\n";
     j << "    \"shadowedInteriorSurfels\": " << nDynShad << ",\n";
     j << "    \"vramBytes\": {\n";
+    j << "      \"dxrFullDynamicIncrementalAsAndScratch\": " << t2DxrChunkedAsScratchBytes << ",\n";
+    j << "      \"dxrFullDynamicSharedGeomAndTris\": " << t2CarvedGeomBytes << ",\n";
     j << "      \"dxrFullDynamicTotal\": " << t2DxrVramBytes << ",\n";
     j << "      \"dxrDynamicScratchPool\": " << t2DxrScratchBytes << ",\n";
+    j << "      \"dxrFixedBldgBoxBlasIncrementalAsAndScratch\": " << t2FixedBoxBlasAsScratchBytes << ",\n";
+    j << "      \"dxrFixedBldgBoxBlasSharedGeomAndTris\": " << t2FixedBoxBlasGeomBytes << ",\n";
+    j << "      \"dxrFixedBldgBoxBlasTotal\": " << t2FixedBoxBlasVramBytes << ",\n";
+    j << "      \"dxrFixedBldgInstBoxesIncrementalAsAndScratch\": " << t2FixedInstBoxAsScratchBytes << ",\n";
+    j << "      \"dxrFixedBldgInstBoxesSharedGeomAndTris\": " << t2FixedInstBoxGeomBytes << ",\n";
+    j << "      \"dxrFixedBldgInstBoxesTotal\": " << t2FixedInstBoxVramBytes << ",\n";
+    j << "      \"bitSurfelOnlyIncrementalGiAndBitfield\": " << t2BitOnlyVramBytes << ",\n";
     j << "      \"bitSurfelOnlyTotal\": " << t2BitOnlyVramBytes << ",\n";
     j << "      \"dynBitfieldDelta\": " << dynBitfieldVramBytes << ",\n";
+    j << "      \"hybridIncrementalAsAndBitfield\": " << t2HybridAsScratchBytes << ",\n";
+    j << "      \"hybridSharedGeomAndTris\": " << t2SharedSponzaGeomBytes << ",\n";
     j << "      \"hybridTotal\": " << t2HybridVramBytes << ",\n";
     j << "      \"sharedProbeGrid\": " << t2ProbeGridBytes << ",\n";
     j << "      \"sharedStaticShadowMap2048\": " << t2ShadowMapBytes << ",\n";
@@ -2479,13 +2964,15 @@ int main(int argc, char** argv) {
     j << "    },\n";
     j << "    \"dynamicUpdates\": {\n";
     j << "      \"dxrTouchedChunksPlusBoxesPlusTlas\": "; writeStatsJson(j, t2DxrDynRebS); j << ",\n";
+    j << "      \"dxrFixedBldgBoxBlasPlusTlas\": "; writeStatsJson(j, t2DxrBoxBlasS); j << ",\n";
+    j << "      \"dxrFixedBldgInstBoxesTlasOnly\": "; writeStatsJson(j, t2DxrInstTlasS); j << ",\n";
     j << "      \"bitUpdateDyn32\": "; writeStatsJson(j, t2BitUpd32S); j << ",\n";
     j << "      \"bitRelightWithDynShadow\": "; writeStatsJson(j, t2BitRelS); j << ",\n";
     j << "      \"dynObjRelight\": "; writeStatsJson(j, t2DynObjRelS); j << ",\n";
     j << "      \"probeBake\": "; writeStatsJson(j, probeBakeS); j << "\n";
     j << "    },\n";
     j << "    \"methods\": [\n";
-    for (int m = 0; m < 6; m++) {
+    for (int m = 0; m < N_T2_METHODS; m++) {
         const auto& tm = t2Methods[m];
         j << "      {\n";
         j << "        \"name\": \"" << tm.name << "\",\n";
@@ -2497,20 +2984,26 @@ int main(int argc, char** argv) {
         j << "        \"rmseShadowedRgb\": " << tm.qual.rmseShad << ",\n";
         j << "        \"relErrShadowedPct\": " << tm.qual.relShadPct << ",\n";
         j << "        \"meanLum\": " << tm.qual.meanLum << "\n";
-        j << "      }" << (m + 1 < 6 ? "," : "") << "\n";
+        j << "      }" << (m + 1 < N_T2_METHODS ? "," : "") << "\n";
     }
     j << "    ]\n";
     j << "  },\n";
 
     // Test 3 JSON
     j << "  \"test3_micropolygon_crossover\": {\n";
+    j << "    \"primitiveRepresentation\": \"hard_disc_splatting\",\n";
+    j << "    \"notes\": \"24 B packed Steiner-ellipse hard-disc splatting (no blending or phase rule). Neither triangle rasterization nor hard-disc splatting uses mesh shaders, cluster culling, or LoD.\",\n";
     j << "    \"crossoversNStar\": {\n";
-    j << "      \"1280x800_atomic64VsHwTri\": ";  writeNullableDouble(j, n800A64Hw); j << ",\n";
-    j << "      \"1280x800_hybridVsHwTri\": ";    writeNullableDouble(j, n800HybHw); j << ",\n";
-    j << "      \"1280x800_atomic64VsTile\": ";   writeNullableDouble(j, n800A64Tile); j << ",\n";
-    j << "      \"1920x1080_atomic64VsHwTri\": "; writeNullableDouble(j, n1080A64Hw); j << ",\n";
-    j << "      \"1920x1080_hybridVsHwTri\": ";   writeNullableDouble(j, n1080HybHw); j << ",\n";
-    j << "      \"1920x1080_atomic64VsTile\": ";  writeNullableDouble(j, n1080A64Tile); j << "\n";
+    j << "      \"1280x800_atomic64VsHwTri\": ";              writeNullableDouble(j, n800A64Hw); j << ",\n";
+    j << "      \"1280x800_atomic64TotalVsHwTriUnshaded\": "; writeNullableDouble(j, n800A64TotHwUn); j << ",\n";
+    j << "      \"1280x800_atomic64VisOnlyVsHwTriUnshaded\": "; writeNullableDouble(j, n800A64VisHwUn); j << ",\n";
+    j << "      \"1280x800_hybridVsHwTri\": ";                writeNullableDouble(j, n800HybHw); j << ",\n";
+    j << "      \"1280x800_atomic64VsTile\": ";               writeNullableDouble(j, n800A64Tile); j << ",\n";
+    j << "      \"1920x1080_atomic64VsHwTri\": ";             writeNullableDouble(j, n1080A64Hw); j << ",\n";
+    j << "      \"1920x1080_atomic64TotalVsHwTriUnshaded\": "; writeNullableDouble(j, n1080A64TotHwUn); j << ",\n";
+    j << "      \"1920x1080_atomic64VisOnlyVsHwTriUnshaded\": "; writeNullableDouble(j, n1080A64VisHwUn); j << ",\n";
+    j << "      \"1920x1080_hybridVsHwTri\": ";               writeNullableDouble(j, n1080HybHw); j << ",\n";
+    j << "      \"1920x1080_atomic64VsTile\": ";              writeNullableDouble(j, n1080A64Tile); j << "\n";
     j << "    },\n";
     j << "    \"rows\": [\n";
     for (size_t i = 0; i < t3Rows.size(); i++) {
@@ -2525,6 +3018,7 @@ int main(int argc, char** argv) {
           << ",\"mediumPct\":" << r.medPct << ",\"largePct\":" << r.largePct
           << ",\"hybridTileRefs\":" << r.hybTileRefs << ",\"pureTileRefs\":" << r.pureTileRefs << "},\n";
         j << "        \"hw_tri_raster\": "; writeStatsJson(j, r.hwTri); j << ",\n";
+        j << "        \"hw_tri_raster_unshaded\": "; writeStatsJson(j, r.hwTriUnshaded); j << ",\n";
         j << "        \"sm66_atomic64_splat\": {\"clear\":"; writeStatsJson(j, r.a64Clear);
         j << ",\"splat\":"; writeStatsJson(j, r.a64Splat);
         j << ",\"resolve\":"; writeStatsJson(j, r.a64Resolve);
@@ -2532,7 +3026,7 @@ int main(int argc, char** argv) {
         j << "        \"hybrid_atomic64_small_tile_large\": {\"splatAndBin\":"; writeStatsJson(j, r.hybSplatBin);
         j << ",\"resolve\":"; writeStatsJson(j, r.hybResolve);
         j << ",\"total\":"; writeStatsJson(j, r.hybTotal); j << "},\n";
-        j << "        \"tile_binned_pkt\": {\"bin\":"; writeStatsJson(j, r.tileBin);
+        j << "        \"tile_binned_hard_disc\": {\"bin\":"; writeStatsJson(j, r.tileBin);
         j << ",\"resolve\":"; writeStatsJson(j, r.tileResolve);
         j << ",\"total\":"; writeStatsJson(j, r.tileTotal); j << "}";
         if (r.accA64.valid) {
@@ -2541,7 +3035,7 @@ int main(int argc, char** argv) {
               << ",\"depthMedianMm\":" << r.accA64.depthMedMm << ",\"depthRmsM\":" << r.accA64.depthRmsM << ",\"holePct\":" << r.accA64.holePct << "},\n";
             j << "          \"hybrid_atomic64_small_tile_large\": {\"rgbRmseAllPx\":" << r.accHyb.rgbRmseAll << ",\"psnrAllPxDb\":" << r.accHyb.psnrAll
               << ",\"depthMedianMm\":" << r.accHyb.depthMedMm << ",\"depthRmsM\":" << r.accHyb.depthRmsM << ",\"holePct\":" << r.accHyb.holePct << "},\n";
-            j << "          \"tile_binned_pkt\": {\"rgbRmseAllPx\":" << r.accTile.rgbRmseAll << ",\"psnrAllPxDb\":" << r.accTile.psnrAll
+            j << "          \"tile_binned_hard_disc\": {\"rgbRmseAllPx\":" << r.accTile.rgbRmseAll << ",\"psnrAllPxDb\":" << r.accTile.psnrAll
               << ",\"depthMedianMm\":" << r.accTile.depthMedMm << ",\"depthRmsM\":" << r.accTile.depthRmsM << ",\"holePct\":" << r.accTile.holePct << "}\n";
             j << "        }\n";
         } else {

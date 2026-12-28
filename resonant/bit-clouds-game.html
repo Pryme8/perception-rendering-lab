@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Volumetric Multi-Bounce vs Real Game-Engine Cloud &amp; Froxel Baselines (WebGPU)</title>
+<title>Volumetric Multi-Bounce vs Real-Time Cloud &amp; Froxel Baselines (WebGPU)</title>
 <style>
   :root { color-scheme: dark; --ink:#ece8df; --dim:#9d9890; --line:#ffffff24; --hot:#6ee7b7; --warn:#fbbf24; }
   * { box-sizing:border-box; }
@@ -32,16 +32,18 @@
 <canvas id="c"></canvas>
 <div id="splitLabels"><span class="tag" id="tagL">Bit-Mip Multi-Bounce (Ours)</span><span class="tag" id="tagR">Baseline</span></div>
 <div id="panel">
-  <strong>Volumetric Multi-Bounce vs Game Cloud/Fog Baselines</strong>
-  <div class="note">Bit-Mip (16.25 KB bitmask + 6-face 4-mip pyramid, 8×14-cone HG) vs Schneider/Hillaire 4-Octave Beer-Powder HG, Frostbite/UE5 160×90×64 Froxel Grid, 8-spp PT+Denoise, Single Scatter &amp; Converged Multi-Bounce HG GT</div>
+  <strong>Volumetric Multi-Bounce vs Cloud/Fog Baselines</strong>
+  <div class="note">Bit-Mip (16.25 KB bitmask + 6-face 4-mip pyramid, 8×14-cone HG) vs Published Wrenninge/Schneider Beer-Powder (standard), Our Multi-Octave Beer-Powder (tuned), 160×90×64 Froxel Grid (Hillaire 2015), 8-spp PT+Denoise, Single Scatter &amp; Converged Multi-Bounce HG GT</div>
   <label>Mode<select id="viewMode">
     <option value="bit_vol_mip" selected>Bit-Mip Multi-Bounce (Ours)</option>
-    <option value="beer_powder_hg">Beer-Powder Multi-Octave HG</option>
+    <option value="beer_powder_std">Published Wrenninge/Schneider Beer-powder (standard)</option>
+    <option value="beer_powder_hg">Our multi-octave Beer-powder (tuned)</option>
     <option value="froxel_vol_fog">Froxel Grid 160×90×64</option>
     <option value="vol_pt_8_denoise">Vol PT 8-spp + Denoise</option>
     <option value="single_scatter">Single Scatter</option>
     <option value="gt_vol_pt_256">256-spp GT</option>
-    <option value="split_bit_beer">Split: Bit-Mip | Beer-Powder</option>
+    <option value="split_bit_beer_std">Split: Bit-Mip | Published Beer-Powder</option>
+    <option value="split_bit_beer">Split: Bit-Mip | Tuned Beer-Powder</option>
     <option value="split_bit_froxel">Split: Bit-Mip | Froxel</option>
     <option value="split_bit_gt">Split: Bit-Mip | GT</option>
     <option value="err_heat_5x">Error Heatmap (×5)</option>
@@ -233,10 +235,10 @@ async function start() {
   ctx.configure({ device, format: swapFmt, alphaMode: 'opaque' });
 
   const setStatus = s => { $('stats').textContent = s; };
-  setStatus('Compiling WGSL Volumetric & Game-Baseline Pipelines…');
+  setStatus('Compiling WGSL Volumetric & Baseline Pipelines…');
 
-  // Uniform ring buffer: 128 slots * 256 B = 32 KB (exact 256 B Params struct!)
-  const MAX_SLOTS = 128;
+  // Uniform ring buffer: 512 slots * 256 B = 128 KB (exact 256 B Params struct; accommodates back-to-back 12-bounce & 5-mip ablations!)
+  const MAX_SLOTS = 512;
   const SLOT_STRIDE = 256;
   const paramsBuf = device.createBuffer({
     size: MAX_SLOTS * SLOT_STRIDE,
@@ -299,24 +301,22 @@ async function start() {
   const coarseMaskBuf = device.createBuffer({ size: NUM_COARSE * 8, usage: GPUBufferUsage.STORAGE });
   const dilatedMaskBuf = device.createBuffer({ size: NUM_BRICKS * 8, usage: GPUBufferUsage.STORAGE });
 
-  // 4-Level 6-Face rgba16float Directional Radiance Mip Pyramid (Ping-Pong A & B, 6.86 MB each)
-  function makePyramidSet() {
-    const texs = [], fullViews = [], mipViews = [[], [], [], []];
+  // Power-of-2 6-Face rgba16float Directional Radiance Mip Pyramid factory (supports 32x16x32 [3 mips], 64x32x64 [4 mips], 128x64x128 [5 mips])
+  function makePyramidSet(pw, ph, pd, mipCount) {
+    const texs = [], fullViews = [], mipViews = Array.from({ length: mipCount }, () => []);
     for (let f = 0; f < 6; f++) {
       const tex = device.createTexture({
-        dimension: '3d', size: [MIP0_W, MIP0_H, MIP0_D], mipLevelCount: 4, format: 'rgba16float',
+        dimension: '3d', size: [pw, ph, pd], mipLevelCount: mipCount, format: 'rgba16float',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
       });
       texs.push(tex);
       fullViews.push(tex.createView());
-      for (let m = 0; m < 4; m++) {
+      for (let m = 0; m < mipCount; m++) {
         mipViews[m].push(tex.createView({ baseMipLevel: m, mipLevelCount: 1 }));
       }
     }
-    return { texs, fullViews, mipViews };
+    return { texs, fullViews, mipViews, destroy: () => { for (const t of texs) t.destroy(); } };
   }
-  const pyrA = makePyramidSet();
-  const pyrB = makePyramidSet();
 
   // Froxel 160x90x64 rgba16float 3D Textures (Ping-Pong Scatter/Extinction A & B + Integrated Volume = 21.09 MB)
   function makeFroxTex() {
@@ -455,11 +455,10 @@ async function start() {
       ],
     });
   }
-  const bgDirectA = [mkDirectBg(pyrA, 0), mkDirectBg(pyrA, 1)];
 
-  function mkMipBgs(pyr) {
+  function mkMipBgs(pyr, mipCount) {
     const arr = [];
-    for (let dstM = 1; dstM <= 3; dstM++) {
+    for (let dstM = 1; dstM < mipCount; dstM++) {
       arr[dstM] = [];
       for (let fg = 0; fg < 2; fg++) {
         const o = fg * 3;
@@ -479,8 +478,6 @@ async function start() {
     }
     return arr;
   }
-  const bgMipA = mkMipBgs(pyrA);
-  const bgMipB = mkMipBgs(pyrB);
 
   function mkBounceBg(srcPyr, dstPyr, maskBuf, fg) {
     const o = fg * 3;
@@ -498,9 +495,41 @@ async function start() {
       ],
     });
   }
-  const bgBounceAtoB = [mkBounceBg(pyrA, pyrB, brickMaskBuf, 0), mkBounceBg(pyrA, pyrB, brickMaskBuf, 1)];
-  const bgBounceBtoA = [mkBounceBg(pyrB, pyrA, brickMaskBuf, 0), mkBounceBg(pyrB, pyrA, brickMaskBuf, 1)];
-  const bgBounceFinal = [mkBounceBg(pyrB, pyrA, dilatedMaskBuf, 0), mkBounceBg(pyrB, pyrA, dilatedMaskBuf, 1)];
+
+  function createPyramidBundle(pw, ph, pd, mipCount) {
+    const pyrA = makePyramidSet(pw, ph, pd, mipCount);
+    const pyrB = makePyramidSet(pw, ph, pd, mipCount);
+    const bgDirectA = [mkDirectBg(pyrA, 0), mkDirectBg(pyrA, 1)];
+    const bgDirectB = [mkDirectBg(pyrB, 0), mkDirectBg(pyrB, 1)];
+    const bgMipA = mkMipBgs(pyrA, mipCount);
+    const bgMipB = mkMipBgs(pyrB, mipCount);
+    const bgBounceAtoB = [mkBounceBg(pyrA, pyrB, brickMaskBuf, 0), mkBounceBg(pyrA, pyrB, brickMaskBuf, 1)];
+    const bgBounceBtoA = [mkBounceBg(pyrB, pyrA, brickMaskBuf, 0), mkBounceBg(pyrB, pyrA, brickMaskBuf, 1)];
+    const bgBounceFinal = [mkBounceBg(pyrB, pyrA, dilatedMaskBuf, 0), mkBounceBg(pyrB, pyrA, dilatedMaskBuf, 1)];
+    return {
+      w: pw, h: ph, d: pd, mipCount,
+      pyrA, pyrB, bgDirectA, bgDirectB, bgMipA, bgMipB,
+      bgBounceAtoB, bgBounceBtoA, bgBounceFinal,
+      destroy: () => { pyrA.destroy(); pyrB.destroy(); },
+    };
+  }
+
+  function mkPrimaryBitBg(vBit, vAux, pyrBundle) {
+    return device.createBindGroup({
+      layout: pPrimaryBit.bgl,
+      entries: [
+        uEntry, { binding: 1, resource: volFieldView }, { binding: 2, resource: sunTransView },
+        { binding: 3, resource: pyrBundle.pyrA.fullViews[0] }, { binding: 4, resource: pyrBundle.pyrA.fullViews[1] },
+        { binding: 5, resource: pyrBundle.pyrA.fullViews[2] }, { binding: 6, resource: pyrBundle.pyrA.fullViews[3] },
+        { binding: 7, resource: pyrBundle.pyrA.fullViews[4] }, { binding: 8, resource: pyrBundle.pyrA.fullViews[5] },
+        { binding: 9, resource: linSamp }, { binding: 10, resource: { buffer: dilatedMaskBuf } },
+        { binding: 11, resource: { buffer: coarseMaskBuf } }, { binding: 12, resource: vBit }, { binding: 13, resource: vAux },
+        { binding: 14, resource: pyrBundle.pyrB.fullViews[3] },
+      ],
+    });
+  }
+
+  const pyr64 = createPyramidBundle(MIP0_W, MIP0_H, MIP0_D, 4);
 
   // Froxel Ping-Pong Bind Groups: ping 0 writes A (reads B hist), ping 1 writes B (reads A hist)
   const bgFroxInject = [
@@ -555,18 +584,7 @@ async function start() {
     const vPing = denPing.createView();
     const vPong = denPong.createView();
 
-    const bgPrimaryBit = device.createBindGroup({
-      layout: pPrimaryBit.bgl,
-      entries: [
-        uEntry, { binding: 1, resource: volFieldView }, { binding: 2, resource: sunTransView },
-        { binding: 3, resource: pyrA.fullViews[0] }, { binding: 4, resource: pyrA.fullViews[1] },
-        { binding: 5, resource: pyrA.fullViews[2] }, { binding: 6, resource: pyrA.fullViews[3] },
-        { binding: 7, resource: pyrA.fullViews[4] }, { binding: 8, resource: pyrA.fullViews[5] },
-        { binding: 9, resource: linSamp }, { binding: 10, resource: { buffer: dilatedMaskBuf } },
-        { binding: 11, resource: { buffer: coarseMaskBuf } }, { binding: 12, resource: vBit }, { binding: 13, resource: vAux },
-        { binding: 14, resource: pyrB.fullViews[3] },
-      ],
-    });
+    const bgPrimaryBit = mkPrimaryBitBg(vBit, vAux, pyr64);
     const bgBeerPowder = device.createBindGroup({
       layout: pBeerPowder.bgl,
       entries: [uEntry, { binding: 1, resource: volFieldView }, { binding: 2, resource: linSamp }, { binding: 3, resource: vBase }],
@@ -706,7 +724,14 @@ async function start() {
     return slotStart + 1;
   }
 
-  function encodeMultiBouncePyramid(enc, baseCfg, slotStart, recordTs = false) {
+  function encodeMultiBouncePyramid(enc, baseCfg, slotStart, recordTs = false, opts = {}) {
+    const pyr = opts.pyr || pyr64;
+    const numBounces = Math.max(1, opts.numBounces ?? 8);
+    const use6Cone = !!opts.use6Cone;
+    const coneFlag = use6Cone ? 2 : 0;
+    const pw = pyr.w, ph = pyr.h, pd = pyr.d, maxMip = pyr.mipCount - 1;
+    const pyrU2 = { mipSrcW: pw, mipSrcH: ph, mipSrcD: pd, mipDstLevel: maxMip };
+
     let slot = slotStart;
     const p = enc.beginComputePass(recordTs ? { timestampWrites: tsWrites(2, 3) } : undefined);
 
@@ -716,17 +741,9 @@ async function start() {
     p.dispatchWorkgroups(MIP0_W / 4, MIP0_H / 4, MIP0_D / 4);
     slot++;
 
-    for (let fg = 0; fg < 2; fg++) {
-      writeParamSlot(slot, { ...baseCfg, faceGroup: fg });
-      p.setPipeline(pDirectMip0.pipe);
-      p.setBindGroup(0, bgDirectA[fg], [slot * SLOT_STRIDE]);
-      p.dispatchWorkgroups(MIP0_W / 4, MIP0_H / 4, MIP0_D / 4);
-      slot++;
-    }
-
     const buildMips = (bgMipSet) => {
-      let sw = MIP0_W, sh = MIP0_H, sd = MIP0_D;
-      for (let dstM = 1; dstM <= 3; dstM++) {
+      let sw = pw, sh = ph, sd = pd;
+      for (let dstM = 1; dstM < pyr.mipCount; dstM++) {
         const dw = sw >> 1, dh = sh >> 1, dd = sd >> 1;
         for (let fg = 0; fg < 2; fg++) {
           writeParamSlot(slot, { ...baseCfg, faceGroup: fg, mipSrcW: sw, mipSrcH: sh, mipSrcD: sd, mipDstLevel: dstM });
@@ -739,27 +756,38 @@ async function start() {
       }
     };
 
-    buildMips(bgMipA);
+    // Start in pyrB when numBounces is odd so the final bounce always reads full-mip pyrB (radTotalNY) and writes MS-only to pyrA!
+    const startInB = (numBounces & 1) === 1;
+    const directBg = startInB ? pyr.bgDirectB : pyr.bgDirectA;
+    for (let fg = 0; fg < 2; fg++) {
+      writeParamSlot(slot, { ...baseCfg, faceGroup: fg, ...pyrU2 });
+      p.setPipeline(pDirectMip0.pipe);
+      p.setBindGroup(0, directBg[fg], [slot * SLOT_STRIDE]);
+      p.dispatchWorkgroups(pw / 4, ph / 4, pd / 4);
+      slot++;
+    }
+    buildMips(startInB ? pyr.bgMipB : pyr.bgMipA);
 
-    for (let b = 0; b < 7; b++) {
-      const toB = (b & 1) === 0;
-      const bgB = toB ? bgBounceAtoB : bgBounceBtoA;
-      const bgM = toB ? bgMipB : bgMipA;
+    let srcIsA = !startInB;
+    for (let b = 0; b < numBounces - 1; b++) {
+      const bgB = srcIsA ? pyr.bgBounceAtoB : pyr.bgBounceBtoA;
+      const bgM = srcIsA ? pyr.bgMipB : pyr.bgMipA;
       for (let fg = 0; fg < 2; fg++) {
-        writeParamSlot(slot, { ...baseCfg, faceGroup: fg, modeFlags: 0 });
+        writeParamSlot(slot, { ...baseCfg, faceGroup: fg, modeFlags: coneFlag, ...pyrU2 });
         p.setPipeline(pMultiBounce.pipe);
         p.setBindGroup(0, bgB[fg], [slot * SLOT_STRIDE]);
-        p.dispatchWorkgroups(MIP0_W / 4, MIP0_H / 4, MIP0_D / 4);
+        p.dispatchWorkgroups(pw / 4, ph / 4, pd / 4);
         slot++;
       }
       buildMips(bgM);
+      srcIsA = !srcIsA;
     }
 
     for (let fg = 0; fg < 2; fg++) {
-      writeParamSlot(slot, { ...baseCfg, faceGroup: fg, modeFlags: 1 });
+      writeParamSlot(slot, { ...baseCfg, faceGroup: fg, modeFlags: coneFlag | 1, ...pyrU2 });
       p.setPipeline(pMultiBounce.pipe);
-      p.setBindGroup(0, bgBounceFinal[fg], [slot * SLOT_STRIDE]);
-      p.dispatchWorkgroups(MIP0_W / 4, MIP0_H / 4, MIP0_D / 4);
+      p.setBindGroup(0, pyr.bgBounceFinal[fg], [slot * SLOT_STRIDE]);
+      p.dispatchWorkgroups(pw / 4, ph / 4, pd / 4);
       slot++;
     }
 
@@ -767,18 +795,22 @@ async function start() {
     return slot;
   }
 
-  function encodePrimaryBit(enc, targetSet, baseCfg, slot, recordTs = false) {
-    writeParamSlot(slot, { ...baseCfg, width: targetSet.w, height: targetSet.h });
+  function encodePrimaryBit(enc, targetSet, baseCfg, slot, recordTs = false, bgOverride = null, pyr = pyr64) {
+    writeParamSlot(slot, {
+      ...baseCfg,
+      width: targetSet.w, height: targetSet.h,
+      mipSrcW: pyr.w, mipSrcH: pyr.h, mipSrcD: pyr.d, mipDstLevel: pyr.mipCount - 1,
+    });
     const p = enc.beginComputePass(recordTs ? { timestampWrites: tsWrites(4, 5) } : undefined);
     p.setPipeline(pPrimaryBit.pipe);
-    p.setBindGroup(0, targetSet.bgPrimaryBit, [slot * SLOT_STRIDE]);
+    p.setBindGroup(0, bgOverride || targetSet.bgPrimaryBit, [slot * SLOT_STRIDE]);
     p.dispatchWorkgroups(Math.ceil(targetSet.w / 8), Math.ceil(targetSet.h / 8));
     p.end();
     return slot + 1;
   }
 
-  function encodeBeerPowder(enc, targetSet, baseCfg, slot, recordTs = false, tsPair = [4, 5]) {
-    writeParamSlot(slot, { ...baseCfg, width: targetSet.w, height: targetSet.h });
+  function encodeBeerPowder(enc, targetSet, baseCfg, slot, recordTs = false, tsPair = [4, 5], useStd = false) {
+    writeParamSlot(slot, { ...baseCfg, width: targetSet.w, height: targetSet.h, modeFlags: useStd ? 4 : 0 });
     const p = enc.beginComputePass(recordTs ? { timestampWrites: tsWrites(tsPair[0], tsPair[1]) } : undefined);
     p.setPipeline(pBeerPowder.pipe);
     p.setBindGroup(0, targetSet.bgBeerPowder, [slot * SLOT_STRIDE]);
@@ -861,9 +893,17 @@ async function start() {
   }
 
   // ============================================================ Converged GT & Readback Helpers
+  function parseMoveSpp(raw, fallback) {
+    if (raw === null || raw === undefined || raw === '') return fallback;
+    const n = Number.parseInt(raw, 10);
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    return Math.max(64, Math.ceil(n / 32) * 32);
+  }
+
   async function renderConvergedGt(baseCfg, totalSpp = 2048, maxBounces = 12, seedOffset = 0) {
     const sppPerPass = 16;
-    const totalPasses = Math.max(2, Math.ceil(totalSpp / sppPerPass));
+    // Always run an even number of passes so split-half buffers A & B receive identical sample counts (unbiased noise floor!)
+    const totalPasses = Math.max(2, Math.ceil(totalSpp / (2 * sppPerPass)) * 2);
     for (let pass = 0; pass < totalPasses; pass++) {
       writeParamSlot(0, {
         ...baseCfg,
@@ -987,6 +1027,21 @@ async function start() {
   }
 
   // Exact VRAM computation in MB per method (honest accounting of all allocated buffers/textures!)
+  function computePyramidVramMb(pw, ph, pd, mipCount) {
+    const MB = 1024 * 1024;
+    let vox = 0, w = pw, h = ph, d = pd;
+    for (let m = 0; m < mipCount; m++) {
+      vox += w * h * d;
+      w >>= 1; h >>= 1; d >>= 1;
+    }
+    const oneSetBytes = vox * 6 * 8;
+    return {
+      voxelsPerFace: vox,
+      oneSetMB: +(oneSetBytes / MB).toFixed(2),
+      pingPongMB: +((oneSetBytes * 2) / MB).toFixed(2),
+    };
+  }
+
   function computeVramMb(w, h) {
     const MB = 1024 * 1024;
     const volField = VOL_W * VOL_H * VOL_D * 8; // 8.00 MB
@@ -998,6 +1053,7 @@ async function start() {
     const hdr2d = w * h * 8;
     return {
       bit_vol_mip: +((volField + sunTrans + masks + pyrPair + hdr2d * 2) / MB).toFixed(2),
+      beer_powder_std: +((volField + hdr2d) / MB).toFixed(2),
       beer_powder_hg: +((volField + hdr2d) / MB).toFixed(2),
       froxel_vol_fog: +((volField + froxAll + hdr2d) / MB).toFixed(2),
       vol_pt_8_denoise: +((volField + NUM_BRICKS * 8 + hdr2d * 6) / MB).toFixed(2),
@@ -1007,6 +1063,15 @@ async function start() {
       froxelGridMb: +(froxAll / MB).toFixed(2),
     };
   }
+
+  const METHOD_LABELS = {
+    bit_vol_mip: 'Bit-Mip Multi-Bounce (Ours)',
+    beer_powder_std: 'Published Wrenninge/Schneider Beer-powder (standard)',
+    beer_powder_hg: 'Our multi-octave Beer-powder (tuned)',
+    froxel_vol_fog: 'Froxel Grid 160x90x64 (Hillaire 2015)',
+    vol_pt_8_denoise: 'Volumetric PT 8-spp + EMA + A-Trous Denoiser',
+    single_scatter: 'Single-Scattering Raymarch (1st-order)',
+  };
 
   // ============================================================ Interactive State
   let simTime = qs.get('time') ? parseFloat(qs.get('time')) : 2.0;
@@ -1069,7 +1134,7 @@ async function start() {
     const outEl = $('benchOut');
     outEl.style.display = 'block';
     outEl.dataset.done = '0';
-    outEl.textContent = 'Running Volumetric Multi-Bounce vs Real Game-Engine Baselines Benchmark…\n';
+    outEl.textContent = 'Running Volumetric Multi-Bounce vs Real-Time Cloud/Fog Baselines Benchmark…\n';
 
     const logProg = (msg) => { outEl.textContent += msg + '\n'; setStatus(msg); };
     const savedRegime = currentRegimeKey;
@@ -1083,12 +1148,14 @@ async function start() {
     $('froxTemp').checked = true;
     $('ptEma').checked = true;
 
-    const methods = ['bit_vol_mip', 'beer_powder_hg', 'froxel_vol_fog', 'vol_pt_8_denoise', 'single_scatter'];
+    const methods = ['bit_vol_mip', 'beer_powder_std', 'beer_powder_hg', 'froxel_vol_fog', 'vol_pt_8_denoise', 'single_scatter'];
     const regimeKeys = ['sunlit_cumulus', 'fire_ash_plume', 'canyon_cloud_bounce'];
     const expo = +$('expo').value;
+    const benchMoveSpp = parseMoveSpp(qs.get('moveSpp'), 1024);
 
     const result = {
-      benchmark: 'Volumetric Multi-Bounce vs Real Game-Engine Cloud/Fog Baselines',
+      benchmark: 'Volumetric Multi-Bounce vs Real-Time Cloud/Fog Baselines',
+      methodLabels: METHOD_LABELS,
       adapter: adapter.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture, device: adapter.info.device, description: adapter.info.description } : {},
       hasTimestampQuery: hasTs,
       volumeDims: [VOL_W, VOL_H, VOL_D],
@@ -1098,6 +1165,7 @@ async function start() {
       brickBitfieldBytes: NUM_BRICKS * 8,
       coarseBitfieldBytes: NUM_COARSE * 8,
       hgG: HG_G,
+      movingGtSppPerFrame: benchMoveSpp,
       vramMB_800p: computeVramMb(1280, 800),
       vramMB_1080p: computeVramMb(1920, 1080),
       regimes: {},
@@ -1118,8 +1186,10 @@ async function start() {
       if (method === 'bit_vol_mip') {
         slot = encodeMultiBouncePyramid(enc, mCfg, slot, false);
         slot = encodePrimaryBit(enc, evalSet, mCfg, slot, false);
+      } else if (method === 'beer_powder_std') {
+        slot = encodeBeerPowder(enc, evalSet, mCfg, slot, false, [4, 5], true);
       } else if (method === 'beer_powder_hg') {
-        slot = encodeBeerPowder(enc, evalSet, mCfg, slot, false);
+        slot = encodeBeerPowder(enc, evalSet, mCfg, slot, false, [4, 5], false);
       } else if (method === 'froxel_vol_fog') {
         slot = encodeFroxelPrepass(enc, mCfg, slot, false);
         slot = encodeFroxelComposite(enc, evalSet, mCfg, slot, false);
@@ -1249,7 +1319,7 @@ async function start() {
       // 2. TRUE Moving-Frame Flicker (t = 2.00..2.18 + realistic camera orbit vs per-frame 1024-spp GT)
       //    Genuinely exercises froxel world-space temporal reprojection (disocclusion/slice lag) AND PT boiling!
       // ------------------------------------------------------------
-      logProg(`[${rKey}] Running 4-frame moving flicker (t=2.00..2.18 + camera orbit) vs per-frame 1024-spp GT…`);
+      logProg(`[${rKey}] Running 4-frame moving flicker (t=2.00..2.18 + camera orbit) vs per-frame ${benchMoveSpp}-spp GT…`);
       const moveTimes = [2.00, 2.06, 2.12, 2.18];
       const yawStepRad = 0.010;
       const strafeStepM = 0.08;
@@ -1295,7 +1365,7 @@ async function start() {
 
         // Common Random Numbers across k=0..3 reduces finite-difference variance cleanly
         // while split-half A/B stays strictly independent and reports exact empirical moving noise floor
-        await renderConvergedGt(cfgK, 1024, 12, 500 + rInfo.id * 1000);
+        await renderConvergedGt(cfgK, benchMoveSpp, 12, 500 + rInfo.id * 1000);
         const hA = await readBufferFloat32(gtAccumABuf);
         const hB = await readBufferFloat32(gtAccumBBuf);
         const stK = computeGtStats(hA, hB);
@@ -1380,8 +1450,10 @@ async function start() {
           if (m === 'bit_vol_mip') {
             slot = encodeMultiBouncePyramid(enc, cfg, slot, true);
             slot = encodePrimaryBit(enc, tSet, cfg, slot, true);
+          } else if (m === 'beer_powder_std') {
+            slot = encodeBeerPowder(enc, tSet, cfg, slot, true, [4, 5], true);
           } else if (m === 'beer_powder_hg') {
-            slot = encodeBeerPowder(enc, tSet, cfg, slot, true, [4, 5]);
+            slot = encodeBeerPowder(enc, tSet, cfg, slot, true, [4, 5], false);
           } else if (m === 'froxel_vol_fog') {
             slot = encodeFroxelPrepass(enc, cfg, slot, true, [2, 3]);
             slot = encodeFroxelComposite(enc, tSet, cfg, slot, true, [4, 5]);
@@ -1486,6 +1558,524 @@ async function start() {
     }
   }
 
+  // ============================================================ Paper-Grade Ablation Suite (?ablate=1)
+  async function runAblationSuite() {
+    if (benchRunning) return;
+    benchRunning = true;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (tsPendingPromise) { try { await tsPendingPromise; } catch {} }
+    await device.queue.onSubmittedWorkDone();
+    const outEl = $('benchOut');
+    outEl.style.display = 'block';
+    outEl.dataset.done = '0';
+    outEl.textContent = 'Running Paper-Grade Volumetric Ablation Suite (?ablate=1)…\n';
+
+    const logProg = (msg) => { outEl.textContent += msg + '\n'; setStatus(msg); };
+    const savedRegime = currentRegimeKey;
+    const savedSimTime = simTime;
+    const savedFire = $('fireOn').checked;
+    const savedMb = $('multiBounceOn').checked;
+    const savedFroxTemp = $('froxTemp').checked;
+    const savedPtEma = $('ptEma').checked;
+
+    $('multiBounceOn').checked = true;
+    $('froxTemp').checked = true;
+    $('ptEma').checked = true;
+
+    const regimeKeys = ['sunlit_cumulus', 'fire_ash_plume', 'canyon_cloud_bounce'];
+    const expo = +$('expo').value;
+    const moveSppOverride = parseMoveSpp(qs.get('moveSpp'), null);
+
+    const bounceList = [1, 2, 4, 8, 12];
+    const pyrConfigs = [
+      { key: '32x16x32',  w: 32,  h: 16, d: 32,  mips: 3 },
+      { key: '64x32x64',  w: 64,  h: 32, d: 64,  mips: 4 },
+      { key: '128x64x128', w: 128, h: 64, d: 128, mips: 5 },
+    ];
+    const coneConfigs = [
+      { key: '6_cardinal', use6Cone: true },
+      { key: '14_voronoi', use6Cone: false },
+    ];
+    const parityMethods = ['bit_vol_mip', 'beer_powder_std', 'beer_powder_hg', 'froxel_vol_fog'];
+
+    // On-demand 800p timing screen set + temporary 32x16x32 and 128x64x128 pyramid bundles
+    const tSet800 = createScreenSet(1280, 800);
+    const pyr32 = createPyramidBundle(32, 16, 32, 3);
+    const pyr128 = createPyramidBundle(128, 64, 128, 5);
+    const pyrMap = {
+      '32x16x32':   { bundle: pyr32,  bgEval: mkPrimaryBitBg(evalSet.vBit, evalSet.vAux, pyr32),  bg800: mkPrimaryBitBg(tSet800.vBit, tSet800.vAux, pyr32),  vram: computePyramidVramMb(32, 16, 32, 3) },
+      '64x32x64':   { bundle: pyr64,  bgEval: evalSet.bgPrimaryBit,                               bg800: tSet800.bgPrimaryBit,                                vram: computePyramidVramMb(64, 32, 64, 4) },
+      '128x64x128': { bundle: pyr128, bgEval: mkPrimaryBitBg(evalSet.vBit, evalSet.vAux, pyr128), bg800: mkPrimaryBitBg(tSet800.vBit, tSet800.vAux, pyr128), vram: computePyramidVramMb(128, 64, 128, 5) },
+    };
+
+    const result = {
+      suite: 'Paper-Grade Volumetric Multi-Bounce Ablation Suite (?ablate=1)',
+      methodLabels: METHOD_LABELS,
+      adapter: adapter.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture, device: adapter.info.device, description: adapter.info.description } : {},
+      hasTimestampQuery: hasTs,
+      timingResolution: [1280, 800],
+      interleavedRounds: 3,
+      gtReferences: {},
+      ablationA_bounces: {},
+      ablationB_pyramidRes: {},
+      ablationC_cones: {},
+      ablationD_formulaParityAndMoving: {},
+    };
+
+    async function generateVolumeSync(cfg) {
+      const enc = device.createCommandEncoder();
+      const slot = encodeVolGen(enc, cfg, 0, false);
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, slot * SLOT_STRIDE);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
+
+    const computeGtStats = (aBuf, bBuf) => {
+      const n = GT_W * GT_H;
+      const gtSrgb = new Float32Array(n * 3);
+      let splitSq = 0, halfDiffSq = 0;
+      for (let i = 0; i < n; i++) {
+        const o4 = i * 4, o3 = i * 3;
+        const cA = Math.max(1, aBuf[o4 + 3]);
+        const cB = Math.max(1, bBuf[o4 + 3]);
+        const invT = 1.0 / (cA + cB);
+        for (let c = 0; c < 3; c++) {
+          const sA = acesCpu((aBuf[o4 + c] / cA) * expo);
+          const sB = acesCpu((bBuf[o4 + c] / cB) * expo);
+          const sM = acesCpu(((aBuf[o4 + c] + bBuf[o4 + c]) * invT) * expo);
+          gtSrgb[o3 + c] = sM;
+          const d = sA - sB;
+          halfDiffSq += d * d;
+          splitSq += (0.5 * d) * (0.5 * d);
+        }
+      }
+      return {
+        gtSrgb,
+        splitHalfNoiseRms: Math.sqrt(splitSq / (n * 3)),
+        halfToHalfRms: Math.sqrt(halfDiffSq / (n * 3)),
+      };
+    };
+
+    async function evalBitVariantAt320(cfg, opts) {
+      const pyrEntry = pyrMap[opts.pyrKey || '64x32x64'];
+      const enc = device.createCommandEncoder();
+      let slot = 0;
+      slot = encodeMultiBouncePyramid(enc, cfg, slot, false, {
+        pyr: pyrEntry.bundle,
+        numBounces: opts.numBounces ?? 8,
+        use6Cone: !!opts.use6Cone,
+      });
+      slot = encodePrimaryBit(enc, evalSet, cfg, slot, false, pyrEntry.bgEval, pyrEntry.bundle);
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, Math.max(1, slot) * SLOT_STRIDE);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      const raw = await readEvalTexFloat32(bgCopyEvalBit);
+      return hdrToSrgbArray(raw, expo, 1.0);
+    }
+
+    async function evalParityMethodAt320(method, cfg, froxAlpha, froxUseTemp) {
+      const enc = device.createCommandEncoder();
+      let slot = 0;
+      const mCfg = { ...cfg, froxTemporalAlpha: froxAlpha, froxUseTemporal: froxUseTemp };
+      if (method === 'bit_vol_mip') {
+        slot = encodeMultiBouncePyramid(enc, mCfg, slot, false);
+        slot = encodePrimaryBit(enc, evalSet, mCfg, slot, false);
+      } else if (method === 'beer_powder_std') {
+        slot = encodeBeerPowder(enc, evalSet, mCfg, slot, false, [4, 5], true);
+      } else if (method === 'beer_powder_hg') {
+        slot = encodeBeerPowder(enc, evalSet, mCfg, slot, false, [4, 5], false);
+      } else if (method === 'froxel_vol_fog') {
+        slot = encodeFroxelPrepass(enc, mCfg, slot, false);
+        slot = encodeFroxelComposite(enc, evalSet, mCfg, slot, false);
+      }
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, Math.max(1, slot) * SLOT_STRIDE);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      const raw = await readEvalTexFloat32(method === 'bit_vol_mip' ? bgCopyEvalBit : bgCopyEvalBase);
+      return hdrToSrgbArray(raw, expo, 1.0);
+    }
+
+    async function timeInterleaved800p(staticBasis, rInfo, variants, encodeFn, prepassKey = 'multiBounceMs') {
+      const rounds = {};
+      for (const v of variants) rounds[v.key] = { volGen: [], prepass: [], primaryMarch: [], total: [] };
+
+      const makeCfg = (roundIdx, resetHistory) => buildBaseCfg(1280, 800, {
+        basis: staticBasis,
+        prevBasis: { ...staticBasis, aspect: 1280 / 800, tanHalfFov: Math.tan(0.95 * 0.5) },
+        simTime: 2.0 + roundIdx * 0.05,
+        fireOn: rInfo.fireOn,
+        mbOn: true,
+        regimeId: rInfo.id,
+        frameIdx: 300 + roundIdx,
+        froxTemporalAlpha: resetHistory ? 1.0 : 0.25,
+        froxUseTemporal: true,
+      });
+
+      const dispatchSingle = async (v, roundIdx, resetHistory, recordTs) => {
+        const cfg = makeCfg(roundIdx, resetHistory);
+        const enc = device.createCommandEncoder();
+        let slot = encodeVolGen(enc, cfg, 0, recordTs);
+        const info = encodeFn(enc, cfg, slot, v, recordTs);
+        slot = info.slot;
+        if (recordTs && hasTs) {
+          enc.resolveQuerySet(tsQuerySet, 0, NUM_TS, tsResolveBuf, 0);
+          enc.copyBufferToBuffer(tsResolveBuf, 0, tsReadBuf, 0, NUM_TS * 8);
+        }
+        device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, Math.max(1, slot) * SLOT_STRIDE);
+        const t0 = performance.now();
+        device.queue.submit([enc.finish()]);
+        await device.queue.onSubmittedWorkDone();
+        const cpuMs = performance.now() - t0;
+        if (!recordTs) return null;
+        const ts = await readTimestampsSync();
+        const volGenMs = hasTs ? ts[0] : 0;
+        const prepassMs = (hasTs && info.hasPrepass) ? ts[1] : 0;
+        const primaryMarchMs = hasTs ? ts[2] : cpuMs;
+        return { volGenMs, prepassMs, primaryMarchMs, totalMs: volGenMs + prepassMs + primaryMarchMs };
+      };
+
+      // Warm-up pass (primes pipelines + boosts GPU clocks before round 0)
+      for (const v of variants) await dispatchSingle(v, 0, true, false);
+      // 3 interleaved rounds; each round runs 1 un-timed warm-up + 3 timed samples (median-of-3 rejects single-dispatch WDDM spikes!)
+      for (let r = 0; r < 3; r++) {
+        for (const v of variants) {
+          await dispatchSingle(v, r + 1, false, false);
+          const samples = [];
+          for (let s = 0; s < 3; s++) {
+            samples.push(await dispatchSingle(v, r + 1, false, true));
+          }
+          // Pick the median sample by totalMs so volGen + prepass + primaryMarch stays self-consistent
+          samples.sort((a, b) => a.totalMs - b.totalMs);
+          const med = samples[1];
+          rounds[v.key].volGen.push(med.volGenMs);
+          rounds[v.key].prepass.push(med.prepassMs);
+          rounds[v.key].primaryMarch.push(med.primaryMarchMs);
+          rounds[v.key].total.push(med.totalMs);
+        }
+      }
+      const out = {};
+      for (const v of variants) {
+        out[v.key] = {
+          volGenMs: +median(rounds[v.key].volGen).toFixed(3),
+          [prepassKey]: +median(rounds[v.key].prepass).toFixed(3),
+          primaryMarchMs: +median(rounds[v.key].primaryMarch).toFixed(3),
+          totalMs: +median(rounds[v.key].total).toFixed(3),
+          spreadMs: +spread(rounds[v.key].total).toFixed(3),
+          roundTotalsMs: rounds[v.key].total.map(x => +x.toFixed(3)),
+        };
+      }
+      return out;
+    }
+
+    for (const rKey of regimeKeys) {
+      applyRegime(rKey);
+      const rInfo = REGIMES[rKey];
+      simTime = 2.0;
+
+      // 0. Converge shared static GT & exact pixel masks once per regime
+      logProg(`[${rKey}] Converging ${rInfo.gtSpp}-spp 12-bounce HG GT (320×200)…`);
+      const staticBasis = camBasis();
+      const cfgStatic = buildBaseCfg(GT_W, GT_H, {
+        basis: staticBasis,
+        prevBasis: { ...staticBasis, aspect: GT_W / GT_H, tanHalfFov: Math.tan(0.95 * 0.5) },
+        simTime: 2.0,
+        fireOn: rInfo.fireOn,
+        mbOn: true,
+        regimeId: rInfo.id,
+        frameIdx: 1,
+      });
+      await generateVolumeSync(cfgStatic);
+      await renderConvergedGt(cfgStatic, rInfo.gtSpp, 12, 100 + rInfo.id * 31);
+      const halfA = await readBufferFloat32(gtAccumABuf);
+      const halfB = await readBufferFloat32(gtAccumBBuf);
+      const gtStats = computeGtStats(halfA, halfB);
+
+      let fireOffSrgb = null;
+      if (rInfo.fireOn) {
+        const cfgFireOff = { ...cfgStatic, fireOn: false };
+        await generateVolumeSync(cfgFireOff);
+        await renderConvergedGt(cfgFireOff, 64, 10, 200 + rInfo.id * 31);
+        const fireOffRaw = await readEvalTexFloat32(bgCopyGt);
+        fireOffSrgb = hdrToSrgbArray(fireOffRaw, expo, 1.0);
+        await generateVolumeSync(cfgStatic);
+      }
+
+      const defaultBitSrgb = await evalBitVariantAt320(cfgStatic, { numBounces: 8, pyrKey: '64x32x64', use6Cone: false });
+      const auxRaw = await readEvalTexFloat32(bgCopyEvalAux);
+      const nPix = GT_W * GT_H;
+      const deepMask = new Uint8Array(nPix);
+      const fireMask = new Uint8Array(nPix);
+      const terrMask = new Uint8Array(nPix);
+      for (let i = 0; i < nPix; i++) {
+        const tau = auxRaw[i * 4 + 0];
+        const directFireLum = auxRaw[i * 4 + 1];
+        const hasTerr = auxRaw[i * 4 + 2];
+        const trans = auxRaw[i * 4 + 3];
+        if (tau >= 4.0) deepMask[i] = 1;
+        if (hasTerr > 0.5 && trans > 0.15) terrMask[i] = 1;
+        if (rInfo.fireOn && fireOffSrgb) {
+          const o3 = i * 3;
+          const df = Math.sqrt(
+            ((gtStats.gtSrgb[o3] - fireOffSrgb[o3]) ** 2 +
+             (gtStats.gtSrgb[o3 + 1] - fireOffSrgb[o3 + 1]) ** 2 +
+             (gtStats.gtSrgb[o3 + 2] - fireOffSrgb[o3 + 2]) ** 2) / 3.0
+          );
+          if (directFireLum < 0.08 && df > 0.025) fireMask[i] = 1;
+        }
+      }
+      const edgeMask = buildEdgeMaskFromGt(gtStats.gtSrgb, auxRaw);
+      result.gtReferences[rKey] = {
+        label: rInfo.label,
+        gtSpp: rInfo.gtSpp,
+        gtSplitHalfNoiseRms: +gtStats.splitHalfNoiseRms.toFixed(5),
+        gtHalfToHalfRms: +gtStats.halfToHalfRms.toFixed(5),
+      };
+
+      // ---- Ablation A: Bounce Count Sweep ({1, 2, 4, 8, 12}) ----
+      logProg(`[${rKey}] Ablation A: Bounce count sweep {1, 2, 4, 8, 12}…`);
+      const bounceVariants = bounceList.map(b => ({ key: 'b' + b, numBounces: b }));
+      const bounceAcc = {};
+      for (const v of bounceVariants) {
+        const srgb = v.numBounces === 8 ? defaultBitSrgb : await evalBitVariantAt320(cfgStatic, { numBounces: v.numBounces, pyrKey: '64x32x64', use6Cone: false });
+        bounceAcc[v.key] = scoreAgainstGt(srgb, gtStats.gtSrgb, deepMask, fireMask, edgeMask, terrMask);
+      }
+      const bounceTime = await timeInterleaved800p(staticBasis, rInfo, bounceVariants, (enc, cfg, slot, v, recTs) => {
+        slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: pyr64, numBounces: v.numBounces, use6Cone: false });
+        slot = encodePrimaryBit(enc, tSet800, cfg, slot, recTs, tSet800.bgPrimaryBit, pyr64);
+        return { slot, hasPrepass: true };
+      });
+      result.ablationA_bounces[rKey] = {};
+      for (const v of bounceVariants) {
+        result.ablationA_bounces[rKey][v.key] = {
+          bounces: v.numBounces,
+          ...bounceTime[v.key],
+          ...bounceAcc[v.key],
+        };
+      }
+
+      // ---- Ablation B: Pyramid Resolution Sweep (32x16x32 vs 64x32x64 vs 128x64x128) ----
+      logProg(`[${rKey}] Ablation B: Pyramid resolution sweep (32x16x32, 64x32x64, 128x64x128)…`);
+      await generateVolumeSync(cfgStatic);
+      const pyrAcc = {};
+      for (const pc of pyrConfigs) {
+        const srgb = pc.key === '64x32x64' ? defaultBitSrgb : await evalBitVariantAt320(cfgStatic, { numBounces: 8, pyrKey: pc.key, use6Cone: false });
+        pyrAcc[pc.key] = scoreAgainstGt(srgb, gtStats.gtSrgb, deepMask, fireMask, edgeMask, terrMask);
+      }
+      const pyrTime = await timeInterleaved800p(staticBasis, rInfo, pyrConfigs, (enc, cfg, slot, pc, recTs) => {
+        const entry = pyrMap[pc.key];
+        slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: entry.bundle, numBounces: 8, use6Cone: false });
+        slot = encodePrimaryBit(enc, tSet800, cfg, slot, recTs, entry.bg800, entry.bundle);
+        return { slot, hasPrepass: true };
+      });
+      result.ablationB_pyramidRes[rKey] = {};
+      for (const pc of pyrConfigs) {
+        const vram = pyrMap[pc.key].vram;
+        result.ablationB_pyramidRes[rKey][pc.key] = {
+          dims: [pc.w, pc.h, pc.d],
+          mipLevels: pc.mips,
+          pyramidVramMB: vram.oneSetMB,
+          pyramidPingPongVramMB: vram.pingPongMB,
+          ...pyrTime[pc.key],
+          ...pyrAcc[pc.key],
+        };
+      }
+
+      // ---- Ablation C: Directional Cone Set (6 cardinal vs 14 Voronoi) ----
+      logProg(`[${rKey}] Ablation C: Directional cone set (6 cardinal vs 14 Voronoi)…`);
+      await generateVolumeSync(cfgStatic);
+      const coneAcc = {};
+      for (const cc of coneConfigs) {
+        const srgb = !cc.use6Cone ? defaultBitSrgb : await evalBitVariantAt320(cfgStatic, { numBounces: 8, pyrKey: '64x32x64', use6Cone: true });
+        coneAcc[cc.key] = scoreAgainstGt(srgb, gtStats.gtSrgb, deepMask, fireMask, edgeMask, terrMask);
+      }
+      const coneTime = await timeInterleaved800p(staticBasis, rInfo, coneConfigs, (enc, cfg, slot, cc, recTs) => {
+        slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: pyr64, numBounces: 8, use6Cone: cc.use6Cone });
+        slot = encodePrimaryBit(enc, tSet800, cfg, slot, recTs, tSet800.bgPrimaryBit, pyr64);
+        return { slot, hasPrepass: true };
+      });
+      result.ablationC_cones[rKey] = {};
+      for (const cc of coneConfigs) {
+        result.ablationC_cones[rKey][cc.key] = {
+          cones: cc.use6Cone ? 6 : 14,
+          ...coneTime[cc.key],
+          ...coneAcc[cc.key],
+        };
+      }
+
+      // ---- Ablation D: Formula Parity (beer_powder_std vs beer_powder_hg vs froxel vs bit_vol_mip) + High-SPP Moving Flicker ----
+      logProg(`[${rKey}] Ablation D: Formula parity + high-SPP moving-camera flicker…`);
+      await generateVolumeSync(cfgStatic);
+      const parityAcc = {};
+      parityAcc.bit_vol_mip = scoreAgainstGt(defaultBitSrgb, gtStats.gtSrgb, deepMask, fireMask, edgeMask, terrMask);
+      for (const m of parityMethods) {
+        if (m === 'bit_vol_mip') continue;
+        const srgb = await evalParityMethodAt320(m, cfgStatic, 1.0, false);
+        parityAcc[m] = scoreAgainstGt(srgb, gtStats.gtSrgb, deepMask, fireMask, edgeMask, terrMask);
+      }
+      const parityVariants = parityMethods.map(m => ({ key: m }));
+      const parityTime = await timeInterleaved800p(staticBasis, rInfo, parityVariants, (enc, cfg, slot, v, recTs) => {
+        const m = v.key;
+        if (m === 'bit_vol_mip') {
+          slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: pyr64, numBounces: 8, use6Cone: false });
+          slot = encodePrimaryBit(enc, tSet800, cfg, slot, recTs, tSet800.bgPrimaryBit, pyr64);
+          return { slot, hasPrepass: true };
+        }
+        if (m === 'beer_powder_std') {
+          slot = encodeBeerPowder(enc, tSet800, cfg, slot, recTs, [4, 5], true);
+          return { slot, hasPrepass: false };
+        }
+        if (m === 'beer_powder_hg') {
+          slot = encodeBeerPowder(enc, tSet800, cfg, slot, recTs, [4, 5], false);
+          return { slot, hasPrepass: false };
+        }
+        slot = encodeFroxelPrepass(enc, cfg, slot, recTs, [2, 3]);
+        slot = encodeFroxelComposite(enc, tSet800, cfg, slot, recTs, [4, 5]);
+        return { slot, hasPrepass: true };
+      }, 'prepassMs');
+
+      // High-SPP per-frame moving-camera flicker (4096-spp on R2 fire_ash_plume, 2048-spp on R1 & R3)
+      const moveSpp = moveSppOverride ?? (rKey === 'fire_ash_plume' ? 4096 : 2048);
+      logProg(`[${rKey}] Running 4-frame moving-camera flicker vs per-frame ${moveSpp}-spp GT…`);
+      const moveTimes = [2.00, 2.06, 2.12, 2.18];
+      const yawStepRad = 0.010;
+      const strafeStepM = 0.08;
+      const gtFrames = [], gtHalfAFrames = [], gtHalfBFrames = [];
+      const methodFrames = {};
+      for (const m of parityMethods) methodFrames[m] = [];
+
+      const basisForFrame = (k) => {
+        const yaw = rInfo.yaw + k * yawStepRad;
+        const pitch = rInfo.pitch;
+        const cp = Math.cos(pitch), sp = Math.sin(pitch);
+        const sy = Math.sin(yaw), cy = Math.cos(yaw);
+        const fwd = [sy * cp, sp, cy * cp];
+        const right = [cy, 0, -sy];
+        const up = [
+          fwd[1] * right[2] - fwd[2] * right[1],
+          fwd[2] * right[0] - fwd[0] * right[2],
+          fwd[0] * right[1] - fwd[1] * right[0],
+        ];
+        const pos = [
+          rInfo.pos[0] + right[0] * (k * strafeStepM),
+          rInfo.pos[1],
+          rInfo.pos[2] + right[2] * (k * strafeStepM),
+        ];
+        return { pos, fwd, right, up, aspect: GT_W / GT_H, tanHalfFov: Math.tan(0.95 * 0.5) };
+      };
+
+      let prevMoveBasis = null;
+      for (let k = 0; k < moveTimes.length; k++) {
+        const curBasis = basisForFrame(k);
+        const cfgK = buildBaseCfg(GT_W, GT_H, {
+          basis: curBasis,
+          prevBasis: prevMoveBasis || curBasis,
+          simTime: moveTimes[k],
+          fireOn: rInfo.fireOn,
+          mbOn: true,
+          regimeId: rInfo.id,
+          frameIdx: 10 + k,
+        });
+        prevMoveBasis = curBasis;
+        await generateVolumeSync(cfgK);
+        await renderConvergedGt(cfgK, moveSpp, 12, 500 + rInfo.id * 1000);
+        const hA = await readBufferFloat32(gtAccumABuf);
+        const hB = await readBufferFloat32(gtAccumBBuf);
+        const stK = computeGtStats(hA, hB);
+        gtFrames.push(stK.gtSrgb);
+
+        const sA = new Float32Array(nPix * 3), sB = new Float32Array(nPix * 3);
+        for (let i = 0; i < nPix; i++) {
+          const o4 = i * 4, o3 = i * 3;
+          const cA = Math.max(1, hA[o4 + 3]), cB = Math.max(1, hB[o4 + 3]);
+          for (let c = 0; c < 3; c++) {
+            sA[o3 + c] = acesCpu((hA[o4 + c] / cA) * expo);
+            sB[o3 + c] = acesCpu((hB[o4 + c] / cB) * expo);
+          }
+        }
+        gtHalfAFrames.push(sA);
+        gtHalfBFrames.push(sB);
+
+        for (const m of parityMethods) {
+          const froxAVal = (k === 0) ? 1.0 : 0.25;
+          const srgb = await evalParityMethodAt320(m, cfgK, froxAVal, true);
+          methodFrames[m].push(srgb);
+        }
+      }
+
+      const movingErrorDeltaRms = { movingGtSppPerFrame: moveSpp };
+      for (const m of parityMethods) {
+        let sumSq = 0, sumGtDelta = 0;
+        for (let k = 0; k < moveTimes.length - 1; k++) {
+          const m0 = methodFrames[m][k], m1 = methodFrames[m][k + 1];
+          const g0 = gtFrames[k], g1 = gtFrames[k + 1];
+          for (let i = 0; i < nPix * 3; i++) {
+            const de = (m1[i] - g1[i]) - (m0[i] - g0[i]);
+            sumSq += de * de;
+            const dg = g1[i] - g0[i];
+            sumGtDelta += dg * dg;
+          }
+        }
+        const denom = (moveTimes.length - 1) * nPix * 3;
+        movingErrorDeltaRms[m] = +Math.sqrt(sumSq / denom).toFixed(5);
+        if (m === 'bit_vol_mip') {
+          movingErrorDeltaRms.gtFrameMotionRms = +Math.sqrt(sumGtDelta / denom).toFixed(5);
+        }
+      }
+      let gtFloorSq = 0;
+      for (let k = 0; k < moveTimes.length - 1; k++) {
+        const a0 = gtHalfAFrames[k], b0 = gtHalfBFrames[k];
+        const a1 = gtHalfAFrames[k + 1], b1 = gtHalfBFrames[k + 1];
+        for (let i = 0; i < nPix * 3; i++) {
+          const d = 0.5 * (a1[i] - b1[i]) - 0.5 * (a0[i] - b0[i]);
+          gtFloorSq += d * d;
+        }
+      }
+      movingErrorDeltaRms.gtMovingHalfNoiseFloor = +Math.sqrt(gtFloorSq / ((moveTimes.length - 1) * nPix * 3)).toFixed(5);
+      movingErrorDeltaRms.cameraOrbitYawStepRad = yawStepRad;
+      movingErrorDeltaRms.cameraStrafeStepM = strafeStepM;
+
+      const vram800 = computeVramMb(1280, 800);
+      const parityRows = {};
+      for (const m of parityMethods) {
+        parityRows[m] = {
+          label: METHOD_LABELS[m],
+          vramMB_800p: vram800[m],
+          ...parityTime[m],
+          multiBounceMs: m === 'bit_vol_mip' ? parityTime[m].prepassMs : 0,
+          ...parityAcc[m],
+        };
+      }
+      result.ablationD_formulaParityAndMoving[rKey] = {
+        methods: parityRows,
+        movingErrorDeltaRms,
+      };
+    }
+
+    tSet800.destroy();
+    pyr32.destroy();
+    pyr128.destroy();
+
+    applyRegime(savedRegime);
+    simTime = savedSimTime;
+    $('fireOn').checked = savedFire;
+    $('multiBounceOn').checked = savedMb;
+    $('froxTemp').checked = savedFroxTemp;
+    $('ptEma').checked = savedPtEma;
+    gtDirty = true;
+    emaResetNeeded = true;
+    froxResetNeeded = true;
+
+    const jsonStr = JSON.stringify(result, null, 2);
+    outEl.textContent = jsonStr;
+    outEl.dataset.done = '1';
+    window.__ABLATE_RESULT__ = result;
+    setStatus('Ablation suite complete! See JSON panel.');
+    benchRunning = false;
+    if (qs.get('ablate') !== '1') {
+      rafId = requestAnimationFrame(renderFrame);
+    }
+  }
+
   // ============================================================ Interactive Render Loop
   function rebuildInteractiveGt() {
     gtDirty = true;
@@ -1500,7 +2090,8 @@ async function start() {
     lbl.style.display = isSplit ? 'flex' : 'none';
     if (!isSplit) return;
     $('tagL').textContent = 'Bit-Mip Multi-Bounce (Ours)';
-    if (mode === 'split_bit_beer') $('tagR').textContent = 'Beer-Powder 4-Octave HG';
+    if (mode === 'split_bit_beer_std') $('tagR').textContent = 'Published Wrenninge/Schneider Beer-Powder';
+    else if (mode === 'split_bit_beer') $('tagR').textContent = 'Our Multi-Octave Beer-Powder (Tuned)';
     else if (mode === 'split_bit_froxel') $('tagR').textContent = 'Froxel Grid 160×90×64';
     else if (mode === 'split_bit_gt') $('tagR').textContent = '256-spp Multi-Bounce GT';
   }
@@ -1554,9 +2145,13 @@ async function start() {
       tsHasPrim = true;
     }
 
-    if (mode === 'beer_powder_hg' || mode === 'split_bit_beer') {
+    if (mode === 'beer_powder_std' || mode === 'split_bit_beer_std') {
       const pair = needsBit ? [10, 11] : [4, 5];
-      slot = encodeBeerPowder(enc, sc, cfg, slot, recordTs, pair);
+      slot = encodeBeerPowder(enc, sc, cfg, slot, recordTs, pair, true);
+      if (needsBit) tsHasSplitBase = true; else tsHasPrim = true;
+    } else if (mode === 'beer_powder_hg' || mode === 'split_bit_beer') {
+      const pair = needsBit ? [10, 11] : [4, 5];
+      slot = encodeBeerPowder(enc, sc, cfg, slot, recordTs, pair, false);
       if (needsBit) tsHasSplitBase = true; else tsHasPrim = true;
     } else if (mode === 'froxel_vol_fog' || mode === 'split_bit_froxel') {
       const prePair = needsBit ? [8, 9] : [2, 3];
@@ -1607,10 +2202,10 @@ async function start() {
     // Present Pass (uses cached bind groups on screenSet to avoid per-frame allocations)
     let presBg = sc.presBgs.bit, presentModeId = 0;
     if (mode === 'bit_vol_mip') { presBg = sc.presBgs.bit; presentModeId = 0; }
-    else if (mode === 'beer_powder_hg' || mode === 'froxel_vol_fog' || mode === 'single_scatter') { presBg = sc.presBgs.base; presentModeId = 0; }
+    else if (mode === 'beer_powder_std' || mode === 'beer_powder_hg' || mode === 'froxel_vol_fog' || mode === 'single_scatter') { presBg = sc.presBgs.base; presentModeId = 0; }
     else if (mode === 'vol_pt_8_denoise') { presBg = sc.presBgs.den; presentModeId = 0; }
     else if (mode === 'gt_vol_pt_256') { presBg = sc.presBgs.gt; presentModeId = 0; }
-    else if (mode === 'split_bit_beer' || mode === 'split_bit_froxel') { presBg = sc.presBgs.splitBase; presentModeId = 1; }
+    else if (mode === 'split_bit_beer_std' || mode === 'split_bit_beer' || mode === 'split_bit_froxel') { presBg = sc.presBgs.splitBase; presentModeId = 1; }
     else if (mode === 'split_bit_gt') { presBg = sc.presBgs.splitGt; presentModeId = 1; }
     else if (mode === 'err_heat_5x') { presBg = sc.presBgs.splitGt; presentModeId = 2; }
 
@@ -1735,6 +2330,7 @@ async function start() {
 
   window.__VOL_GAME_APP__ = {
     runFullBenchmark,
+    runAblationSuite,
     rebuildInteractiveGt,
     setMode: (m) => { $('viewMode').value = m; emaResetNeeded = true; froxResetNeeded = true; statusDirty = true; },
     setRegime: (r) => { applyRegime(r); gtDirty = true; emaResetNeeded = true; froxResetNeeded = true; statusDirty = true; },
@@ -1744,7 +2340,9 @@ async function start() {
     isGtReady: () => !gtDirty && gtBuiltSpp >= 256,
   };
 
-  if (qs.get('bench') === '1') {
+  if (qs.get('ablate') === '1') {
+    await runAblationSuite();
+  } else if (qs.get('bench') === '1') {
     await runFullBenchmark();
   } else {
     rafId = requestAnimationFrame(renderFrame);

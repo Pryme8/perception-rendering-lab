@@ -1,10 +1,11 @@
-// Volumetric Multi-Bounce vs Real Game-Engine Cloud/Fog Baselines
-// Compares 5 unhandicapped methods against converged 2048/4096-spp 12-bounce HG Path-Traced GT:
+// Volumetric Multi-Bounce vs Real-Time Cloud/Fog Baselines
+// Compares 6 unhandicapped methods against converged 2048/4096-spp 12-bounce HG Path-Traced GT:
 //   1. bit_vol_mip      (Ours: 16.25 KB 2-level 64-bit brick bitmask + 4-level 6-face rgba16float pyramid, 8x 14-cone HG passes)
-//   2. beer_powder_hg   (Wrenninge 2013 / Schneider 2015 / Hillaire 2016: 4-octave Beer-powder dual-lobe HG + sky ramp + analytic fire light)
-//   3. froxel_vol_fog   (Frostbite / UE5 style: 160x90x64 exponential depth froxels + temporal reprojection + front-to-back integration + depth lookup)
-//   4. vol_pt_8_denoise (8-spp Unbiased Multi-Bounce HG Volumetric PT + Temporal EMA + 3-Pass A-Trous Denoiser)
-//   5. single_scatter   (Lower-bound 1st-order single-scattering raymarch)
+//   2. beer_powder_std  (Published Wrenninge 2013 / Hillaire 2016 4-octave HG [a=b=c=0.5] + Schneider 2015 Beer-powder [1-exp(-2*tau)])
+//   3. beer_powder_hg   (Our multi-octave Beer-powder [tuned]: dual-lobe HG + albedo-weighted octaves + powder ramp + sky ramp + analytic fire)
+//   4. froxel_vol_fog   (Camera-frustum 160x90x64 exponential depth froxels [Hillaire 2015] + temporal reprojection + front-to-back integration)
+//   5. vol_pt_8_denoise (8-spp Unbiased Multi-Bounce HG Volumetric PT + Temporal EMA + 3-Pass A-Trous Denoiser)
+//   6. single_scatter   (Lower-bound 1st-order single-scattering raymarch)
 
 export const VOL_W = 128;
 export const VOL_H = 64;
@@ -24,7 +25,7 @@ export const COARSE_H = 2;
 export const COARSE_D = 4;
 export const NUM_COARSE = COARSE_W * COARSE_H * COARSE_D; // 32
 
-// Frostbite / UE5 standard camera-frustum froxel volumetric grid: 160x90x64 = 921,600 froxels
+// Camera-frustum froxel volumetric grid (Hillaire 2015): 160x90x64 = 921,600 froxels
 export const FROX_W = 160;
 export const FROX_H = 90;
 export const FROX_D = 64;
@@ -71,7 +72,7 @@ export function computeSunFacePhases(sunDir, g = HG_G) {
 
 // ============================================================================
 // Shared WGSL Core: 256-Byte Params, Math, HG Phase, Blackbody, Sky, Terrain,
-// Analytic Game-Engine Fire Core & Multi-Octave Beer-Powder HG Helpers
+// Analytic Fire Core & Multi-Octave Beer-Powder HG Helpers
 // ============================================================================
 const WGSL_COMMON = /* wgsl */`
 const PI: f32 = 3.14159265359;
@@ -363,7 +364,7 @@ fn froxZToW(zView: f32) -> f32 {
   return clamp(log(max(FROX_Z_NEAR, zView) / FROX_Z_NEAR) / FROX_LOG_RATIO, 0.0, 1.0);
 }
 
-// Dynamic fire-core world position & pulse matching csVolGenerate (for analytic game-engine point light)
+// Dynamic fire-core world position & pulse matching csVolGenerate (for analytic point light)
 fn fireCoreCenterAndPulse(simTime: f32) -> vec4f {
   let yCore = 4.4 + 0.55 * sin(simTime * 1.4);
   let ph = yCore / 19.5;
@@ -389,6 +390,27 @@ fn brickBitTest(cell: vec3i, brickBuf: ptr<storage, array<vec2u>, read>) -> bool
   let word = select(mask.y, mask.x, (bitIdx < 32u));
   let shift = bitIdx & 31u;
   return ((word >> shift) & 1u) != 0u;
+}
+
+// Conservative occupancy test for any power-of-2 pyramid scale (32x16x32, 64x32x64, 128x64x128) against the 64x32x64 bitmask
+fn pyrCellActive(gid: vec3u, pyrW: u32, maskBuf: ptr<storage, array<vec2u>, read>) -> bool {
+  if (pyrW == 64u) {
+    return brickBitTest(vec3i(gid), maskBuf);
+  }
+  if (pyrW == 128u) {
+    return brickBitTest(vec3i(gid >> vec3u(1u)), maskBuf);
+  }
+  let base = vec3i(gid * 2u);
+  for (var oz = 0; oz < 2; oz++) {
+    for (var oy = 0; oy < 2; oy++) {
+      for (var ox = 0; ox < 2; ox++) {
+        if (brickBitTest(base + vec3i(ox, oy, oz), maskBuf)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 fn brickNonEmpty(bx: u32, by: u32, bz: u32, brickBuf: ptr<storage, array<vec2u>, read>) -> bool {
@@ -424,7 +446,7 @@ fn linearToSrgb(c: vec3f) -> vec3f {
 `;
 
 // ============================================================================
-// Shared Game-Engine Multi-Octave Beer-Powder HG + Analytic Fire Light Helper
+// Shared Real-Time Multi-Octave Beer-Powder HG + Analytic Fire Light Helper
 // Used identically by beer_powder_hg AND froxel_vol_fog (unhandicapped AAA baseline!)
 // ============================================================================
 const WGSL_GAME_CLOUD_LIGHTING = /* wgsl */`
@@ -484,7 +506,7 @@ fn evalBeerPowderMultiOctave(
     cPow *= 0.5;
   }
 
-  // 2. Multi-Bounce Ambient Sky-Height Ramp + Ground Bounce (Hillaire 2016 / Frostbite)
+  // 2. Multi-Bounce Ambient Sky-Height Ramp + Ground Bounce (Hillaire 2016)
   let tauSkyUp = marchOpticalDepthGame(ps, vec3f(0.0, 1.0, 0.0), 34.0, 5);
   let hFrac = clamp((ps.y - 9.5) / 19.0, 0.0, 1.0);
   let skyZen = skyRadiance(vec3f(0.0, 0.88, 0.0), sunDir);
@@ -502,7 +524,7 @@ fn evalBeerPowderMultiOctave(
   let ambScat = skyAvg * (0.50 * skyMsAtten * mix(0.72, 1.0, hFrac))
               + groundCol * (0.45 * exp(-0.35 * tauDownApprox) * (0.65 + 0.35 * albRel));
 
-  // 3. Direct Analytic Point-Light Approximation for the Internal Fire Core (standard game-engine approach)
+  // 3. Direct Analytic Point-Light Approximation for the Internal Fire Core (standard real-time approximation)
   var fireScat = vec3f(0.0);
   if (fireOn > 0.5) {
     let fc = fireCoreCenterAndPulse(simTime);
@@ -516,6 +538,78 @@ fn evalBeerPowderMultiOctave(
       let fireIntensity = blackbodyRGB(0.68) * (155.0 * fc.w);
       let invSq = 1.0 / (dist * dist + 14.0);
       let phaseFire = phaseDualHG(dot(dirFire, rd), 0.75);
+      fireScat = fireIntensity * (invSq * attFire * coreFade * phaseFire);
+    }
+  }
+
+  return sunScat + ambScat + fireScat;
+}
+
+// Strictly published Wrenninge (2013) / Hillaire (2016) 4-octave multi-scattering (a = 0.5, b = 0.5, c = 0.5)
+// + Schneider (2015) standard Beer-powder term (1.0 - exp(-2.0 * tau_sun)) with zero ad-hoc scaling.
+fn evalBeerPowderStd(
+  ps: vec3f,
+  rd: vec3f,
+  albedo: f32,
+  sunDir: vec3f,
+  sunCol: vec3f,
+  fireOn: f32,
+  simTime: f32,
+  sunSteps: i32
+) -> vec3f {
+  // 1. Exact Wrenninge (2013) / Hillaire (2016) 4-octave sum:
+  //    n = 0 (single scattering): exp(-tau_sun) * HG(cosTheta, g)
+  //    n = 1..3 (multi-scattering): a^n * exp(-b^n * tau_sun) * (1 - exp(-2*tau_sun)) * HG(cosTheta, c^n * g)
+  //    with exact a = 0.5, b = 0.5, c = 0.5 and zero ad-hoc 0.40..1.25 multi-octave or 0.72..1.0 direct-powder scaling.
+  let tauSun = marchOpticalDepthGame(ps, sunDir, 68.0, sunSteps);
+  let cosTheta = dot(sunDir, rd);
+  let powder = 1.0 - exp(-2.0 * tauSun);
+
+  var sunScat = vec3f(0.0);
+  var aPow = 1.0;
+  var bPow = 1.0;
+  var cPow = 1.0;
+  for (var oct = 0; oct < 4; oct++) {
+    let beerOct = exp(-bPow * tauSun);
+    let phaseOct = phaseHG(cosTheta, cPow * HG_G);
+    let octWeight = select(aPow * powder, aPow, (oct == 0));
+    sunScat += sunCol * (octWeight * beerOct * phaseOct);
+    aPow *= 0.5;
+    bPow *= 0.5;
+    cPow *= 0.5;
+  }
+
+  // 2. Ambient sky-height ramp + ground bounce (identical structure to beer_powder_hg for clean formula parity)
+  let tauSkyUp = marchOpticalDepthGame(ps, vec3f(0.0, 1.0, 0.0), 34.0, 5);
+  let hFrac = clamp((ps.y - 9.5) / 19.0, 0.0, 1.0);
+  let skyZen = skyRadiance(vec3f(0.0, 0.88, 0.0), sunDir);
+  let skyHor = skyRadiance(normalize(vec3f(sunDir.x, 0.24, sunDir.z)), sunDir);
+  let skyAvg = mix(skyHor, skyZen, 0.40 + 0.35 * hFrac);
+
+  let albRel = albedo / 0.96;
+  let skyMsAtten = exp(-tauSkyUp)
+    + (0.50 * albRel) * exp(-0.50 * tauSkyUp)
+    + (0.25 * albRel * albRel) * exp(-0.25 * tauSkyUp);
+  let sunLitGround = max(0.0, sunDir.y) * sunCol * 0.45;
+  let groundCol = vec3f(0.24, 0.16, 0.12) * (sunLitGround * (1.0 / PI) + vec3f(0.20, 0.24, 0.34));
+  let tauDownApprox = clamp((ps.y - 8.0) * 0.10, 0.0, 2.2);
+  let ambScat = skyAvg * (0.50 * skyMsAtten * mix(0.72, 1.0, hFrac))
+              + groundCol * (0.45 * exp(-0.35 * tauDownApprox) * (0.65 + 0.35 * albRel));
+
+  // 3. Direct analytic point-light approximation for the internal fire core
+  var fireScat = vec3f(0.0);
+  if (fireOn > 0.5) {
+    let fc = fireCoreCenterAndPulse(simTime);
+    let toFire = fc.xyz - ps;
+    let dist = length(toFire);
+    if (dist > 0.25 && dist < 38.0) {
+      let dirFire = toFire / dist;
+      let tauFire = marchOpticalDepthGame(ps, dirFire, max(0.0, dist - 2.2), 4);
+      let attFire = exp(-tauFire) + 0.50 * albRel * exp(-0.42 * tauFire);
+      let coreFade = smoothstep(1.8, 4.8, dist);
+      let fireIntensity = blackbodyRGB(0.68) * (155.0 * fc.w);
+      let invSq = 1.0 / (dist * dist + 14.0);
+      let phaseFire = phaseHG(dot(dirFire, rd), 0.75 * HG_G);
       fireScat = fireIntensity * (invSq * attFire * coreFade * phaseFire);
     }
   }
@@ -999,27 +1093,56 @@ ${WGSL_COMMON}
 
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-  if (gid.x >= 64u || gid.y >= 32u || gid.z >= 64u) { return; }
+  let pyrW = select(params.u2.x, 64u, (params.u2.x == 0u));
+  let pyrH = select(params.u2.y, 32u, (params.u2.y == 0u));
+  let pyrD = select(params.u2.z, 64u, (params.u2.z == 0u));
+  if (gid.x >= pyrW || gid.y >= pyrH || gid.z >= pyrD) { return; }
   let coord = vec3i(gid);
-  if (!brickBitTest(coord, &brickMask)) {
+  if (!pyrCellActive(gid, pyrW, &brickMask)) {
     textureStore(faceOut0, coord, vec4f(0.0));
     textureStore(faceOut1, coord, vec4f(0.0));
     textureStore(faceOut2, coord, vec4f(0.0));
     return;
   }
 
-  let uvw = (vec3f(gid) + vec3f(0.5)) / vec3f(64.0, 32.0, 64.0);
-  let vf = textureSampleLevel(volFieldTex, linSamp, uvw, 0.0);
-  let tSun = textureSampleLevel(sunTransTex, linSamp, uvw, 0.0).r;
+  let pyrDimsF = vec3f(f32(pyrW), f32(pyrH), f32(pyrD));
+  let voxelSize = 64.0 / f32(pyrW);
+  let uvw = (vec3f(gid) + vec3f(0.5)) / pyrDimsF;
 
-  let sigmaT = vf.r;
-  let albedo = vf.g;
-  let sigmaS = sigmaT * albedo;
-  let emitCol = select(vec3f(0.0), blackbodyRGB(vf.b) * vf.a, (vf.a > 1e-4));
+  var sigmaT = 0.0;
+  var sigmaS = 0.0;
+  var emitCol = vec3f(0.0);
+  var directBase = vec3f(0.0);
+  if (pyrW == 32u) {
+    let hStep = vec3f(0.25) / pyrDimsF;
+    for (var oz = -1; oz <= 1; oz += 2) {
+      for (var oy = -1; oy <= 1; oy += 2) {
+        for (var ox = -1; ox <= 1; ox += 2) {
+          let sUvw = uvw + vec3f(f32(ox), f32(oy), f32(oz)) * hStep;
+          let vfS = textureSampleLevel(volFieldTex, linSamp, sUvw, 0.0);
+          let tSunS = textureSampleLevel(sunTransTex, linSamp, sUvw, 0.0).r;
+          let stS = vfS.r;
+          let ssS = stS * vfS.g;
+          sigmaT += stS * 0.125;
+          sigmaS += ssS * 0.125;
+          if (vfS.a > 1e-4) {
+            emitCol += blackbodyRGB(vfS.b) * (vfS.a * 0.125);
+          }
+          directBase += params.v5.xyz * (ssS * tSunS * 0.125);
+        }
+      }
+    }
+  } else {
+    let vf = textureSampleLevel(volFieldTex, linSamp, uvw, 0.0);
+    let tSun = textureSampleLevel(sunTransTex, linSamp, uvw, 0.0).r;
+    sigmaT = vf.r;
+    sigmaS = sigmaT * vf.g;
+    emitCol = select(vec3f(0.0), blackbodyRGB(vf.b) * vf.a, (vf.a > 1e-4));
+    directBase = sigmaS * params.v5.xyz * tSun;
+  }
 
-  let alpha0 = 1.0 - exp(-sigmaT * 1.0);
-  let integ = stepIntegFactor(sigmaT, 1.0);
-  let directBase = sigmaS * params.v5.xyz * tSun;
+  let alpha0 = 1.0 - exp(-sigmaT * voxelSize);
+  let integ = stepIntegFactor(sigmaT, voxelSize);
 
   var p0: f32;
   var p1: f32;
@@ -1159,34 +1282,67 @@ fn sampleDirMip(uvw: vec3f, propDir: vec3f, mip: f32) -> vec4f {
   return cx * w.x + cy * w.y + cz * w.z;
 }
 
-fn traceDiagCone(origin: vec3f, uvwOrigin: vec3f, coneDir: vec3f, sunDir: vec3f) -> vec3f {
-  var tCenters = array<f32, 5>(1.30, 2.85, 5.50, 10.0, 17.8);
-  var dts      = array<f32, 5>(1.25, 1.90, 3.30, 5.80, 10.0);
-  var mips     = array<f32, 5>(0.15, 0.75, 1.45, 2.20, 3.0);
-
+fn traceDiagCone(origin: vec3f, uvwOrigin: vec3f, coneDir: vec3f, sunDir: vec3f, pyrW: u32) -> vec3f {
+  let voxelSize = 64.0 / f32(pyrW);
   let propDir = -coneDir;
   let selfSmp = sampleDirMip(uvwOrigin, propDir, 0.0);
   let aSelf = clamp(selfSmp.a, 0.0, 0.9995);
   var trans = pow(max(1e-5, 1.0 - aSelf), 0.65);
   var accRad = select(selfSmp.rgb * 0.65, selfSmp.rgb * ((1.0 - trans) / aSelf), (aSelf > 1e-4));
 
-  for (var s = 0; s < 5; s++) {
-    if (trans < 0.02) { break; }
-    let p = origin + coneDir * tCenters[s];
-    if (p.x <= VOL_MIN.x || p.x >= VOL_MAX.x || p.y <= VOL_MIN.y || p.y >= VOL_MAX.y || p.z <= VOL_MIN.z || p.z >= VOL_MAX.z) {
-      break;
+  if (pyrW == 32u) {
+    var tCenters32 = array<f32, 4>(2.55, 5.40, 10.0, 18.0);
+    var dts32      = array<f32, 4>(2.50, 3.20, 6.00, 10.0);
+    var mips32     = array<f32, 4>(0.00, 0.55, 1.25, 2.00);
+    for (var s = 0; s < 4; s++) {
+      if (trans < 0.02) { break; }
+      let p = origin + coneDir * tCenters32[s];
+      if (p.x <= VOL_MIN.x || p.x >= VOL_MAX.x || p.y <= VOL_MIN.y || p.y >= VOL_MAX.y || p.z <= VOL_MIN.z || p.z >= VOL_MAX.z) { break; }
+      let mip = mips32[s];
+      let cellSize = voxelSize * exp2(mip);
+      let smp = sampleDirMip(worldToVolUVW(p), propDir, mip);
+      let aMip = clamp(smp.a, 0.0, 0.9995);
+      if (aMip > 1e-4) {
+        let tStep = pow(max(1e-5, 1.0 - aMip), dts32[s] / cellSize);
+        accRad += trans * smp.rgb * ((1.0 - tStep) / aMip);
+        trans *= tStep;
+      }
     }
-    let uvw = worldToVolUVW(p);
-    let mip = mips[s];
-    let cellSize = exp2(mip);
-    let smp = sampleDirMip(uvw, propDir, mip);
-    let aMip = clamp(smp.a, 0.0, 0.9995);
-    if (aMip > 1e-4) {
-      let kappa = dts[s] / cellSize;
-      let tStep = pow(max(1e-5, 1.0 - aMip), kappa);
-      let aStep = 1.0 - tStep;
-      accRad += trans * smp.rgb * (aStep / aMip);
-      trans *= tStep;
+  } else if (pyrW == 128u) {
+    var tCenters128 = array<f32, 6>(0.65, 1.475, 2.85, 5.50, 10.0, 17.8);
+    var dts128      = array<f32, 6>(0.65, 1.00,  1.75, 3.30, 5.80, 10.0);
+    var mips128     = array<f32, 6>(0.15, 0.85,  1.75, 2.45, 3.20, 4.00);
+    for (var s = 0; s < 6; s++) {
+      if (trans < 0.02) { break; }
+      let p = origin + coneDir * tCenters128[s];
+      if (p.x <= VOL_MIN.x || p.x >= VOL_MAX.x || p.y <= VOL_MIN.y || p.y >= VOL_MAX.y || p.z <= VOL_MIN.z || p.z >= VOL_MAX.z) { break; }
+      let mip = mips128[s];
+      let cellSize = voxelSize * exp2(mip);
+      let smp = sampleDirMip(worldToVolUVW(p), propDir, mip);
+      let aMip = clamp(smp.a, 0.0, 0.9995);
+      if (aMip > 1e-4) {
+        let tStep = pow(max(1e-5, 1.0 - aMip), dts128[s] / cellSize);
+        accRad += trans * smp.rgb * ((1.0 - tStep) / aMip);
+        trans *= tStep;
+      }
+    }
+  } else {
+    var tCenters = array<f32, 5>(1.30, 2.85, 5.50, 10.0, 17.8);
+    var dts      = array<f32, 5>(1.25, 1.90, 3.30, 5.80, 10.0);
+    var mips     = array<f32, 5>(0.15, 0.75, 1.45, 2.20, 3.0);
+    for (var s = 0; s < 5; s++) {
+      if (trans < 0.02) { break; }
+      let p = origin + coneDir * tCenters[s];
+      if (p.x <= VOL_MIN.x || p.x >= VOL_MAX.x || p.y <= VOL_MIN.y || p.y >= VOL_MAX.y || p.z <= VOL_MIN.z || p.z >= VOL_MAX.z) { break; }
+      let mip = mips[s];
+      let cellSize = voxelSize * exp2(mip);
+      let smp = sampleDirMip(worldToVolUVW(p), propDir, mip);
+      let aMip = clamp(smp.a, 0.0, 0.9995);
+      if (aMip > 1e-4) {
+        let tStep = pow(max(1e-5, 1.0 - aMip), dts[s] / cellSize);
+        accRad += trans * smp.rgb * ((1.0 - tStep) / aMip);
+        trans *= tStep;
+      }
     }
   }
   if (trans > 0.015) {
@@ -1200,35 +1356,67 @@ fn traceDiagCone(origin: vec3f, uvwOrigin: vec3f, coneDir: vec3f, sunDir: vec3f)
   return accRad;
 }
 
-fn traceAxisCone(origin: vec3f, uvwOrigin: vec3f, coneDir: vec3f, propFaceIdx: u32, sunDir: vec3f) -> vec3f {
-  var tCenters = array<f32, 6>(1.00, 2.20, 4.10, 7.30, 12.7, 21.7);
-  var dts      = array<f32, 6>(1.00, 1.40, 2.40, 4.10, 6.80, 11.4);
-  var mips     = array<f32, 6>(0.0,  0.25, 0.90, 1.65, 2.35, 3.0);
-
+fn traceAxisCone(origin: vec3f, uvwOrigin: vec3f, coneDir: vec3f, propFaceIdx: u32, sunDir: vec3f, pyrW: u32) -> vec3f {
+  let voxelSize = 64.0 / f32(pyrW);
   let selfSmp = sampleFaceMip(propFaceIdx, uvwOrigin, 0.0);
   let aSelf = clamp(selfSmp.a, 0.0, 0.9995);
   let tHalf = sqrt(max(1e-5, 1.0 - aSelf));
   var accRad = selfSmp.rgb / (1.0 + tHalf);
   var trans = tHalf;
 
-  for (var s = 0; s < 6; s++) {
-    if (trans < 0.015) { break; }
-    let p = origin + coneDir * tCenters[s];
-    if (p.x <= VOL_MIN.x || p.x >= VOL_MAX.x || p.y <= VOL_MIN.y || p.y >= VOL_MAX.y || p.z <= VOL_MIN.z || p.z >= VOL_MAX.z) {
-      break;
+  if (pyrW == 32u) {
+    var tCenters32 = array<f32, 5>(2.00, 4.20, 7.60, 13.0, 22.0);
+    var dts32      = array<f32, 5>(2.00, 2.40, 4.40, 6.40, 11.6);
+    var mips32     = array<f32, 5>(0.00, 0.35, 1.05, 1.65, 2.00);
+    for (var s = 0; s < 5; s++) {
+      if (trans < 0.015) { break; }
+      let p = origin + coneDir * tCenters32[s];
+      if (p.x <= VOL_MIN.x || p.x >= VOL_MAX.x || p.y <= VOL_MIN.y || p.y >= VOL_MAX.y || p.z <= VOL_MIN.z || p.z >= VOL_MAX.z) { break; }
+      let mip = mips32[s];
+      let cellSize = voxelSize * exp2(mip);
+      let smp = sampleFaceMip(propFaceIdx, worldToVolUVW(p), mip);
+      let aMip = clamp(smp.a, 0.0, 0.9995);
+      if (aMip > 1e-4) {
+        let tStep = pow(max(1e-5, 1.0 - aMip), dts32[s] / cellSize);
+        accRad += trans * smp.rgb * ((1.0 - tStep) / aMip);
+        trans *= tStep;
+      }
     }
-    let uvw = worldToVolUVW(p);
-    let mip = mips[s];
-    let cellSize = exp2(mip);
-    let smp = sampleFaceMip(propFaceIdx, uvw, mip);
-    let aMip = clamp(smp.a, 0.0, 0.9995);
-
-    if (aMip > 1e-4) {
-      let kappa = dts[s] / cellSize;
-      let tStep = pow(max(1e-5, 1.0 - aMip), kappa);
-      let aStep = 1.0 - tStep;
-      accRad += trans * smp.rgb * (aStep / aMip);
-      trans *= tStep;
+  } else if (pyrW == 128u) {
+    var tCenters128 = array<f32, 7>(0.50, 1.125, 2.20, 4.10, 7.30, 12.7, 21.7);
+    var dts128      = array<f32, 7>(0.50, 0.75,  1.40, 2.40, 4.10, 6.80, 11.4);
+    var mips128     = array<f32, 7>(0.00, 0.60,  1.25, 1.90, 2.65, 3.35, 4.00);
+    for (var s = 0; s < 7; s++) {
+      if (trans < 0.015) { break; }
+      let p = origin + coneDir * tCenters128[s];
+      if (p.x <= VOL_MIN.x || p.x >= VOL_MAX.x || p.y <= VOL_MIN.y || p.y >= VOL_MAX.y || p.z <= VOL_MIN.z || p.z >= VOL_MAX.z) { break; }
+      let mip = mips128[s];
+      let cellSize = voxelSize * exp2(mip);
+      let smp = sampleFaceMip(propFaceIdx, worldToVolUVW(p), mip);
+      let aMip = clamp(smp.a, 0.0, 0.9995);
+      if (aMip > 1e-4) {
+        let tStep = pow(max(1e-5, 1.0 - aMip), dts128[s] / cellSize);
+        accRad += trans * smp.rgb * ((1.0 - tStep) / aMip);
+        trans *= tStep;
+      }
+    }
+  } else {
+    var tCenters = array<f32, 6>(1.00, 2.20, 4.10, 7.30, 12.7, 21.7);
+    var dts      = array<f32, 6>(1.00, 1.40, 2.40, 4.10, 6.80, 11.4);
+    var mips     = array<f32, 6>(0.0,  0.25, 0.90, 1.65, 2.35, 3.0);
+    for (var s = 0; s < 6; s++) {
+      if (trans < 0.015) { break; }
+      let p = origin + coneDir * tCenters[s];
+      if (p.x <= VOL_MIN.x || p.x >= VOL_MAX.x || p.y <= VOL_MIN.y || p.y >= VOL_MAX.y || p.z <= VOL_MIN.z || p.z >= VOL_MAX.z) { break; }
+      let mip = mips[s];
+      let cellSize = voxelSize * exp2(mip);
+      let smp = sampleFaceMip(propFaceIdx, worldToVolUVW(p), mip);
+      let aMip = clamp(smp.a, 0.0, 0.9995);
+      if (aMip > 1e-4) {
+        let tStep = pow(max(1e-5, 1.0 - aMip), dts[s] / cellSize);
+        accRad += trans * smp.rgb * ((1.0 - tStep) / aMip);
+        trans *= tStep;
+      }
     }
   }
 
@@ -1245,28 +1433,33 @@ fn traceAxisCone(origin: vec3f, uvwOrigin: vec3f, coneDir: vec3f, propFaceIdx: u
 
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-  if (gid.x >= 64u || gid.y >= 32u || gid.z >= 64u) { return; }
+  let pyrW = select(params.u2.x, 64u, (params.u2.x == 0u));
+  let pyrH = select(params.u2.y, 32u, (params.u2.y == 0u));
+  let pyrD = select(params.u2.z, 64u, (params.u2.z == 0u));
+  if (gid.x >= pyrW || gid.y >= pyrH || gid.z >= pyrD) { return; }
   let coord = vec3i(gid);
   let isFinalMs = (params.u1.w & 1u) != 0u;
   let use6Cone = (params.u1.w & 2u) != 0u;
 
-  if (!brickBitTest(coord, &activeMask)) {
+  if (!pyrCellActive(gid, pyrW, &activeMask)) {
     textureStore(outFace0, coord, vec4f(0.0));
     textureStore(outFace1, coord, vec4f(0.0));
     textureStore(outFace2, coord, vec4f(0.0));
     return;
   }
 
-  let origin = VOL_MIN + (vec3f(gid) + vec3f(0.5)) * 1.0;
-  let uvwOrigin = (vec3f(gid) + vec3f(0.5)) / vec3f(64.0, 32.0, 64.0);
+  let pyrDimsF = vec3f(f32(pyrW), f32(pyrH), f32(pyrD));
+  let voxelSize = 64.0 / f32(pyrW);
+  let origin = VOL_MIN + (vec3f(gid) + vec3f(0.5)) * voxelSize;
+  let uvwOrigin = (vec3f(gid) + vec3f(0.5)) / pyrDimsF;
   let sunDir = params.v4.xyz;
 
-  let inFromPX = traceAxisCone(origin, uvwOrigin, vec3f( 1.0,  0.0,  0.0), 1u, sunDir);
-  let inFromNX = traceAxisCone(origin, uvwOrigin, vec3f(-1.0,  0.0,  0.0), 0u, sunDir);
-  let inFromPY = traceAxisCone(origin, uvwOrigin, vec3f( 0.0,  1.0,  0.0), 3u, sunDir);
-  let inFromNY = traceAxisCone(origin, uvwOrigin, vec3f( 0.0, -1.0,  0.0), 2u, sunDir);
-  let inFromPZ = traceAxisCone(origin, uvwOrigin, vec3f( 0.0,  0.0,  1.0), 5u, sunDir);
-  let inFromNZ = traceAxisCone(origin, uvwOrigin, vec3f( 0.0,  0.0, -1.0), 4u, sunDir);
+  let inFromPX = traceAxisCone(origin, uvwOrigin, vec3f( 1.0,  0.0,  0.0), 1u, sunDir, pyrW);
+  let inFromNX = traceAxisCone(origin, uvwOrigin, vec3f(-1.0,  0.0,  0.0), 0u, sunDir, pyrW);
+  let inFromPY = traceAxisCone(origin, uvwOrigin, vec3f( 0.0,  1.0,  0.0), 3u, sunDir, pyrW);
+  let inFromNY = traceAxisCone(origin, uvwOrigin, vec3f( 0.0, -1.0,  0.0), 2u, sunDir, pyrW);
+  let inFromPZ = traceAxisCone(origin, uvwOrigin, vec3f( 0.0,  0.0,  1.0), 5u, sunDir, pyrW);
+  let inFromNZ = traceAxisCone(origin, uvwOrigin, vec3f( 0.0,  0.0, -1.0), 4u, sunDir, pyrW);
 
   let sumX = inFromPX + inFromNX;
   let sumY = inFromPY + inFromNY;
@@ -1287,14 +1480,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
   } else {
     let d = 0.57735027;
-    let dPPP = traceDiagCone(origin, uvwOrigin, vec3f( d,  d,  d), sunDir);
-    let dPPN = traceDiagCone(origin, uvwOrigin, vec3f( d,  d, -d), sunDir);
-    let dPNP = traceDiagCone(origin, uvwOrigin, vec3f( d, -d,  d), sunDir);
-    let dPNN = traceDiagCone(origin, uvwOrigin, vec3f( d, -d, -d), sunDir);
-    let dNPP = traceDiagCone(origin, uvwOrigin, vec3f(-d,  d,  d), sunDir);
-    let dNPN = traceDiagCone(origin, uvwOrigin, vec3f(-d,  d, -d), sunDir);
-    let dNNP = traceDiagCone(origin, uvwOrigin, vec3f(-d, -d,  d), sunDir);
-    let dNNN = traceDiagCone(origin, uvwOrigin, vec3f(-d, -d, -d), sunDir);
+    let dPPP = traceDiagCone(origin, uvwOrigin, vec3f( d,  d,  d), sunDir, pyrW);
+    let dPPN = traceDiagCone(origin, uvwOrigin, vec3f( d,  d, -d), sunDir, pyrW);
+    let dPNP = traceDiagCone(origin, uvwOrigin, vec3f( d, -d,  d), sunDir, pyrW);
+    let dPNN = traceDiagCone(origin, uvwOrigin, vec3f( d, -d, -d), sunDir, pyrW);
+    let dNPP = traceDiagCone(origin, uvwOrigin, vec3f(-d,  d,  d), sunDir, pyrW);
+    let dNPN = traceDiagCone(origin, uvwOrigin, vec3f(-d,  d, -d), sunDir, pyrW);
+    let dNNP = traceDiagCone(origin, uvwOrigin, vec3f(-d, -d,  d), sunDir, pyrW);
+    let dNNN = traceDiagCone(origin, uvwOrigin, vec3f(-d, -d, -d), sunDir, pyrW);
 
     let diagToPX = dNPP + dNPN + dNNP + dNNN;
     let diagToNX = dPPP + dPPN + dPNP + dPNN;
@@ -1321,16 +1514,40 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     return;
   }
 
-  let uvw = (vec3f(gid) + vec3f(0.5)) / vec3f(64.0, 32.0, 64.0);
-  let vf = textureSampleLevel(volFieldTex, linSamp, uvw, 0.0);
-  let tSun = textureSampleLevel(sunTransTex, linSamp, uvw, 0.0).r;
+  var sigmaT = 0.0;
+  var sigmaS = 0.0;
+  var emitCol = vec3f(0.0);
+  var directBase = vec3f(0.0);
+  if (pyrW == 32u) {
+    let hStep = vec3f(0.25) / pyrDimsF;
+    for (var oz = -1; oz <= 1; oz += 2) {
+      for (var oy = -1; oy <= 1; oy += 2) {
+        for (var ox = -1; ox <= 1; ox += 2) {
+          let sUvw = uvwOrigin + vec3f(f32(ox), f32(oy), f32(oz)) * hStep;
+          let vfS = textureSampleLevel(volFieldTex, linSamp, sUvw, 0.0);
+          let tSunS = textureSampleLevel(sunTransTex, linSamp, sUvw, 0.0).r;
+          let stS = vfS.r;
+          let ssS = stS * vfS.g;
+          sigmaT += stS * 0.125;
+          sigmaS += ssS * 0.125;
+          if (vfS.a > 1e-4) {
+            emitCol += blackbodyRGB(vfS.b) * (vfS.a * 0.125);
+          }
+          directBase += params.v5.xyz * (ssS * tSunS * 0.125);
+        }
+      }
+    }
+  } else {
+    let vf = textureSampleLevel(volFieldTex, linSamp, uvwOrigin, 0.0);
+    let tSun = textureSampleLevel(sunTransTex, linSamp, uvwOrigin, 0.0).r;
+    sigmaT = vf.r;
+    sigmaS = sigmaT * vf.g;
+    emitCol = select(vec3f(0.0), blackbodyRGB(vf.b) * vf.a, (vf.a > 1e-4));
+    directBase = sigmaS * params.v5.xyz * tSun;
+  }
 
-  let sigmaT = vf.r;
-  let sigmaS = sigmaT * vf.g;
-  let emitCol = select(vec3f(0.0), blackbodyRGB(vf.b) * vf.a, (vf.a > 1e-4));
-  let alpha0 = 1.0 - exp(-sigmaT * 1.0);
-  let integ = stepIntegFactor(sigmaT, 1.0);
-  let directBase = sigmaS * params.v5.xyz * tSun;
+  let alpha0 = 1.0 - exp(-sigmaT * voxelSize);
+  let integ = stepIntegFactor(sigmaT, voxelSize);
 
   var p0: f32;
   var p1: f32;
@@ -1424,6 +1641,11 @@ fn terrainVolShadowBit(pHit: vec3f, sunDir: vec3f) -> f32 {
 }
 
 fn traceTerrainCone(origin: vec3f, dir: vec3f, sunDir: vec3f) -> vec3f {
+  let pyrW = select(params.u2.x, 64u, (params.u2.x == 0u));
+  let maxMip = select(f32(params.u2.w), 3.0, (params.u2.x == 0u));
+  let voxelSize = 64.0 / f32(pyrW);
+  let mipShift = -log2(voxelSize);
+
   let hit = intersectBox(origin, dir, VOL_MIN, VOL_MAX);
   var accRad = vec3f(0.0);
   var trans = 1.0;
@@ -1438,8 +1660,8 @@ fn traceTerrainCone(origin: vec3f, dir: vec3f, sunDir: vec3f) -> vec3f {
       if (ts >= tEnd || trans < 0.02) { break; }
       let p = origin + dir * ts;
       let uvw = worldToVolUVW(p);
-      let mip = mips[s];
-      let cellSize = exp2(mip);
+      let mip = clamp(mips[s] + mipShift, 0.0, maxMip);
+      let cellSize = voxelSize * exp2(mip);
       let smp = textureSampleLevel(radTotalNY, linSamp, uvw, mip);
       let aMip = clamp(smp.a, 0.0, 0.9995);
       if (aMip > 1e-4) {
@@ -1618,9 +1840,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 `;
 
 // ============================================================================
-// Method 2: csBeerPowderHg — Industry-Standard Game Cloud Shader
-// (Wrenninge 2013 / Schneider 2015 / Hillaire 2016: Horizon Zero Dawn / Frostbite / UE5)
-// Coarse-to-fine raymarch + 4-octave Beer-powder dual-lobe HG + sky ambient ramp + analytic fire core!
+// Method 2a/2b: csBeerPowderHg — Multi-Octave Beer-Powder Cloud Shader
+//   modeFlags bit 2 == 0 -> beer_powder_hg  (Our multi-octave Beer-powder, tuned)
+//   modeFlags bit 2 != 0 -> beer_powder_std (Published Wrenninge 2013 / Schneider 2015 / Hillaire 2016 standard)
 // ============================================================================
 export const SHADER_BEER_POWDER_HG = /* wgsl */`
 ${WGSL_COMMON}
@@ -1647,6 +1869,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let sunCol = params.v5.xyz;
   let fireOn = params.v4.w;
   let simTime = params.v0.w;
+  let useStdFormula = (params.u1.w & 4u) != 0u;
 
   let tTerr = intersectTerrain(ro, rd, 180.0);
   let hasTerr = (tTerr > 0.0);
@@ -1661,7 +1884,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   if (tVolEnd > tVolStart) {
     let jitter = ign(gid.x, gid.y);
-    // Standard Schneider/Hillaire coarse-to-fine stepping (1.35 m empty skip -> 0.36 m detail march)
+    // Standard coarse-to-fine stepping (1.35 m empty skip -> 0.36 m detail march)
     // zeroCount >= 5 ensures 4 * 0.36 = 1.44 > dtCoarse so backtracking never jumps past cloud/fire entries!
     let dtFine = 0.36;
     let dtCoarse = 1.35;
@@ -1688,7 +1911,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         zeroCount = 0;
         let sigmaS = sigmaT * vf.g;
         let emitCol = select(vec3f(0.0), blackbodyRGB(vf.b) * emitPow, (emitPow > 1e-4));
-        let inScatLight = evalBeerPowderMultiOctave(ps, rd, vf.g, sunDir, sunCol, fireOn, simTime, 10);
+        var inScatLight: vec3f;
+        if (useStdFormula) {
+          inScatLight = evalBeerPowderStd(ps, rd, vf.g, sunDir, sunCol, fireOn, simTime, 10);
+        } else {
+          inScatLight = evalBeerPowderMultiOctave(ps, rd, vf.g, sunDir, sunCol, fireOn, simTime, 10);
+        }
 
         let src = emitCol + sigmaS * inScatLight;
         let integ = stepIntegFactor(sigmaT, dt);
@@ -1714,7 +1942,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
 // ============================================================================
 // Method 3a: csFroxelInject — 160x90x64 Camera-Frustum Froxel Injection + Temporal Reprojection
-// (Hillaire 2015 Frostbite / Unreal Engine 5 Volumetric Fog Architecture)
+// (Hillaire 2015 Camera-Frustum Volumetric Fog Architecture)
 // ============================================================================
 export const SHADER_FROXEL_INJECT = /* wgsl */`
 ${WGSL_COMMON}
@@ -1747,7 +1975,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let froxAlpha = params.v8.w;
   let useTemporal = params.v10.w > 0.5 && froxAlpha < 0.99;
 
-  // Sub-slice temporal Halton/IGN jitter (Frostbite anti-aliasing) with 2 stratified taps per froxel
+  // Sub-slice temporal Halton/IGN jitter (anti-aliasing) with 2 stratified taps per froxel
   let jPhase = select(0.5, fract(ign(gid.x, gid.y) + f32(params.u0.z & 15u) * 0.61803399), useTemporal);
   let sliceA = f32(gid.z) + 0.25 + (jPhase - 0.5) * 0.36;
   let sliceB = f32(gid.z) + 0.75 + (jPhase - 0.5) * 0.36;
@@ -1776,7 +2004,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   var currVal = vec4f(sumScatter * 0.5, sumSigmaT * 0.5);
 
-  // Temporal Reprojection & History Blend (Frostbite / UE5 world-space reprojection + velocity-clamped blend)
+  // Temporal Reprojection & History Blend (world-space reprojection + velocity-clamped blend)
   if (useTemporal) {
     let zMid = froxSliceToZ(f32(gid.z) + 0.5);
     let pMid = camPos + rayView * zMid;
@@ -1792,7 +2020,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let prevW = froxZToW(prevZ);
       if (prevU > 0.001 && prevU < 0.999 && prevV > 0.001 && prevV < 0.999) {
         let histVal = textureSampleLevel(froxHistTex, linSamp, vec3f(prevU, prevV, prevW), 0.0);
-        // Standard Frostbite / UE5 temporal blend (clamps extreme fire spikes to avoid runaway)
+        // Temporal blend (clamps extreme fire spikes to avoid runaway)
         let maxBound = max(currVal * 2.2 + vec4f(0.15, 0.15, 0.15, 0.25), vec4f(0.25));
         let clampedHist = clamp(histVal, vec4f(0.0), maxBound);
         currVal = mix(clampedHist, currVal, froxAlpha);

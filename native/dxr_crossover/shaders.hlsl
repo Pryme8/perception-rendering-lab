@@ -660,9 +660,21 @@ float3 genGiRayDir(uint surfelIdx, uint rayIdx, uint raysPerSurfel, uint frameId
     if (raysPerSurfel == 8u) {
         gx = rayIdx & 3u; gy = rayIdx >> 2u;
         invGx = 0.25f; invGy = 0.5f;
-    } else {
+    } else if (raysPerSurfel == 16u) {
+        gx = rayIdx & 3u; gy = rayIdx >> 2u;
+        invGx = 0.25f; invGy = 0.25f;
+    } else if (raysPerSurfel == 32u) {
         gx = rayIdx & 7u; gy = rayIdx >> 3u;
         invGx = 0.125f; invGy = 0.25f;
+    } else if (raysPerSurfel == 64u) {
+        gx = rayIdx & 7u; gy = rayIdx >> 3u;
+        invGx = 0.125f; invGy = 0.125f;
+    } else if (raysPerSurfel == 128u) {
+        gx = rayIdx & 15u; gy = rayIdx >> 4u;
+        invGx = 0.0625f; invGy = 0.125f;
+    } else {
+        gx = rayIdx & 15u; gy = rayIdx >> 4u;
+        invGx = 0.0625f; invGy = 0.0625f;
     }
     float h0 = hashU32(surfelIdx * 1973u + rayIdx * 26699u + 17u);
     float h1 = hashU32(surfelIdx * 7919u + rayIdx * 104729u + 31u);
@@ -677,6 +689,14 @@ float3 waveReduce8(float3 v, uint lane) {
     v += WaveReadLaneAt(v, lane ^ 1u);
     v += WaveReadLaneAt(v, lane ^ 2u);
     v += WaveReadLaneAt(v, lane ^ 4u);
+    return v;
+}
+
+float3 waveReduce16(float3 v, uint lane) {
+    v += WaveReadLaneAt(v, lane ^ 1u);
+    v += WaveReadLaneAt(v, lane ^ 2u);
+    v += WaveReadLaneAt(v, lane ^ 4u);
+    v += WaveReadLaneAt(v, lane ^ 8u);
     return v;
 }
 
@@ -1212,6 +1232,63 @@ void csDxrGi32(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     }
 }
 
+// 2D-safe ray-budget sweep shader for DXR (raysPerSurfel in {8, 16, 32, 64, 128, 256} -> 58k..1.87M rays/dispatch)
+// Linearizes 2D dispatch (min(groups, 65535), ceil(groups/65535), 1) so DX12's 65,535-group limit is never violated!
+[numthreads(32, 1, 1)]
+void csDxrGiSweep(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint grp = wid.y * 65535u + wid.x;
+    uint rps = max(passCfg.z, 8u);
+    if (rps == 8u) {
+        uint sub = lid.x >> 3u;
+        uint r = lid.x & 7u;
+        uint i = grp * 4u + sub;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gEvalSurfels[i];
+            float3 dir = genGiRayDir(i, r, 8u, passCfg.x, s.n_ds.xyz);
+            contrib = traceDxr1BounceGiRay(s.p_r.xyz, s.n_ds.xyz, dir);
+        }
+        float3 sum8 = waveReduce8(contrib, lid.x);
+        if (r == 0u && alive) {
+            gGiIrradOut[i] = float4(sum8 * (1.0f / 8.0f), 1.0f);
+        }
+    } else if (rps == 16u) {
+        uint sub = lid.x >> 4u;
+        uint r = lid.x & 15u;
+        uint i = grp * 2u + sub;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gEvalSurfels[i];
+            float3 dir = genGiRayDir(i, r, 16u, passCfg.x, s.n_ds.xyz);
+            contrib = traceDxr1BounceGiRay(s.p_r.xyz, s.n_ds.xyz, dir);
+        }
+        float3 sum16 = waveReduce16(contrib, lid.x);
+        if (r == 0u && alive) {
+            gGiIrradOut[i] = float4(sum16 * (1.0f / 16.0f), 1.0f);
+        }
+    } else {
+        uint chunksPerSurfel = rps >> 5u;
+        uint i = grp / chunksPerSurfel;
+        uint ch = grp - i * chunksPerSurfel;
+        uint r = ch * 32u + lid.x;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gEvalSurfels[i];
+            float3 dir = genGiRayDir(i, r, rps, passCfg.x, s.n_ds.xyz);
+            contrib = traceDxr1BounceGiRay(s.p_r.xyz, s.n_ds.xyz, dir);
+        }
+        float3 sum32 = WaveActiveSum(contrib);
+        if (lid.x == 0u && alive) {
+            float3 mean32 = sum32 * (1.0f / 32.0f);
+            gPtAccum[grp] = float4(mean32, 1.0f);
+            if (ch == 0u) gGiIrradOut[i] = float4(mean32, 1.0f);
+        }
+    }
+}
+
 // ---- Test 2 Method 1: Full DXR 2-Bounce Dynamic GI (Full triangle texture shading + DXR shadow at BOTH bounces!)
 float3 traceDxrFull2BounceRay(uint surfelIdx, uint rayIdx, float3 kp, float3 kn, float3 rd, uint nBreaches, bool checkBreach) {
     float3 ro = kp + kn * 0.04f;
@@ -1546,6 +1623,63 @@ void csBitGiU64_32(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
             float4 prev = gGiIrradOut[i];
             float alpha = (prev.w < 0.5f || fineInv_alpha.w >= 0.99f) ? 1.0f : fineInv_alpha.w;
             gGiIrradOut[i] = float4(lerp(prev.rgb, sampleIrr, alpha), 1.0f);
+        }
+    }
+}
+
+// 2D-safe ray-budget sweep shader for 96 KB 64-bit Bit-Surfel GI (raysPerSurfel in {8, 16, 32, 64, 128, 256})
+[numthreads(32, 1, 1)]
+void csBitGiU64Sweep(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint grp = wid.y * 65535u + wid.x;
+    uint rps = max(passCfg.z, 8u);
+    bool hasDyn = (misc0.y > 0.5f);
+    if (rps == 8u) {
+        uint sub = lid.x >> 3u;
+        uint r = lid.x & 7u;
+        uint i = grp * 4u + sub;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gEvalSurfels[i];
+            float3 dir = genGiRayDir(i, r, 8u, passCfg.x, s.n_ds.xyz);
+            contrib = traceBitSurfelU64(s.p_r.xyz, s.n_ds.xyz, dir, 45.0f, hasDyn);
+        }
+        float3 sum8 = waveReduce8(contrib, lid.x);
+        if (r == 0u && alive) {
+            gGiIrradOut[i] = float4(sum8 * (1.0f / 8.0f), 1.0f);
+        }
+    } else if (rps == 16u) {
+        uint sub = lid.x >> 4u;
+        uint r = lid.x & 15u;
+        uint i = grp * 2u + sub;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gEvalSurfels[i];
+            float3 dir = genGiRayDir(i, r, 16u, passCfg.x, s.n_ds.xyz);
+            contrib = traceBitSurfelU64(s.p_r.xyz, s.n_ds.xyz, dir, 45.0f, hasDyn);
+        }
+        float3 sum16 = waveReduce16(contrib, lid.x);
+        if (r == 0u && alive) {
+            gGiIrradOut[i] = float4(sum16 * (1.0f / 16.0f), 1.0f);
+        }
+    } else {
+        uint chunksPerSurfel = rps >> 5u;
+        uint i = grp / chunksPerSurfel;
+        uint ch = grp - i * chunksPerSurfel;
+        uint r = ch * 32u + lid.x;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gEvalSurfels[i];
+            float3 dir = genGiRayDir(i, r, rps, passCfg.x, s.n_ds.xyz);
+            contrib = traceBitSurfelU64(s.p_r.xyz, s.n_ds.xyz, dir, 45.0f, hasDyn);
+        }
+        float3 sum32 = WaveActiveSum(contrib);
+        if (lid.x == 0u && alive) {
+            float3 mean32 = sum32 * (1.0f / 32.0f);
+            gPtAccum[grp] = float4(mean32, 1.0f);
+            if (ch == 0u) gGiIrradOut[i] = float4(mean32, 1.0f);
         }
     }
 }
@@ -1941,6 +2075,11 @@ float4 psMicroTri(MicroVertOut fin) : SV_Target0 {
     float3 n = normalize(fin.wn);
     float3 srgb = shadeMicroSurface(fin.wp, n, fin.col);
     return float4(srgb, 1.0f);
+}
+
+// Unshaded flat-color pixel shader for isolating pure HW triangle rasterization + depth cost
+float4 psMicroTriUnshaded(MicroVertOut fin) : SV_Target0 {
+    return float4(fin.col, 1.0f);
 }
 
 struct SkyVertOut {
