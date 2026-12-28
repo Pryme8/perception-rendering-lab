@@ -804,9 +804,12 @@ fn sampleShadowPcf(wp: vec3f, n: vec3f) -> f32 {
     alb *= (0.88 + 0.22 * n1);
     rough = 0.82;
     // Brazier ember glow at center
+    // (only while the chosen effect has a fire: otherwise the bowl holds cold ash)
     if (length(f.wp.xz) < 1.15 && f.wp.y > 0.85 && f.wp.y < 1.15) {
       let pulse = 0.8 + 0.25 * sin(sc.split_time.y * 4.2 + n2 * 6.0);
-      emit = vec3f(2.4, 0.65, 0.08) * pulse * (0.5 + 0.5 * n2);
+      let burning = clamp(sc.breachCount_pad.y, 0.0, 1.0);
+      alb = mix(vec3f(0.10, 0.09, 0.085) * (0.7 + 0.6 * n2), alb, burning);
+      emit = vec3f(2.4, 0.65, 0.08) * pulse * (0.5 + 0.5 * n2) * burning;
     }
   } else if (matId > 3.5 && matId < 4.5) {
     // Weathered bronze
@@ -1263,7 +1266,8 @@ async function boot() {
     sf[40] = sun.sunColor[0]; sf[41] = sun.sunColor[1]; sf[42] = sun.sunColor[2]; sf[43] = state.giOn ? 1.0 : 0.0;
     sf[44] = sun.skyColor[0]; sf[45] = sun.skyColor[1]; sf[46] = sun.skyColor[2]; sf[47] = state.viewMode;
     sf[48] = state.splitX; sf[49] = state.time; sf[50] = curW; sf[51] = curH;
-    sf[52] = state.breaches.length; sf[53] = 0; sf[54] = 0; sf[55] = 0;
+    const hasFire = state.volOn && (state.preset === 'torch_smoke_plume' || state.preset === 'volcanic_fire_ash');
+    sf[52] = state.breaches.length; sf[53] = hasFire ? state.fireIntensity : 0; sf[54] = 0; sf[55] = 0;
     for (let i = 0; i < 8; i++) {
       const b = state.breaches[i];
       if (b) {
@@ -1805,12 +1809,12 @@ async function boot() {
     };
 
     state.breaches = [];
-    for (let i = 0; i < 18; i++) renderFrame({ captureTs: false });
+    for (let i = 0; i < 160; i++) renderFrame({ captureTs: false }); // let the blended light settle
     const pxBreach0 = await renderAndCaptureRGBA8();
     const luma0 = meanLuma(pxBreach0);
 
     state.breaches = CURATED_BREACHES.map(b => ({ center: b.center.slice(), radius: b.radius }));
-    for (let i = 0; i < 18; i++) renderFrame({ captureTs: false });
+    for (let i = 0; i < 160; i++) renderFrame({ captureTs: false }); // let the blended light settle
     const pxBreach4 = await renderAndCaptureRGBA8();
     const luma4 = meanLuma(pxBreach4);
     const breachGiLiftPct = ((luma4 - luma0) / Math.max(1e-4, luma0)) * 100.0;
@@ -1824,11 +1828,11 @@ async function boot() {
     state.breaches = [CURATED_BREACHES[0]];
 
     state.cratesOn = false;
-    for (let i = 0; i < 16; i++) renderFrame({ captureTs: false });
+    for (let i = 0; i < 160; i++) renderFrame({ captureTs: false });
     const pxCratesOff = await renderAndCaptureRGBA8();
 
     state.cratesOn = true;
-    for (let i = 0; i < 16; i++) renderFrame({ captureTs: false });
+    for (let i = 0; i < 160; i++) renderFrame({ captureTs: false });
     const pxCratesOn = await renderAndCaptureRGBA8();
     const crateColorBounceDelta = computeRms(pxCratesOn, pxCratesOff);
 

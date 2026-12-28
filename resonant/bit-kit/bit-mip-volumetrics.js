@@ -203,6 +203,28 @@ fn brickNonEmpty(bx: u32, by: u32, bz: u32, brickBuf: ptr<storage, array<vec2u>,
   return (mask.x | mask.y) != 0u;
 }
 
+// Grid walk for one ray. The walk keeps whole-number cell coordinates and always steps the axis whose
+// face comes first, so a ray running along a grid plane cannot stall, go backwards or skip a cell.
+struct GridStep { tExit: f32, cell: vec3i };
+
+fn stepOutOf(lo: vec3i, size: i32, ro: vec3f, rd: vec3f, invRd: vec3f, bMin: vec3f, cellSz: vec3f) -> GridStep {
+  let up = rd >= vec3f(0.0);
+  let hi = lo + vec3i(size);
+  let face = bMin + vec3f(select(lo, hi, up)) * cellSz;
+  let te = (face - ro) * invRd;
+  let t = min(te.x, min(te.y, te.z));
+  // Where the ray leaves the block, kept inside it on the two axes it does not cross
+  var c = clamp(vec3i(floor((ro + rd * t - bMin) / cellSz)), lo, hi - vec3i(1));
+  if (te.x <= te.y && te.x <= te.z) { c.x = select(lo.x - 1, hi.x, up.x); }
+  else if (te.y <= te.z) { c.y = select(lo.y - 1, hi.y, up.y); }
+  else { c.z = select(lo.z - 1, hi.z, up.z); }
+  return GridStep(t, c);
+}
+
+fn outsideGrid(c: vec3i) -> bool {
+  return any(c < vec3i(0)) || any(c >= vec3i(64, 32, 64));
+}
+
 fn coarseBrickTest(bx: u32, by: u32, bz: u32, coarseBuf: ptr<storage, array<vec2u>, read>) -> bool {
   let cx = bx >> 2u;
   let cy = by >> 2u;
@@ -457,19 +479,22 @@ fn main(
   // Convert normalized canonical densities into world-space extinction coefficients
   let sigmaCloudW = sigmaCloud * densScale * invScale * 0.72;
   let sigmaSmokeW = sigmaSmoke * densScale * invScale * 0.72;
-  let sigmaT = clamp(sigmaCloudW + sigmaSmokeW, 0.0, 10.0 * invScale);
-  let fireEmitW = fireEmit * invScale * 0.72;
+  // Fade the thinnest smoke to exactly zero, so that a cell the mask leaves out is really empty
+  let sigmaRaw = clamp(sigmaCloudW + sigmaSmokeW, 0.0, 10.0 * invScale);
+  let sigmaT = sigmaRaw * smoothstep(0.0005, 0.005, sigmaRaw * cellScale);
+  let fireRaw = fireEmit * invScale * 0.72;
+  let fireEmitW = fireRaw * smoothstep(0.0005, 0.005, fireRaw * cellScale);
 
   var albedo = 0.96;
   if (sigmaT > 1e-4) {
     let baseSootAlb = mix(smokeAlbBase, max(0.20, smokeAlbBase * 0.48), sootDark);
     let smokeAlb = mix(baseSootAlb, 0.68, clamp(fireTemp * 0.65, 0.0, 1.0));
-    albedo = (sigmaCloudW * 0.96 + sigmaSmokeW * smokeAlb) / sigmaT;
+    albedo = (sigmaCloudW * 0.96 + sigmaSmokeW * smokeAlb) / max(sigmaCloudW + sigmaSmokeW, 1e-6);
   }
 
   textureStore(volFieldOut, vec3i(gid), vec4f(sigmaT, albedo, fireTemp, fireEmitW));
 
-  let occupied = (sigmaT * cellScale > 0.002) || (fireEmitW * cellScale > 0.002);
+  let occupied = (sigmaT > 0.0) || (fireEmitW > 0.0);
   if (occupied) {
     let cell = gid >> vec3u(1u);
     let lx = cell.x & 3u;
@@ -582,7 +607,6 @@ const SHADER_VOL_SUN_TRANS = WGSL_VOL_COMMON + /* wgsl */`
 @group(0) @binding(1) var volFieldTex: texture_3d<f32>;
 @group(0) @binding(2) var linSamp: sampler;
 @group(0) @binding(3) var<storage, read> brickMask: array<vec2u>;
-@group(0) @binding(4) var<storage, read> coarseMask: array<vec2u>;
 @group(0) @binding(5) var sunTransOut: texture_storage_3d<rgba16float, write>;
 
 fn marchSunTauBitmask(pStart: vec3f, sunDir: vec3f) -> f32 {
@@ -594,52 +618,32 @@ fn marchSunTauBitmask(pStart: vec3f, sunDir: vec3f) -> f32 {
   if (tEnd <= 0.01) { return 0.0; }
 
   let cellScale = params.v9.w;
-  var t = cellScale * 0.04;
+  var t = 0.0;
   var tau = 0.0;
   let invRd = safeInvDir(sunDir);
+  var cell = clamp(vec3i(floor((pStart - bMin) / mipCellSz)), vec3i(0), vec3i(63, 31, 63));
 
-  for (var iter = 0; iter < 96; iter++) {
-    if (t >= tEnd || tau > 10.0) { break; }
-    let pos = pStart + sunDir * t;
-    let cell = vec3i(floor((pos - bMin) / mipCellSz));
-    if (cell.x < 0 || cell.x >= 64 || cell.y < 0 || cell.y >= 32 || cell.z < 0 || cell.z >= 64) {
-      break;
-    }
-    let bx = u32(cell.x) >> 2u;
-    let by = u32(cell.y) >> 2u;
-    let bz = u32(cell.z) >> 2u;
-
-    if (!coarseBrickTest(bx, by, bz, &coarseMask) || !brickNonEmpty(bx, by, bz, &brickMask)) {
-      let brkMin = bMin + vec3f(f32(bx * 4u), f32(by * 4u), f32(bz * 4u)) * mipCellSz;
-      let brkMax = brkMin + mipCellSz * 4.0;
-      let nextB = select(brkMin, brkMax, (sunDir >= vec3f(0.0)));
-      let tExitB = (nextB - pStart) * invRd;
-      let tNext = min(tExitB.x, min(tExitB.y, tExitB.z));
-      t = max(t + cellScale * 0.12, tNext + cellScale * 0.005);
+  for (var iter = 0; iter < 170; iter++) {
+    if (t >= tEnd || tau > 10.0 || outsideGrid(cell)) { break; }
+    let b = vec3u(cell) >> vec3u(2u);
+    if (!brickNonEmpty(b.x, b.y, b.z, &brickMask)) {
+      let g = stepOutOf(vec3i(b) * 4, 4, pStart, sunDir, invRd, bMin, mipCellSz);
+      t = max(t, g.tExit);
+      cell = g.cell;
       continue;
     }
-
-    let cMin = bMin + vec3f(cell) * mipCellSz;
-    let cMax = cMin + mipCellSz;
-    let nextC = select(cMin, cMax, (sunDir >= vec3f(0.0)));
-    let tExitC = (nextC - pStart) * invRd;
-    let tCellEnd = min(tEnd, min(tExitC.x, min(tExitC.y, tExitC.z)));
-
-    if (!brickBitTest(cell, &brickMask)) {
-      t = max(t + cellScale * 0.02, tCellEnd + cellScale * 0.002);
-      continue;
+    let g = stepOutOf(cell, 1, pStart, sunDir, invRd, bMin, mipCellSz);
+    if (brickBitTest(cell, &brickMask)) {
+      let segLen = max(0.0, min(tEnd, g.tExit) - t);
+      let nSub = select(1, 2, (segLen > cellScale * 0.45));
+      let dt = segLen / f32(nSub);
+      for (var s = 0; s < nSub; s++) {
+        let uvw = worldToVolUVW(pStart + sunDir * (t + (f32(s) + 0.5) * dt), params);
+        tau += textureSampleLevel(volFieldTex, linSamp, uvw, 0.0).r * dt;
+      }
     }
-
-    let segLen = max(0.0, tCellEnd - t);
-    let nSub = select(1, 2, (segLen > cellScale * 0.45));
-    let dt = segLen / f32(nSub);
-    for (var s = 0; s < nSub; s++) {
-      let ps = pStart + sunDir * (t + (f32(s) + 0.5) * dt);
-      let uvw = worldToVolUVW(ps, params);
-      let sig = textureSampleLevel(volFieldTex, linSamp, uvw, 0.0).r;
-      tau += sig * dt;
-    }
-    t = tCellEnd + cellScale * 0.002;
+    t = max(t, g.tExit);
+    cell = g.cell;
   }
   return min(tau, 10.0);
 }
@@ -1076,38 +1080,26 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let invRd = safeInvDir(rd);
     let jitter = ign(gid.x, gid.y);
     var t = tVolStart;
+    var cell = clamp(vec3i(floor((ro + rd * tVolStart - bMin) / mipCellSz)), vec3i(0), vec3i(63, 31, 63));
 
-    for (var iter = 0; iter < 180; iter++) {
-      if (t >= tVolEnd || trans < 0.004) { break; }
-      let pos = ro + rd * t;
-      let cell = vec3i(floor((pos - bMin) / mipCellSz));
-      if (cell.x < 0 || cell.x >= 64 || cell.y < 0 || cell.y >= 32 || cell.z < 0 || cell.z >= 64) {
-        t += cellScale * 0.25;
+    for (var iter = 0; iter < 200; iter++) {
+      if (t >= tVolEnd || trans < 0.004 || outsideGrid(cell)) { break; }
+      let b = vec3u(cell) >> vec3u(2u);
+      if (!brickNonEmpty(b.x, b.y, b.z, &brickMask)) {
+        let g = stepOutOf(vec3i(b) * 4, 4, ro, rd, invRd, bMin, mipCellSz);
+        t = max(t, g.tExit);
+        cell = g.cell;
         continue;
       }
 
-      let bx = u32(cell.x) >> 2u;
-      let by = u32(cell.y) >> 2u;
-      let bz = u32(cell.z) >> 2u;
-
-      if (!brickNonEmpty(bx, by, bz, &brickMask)) {
-        let brkMin = bMin + vec3f(f32(bx * 4u), f32(by * 4u), f32(bz * 4u)) * mipCellSz;
-        let nextB = select(brkMin, brkMin + mipCellSz * 4.0, (rd >= vec3f(0.0)));
-        let tExitB = (nextB - ro) * invRd;
-        let tNext = min(tExitB.x, min(tExitB.y, tExitB.z));
-        t = max(t + cellScale * 0.05, tNext + cellScale * 0.002);
+      let g = stepOutOf(cell, 1, ro, rd, invRd, bMin, mipCellSz);
+      let occupied = brickBitTest(cell, &brickMask);
+      cell = g.cell;
+      if (!occupied) {
+        t = max(t, g.tExit);
         continue;
       }
-
-      let cMin = bMin + vec3f(cell) * mipCellSz;
-      let nextC = select(cMin, cMin + mipCellSz, (rd >= vec3f(0.0)));
-      let tExitC = (nextC - ro) * invRd;
-      let tCellEnd = min(tVolEnd, min(tExitC.x, min(tExitC.y, tExitC.z)));
-
-      if (!brickBitTest(cell, &brickMask)) {
-        t = max(t + cellScale * 0.01, tCellEnd + cellScale * 0.001);
-        continue;
-      }
+      let tCellEnd = min(tVolEnd, g.tExit);
 
       let dtStride = cellScale * 0.30;
       let nSub = clamp(i32(ceil((tCellEnd - t) / max(dtStride, 1e-4))), 1, 16);
@@ -1145,7 +1137,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         }
         tCur += dt;
       }
-      t = tCellEnd + cellScale * 0.0005;
+      t = max(t, g.tExit);
     }
   }
 
@@ -1364,8 +1356,7 @@ export class BitMipVolumetrics {
         { binding: 0, resource: this._paramBinding(0) },
         { binding: 1, resource: this._volFieldView },
         { binding: 2, resource: this._linSamp },
-        { binding: 3, resource: { buffer: this._brickMaskBuf } },
-        { binding: 4, resource: { buffer: this._coarseMaskBuf } },
+        { binding: 3, resource: { buffer: this._dilatedMaskBuf } },
         { binding: 5, resource: this._sunTransView },
       ],
     });
@@ -1469,7 +1460,8 @@ export class BitMipVolumetrics {
         { binding: 7, resource: this._radViewsFull[msSet][4] },
         { binding: 8, resource: this._radViewsFull[msSet][5] },
         { binding: 9, resource: this._linSamp },
-        { binding: 10, resource: { buffer: this._brickMaskBuf } },
+        // The mask with its one-cell border: smoothed smoke reaches half a voxel past the cells that hold it
+        { binding: 10, resource: { buffer: this._dilatedMaskBuf } },
         { binding: 11, resource: scView },
         { binding: 12, resource: sdView },
         { binding: 13, resource: outView },

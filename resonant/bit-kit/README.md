@@ -80,11 +80,12 @@ ${BitSurfelGI.WGSL_SAMPLE_SNIPPET}
 }
 ```
 
-### 3. Units, and one setting to change
+### 3. Units and Multi-Bounce Feedback
 
 - `sunColor`, `skyColor`, `skyBottom` and `emissive` are **irradiance** (pi times radiance), and `sampleBitSurfelGI` returns irradiance, so the `1 / pi` above belongs there. If your renderer stores sky or emissive as radiance, multiply by pi first.
-- Pass `multiBounceFeedback: 1` to `step()` for correct brightness. The default of 0.82 makes bright rooms about a quarter too dark.
-- Checked against known answers with sky light only: exact on an open floor, zero in a sealed room with 0.4 m walls, 1% to 5% low in an open pit, 17% low half a metre from a tall wall.
+- `multiBounceFeedback` defaults to `1.0` (with an internal `min(alb, 0.92)` bounce-albedo cap to prevent runaway feedback on unit-albedo meshes). Pass a smaller value only if you want damped bounces.
+- `emaAlpha` defaults to `0.02`: light is blended over about 50 frames. Opening a wall drops the old light at once; a change of sun, sky, `bounceGain` or number of boxes blends it out quickly; moving boxes keep it. `raysPerSurfel: 16` is steadier still. `dropHistoryOnChange: true` restores the old rule, which flickers around moving boxes.
+- Checked against known answers with sky light only: exact on an open floor, zero in a sealed room with 0.4 m walls, 1% to 5% low in an open pit (3% to 4% low in an albedo-0.8 white pit at default `multiBounceFeedback: 1.0`), 17% low half a metre from a tall wall.
 
 ---
 
@@ -230,7 +231,7 @@ Measured in headless Chromium (Dawn WebGPU, hardware `timestamp-query`, 3 interl
 | `volVsDirectRms` | `0.1836` | `BitMipVolumetrics` visibly composites fire & smoke over the triangle frame. |
 | `bothVsDirectRms` | `0.2658` | Combined stack visibly changes both shadowed architecture and air volume. |
 | `mbVsSingleScatterRms` | `0.1162` | 8× 14-cone Voronoi HG multi-bounce measurably differs from single scattering. |
-| `breachGiLiftPct` | **`+44.92%`** | Blasting 4 wall breaches raises shadowed West Cloister GI luminance from `0.2490` → `0.3609` with zero BVH rebuild. |
+| `breachGiLiftPct` | **`+39.7%`** | Blasting 4 wall breaches raises shadowed West Cloister GI luminance from `0.265` → `0.370` (after 160 frames) with zero BVH rebuild. |
 | `crateColorBounceDelta` | `0.0471` RMS | Toggling the 6 dynamic colored crates injects measurable live color bleed into the GI buffer. |
 
 ---

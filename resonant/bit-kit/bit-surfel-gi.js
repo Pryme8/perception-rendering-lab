@@ -181,7 +181,7 @@ struct DynU {
   cDim_u: vec4u,        // xyz: brickDim (CX,CY,CZ), w: numBricks
   metaOff0: vec4u,      // x: offCoarse, y: offBrickBase, z: offDynBrick, w: offFineLive
   metaOff1: vec4u,      // x: offFineStatic, y: offDynRad, z: fineX, w: fineY
-  metaOff2: vec4u,      // x: fineZ, y: coarseU32, z: 0, w: 0
+  metaOff2: vec4u,      // x: fineZ, y: coarseU32, z: 1 = drop history near any change, w: 0
   breaches: array<vec4f, 8>,
   prevBreaches: array<vec4f, 8>,
   boxes: array<DynBox, 12>,
@@ -1137,9 +1137,11 @@ fn csBitGiTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id)
       let locDirty = isLocalBrickDirty(evalSurfels[i].p_r.xyz);
       let topoReset = du.cfg.z > 0.5 || gu.cfg.y >= 0.99 || !prevValid;
 
-      var cnt = select(1.0, min(prev.w + 1.0, 14.0), prevValid);
+      var cnt = select(1.0, min(prev.w + 1.0, 256.0), prevValid);
       var alpha = max(gu.cfg.y, 1.0 / cnt);
-      if (topoReset || locDirty || rayDirty) {
+      // History is kept while things move. Dropping it whenever a sample or one of its rays met a changed
+      // brick left raw 8-ray noise around every moving box (about 8 times more flicker).
+      if (topoReset || (du.metaOff2.z != 0u && (locDirty || rayDirty))) {
         cnt = 1.0;
         alpha = 1.0;
       }
@@ -1337,6 +1339,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     this._prevBoxes = Array.from({ length: MAX_DYN_BOXES }, emptyBox);
     this._nBoxes = 0;
     this._topoReset = true;
+    this._blendSpan = 1;
     this._pingPong = 0;
     this._frameCounter = 0;
 
@@ -1990,6 +1993,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       occRangeU32.byteLength + surfCellU32.byteLength + irradBytes * 2;
 
     this._topoReset = true;
+    this._blendSpan = 1;
     this._pingPong = 0;
     if (this._pipeUpdateDyn) this._rebuildBindGroups();
 
@@ -2083,8 +2087,17 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     const bounceGain = opts.bounceGain ?? 1.0;
     const raysPerSurfel = Math.max(4, Math.min(16, (opts.raysPerSurfel ?? this.raysPerSurfel) | 0));
     const frameIndex = (opts.frameIndex ?? this._frameCounter++) | 0;
-    const emaAlpha = opts.emaAlpha ?? 0.16;
-    const multiBounceFeedback = opts.multiBounceFeedback ?? 0.82;
+    // Light is blended over about 1 / emaAlpha frames, which hides the noise of 8 rays a sample. When a wall
+    // opens the old light is dropped at once; when the sun, sky or bounce strength or the number of boxes changes it is blended out
+    // quickly, so dragging a slider does not show raw noise. Both taper back over the following frames.
+    // Moving boxes do not restart it.
+    const litBy = [...sunDir, ...sunColor, ...skyColor, ...skyBottom, bounceGain, this._nBoxes];
+    const wallChanged = this._breaches.some((b, i) => b.some((v, k) => Math.abs(v - this._prevBreaches[i][k]) > 1e-4));
+    const lightChanged = !!this._litBy && litBy.some((v, i) => Math.abs(v - this._litBy[i]) > 1e-4);
+    this._litBy = litBy;
+    this._blendSpan = wallChanged ? 1 : lightChanged ? Math.min(this._blendSpan, 4) : this._blendSpan + 0.3;
+    const emaAlpha = Math.max(opts.emaAlpha ?? 0.02, 1 / this._blendSpan);
+    const multiBounceFeedback = opts.multiBounceFeedback ?? 1.0;
     const tsSet = opts.timestampQuerySet || null;
     const tsIdx = opts.timestampStartIndex ?? 0;
 
@@ -2100,7 +2113,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     du[o++] = this.brickDim[0]; du[o++] = this.brickDim[1]; du[o++] = this.brickDim[2]; du[o++] = this.numBricks;
     du[o++] = this.metaOff.coarse; du[o++] = this.metaOff.brickBase; du[o++] = this.metaOff.dynBrick; du[o++] = this.metaOff.fineLive;
     du[o++] = this.metaOff.fineStatic; du[o++] = this.metaOff.dynRad; du[o++] = this.gridDim[0]; du[o++] = this.gridDim[1];
-    du[o++] = this.gridDim[2]; du[o++] = this.coarseU32; du[o++] = 0; du[o++] = 0;
+    du[o++] = this.gridDim[2]; du[o++] = this.coarseU32; du[o++] = opts.dropHistoryOnChange ? 1 : 0; du[o++] = 0;
 
     for (let i = 0; i < MAX_BREACHES; i++) {
       const b = this._breaches[i];

@@ -2316,3 +2316,25 @@ Three grids are still better on two courtyard views and one flight view, so four
 - Draft 67 (clouds): "published" baseline as above; the unseen views and the fitted baseline belong in it.
 - References: 18 of 22 checked were found in OpenAlex. Not found there, which is not proof of error: Majercik 2019, Sannikov 2023, Halen 2021, Woodcock 1965. The GI-1.0 report has more authors than listed (arXiv 2310.19855). Halen 2021 is a real talk but its authors are Halen, Brinck, Hayward and Bei (EA SEED page); the draft lists Stachowiak and leaves out Brinck and Bei.
 - Neither has been compiled with TeX.
+
+### Bands, tears and flicker in the drop-in kit, 2026-12-27 (orchestrator, after the owner saw them)
+
+`resonant/bit-kit/`, RTX 5080, one session. Three faults, all fixed.
+
+- **Bands in smoke.** The final march was bound to the mask without its one-cell border, so smoke was cut at cell faces; the mask also left out thin smoke the lookup still returned. Now the bordered mask is used and the thinnest smoke fades to zero.
+- **Tears.** The march advanced by a small distance past each cell face. Rays running along a grid plane could stall or step back. It now walks whole-number cells.
+- **Flicker in the bounced light.** Any sample touching a changed brick dropped its history, so moving boxes left raw 8-ray noise around them (the fault of hand-off 73). It was not the fire: the light module had no fire input. The brazier's embers also pulsed under effects without a fire.
+
+| | Before | After |
+|---|---:|---:|
+| Hard steps against an exact march, 16 camera heights: torch / clouds / volcanic / mist | 1,706 / 110 / 981 / 1,624 to 2,324 | 7 / 0 / 47 / 0 |
+| Largest step, of 255 levels | 28 / 12 / 8 / 73 | 1.8 / 0.5 / 2.4 / 0.9 |
+| Pixels off by more than 24 levels, 160 views on grid planes at 1280 by 800 | 72,488 | 0 |
+| Views with thin lines, 22 a preset: torch / clouds / volcanic / mist | 6 / 0 / 5 / 16 | 2 / 0 / 0 / 7, the same lines as in the exact march (scenery) |
+| Flicker of the bounced light, boxes moving / still (mean second difference between frames on 8 by 8 blocks, of 255) | 3.30 / 0.42 | 0.057 / 0.049 |
+| Error of the light around moving boxes against a converged still | 3.65 | 0.73 (0.66 at a blend of 0.03, the least tried) |
+| Frames to 90% / 97% after four wall openings | 2 / 11 | 2 / 4 |
+| Frames to 90% after a jump of the sun | 6 | 24 |
+| Smoke, ms at 777 by 949: torch / clouds / volcanic / mist | 0.92 / 0.85 / 1.05 / 1.44 | 0.92 / 0.85 / 1.05 / 1.57 |
+
+The flicker measure is not the one of hand-off 73 and the figures cannot be compared. Repeating the ray directions every 4 to 16 frames cut slow wobble but biased the light two to four times more, and was dropped. Tried with one scene and one camera for flicker. The older cloud pages use the bordered mask but still have the old stepping, so thin tears are possible there; not checked.
