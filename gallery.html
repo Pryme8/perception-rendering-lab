@@ -110,9 +110,9 @@
   <p>One grid covers one building. Here four grids are nested around the camera, each four times coarser than the last (cells from 12.5 cm to 8 m, 12 MB in all), and scrolled as the camera flies. The world is made of analytic shapes: no triangles and no packets.</p>
   <div class="grid two">
     <figure><a href="resonant/clipmap-world.html?preset=valley_overview&fly=1"><img src="paper/figures/gal-clipmap.jpg" alt="An aqueduct, towers and a citadel in a hazy valley"></a>
-      <figcaption><b>Bounced light over 1 km (opens the live page)</b><span class="ms">3.6 ms</span><br>Error 0.025 to 0.044 against a path-traced reference, where no bounced light scores 0.20 to 0.27. Four nested probe grids with the same number of rays are less accurate on nine of ten unseen views, at about half the cost. This still was taken before the coarse grids were repaired.</figcaption></figure>
+      <figcaption><b>Bounced light over 1 km (opens the live page)</b><span class="ms">2.4 ms</span><br>Mean error 0.034 over ten views not used for tuning, where no bounced light scores 0.23. Four nested probe grids score 0.039 and are less accurate on eight of the ten, for 3% to 10% less time a frame. This still was taken before the coarse grids were repaired.</figcaption></figure>
     <figure><a href="resonant/clipmap-world.html?preset=valley_overview&fly=1&view=cascade_overlay"><img src="paper/figures/gal-clipmap-cascades.jpg" alt="The same valley coloured in bands by which grid lights each pixel"></a>
-      <figcaption><b>Which grid lights which pixel (opens the live page)</b><br>Yellow, magenta, cyan and pink are the four grids from finest to coarsest. The coarsest one did harm when first built; since its repair, four grids are more accurate than three on seven of ten unseen views (mean error 0.027 against 0.033).</figcaption></figure>
+      <figcaption><b>Which grid lights which pixel (opens the live page)</b><br>Yellow, magenta, cyan and pink are the four grids from finest to coarsest. The coarsest one did harm when first built; since its repair, four grids are more accurate than three on six of ten unseen views (mean error 0.034 against 0.040), and level on the two views used for tuning.</figcaption></figure>
   </div>
 
   <h2>7. Fluid, clouds, cloth <small>(added 2026-12-27)</small></h2>

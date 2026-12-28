@@ -2535,3 +2535,27 @@ Whole step in ms at 58,000 / 233,000 rays a frame; error is RMSE at 233,000 rays
 | Shattered, all, pieces 3 times farther, variant | 0.624 / 0.749 | 3.187 / 8.464 | 0.658 / 0.753 | 0.0100 / 0.0853 |
 
 Reading: "hardware wins or ties everywhere" holds for bending; for shattering there is one exception, a single dense part at few rays (break-even against a rebuild at 228,000 rays, at 6 to 10 times the error). On small changes (bent, 1 part) refilling the grid does not lower its error at all: 0.0172 against 0.0170 left alone. Limits: one frame of damage per case, no motion; light arriving near the changed parts is not scored except in the "all" rows, where the scored points no longer lie on surfaces; the grid relights everything each frame, and spreading that over frames was not tried (it would favour the grid by at most 0.02 to 0.29 ms); the variants are one run each.
+
+## Kilometre grid measured again for the paper, 2026-12-28 (orchestrator)
+
+`resonant/clipmap-world.html` with new measuring code (`oncePer4x4Block` rows in `?bench=1`, a three-grid row in `lowStudy`, `settleStudy`). RTX 5080, medians of three runs, value by value; run 1 had disturbed flight times (9.6 ms against 6.5 at 1080p per pixel), runs 2 and 3 agree. Needed because the sun-shadow fix changed the picture and the reference, so the earlier 0.027 / 0.036 / 0.033 no longer apply.
+
+| RGB RMSE against 256 paths, 1280 by 800 | 10 unseen views | All 12 | Per block lower on |
+|---|---:|---:|---:|
+| Four grids, light per 4 by 4 block | 0.0339 | 0.0343 | |
+| Four grids, light per pixel | 0.0342 | 0.0347 | 4 of 10 |
+| Nested probe grids (160 rays a probe) | 0.0394 | 0.0406 | 8 of 10 |
+| Finest three grids, light per pixel | 0.0401 | 0.0396 | 6 of 10 |
+| No bounced light | 0.2298 | 0.2306 | 10 of 10 |
+
+| Whole frame, ms, 1280 by 800 / 1080p | Per block | Per pixel | Probe grids |
+|---|---:|---:|---:|
+| In flight at 60 m/s, scrolling included | 1.70 / 3.03 | 3.29 / 6.42 | 1.65 / 2.86 |
+| Courtyard, still, without scrolling | 2.23 / 4.12 | 4.55 / 9.03 | 2.10 / 3.81 |
+| Valley, still, without scrolling | 2.40 / 4.45 | 5.00 / 9.77 | 2.22 / 4.06 |
+
+- So 3% to 10% more frame time than the probe grids, was quoted as 6% to 10% from the still views only.
+- **Changed conclusion:** on the two views the coarsest grid was tuned on, three grids now score level with four (27.04 / 30.81 against 26.98 / 30.70 dB). Four are ahead on 6 of 10 unseen views, was 7 of 10.
+- Wall opening, courtyard: error 0.0455 in the first frame, 0.0447 after 8 and after 32. The history is discarded when a wall opens. Light that changes without that signal (drifting clouds) was not tested.
+- Seen beside the reference picture: dark patches at the feet of piers are stronger than they should be. The reference itself is a little noisy at 256 paths.
+- Only the per-block light blends over frames; a probe grid with blending would be a stronger baseline.

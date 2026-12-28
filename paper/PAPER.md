@@ -858,8 +858,18 @@ and terrain, cascaded voxel lighting and distance-field cascades in games; from 
 Later the same day the bounced light was traced once per block of 4 by 4 pixels, blended over frames and spread
 back along edges. Over twelve views the error is 0.0343 (0.0347 when every pixel traces, 0.0406 for nested probe
 grids) and the frame takes 2.22 ms in the courtyard and 2.41 ms in the valley at 1280 by 800, against 4.58 and 5.08
-before and 2.10 and 2.23 for the probe grids. The probe grids do not blend over frames, and how fast the light
-settles after a wall opens was not measured. Tracing fewer pixels this way is established practice.
+before and 2.10 and 2.23 for the probe grids. The probe grids do not blend over frames. Tracing fewer pixels this
+way is established practice.
+
+**Measured again, 2026-12-28.** The same change fixed faint sun shadows cast by the bounding boxes of distant
+buildings, in the picture and in the reference, so the scores in the two tables above belong to an older picture.
+Medians of three runs on the current page: over the ten unseen views 0.0339 with light per block, 0.0342 per pixel,
+0.0394 for the probe grids, 0.0401 for the finest three grids (per pixel) and 0.230 without bounced light. The
+per-block light has the lower error than the probe grids on 8 of 10; four grids beat three on 6 of 10 and are level
+with them on the two tuned views. In flight at 60 m/s a frame takes 1.70 / 3.03 ms at 1280 by 800 / 1080p against
+1.65 / 2.86 for the probe grids, scrolling included. After a wall opens the first frame is within 2% of the settled
+error, because the old light is thrown away; light that changes without such a signal was not tested. Dark patches at
+the feet of piers are stronger than in the reference.
 
 ### 3.4 Other grids: a fluid surface, clouds, caustics (added 2026-12-27)
 

@@ -1353,6 +1353,8 @@ async function start() {
       // 3 interleaved rounds: toroidal scroll vs naive full rebuild + primary + GI + denoise + DDGI baseline
       const rScroll = [], rNaive = [], rPrimary = [], rGi = [], rDenoise = [], rTotal = [];
       const rDdgiUpd = [], rDdgiSamp = [], rDdgiTot = [];
+      const rLowT = [], rLowF = [], rLowTot = []; // light traced once per 4x4 block (the page's default)
+      await getLowPipes('quarter8t');
 
       for (let round = 0; round < 3; round++) {
         // Reset to identical flight start each round and average over a full 8-frame L0/L1/L2 brick cycle (8 m = 1 L2 brick)!
@@ -1360,7 +1362,8 @@ async function start() {
         setFlightPose(fStepDist);
         await buildFullConvergedClipmap(res.w, res.h);
         const roundScrolls = [], roundNaives = [], roundPrims = [], roundGis = [], roundDens = [];
-        const roundDdgiU = [], roundDdgiS = [];
+        const roundDdgiU = [], roundDdgiS = [], roundLowT = [], roundLowF = [];
+        ensureLow(sc, 'quarter8t').reset = true;
         for (let k = 0; k < 8; k++) {
           fStepDist += 1.0; // 60 m/s * (1/60 s) = 1.0 m/frame
           setFlightPose(fStepDist);
@@ -1389,6 +1392,15 @@ async function start() {
           roundPrims.push(tPrim);
           roundGis.push(tGi);
           roundDens.push(tDen);
+
+          // A2) the same frame with light traced once per 4x4 block
+          {
+            const encL = device.createCommandEncoder();
+            const sL = encodeLowGiAndComposite(encL, sc, cfg, 'quarter8t', 0, encodePrimary(encL, sc, cfg, 0, null), [0, 1], [2, 3], [4, 5]);
+            const tsL = await submitAndReadTs(encL, sL, [[0, 1], [2, 3]]);
+            roundLowT.push(tsL.times[0]);
+            roundLowF.push(tsL.times[1]);
+          }
 
           // B) Timed External Published-Family Baseline: 4-Cascade DDGI (64 rays/probe update + trilinear Chebyshev sample)
           {
@@ -1425,11 +1437,17 @@ async function start() {
         rDdgiUpd.push(mDU);
         rDdgiSamp.push(mDS);
         rDdgiTot.push(mS + mP + mDU + mDS);
+        const mLT = median(roundLowT), mLF = median(roundLowF);
+        rLowT.push(mLT);
+        rLowF.push(mLF);
+        rLowTot.push(mS + mP + mLT + mLF);
       }
 
       // 64 consecutive frames of continuous 60 m/s flight to prove zero streaming stutter!
+      const fly = async (low) => {
       setFlightPose(10.0);
       await buildFullConvergedClipmap(res.w, res.h);
+      if (low) ensureLow(sc, low).reset = true;
       const flightTotals = [];
       const flightScrolls = [];
       let slabBricksSum = 0;
@@ -1448,7 +1466,8 @@ async function start() {
           slot = encodeSlabUpdate(enc, cfg, slabPlan.jobs, slabPlan.totalBricks, slot, true, [0, 1]);
         }
         slot = encodePrimary(enc, sc, cfg, slot, [2, 3]);
-        slot = encodeGiAndComposite(enc, sc, cfg, 0, 3, 0, false, slot, [4, 5], [6, 7], [8, 9]);
+        slot = low ? encodeLowGiAndComposite(enc, sc, cfg, low, 0, slot, [4, 5], [6, 7], [8, 9])
+          : encodeGiAndComposite(enc, sc, cfg, 0, 3, 0, false, slot, [4, 5], [6, 7], [8, 9]);
         const pairs = didScroll ? [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9]] : [[2, 3], [4, 5], [6, 7], [8, 9]];
         const tsRes = await submitAndReadTs(enc, slot, pairs);
         const tScroll = didScroll ? tsRes.times[0] : 0.0;
@@ -1457,6 +1476,10 @@ async function start() {
         flightScrolls.push(tScroll);
         flightTotals.push(tTotal);
       }
+      return { flightTotals, flightScrolls, slabBricksSum };
+      };
+      const { flightTotals, flightScrolls, slabBricksSum } = await fly(null);
+      const lowFlight = (await fly('quarter8t')).flightTotals;
 
       const medScroll = median(rScroll);
       const medNaive = median(rNaive);
@@ -1481,6 +1504,18 @@ async function start() {
         totalMs: +medTot.toFixed(3),
         totalSpreadMs: +(Math.max(...rTotal) - Math.min(...rTotal)).toFixed(3),
         clipmapRaysPerFrame: res.w * res.h * 8,
+        oncePer4x4Block: {
+          traceMs: +median(rLowT).toFixed(3),
+          blendFilterUpsampleMs: +median(rLowF).toFixed(3),
+          totalMs: +median(rLowTot).toFixed(3),
+          totalSpreadMs: +(Math.max(...rLowTot) - Math.min(...rLowTot)).toFixed(3),
+          raysPerFrame: Math.ceil(res.w / 4) * Math.ceil(res.h / 4) * 8,
+          flight64: {
+            medianFlightFrameMs: +median(lowFlight).toFixed(3),
+            p95FlightFrameMs: +percentile(lowFlight, 0.95).toFixed(3),
+            peakFlightFrameMs: +Math.max(...lowFlight).toFixed(3),
+          },
+        },
         ddgi4CascadeBaseline: {
           ddgiUpdate64RppMs: +medDdgiU.toFixed(3),
           ddgiUpdateSpreadMs: +(Math.max(...rDdgiUpd) - Math.min(...rDdgiUpd)).toFixed(3),
@@ -1862,6 +1897,7 @@ async function start() {
     slot = encodePrimary(enc, sc, cfg, slot, ts ? [2, 3] : null);
     const a = ts ? [4, 5] : null, b = ts ? [6, 7] : null, c = ts ? [8, 9] : null;
     if (mode === 'full') return encodeGiAndComposite(enc, sc, cfg, 0, 3, 0, false, slot, a, b, c);
+    if (mode === 'three') return encodeGiAndComposite(enc, sc, cfg, 0, 2, 0, false, slot, a, b, c); // accuracy only: list it last
     if (mode === 'none') return encodeGiAndComposite(enc, sc, { ...cfg, giStrength: 0 }, 0, 3, 0, false, slot, a, b, c);
     if (mode === 'probes') {
       slot = encodeDdgiUpdate(enc, cfg, 0, slot, a, 64);
@@ -1919,6 +1955,7 @@ async function start() {
         for (const m of modes) {
           const cfg = buildBaseCfg(w, h, origins);
           if (m === 'probes') for (let p = 0; p < 5; p++) { const e = device.createCommandEncoder(); await submitPlain(e, encodeDdgiUpdate(e, cfg, p, 0, null, 32)); }
+          if (m === 'three') await relightRangeStandalone(origins, cfg, 0, 2);
           if (LOW_MODES[m]?.blend) { // let it settle on the still view, as a viewer would see it
             ensureLow(sc, m).reset = true;
             for (let k = 0; k < 16; k++) { frameIdx++; const e = device.createCommandEncoder(); await submitPlain(e, encodeStudyFrame(e, sc, buildBaseCfg(w, h, origins), m, 0, false)); }
@@ -2011,6 +2048,53 @@ async function start() {
       }
     } finally {
       cam.pos = keep.pos; cam.yaw = keep.yaw; cam.pitch = keep.pitch; cloudTime = keep.cloudTime; frameIdx = keep.frameIdx;
+      pendingFullRebuild = true; gtDirty = true; statusDirty = true; benchRunning = false;
+      rafId = requestAnimationFrame(renderFrame);
+    }
+    return out;
+  }
+
+  // Error against 256 paths in the frames after the courtyard wall opens (same grid update as the live page)
+  async function settleStudy({ modes = ['full', 'probes', 'quarter8t'], frames = [1, 2, 4, 8, 16, 32], size = [1280, 800] } = {}) {
+    while (benchRunning || tsPending) await new Promise(r => setTimeout(r, 20));
+    benchRunning = true;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    const keep = { pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch, cloudTime, frameIdx, open: $('breachOpen').checked };
+    const out = { size, view: 'courtyard_near', error: {}, afterFullRebuild: {} };
+    const expo = +$('expo').value, [w, h] = size, v = STUDY_VIEWS[0];
+    const run = async f => { const e = device.createCommandEncoder(); await submitPlain(e, f(e)); };
+    try {
+      for (const m of modes) if (LOW_MODES[m]) await getLowPipes(m);
+      cloudTime = 4.2; cam.pos = [...v[1]]; cam.yaw = v[2]; cam.pitch = v[3];
+      $('breachOpen').checked = true;
+      const sc = ensureScreenSize(w, h);
+      const ref = await referenceAt(w, h, computeDesiredOrigins(cam.pos));
+      for (const again of [false, true]) {
+        $('breachOpen').checked = again;
+        const origins = await buildFullConvergedClipmap(w, h);
+        $('breachOpen').checked = true;
+        const cfg = () => buildBaseCfg(w, h, origins);
+        if (!again) {
+          const occ = buildAabbJobs(origins, [2.5, 11.8, -2.4], [5.1, 16.9, 2.4], 1);
+          const rel = buildAabbJobs(origins, [-5.0, 11.6, -5.0], [5.0, 18.0, 5.0], 1);
+          await run(e => encodeSlabUpdate(e, cfg(), occ.jobs, occ.totalBricks, 0, false, null));
+          await run(e => encodeRelightOnly(e, cfg(), rel.jobs, rel.totalBricks, 0, false, null));
+          await run(e => encodeRelightOnly(e, cfg(), rel.jobs, rel.totalBricks, 0, true, null));
+        }
+        for (const m of modes) {
+          if (LOW_MODES[m]) ensureLow(sc, m).reset = true;
+          const row = {};
+          for (let k = 1; k <= frames[frames.length - 1]; k++) {
+            frameIdx++;
+            await run(e => encodeStudyFrame(e, sc, cfg(), m, 0, false));
+            if (frames.includes(k)) row[k] = +compareImages(await readTextureRGBA(sc.vFinalL, w, h), ref, expo).rgbRmse.toFixed(5);
+          }
+          (again ? out.afterFullRebuild : out.error)[m] = row;
+        }
+      }
+    } finally {
+      cam.pos = keep.pos; cam.yaw = keep.yaw; cam.pitch = keep.pitch; cloudTime = keep.cloudTime; frameIdx = keep.frameIdx;
+      $('breachOpen').checked = keep.open;
       pendingFullRebuild = true; gtDirty = true; statusDirty = true; benchRunning = false;
       rafId = requestAnimationFrame(renderFrame);
     }
@@ -2408,6 +2492,7 @@ async function start() {
   window.__CLIPMAP_APP__ = {
     runFullBenchmark,
     lowStudy,
+    settleStudy,
     setLight: v => { $('lowMode').value = v; statusDirty = true; },
     setMode: m => { $('viewMode').value = m; statusDirty = true; },
     setPreset: p => { $('autoFly').checked = false; applyPreset(p); pendingFullRebuild = true; gtDirty = true; statusDirty = true; },
