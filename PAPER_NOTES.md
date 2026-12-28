@@ -2167,5 +2167,40 @@ steps, light blend 0.07, caustic blend 0.5 with a 7 by 7 filter, temporal anti-a
 
 Reading. Jitter falls 2.0 to 2.4 times. Smoothing the picture also removes some real fast sparkle and lags behind the water, which has no motion vectors, so in motion the error against a clean
 picture rises, most among the figures. After a wall opens the light reaches the same error sooner than before (0.034 against 0.043 after seven frames) after a worse first three. Cost: 1.97 -> 2.23 ms at 1280 by 800,
-3.08 -> 3.34 at 1080p, in steps of 0.066. Off for `?smooth=0`, `?triParity=1` and `?bench=1`, so hand-off 72's figures stand. Not done: motion vectors for the
-water and glass, the triangle renderer with the calm water, viewers.
+3.08 -> 3.34 at 1080p, in steps of 0.066. Off for `?smooth=0`, `?triParity=1` and `?bench=1`, so hand-off 72's figures stand. (Water and glass were given motion later; see the next section.) Not done: the triangle renderer with the calm water, viewers.
+
+### Water and crystals followed by the smoothing, and a walking bug (2026-12-27, orchestrator)
+
+`resonant/living-world.html`, `?noise=1`; 960 by 600, 24 frames, clean picture = 64 averaged frames of the same moment, one run each, sRGB 0 to 1. Measured on the committed version, without the second
+agent's uncommitted reflection changes. The noise test now splits its scores by what a pixel shows (stone, water, crystal, figure) and can start at a later time.
+
+**The figures' stride rate grew with time.** The walking phase was time multiplied by a rate that depends on the current speed, so its slope grew with the clock: intended about 2 to 5 rad/s, up to
+16 to 30 after one minute and 49 to 118 after five. The legs flailed, stirred the water, and undid the smoothing. The phase now follows the distance walked (closed form for the ellipse, 2.3 to 3.3 rad/s at any time).
+
+| Jitter of the shown picture | At the start | After 1 minute | After 5 minutes | Among the figures, after 5 minutes |
+|---|---:|---:|---:|---:|
+| As committed before (old walk, old smoothing) | 0.030 | 0.038 | 0.064 | 0.092 |
+| Now | 0.031 | 0.031 | 0.035 | 0.063 |
+| Clean picture's own, now | 0.042 | 0.044 | 0.047 | 0.076 |
+
+**Lag.** Error against the clean picture, all rows with the fixed walk. "None" has everything on except smoothing of the picture; what the smoothing adds to it is the lag.
+
+| | None | Before | Now | Added by smoothing, before -> now |
+|---|---:|---:|---:|---:|
+| Overview | 0.0152 | 0.0198 | 0.0167 | 0.0046 -> 0.0015 |
+| Overview, water pixels only | 0.0205 | 0.0289 | 0.0231 | 0.0084 -> 0.0027 |
+| Among the figures | 0.0170 | 0.0219 | 0.0181 | 0.0049 -> 0.0011 |
+| Crystal and wet floor | 0.0179 | 0.0207 | 0.0185 | 0.0027 -> 0.0006 |
+| Overview, camera turning | 0.0182 | 0.0224 | 0.0195 | 0.0042 -> 0.0013 |
+
+Error change per frame on the overview 0.0191 -> 0.0154 (none: 0.0146). Jitter with the scene frozen 0.0043 -> 0.0033. When a wall opens the error is lower than before in every frame. Time, both versions in
+one session: 2.23 -> 2.16 ms at 1280 by 800 and 3.28 -> 3.15 at 1080p, the same within one timer step (0.066). Memory: 72 KB more.
+
+What did it, on the overview's water pixels (before 0.0304): following the water's particles 0.0290, which is little, because what is seen on water is waves and refraction and these do not travel with the particles;
+weighing new samples by distance to the pixel centre, trusting the new frame more where the old picture falls outside its neighbourhood, a narrower clip and a larger share of new picture on water do the rest.
+Crystals follow their exact motion (crystal pixels 0.0168 -> 0.0140 from that alone). Tried and removed: finding where the same floor point was seen through last frame's surface (0.0303, no better than the particles; the caustics on
+the floor change shape too), and blending the water volume over time along its own motion (4% to 7% less jitter in the clean picture). All of this is established temporal anti-aliasing practice.
+
+Reading. About 70% to 80% of the added lag is gone at no measurable cost, and the page stays as calm after five minutes as at the start. Jitter at the start is no lower than before (0.030 -> 0.031), because less real motion is
+blurred away; most of the water error that remains is there without any smoothing. Not done: viewers, the triangle renderer with the fixed walk. The walk fix is not behind a switch, so it changes the pictures of `?triParity=1`,
+`?swapStudy=1` and `?bench=1` slightly for both sides; hand-offs 72 and 74 were measured with the old walk near the start of the clock.

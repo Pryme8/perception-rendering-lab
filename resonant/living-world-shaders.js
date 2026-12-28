@@ -1817,7 +1817,9 @@ fn csRigAnimPhys(@builtin(local_invocation_id) lid: vec3u) {
   let rootZ = pz + push.y;
   let baseY = cfg.p0.y;
   let strideFreq = select(2.6, 2.2, isWader);
-  let cyc = t * strideFreq * (0.85 + 0.35 * spd) + cfg.p1.y * 2.3;
+  // Steps follow the distance walked around the ellipse (closed form, first two terms), so the stride rate does not grow with time
+  let walked = abs(cfg.p1.z) * 0.5 * (cfg.p0.w + cfg.p1.x) * t + sign(cfg.p1.z) * 0.25 * (cfg.p1.x - cfg.p0.w) * sin(2.0 * ang);
+  let cyc = strideFreq * (0.85 * t + 0.35 * walked) + cfg.p1.y * 2.3;
   let bob = abs(sin(cyc)) * select(0.045, 0.065, isWader);
   let lean = select(0.08, 0.14, isWader) + hitBoost * 0.12;
 
@@ -2326,6 +2328,24 @@ fn csForce(@builtin(global_invocation_id) id: vec3u) {
   if (any(q != q) || any(v != v)) { atomicAdd(&healthCnt[0], 1u); q = vec3f(0.0, 0.65, 0.0); v = vec3f(0.0); }
   let at = bitcast<u32>(sp.w); sphPosOut[at] = vec4f(q, vp.w); sphVelOut[at] = vec4f(v, 0.0);
 }
+`;
+
+// How the water moves: mean particle velocity in each simulation cell, weighted so that empty cells do not count when it is sampled
+export const SHADER_WATER_FLOW = LIVING_COMMON_WGSL + /* wgsl */`
+@group(0) @binding(0) var<storage, read> sortedPos: array<vec4f>;
+@group(0) @binding(1) var<storage, read> sphVel: array<vec4f>;
+@group(0) @binding(2) var<storage, read> sphCells: array<vec2u>;
+@group(0) @binding(3) var flowOut: texture_storage_3d<rgba16float, write>;
+@compute @workgroup_size(4, 4, 4)
+fn csWaterFlow(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id >= vec3u(vec3i(SPH_GX, SPH_GY, SPH_GZ)))) { return; }
+  let c = sphCells[(id.z * u32(SPH_GY) + id.y) * u32(SPH_GX) + id.x]; var v = vec3f(0.0); let n = min(c.y, 32u);
+  for (var k = c.x; k < c.x + n; k++) { v += sphVel[bitcast<u32>(sortedPos[k].w)].xyz; }
+  let w = min(f32(n) * 0.25, 1.0); textureStore(flowOut, id, vec4f(v / max(f32(n), 1.0) * w, w));
+}
+`;
+const WATER_FLOW_WGSL = /* wgsl */`
+fn waterVel(p: vec3f) -> vec3f { let s = textureSampleLevel(flowTex, flowSmp, (p - POOL_MIN) / (POOL_MAX - POOL_MIN), 0.0); return s.xyz / max(s.w, 0.05); }
 `;
 
 // Dynamic Tight-AABB Reduction for 96x48x96 Fluid Grid
@@ -4762,8 +4782,8 @@ fn csCopyHdr(@builtin(global_invocation_id) id: vec3u) {
 
 // ============================================================ Smoothing of the finished picture over time (temporal anti-aliasing, an established method)
 // Earlier pictures are moved to where each surface is now (camera motion; exact motion for the jointed figures) and limited to the colours around the pixel.
-export const SHADER_TEMPORAL = LIVING_COMMON_WGSL + /* wgsl */`
-struct TemporalU { prevVp: mat4x4f, prm: vec4f }; // prm: blend, clip width in standard deviations, history valid, exposure
+export const SHADER_TEMPORAL = LIVING_COMMON_WGSL + WATER_FLOW_WGSL + /* wgsl */`
+struct TemporalU { prevVp: mat4x4f, prm: vec4f, prm2: vec4f, crystals: array<CrystalInfo, 4> }; // prm: blend, clip width in standard deviations, history valid, exposure; prm2: x: what to follow (bits: 1 water, 2 crystals, 4 weigh the new samples by their distance to the pixel centre), y: seconds the water moved, z: blend on water, w: extra blend where the old picture disagrees; crystals: a frame ago
 @group(0) @binding(0) var<uniform> su: SceneU;
 @group(0) @binding(1) var<uniform> tu: TemporalU;
 @group(0) @binding(2) var nowTex: texture_2d<f32>;
@@ -4775,31 +4795,44 @@ struct TemporalU { prevVp: mat4x4f, prm: vec4f }; // prm: blend, clip width in s
 @group(0) @binding(8) var opaqueZ: texture_depth_2d;
 @group(0) @binding(9) var<storage, read> limbs: array<BoneLimb>;
 @group(0) @binding(10) var<storage, read> limbsOld: array<BoneLimb>;
+@group(0) @binding(11) var flowTex: texture_3d<f32>;
+@group(0) @binding(12) var flowSmp: sampler;
 
 fn squash(c: vec3f) -> vec3f { let e = max(c, vec3f(0.0)) * tu.prm.w; return e / (1.0 + max(e.x, max(e.y, e.z))); }
 fn unsquash(c: vec3f) -> vec3f { return c / (max(1.0 - max(c.x, max(c.y, c.z)), 1e-3) * tu.prm.w); }
 fn toY(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), 0.5 * (c.x - c.z), dot(c, vec3f(-0.25, 0.5, -0.25))); }
 fn fromY(c: vec3f) -> vec3f { let t = c.x - c.z; return vec3f(t + c.y, c.x + c.z, t - c.y); }
 
+// where a point of the solid scene was a frame ago; figures are followed by their bones
+fn wasAt(p: vec3f, tag: f32) -> vec3f {
+  if (tag < -0.5) { return p; } let k = min(u32(tag + 0.5), NUM_LIMBS - 1u); let a = limbs[k]; let b = limbsOld[k];
+  if (dot(b.quat, b.quat) < 0.5) { return p; } return b.pos_r.xyz + qRot(b.quat, qRotInv(a.quat, p - a.pos_r.xyz));
+}
+
 @compute @workgroup_size(8, 8)
 fn csTemporal(@builtin(global_invocation_id) id: vec3u) {
   let dim = vec2i(su.viewDim.xy);
   let xy = vec2i(id.xy);
   if (any(xy >= dim)) { return; }
-  var m1 = vec3f(0.0); var m2 = vec3f(0.0); var now = vec3f(0.0); var zBest = 1e9; var at = xy;
+  var m1 = vec3f(0.0); var m2 = vec3f(0.0); var now = vec3f(0.0); var zBest = 1e9; var at = xy; var near = vec4f(0.0); let off = su.jitter.xy;
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
     let q = clamp(xy + vec2i(x, y), vec2i(0), dim - 1);
     let c = toY(squash(textureLoad(nowTex, q, 0).rgb)); m1 += c; m2 += c * c;
+    let d = vec2f(f32(x), f32(y)) - off; let nw = exp(-2.3 * dot(d, d)); near += vec4f(c * nw, nw);
     if (x == 0 && y == 0) { now = c; }
     let z = textureLoad(depthTex, q, 0).r; if (z < zBest) { zBest = z; at = q; }
   } }
   m1 /= 9.0; let sd = sqrt(max(m2 / 9.0 - m1 * m1, vec3f(0.0)));
   let pf = vec2f(at) + 0.5; let rd = camRayDir(su, pf.x, pf.y);
   let here = su.camPos.xyz + rd * (zBest / max(dot(rd, su.camFwd.xyz), 0.12)); var wp = here;
-  let tag = textureLoad(idTex, at, 0).w;
-  if (tag >= -0.5 && linearizeDepth(textureLoad(opaqueZ, at, 0), su) < zBest + 0.02) {
-    let k = min(u32(tag + 0.5), NUM_LIMBS - 1u); let a = limbs[k]; let b = limbsOld[k];
-    if (dot(b.quat, b.quat) > 0.5) { wp = b.pos_r.xyz + qRot(b.quat, qRotInv(a.quat, wp - a.pos_r.xyz)); }
+  let tag = textureLoad(idTex, at, 0).w; let follow = u32(tu.prm2.x + 0.5); var blend = tu.prm.x; if ((follow & 4u) != 0u) { now = near.xyz / near.w; }
+  if (linearizeDepth(textureLoad(opaqueZ, at, 0), su) > zBest + 0.004) { // water or a crystal in front of the solid scene
+    var inCrystal = false;
+    for (var i = 0; i < 4; i++) { let c = su.crystals[i]; if (distance(here, c.centerKind.xyz) < c.rot0Bound.w) { inCrystal = true;
+      if ((follow & 2u) != 0u) { let o = tu.crystals[i]; let l = worldToCrystal(here, c) / c.scaleMorph.xyz * o.scaleMorph.xyz; wp = o.centerKind.xyz + dirFromCrystal(l, o); } } }
+    if (!inCrystal && su.flags0.y > 0.5) { blend = tu.prm2.z; if ((follow & 1u) != 0u) { wp = here - waterVel(here) * tu.prm2.y; } }
+  } else if (tag >= -0.5) {
+    wp = wasAt(here, tag);
   }
   let old = tu.prevVp * vec4f(wp, 1.0); let new_ = su.vp * vec4f(here, 1.0);
   var out = now;
@@ -4819,7 +4852,7 @@ fn csTemporal(@builtin(global_invocation_id) id: vec3u) {
       var hy = toY(clamp(h, vec3f(0.0), vec3f(1.0)));
       let r = (hy - m1) / max(sd * tu.prm.y, vec3f(1e-4)); let far = max(abs(r.x), max(abs(r.y), abs(r.z)));
       if (far > 1.0) { hy = m1 + (hy - m1) / far; }
-      out = mix(hy, now, tu.prm.x);
+      out = mix(hy, now, clamp(blend + tu.prm2.w * (far - 1.0), blend, 0.8));
     }
   }
   textureStore(outTex, id.xy, vec4f(clamp(fromY(out), vec3f(0.0), vec3f(0.999)), 1.0));

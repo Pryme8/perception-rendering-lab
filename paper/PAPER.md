@@ -869,7 +869,12 @@ balanced water step, longer light memory, a wider caustic filter with memory, an
 Mean second difference of each pixel over time, which scores jitter: 0.062 to 0.025 on the overview and 0.087 to 0.042 among the figures,
 part of it from calmer water. With the scene frozen, noise on 8 by 8 blocks falls from 0.0040 to 0.0010. The price is 0.26 ms (2.23 / 3.34 ms
 a frame) and some lag: in motion the error against a clean picture of the same moment rises from 0.017 to 0.022 on the overview and 0.014 to 0.022 among the figures.
-The comparison with triangles above was made before this change and with it off.
+In a second pass the smoothing follows the water's flow and the crystals' exact motion, weighs samples by sub-pixel position and trusts the new
+frame more where the old picture disagrees. This removes 70% to 80% of the lag it had added (added error 0.0046 to 0.0015 on the overview,
+0.0049 to 0.0011 among the figures) at no measurable cost. Following the water's particles does little by itself, because waves and refraction do
+not travel with the water. The same pass fixed a fault in the scene: the figures' stride rate grew with the clock, and after five minutes the
+jitter of the shown picture was 0.064; it is now 0.035, against 0.031 at the start.
+The comparison with triangles above was made before these changes, near the start of the clock and with the smoothing off.
 
 ### 3.5 Against a game engine's own bounced light (added 2026-12-27)
 

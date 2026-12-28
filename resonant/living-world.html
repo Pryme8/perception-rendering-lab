@@ -151,6 +151,9 @@ import {
   SHADER_PIXEL_DIFF,
   SHADER_COPY_HDR,
   SHADER_TEMPORAL,
+  LIVING_COMMON_WGSL,
+  SPH_GX, SPH_GY, SPH_GZ,
+  SHADER_WATER_FLOW,
 } from './living-world-shaders.js';
 
 const $ = id => document.getElementById(id);
@@ -341,7 +344,7 @@ async function main() {
 
   // ---- Persistent GPU Buffers
   const sceneUBuf = createTrackedBuf('screenAndAux', 704, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'sceneU');
-  const temporalUBuf = createTrackedBuf('screenAndAux', 80, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'temporalU');
+  const temporalUBuf = createTrackedBuf('screenAndAux', 416, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'temporalU');
   const clearUBuf = createTrackedBuf('screenAndAux', 16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'clearU');
   const scanUBuf = createTrackedBuf('fluidGrid', 16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'scanU');
   const diffUBuf = createTrackedBuf('screenAndAux', 16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'diffU');
@@ -405,6 +408,8 @@ async function main() {
     size: [DENS_X, DENS_Y, DENS_Z], dimension: '3d', format: 'rgba16float',
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
   }, 8);
+
+  const waterFlowTex = createTrackedTex('fluidGrid', { size: [SPH_GX, SPH_GY, SPH_GZ], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }, 8);
 
   // System 4: 24,576 Wave Packets (32 B ProjPkt32 + 16x16 Hi-Z + Tile Refs)
   const wpPktsBuf      = createTrackedBuf('wp32Oit', world.wpInit.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'wpPkts');
@@ -538,6 +543,7 @@ async function main() {
     copyHdr:   mkMod(SHADER_COPY_HDR, 'copyHdr'),
     clearCells: mkMod('@group(0) @binding(0) var<storage, read_write> a: array<u32>; @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) i: vec3u) { if (i.x < arrayLength(&a)) { a[i.x] = 0u; } }', 'clearCells'),
     temporal:  mkMod(SHADER_TEMPORAL, 'temporal'),
+    waterFlow: mkMod(SHADER_WATER_FLOW, 'waterFlow'),
   };
 
   const cPipe = (module, entryPoint) => device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
@@ -567,7 +573,7 @@ async function main() {
     pVctClr, pVctSurf, pVctRigs, pVctRes, pVctMip,
     pDefOpq, pWetRefl, pWaterLs,
     pSpray, pHiZ, pWpProj, pWpScan, pWpBin, pWpRes,
-    pPresent, pPixDiff, pCopyHdr, pCaustResSmooth, pTemporal, pShow, pCalmDens, pCalmForce, pClearCells,
+    pPresent, pPixDiff, pCopyHdr, pCaustResSmooth, pTemporal, pShow, pCalmDens, pCalmForce, pClearCells, pWaterFlow,
   ] = await Promise.all([
     cPipe(mods.rigAnim, 'csRigAnimPhys'),
     rPipe({ vertex: { module: mods.rigRen, entryPoint: 'vsRigGbuf' }, fragment: { module: mods.rigRen, entryPoint: 'fsRigGbuf', targets: gbufTargets }, primitive: { cullMode: 'none' }, depthStencil: depthState }),
@@ -624,6 +630,7 @@ async function main() {
     cPipe(mods.sphCalm, 'csDensity'),
     cPipe(mods.sphCalm, 'csForce'),
     cPipe(mods.clearCells, 'main'),
+    cPipe(mods.waterFlow, 'csWaterFlow'),
   ]);
 
   const startupMs = +(performance.now() - bootT0).toFixed(1);
@@ -658,6 +665,7 @@ async function main() {
   const bgAabbFin  = mkBG(pAabbFin, 0, [[2, fluidAabbBuf], [3, fluidGridBuf]]);
   const bgFSplat   = mkBG(pFluidSplat, 0, [[0, sceneUBuf], [1, sphPosBuf], [2, fluidGridBuf], [3, densU32Buf]]);
   const bgFNorm    = mkBG(pFluidNorm, 0, [[0, densU32Buf], [1, densRawF32Buf], [2, bspCoefF32Buf], [3, fineMinMaxBuf]]);
+  const bgWaterFlow = mkBG(pWaterFlow, 0, [[0, sphSortedPosBuf], [1, sphVelBuf], [2, sphCellsBuf], [3, waterFlowTex.createView()]]);
   const bgBspX     = mkBG(pBspX, 0, [[1, bspCoefF32Buf]]);
   const bgBspY     = mkBG(pBspY, 0, [[1, bspCoefF32Buf]]);
   const bgBspZ     = mkBG(pBspZ, 0, [[0, densRawF32Buf], [1, bspCoefF32Buf], [2, fluidDensTex3D.createView()]]);
@@ -732,7 +740,7 @@ async function main() {
       ]),
       temporal: mkBG(pTemporal, 0, [
         [0, sceneUBuf], [1, temporalUBuf], [2, screen.hdrB.createView()], [3, screen.mergedDepth.createView()], [4, screen.histTex.createView()], [5, linSmp],
-        [6, screen.smoothTex.createView()], [7, screen.gbNormMat.createView()], [8, screen.opaqueDepth.createView()], [9, boneLimbsBuf], [10, boneLimbsOldBuf],
+        [6, screen.smoothTex.createView()], [7, screen.gbNormMat.createView()], [8, screen.opaqueDepth.createView()], [9, boneLimbsBuf], [10, boneLimbsOldBuf], [11, waterFlowTex.createView()], [12, linSmp],
       ]),
       show: mkBG(pShow, 0, [[1, screen.smoothTex.createView()]]),
       present: mkBG(pPresent, 0, [
@@ -761,13 +769,13 @@ async function main() {
   }
 
   // ---- Smoothing over time. 0 turns a part off; everything at 0 is the page as first built.
-  const SMOOTH_ON = { caustics: 0.5, light: 0.07, picture: 0.15, clip: 1, viscosity: 0.3, photons: 2 }, SMOOTH_OFF = { caustics: 0, light: 0, picture: 0, clip: 1.25, viscosity: 0, photons: 0 };
+  const SMOOTH_ON = { caustics: 0.5, light: 0.07, picture: 0.15, water: 0.25, adapt: 0.4, clip: 0.75, viscosity: 0.3, photons: 2, follow: 7 }, SMOOTH_OFF = { caustics: 0, light: 0, picture: 0, water: 0, adapt: 0, clip: 1.25, viscosity: 0, photons: 0, follow: 0 };
   let smoothing = qs.get('smooth') === '0' || qs.get('triParity') === '1' || qs.get('bench') === '1' ? SMOOTH_OFF : SMOOTH_ON;
-  let settleFrames = 0, lastBreaches = -1, vpNow = null, vpOld = null;
+  let settleFrames = 0, lastBreaches = -1, vpNow = null, vpOld = null, crystalsNow = null, crystalsOld = null, waterFrozen = false;
   $('smoothOn').checked = smoothing === SMOOTH_ON; $('smoothOn').addEventListener('change', e => { smoothing = e.target.checked ? SMOOTH_ON : SMOOTH_OFF; });
   const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
   const pictureOn = fl => smoothing.picture > 0 && fl.viewMode === 0;
-  function nextFrameHistory(fl) { vpOld = vpNow; if (fl.breaches !== lastBreaches) { settleFrames = lastBreaches < 0 ? 60 : 30; lastBreaches = fl.breaches; } else if (settleFrames > 0) settleFrames--; }
+  function nextFrameHistory(fl) { vpOld = vpNow; crystalsOld = crystalsNow; if (fl.breaches !== lastBreaches) { settleFrames = lastBreaches < 0 ? 60 : 30; lastBreaches = fl.breaches; } else if (settleFrames > 0) settleFrames--; }
 
   function uploadSceneU(dt, fl) {
     const b = camBasis();
@@ -779,7 +787,6 @@ async function main() {
     const jx = pictureOn(fl) ? halton(frameIdx % 16 + 1, 2) - 0.5 : 0, jy = pictureOn(fl) ? halton(frameIdx % 16 + 1, 3) - 0.5 : 0;
     for (let c = 0; c < 4; c++) { vp[c * 4] += 2 * jx / screen.w * vp[c * 4 + 3]; vp[c * 4 + 1] -= 2 * jy / screen.h * vp[c * 4 + 3]; }
     sceneF32.set([smoothing.caustics, smoothing.light, settleFrames > 0 ? 1 : 0, smoothing.photons, jx, jy, smoothing.viscosity, 0], 168);
-    device.queue.writeBuffer(temporalUBuf, 0, new Float32Array([...(vpOld || vpNow), smoothing.picture, smoothing.clip, historyValid ? 1 : 0, +$('expo').value]));
     sceneF32.set(vp, 0);
     sceneF32.set([b.pos[0], b.pos[1], b.pos[2], nearZ], 16);
     sceneF32.set([b.fwd[0], b.fwd[1], b.fwd[2], farZ], 20);
@@ -843,6 +850,9 @@ async function main() {
       sceneF32.set([c.rot[2][0], c.rot[2][1], c.rot[2][2], 0], o + 16);
       sceneU32[o + 19] = pack2x16unorm(c.tint[1], c.tint[2]);
     }
+    crystalsNow = sceneF32.slice(88, 168);
+    device.queue.writeBuffer(temporalUBuf, 0, new Float32Array([...(vpOld || vpNow), smoothing.picture, smoothing.clip, historyValid ? 1 : 0, +$('expo').value, smoothing.follow, waterFrozen ? 0 : Math.min(0.016, Math.max(0.004, dt)), smoothing.water, smoothing.adapt]));
+    device.queue.writeBuffer(temporalUBuf, 96, crystalsOld || crystalsNow);
     device.queue.writeBuffer(sceneUBuf, 0, sceneAB);
   }
 
@@ -881,6 +891,7 @@ async function main() {
       go(pSphCount, bgSphCount, NUM_SPH / 64); go(pScanBlk, bgScanBlk, Math.ceil(SPH_CELLS / 256)); go(pScanTop, bgScanTop, 1); go(pScanAdd, bgScanAdd, Math.ceil(SPH_CELLS / 256)); go(pSphBin, bgSphBin, NUM_SPH / 64);
       if (calm) { go(pCalmDens, bgCalmDens, NUM_SPH / 64); go(pCalmForce, bgCalmForce, NUM_SPH / 64); } else go(pSphStep, bgSphStep, NUM_SPH / 64);
     }
+    if (smoothing.follow > 0) { cp.setPipeline(pWaterFlow); cp.setBindGroup(0, bgWaterFlow); cp.dispatchWorkgroups(Math.ceil(SPH_GX / 4), Math.ceil(SPH_GY / 4), Math.ceil(SPH_GZ / 4)); }
   }
 
   // ---- Shared Simulation Step Only (used ONLY by ?triParity=1 so both stacks draw identical frame state!)
@@ -1572,7 +1583,7 @@ async function main() {
 
   if (qs.get('noise') === '1') {
     const { attachNoiseTest } = await import('./living-noise.js');
-    window.livingNoise = attachNoiseTest({ device, mkBG, cPipe, mkMod, qs, $, getFlags, uploadSceneU, nextFrameHistory, encodeLivingFrame, encodeSharedSimOnly, readTimestampMs, applyPreset, configureCanvas, buildScreenTargets, buildScreenBindGroups, SMOOTH_ON, SMOOTH_OFF, NUM_LIMBS, restart: () => { device.queue.writeBuffer(sphPosBuf, 0, world.sphPosInit); device.queue.writeBuffer(sphVelBuf, 0, world.sphVelInit); simTime = 1.65; frameIdx = 0; }, bufs: { sphPosBuf, sphVelBuf, surfelStateBuf, causticHistBuf, dirtyBrickBuf, boneLimbsBuf, boneLimbsOldBuf }, getScreen: () => screen, pause: v => { rafPaused = v; }, setSmoothing: s => { smoothing = s; }, setHistoryValid: v => { historyValid = v; }, setSettle: v => { settleFrames = v; }, step: (dt, fi) => { simTime += dt; frameIdx += fi; } });
+    window.livingNoise = attachNoiseTest({ device, mkBG, cPipe, mkMod, qs, $, getFlags, uploadSceneU, nextFrameHistory, encodeLivingFrame, encodeSharedSimOnly, readTimestampMs, applyPreset, configureCanvas, buildScreenTargets, buildScreenBindGroups, SMOOTH_ON, SMOOTH_OFF, NUM_LIMBS, LIVING_COMMON_WGSL, restart: () => { device.queue.writeBuffer(sphPosBuf, 0, world.sphPosInit); device.queue.writeBuffer(sphVelBuf, 0, world.sphVelInit); simTime = 1.65; frameIdx = 0; }, bufs: { sceneUBuf, sphPosBuf, sphVelBuf, surfelStateBuf, causticHistBuf, dirtyBrickBuf, boneLimbsBuf, boneLimbsOldBuf }, getScreen: () => screen, pause: v => { rafPaused = v; }, setSmoothing: s => { smoothing = s; }, setWaterFrozen: v => { waterFrozen = v; }, setHistoryValid: v => { historyValid = v; }, setSettle: v => { settleFrames = v; }, step: (dt, fi) => { simTime += dt; frameIdx += fi; } });
   }
 
   // ---- Interactive Live Render Loop

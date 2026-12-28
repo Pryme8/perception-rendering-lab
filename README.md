@@ -458,7 +458,8 @@ One run each on one machine unless the notes say otherwise; details and settings
   (`?triParity=1`: screen-space reflections and refraction, a caustic map, marching cubes, sorted blending, a probe
   grid) takes 0.9 / 1.4 ms at error 0.104. So triangles draw it in about half the time; ours flickers about a fifth
   less. The page now also smooths over time (calmer water, longer light and caustic memory, temporal anti-aliasing): frame-to-frame
-  jitter falls 2 to 2.4 times for 0.26 ms more, with slightly more lag in motion; `?smooth=0` shows the page as compared above.
+  jitter falls 2 to 2.4 times for 0.26 ms more, and it now follows the water and the glass, which
+  removes 70% to 80% of the lag it first added; some noise and lag remain. `?smooth=0` shows the page as compared above.
 - **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and
   surface RMS error is 0.09% of model size, across five animation poses.
 - **Resonant surfaces, files:** the showcase scene is 41.7 KB as a compact `.rsi` file (14-bit positions,
