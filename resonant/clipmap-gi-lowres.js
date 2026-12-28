@@ -33,6 +33,7 @@ fn gather(hitPos: vec3f, n: vec3f, seed: vec2u, numRays: i32) -> vec4f {
   var rng = hashU32(seed.x * 1973u + seed.y * 9277u + params.misc0.x * 26699u + 1337u);
   let rot = rand01(&rng);
   var sum = vec3f(0.0);
+  mayLeaveSolid = true;
   for (var r = 0; r < numRays; r++) {
     let u1 = (f32(r) + rand01(&rng)) / f32(numRays);
     let u2 = fract(rot + f32(r) * 0.61803398875 + rand01(&rng) * 0.125);

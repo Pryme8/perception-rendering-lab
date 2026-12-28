@@ -869,7 +869,17 @@ per-block light has the lower error than the probe grids on 8 of 10; four grids 
 with them on the two tuned views. In flight at 60 m/s a frame takes 1.70 / 3.03 ms at 1280 by 800 / 1080p against
 1.65 / 2.86 for the probe grids, scrolling included. After a wall opens the first frame is within 2% of the settled
 error, because the old light is thrown away; light that changes without such a signal was not tested. Dark patches at
-the feet of piers are stronger than in the reference.
+the feet of piers were stronger than in the reference.
+
+**Dark corners repaired, 2026-12-28.** At the feet of the courtyard piers 17% to 45% of the rays started inside a voxel
+already marked solid and stopped at once, often on a cell stored as black. Such rays may now walk up to three voxels
+to get out (finest grid only), and the blend into the next grid is narrower, because it put floors and ceilings on
+cells four times larger. Medians of three new runs replace the figures above: ten views 0.0333 per block, 0.0335 per
+pixel, 0.0394 for the probe grids and 0.0396 for the finest three grids; courtyard view 0.036 (was 0.044), where the
+narrower blend also helps the probe grids (0.061 to 0.044). In flight 1.70 / 3.05 ms against 1.64 / 2.85 for the
+probe grids; on still views 9% to 12% more than them. One of the ten views was looked at during the repair; without
+it the means are 0.0305 against 0.0355, lower on 7 of 9. Bounced light indoors is still too warm: some cells count as
+sunlit although they lie in shadow.
 
 ### 3.4 Other grids: a fluid surface, clouds, caustics (added 2026-12-27)
 

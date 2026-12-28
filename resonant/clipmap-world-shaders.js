@@ -712,11 +712,12 @@ fn pointCascadeInfo(p: vec3f, minCasc: u32, maxCasc: u32) -> vec2f {
       if (c == maxCasc) {
         return vec2f(f32(c), 0.0);
       }
-      // Smooth 14% outer border skirt for seamless L0->L1 and L1->L2 blending
-      let distLo = min(min(rel.x - margin.x, rel.z - margin.z), (rel.y - margin.y) * 2.2);
-      let distHi = min(min(hi.x - rel.x, hi.z - rel.z), (hi.y - rel.y) * 2.2);
+      // Blend into the next cascade over the outer 8 voxels (2 in height: the grid is only 48 high, and a wider
+      // blend put floors and ceilings on the next cascade's four times larger cells)
+      let distLo = min(min(rel.x - margin.x, rel.z - margin.z), (rel.y - margin.y) * 4.0);
+      let distHi = min(min(hi.x - rel.x, hi.z - rel.z), (hi.y - rel.y) * 4.0);
       let minDist = min(distLo, distHi);
-      let blend = 1.0 - smoothstep(0.0, 14.0, minDist);
+      let blend = 1.0 - smoothstep(0.0, 8.0, minDist);
       return vec2f(f32(c), blend);
     }
   }
@@ -887,6 +888,11 @@ fn main(
 
 // ============================================================ Shared 4-Cascade Bit-DDA Tracer
 export const BIT_DDA_WGSL = /* wgsl */ `
+// Set by the per-pixel gathers. Where two surfaces meet, a ray often starts inside a voxel of the other surface.
+// Such a ray may walk up to 3 voxels to get out (finest cascade only: coarser voxels are as thick as the walls);
+// if it does not get out it takes the brightest light stored on the way. Without this the corners go black.
+var<private> mayLeaveSolid: bool = false;
+
 fn readOccBrick(casc: u32, bx: i32, by: i32, bz: i32) -> vec2u {
   return occBricks[brickLinearIdx(casc, bx, by, bz)];
 }
@@ -1026,6 +1032,26 @@ fn traceGiBitDDA(ro: vec3f, rd: vec3f, startCasc: u32, maxCasc: u32, sunDir: vec
   );
 
   var t = 0.0;
+  if (mayLeaveSolid && startCasc == 0u) {
+    let vSize = params.cascVoxSize[0].xyz;
+    let minV = params.cascOrigin[0].xyz * 4;
+    let maxV = minV + vec3i(DIM_X, DIM_Y, DIM_Z);
+    var cell = vec3i(floor(ro * params.cascInvVox[0].xyz));
+    var tMax = ((vec3f(cell) + vec3f(stepSign > vec3i(0))) * vSize - ro) * invRd;
+    let tDelta = abs(vSize * invRd);
+    var startRad = vec3f(0.0);
+    for (var s = 0; s < 10; s++) {
+      if (any(cell < minV) || any(cell >= maxV)) { break; }
+      let brick = readOccBrick(0u, cell.x >> 2u, cell.y >> 2u, cell.z >> 2u);
+      if (!testOccBit(brick, u32(cell.x & 3), u32(cell.y & 3), u32(cell.z & 3))) { break; }
+      startRad = max(startRad, sampleDirectionalRadiance(0u, cell.x, cell.y, cell.z, -safeRd));
+      if (t >= vSize.x * 3.0) { return GiTraceHit(startRad, true, 0u, t); }
+      if (tMax.x < tMax.y && tMax.x < tMax.z) { t = tMax.x; tMax.x += tDelta.x; cell.x += stepSign.x; }
+      else if (tMax.y < tMax.z) { t = tMax.y; tMax.y += tDelta.y; cell.y += stepSign.y; }
+      else { t = tMax.z; tMax.z += tDelta.z; cell.z += stepSign.z; }
+    }
+    if (t > 0.0) { t += vSize.x * 0.002; }
+  }
   for (var c = startCasc; c <= maxCasc; c++) {
     let vSize = params.cascVoxSize[c].xyz;
     let invV = params.cascInvVox[c].xyz;
@@ -1392,6 +1418,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   var irrSum = vec3f(0.0);
   let numRays = 8;
+  mayLeaveSolid = true;
   for (var r = 0; r < numRays; r++) {
     // Stratified R2 / Hammersley-like sequence with per-pixel rotation
     let u1 = (f32(r) + rand01(&rng)) * (1.0 / f32(numRays));

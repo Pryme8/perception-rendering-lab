@@ -2559,3 +2559,29 @@ Reading: "hardware wins or ties everywhere" holds for bending; for shattering th
 - Wall opening, courtyard: error 0.0455 in the first frame, 0.0447 after 8 and after 32. The history is discarded when a wall opens. Light that changes without that signal (drifting clouds) was not tested.
 - Seen beside the reference picture: dark patches at the feet of piers are stronger than they should be. The reference itself is a little noisy at 256 paths.
 - Only the per-block light blends over frames; a probe grid with blending would be a stronger baseline.
+
+## Kilometre grid: black pier feet repaired, 2026-12-28 (orchestrator)
+
+Cause, measured with a diagnostic shader on three courtyard views: of the rays at floor and wall points within 0.35 m of a pier foot, 17% to 45% started inside a voxel already marked solid (none on open floor) and stopped at once; 9% to 38% of the rays there read a cell stored as black. Changes in `clipmap-world-shaders.js` and `clipmap-gi-lowres.js`: (1) a ray that starts in solid may walk up to 3 voxels to get out, finest grid and per-pixel gathers only; (2) the blend into the next grid is 8 voxels wide (2 in height), was 14 (6.4).
+
+| Light relative to the reference, per block, 1280 by 800 | Courtyard | Back view | Close-up of a pier |
+|---|---:|---:|---:|
+| Lowest 0.35 m of piers and walls | 0.51 -> 0.63 | 0.78 -> 0.92 | 0.61 -> 0.80 |
+| Floor within 0.35 m of them | 0.82 -> 0.84 | 0.84 -> 0.88 | 0.86 -> 0.95 |
+| RGB RMSE, whole view | 0.0441 -> 0.0361 | 0.0632 -> 0.0585 | 0.0378 -> 0.0344 |
+
+Medians of three runs on the final code (these replace the table of the previous entry):
+
+| RGB RMSE | 10 views | All 12 | Per block lower on |
+|---|---:|---:|---:|
+| Per block | 0.0333 | 0.0331 | |
+| Per pixel | 0.0335 | 0.0334 | 3 of 10 |
+| Nested probe grids | 0.0394 | 0.0393 | 8 of 10 |
+| Finest three grids | 0.0396 | 0.0385 | 6 of 10 |
+
+- Whole frame, per block / per pixel / probe grids: in flight 1.70 / 3.40 / 1.64 ms at 1280 by 800 and 3.05 / 6.67 / 2.85 at 1080p; courtyard still 2.28 / 4.98 / 2.09 and 4.29 / 9.88 / 3.85. So 4% to 12% more than the probe grids. In a side-by-side run the repair costs 0.01 to 0.07 ms per block and 5% to 17% more trace time per pixel.
+- The narrower blend helps the probe grids too: courtyard 0.0608 to 0.0437, so our lead there falls from 2.6 to 1.5 dB.
+- Looking up in the courtyard gets worse (0.0688 to 0.0701; probe grids 0.0624 to 0.0663). Seams are unchanged (0.0099 against 0.0120 inside a grid).
+- The back view is one of the ten "unseen" views and was used while choosing the repair. Without it: 0.0305 against 0.0355, lower on 7 of 9.
+- Tried and dropped: the same walk for the coarser grids and for the cells' own light (leaks through walls: back view 0.063 to 0.094), leaving black cell faces out of the mean (too bright), thinner voxelisation (floors too bright).
+- Still wrong: indoor light is too warm because some cells count as sunlit in shadow. Exact sun visibility for the cells removes the tint but darkens walls to about 0.8 of the reference, so two errors partly cancel.

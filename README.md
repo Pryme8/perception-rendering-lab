@@ -448,9 +448,9 @@ One run each on one machine unless the notes say otherwise; details and settings
 - **The light grid beside a game engine** (`native/godot_baseline/`, orchestrator): the same Sponza scene in Godot 4.8 on the same GPU. Godot's two real-time bounced-light methods add 0.31 to 0.46 ms a frame (SDFGI) and 0.06 to 0.38 ms (VoxelGI); our grid adds 0.20 ms in the browser and 0.13 ms natively, and whole frames are level (0.79 against 0.61 to 0.92 ms at 1280 by 800). No speed advantage. VoxelGI needs a 1.4 s re-bake when fixed geometry changes; the grid updates in under 0.02 ms. Accuracy is not compared.
 - **Light grid over a kilometre** ([`resonant/clipmap-world.html`](resonant/clipmap-world.html), second agent,
   audited): four nested grids around the camera (cells from 12.5 cm to 8 m, 12 MB in all) give bounced light
-  over a 1 km world of analytic shapes at 2.2 to 2.4 ms a frame at 1280 by 800 and 4.1 to 4.5 ms at 1080p. Over
-  twelve views the error against a path-traced reference is 0.034, where no bounced light scores 0.23 and four
-  nested probe grids score 0.041 at 3% to 10% less time a frame. Light is traced once per 4 by 4 pixels, blended over
+  over a 1 km world of analytic shapes at 2.3 to 2.4 ms a frame at 1280 by 800 and 4.3 to 4.5 ms at 1080p. Over
+  twelve views the error against a path-traced reference is 0.033, where no bounced light scores 0.23 and four
+  nested probe grids score 0.039 at 4% to 11% less time a frame. Light is traced once per 4 by 4 pixels, blended over
   frames and spread along edges. Nested camera-centred grids and reduced-resolution tracing are established ideas.
 - **Tesla valve, water and smoke without a grid** ([`flow/index.html`](flow/index.html), [write-up](flow/CONCEPT.md)): the
   same channel shown twice with the same flow in opposite directions, as dyed water or smoke in air. The fluid is
