@@ -1289,6 +1289,204 @@ void csDxrGiSweep(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     }
 }
 
+// ---- Test 1: Fixed-Building Monolithic FAST_TRACE BLAS + Analytic Per-Hit Openings (0.000 ms BLAS rebuild!)
+// Uses sponzaAllNonOpaqueBlas (same frozen building BLAS as Test 2 dxr_fixed_bldg_*) and tests nOpenings spheres
+// inside the RayQuery candidate loop for BOTH primary GI rays AND direct-sun shadow rays.
+// Geometry 0 is guaranteed opaque (227,327 tris, no alpha mask), so after passing the breach test it commits directly
+// without fetching gChunkGeomBases / gTris; Geometry 1 (34,940 alpha-masked tris) evaluates evalTriAlphaPass.
+bool traceDxrFixedOpeningsShadow(float3 ro, float3 rd, float tMax, uint nOpenings) {
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    RayDesc r;
+    r.Origin = ro;
+    r.Direction = rd;
+    r.TMin = 0.015f;
+    r.TMax = tMax;
+    q.TraceRayInline(gTlas, RAY_FLAG_NONE, 0xFF, r);
+    while (q.Proceed()) {
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+            if (nOpenings > 0u) {
+                float3 hp = ro + rd * q.CandidateTriangleRayT();
+                if (isInAnyBreach(hp, nOpenings)) continue;
+            }
+            if (q.CandidateGeometryIndex() == 0u) {
+                q.CommitNonOpaqueTriangleHit();
+                return true;
+            }
+            uint triIdx = lookupTriIndex(q.CandidateInstanceID(), 1u, q.CandidatePrimitiveIndex());
+            if (evalTriAlphaPass(triIdx, q.CandidateTriangleBarycentrics())) {
+                q.CommitNonOpaqueTriangleHit();
+                return true;
+            }
+        }
+    }
+    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+
+float3 traceDxrFixedOpeningsRay(float3 kp, float3 kn, float3 rd, uint nOpenings) {
+    RayQuery<RAY_FLAG_NONE> q;
+    RayDesc ray;
+    ray.Origin = kp + kn * 0.04f;
+    ray.Direction = rd;
+    ray.TMin = 0.015f;
+    ray.TMax = 45.0f;
+    q.TraceRayInline(gTlas, RAY_FLAG_NONE, 0xFF, ray);
+    while (q.Proceed()) {
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+            if (nOpenings > 0u) {
+                float3 chp = ray.Origin + rd * q.CandidateTriangleRayT();
+                if (isInAnyBreach(chp, nOpenings)) continue;
+            }
+            if (q.CandidateGeometryIndex() == 0u) {
+                q.CommitNonOpaqueTriangleHit();
+            } else {
+                uint cTri = lookupTriIndex(q.CandidateInstanceID(), 1u, q.CandidatePrimitiveIndex());
+                if (evalTriAlphaPass(cTri, q.CandidateTriangleBarycentrics())) {
+                    q.CommitNonOpaqueTriangleHit();
+                }
+            }
+        }
+    }
+
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+        return evalSky(rd) * shFwd_skyB.w;
+    }
+    uint triIdx = lookupTriIndex(q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex());
+    float2 bary = q.CommittedTriangleBarycentrics();
+    float tHit = q.CommittedRayT();
+    TriData tr = gTris[triIdx];
+    float3 hn = tr.nor;
+    bool isDs = (tr.flags & 1u) != 0u;
+    if (dot(hn, rd) > 0.0f) {
+        if (!isDs) return 0.0f;
+        hn = -hn;
+    }
+    float3 hp = ray.Origin + rd * tHit;
+    float3 alb = evalTriAlbedo(triIdx, bary);
+
+    float ndl = max(dot(hn, sunDir_int.xyz), 0.0f);
+    float3 dirIrr = 0.0f;
+    if (ndl > 0.0f) {
+        if (!traceDxrFixedOpeningsShadow(hp + hn * 0.04f, sunDir_int.xyz, 45.0f, nOpenings)) {
+            dirIrr = sunCol_bias.rgb * (sunDir_int.w * ndl);
+        }
+    }
+    float3 prevInd = (passCfg.y != 0u) ? sampleProbeGrid(hp, hn) : 0.0f;
+    return alb * dirIrr + min(alb, 0.94f) * prevInd;
+}
+
+[numthreads(32, 1, 1)]
+void csDxrFixedOpenings8(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint sub = lid.x >> 3u;
+    uint r = lid.x & 7u;
+    uint i = wid.x * 4u + sub;
+    bool alive = i < counts.x;
+    uint nOpenings = uint(misc0.x + 0.5f);
+    float3 contrib = 0.0f;
+    float3 sp = 0.0f;
+    if (alive) {
+        EvalSurfel s = gEvalSurfels[i];
+        sp = s.p_r.xyz;
+        // Trace ALL eval surfels (equal ray count vs bit_surfel_u32 across k=0..60); breached surfels marked w=-1 on writeout
+        float3 dir = genGiRayDir(i, r, 8u, passCfg.x, s.n_ds.xyz);
+        contrib = traceDxrFixedOpeningsRay(s.p_r.xyz, s.n_ds.xyz, dir, nOpenings);
+    }
+    float3 sum8 = waveReduce8(contrib, lid.x);
+    if (r == 0u && alive) {
+        if (nOpenings > 0u && isInAnyBreach(sp, nOpenings)) {
+            gGiIrradOut[i] = float4(0.0f, 0.0f, 0.0f, -1.0f);
+        } else {
+            float3 sampleIrr = sum8 * (1.0f / 8.0f);
+            float4 prev = gGiIrradOut[i];
+            float alpha = (prev.w < 0.5f || fineInv_alpha.w >= 0.99f) ? 1.0f : fineInv_alpha.w;
+            gGiIrradOut[i] = float4(lerp(prev.rgb, sampleIrr, alpha), 1.0f);
+        }
+    }
+}
+
+[numthreads(32, 1, 1)]
+void csDxrFixedOpenings32(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint i = wid.x;
+    uint r = lid.x;
+    bool alive = i < counts.x;
+    uint nOpenings = uint(misc0.x + 0.5f);
+    float3 contrib = 0.0f;
+    float3 sp = 0.0f;
+    if (alive) {
+        EvalSurfel s = gEvalSurfels[i];
+        sp = s.p_r.xyz;
+        float3 dir = genGiRayDir(i, r, 32u, passCfg.x, s.n_ds.xyz);
+        contrib = traceDxrFixedOpeningsRay(s.p_r.xyz, s.n_ds.xyz, dir, nOpenings);
+    }
+    float3 sum32 = WaveActiveSum(contrib);
+    if (r == 0u && alive) {
+        if (nOpenings > 0u && isInAnyBreach(sp, nOpenings)) {
+            gGiIrradOut[i] = float4(0.0f, 0.0f, 0.0f, -1.0f);
+        } else {
+            float3 sampleIrr = sum32 * (1.0f / 32.0f);
+            float4 prev = gGiIrradOut[i];
+            float alpha = (prev.w < 0.5f || fineInv_alpha.w >= 0.99f) ? 1.0f : fineInv_alpha.w;
+            gGiIrradOut[i] = float4(lerp(prev.rgb, sampleIrr, alpha), 1.0f);
+        }
+    }
+}
+
+// 2D-safe ray-budget sweep shader for Fixed-Building + Analytic Per-Hit Openings (58k..1.87M rays/dispatch)
+[numthreads(32, 1, 1)]
+void csDxrFixedOpeningsSweep(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint grp = wid.y * 65535u + wid.x;
+    uint rps = max(passCfg.z, 8u);
+    uint nOpenings = uint(misc0.x + 0.5f);
+    if (rps == 8u) {
+        uint sub = lid.x >> 3u;
+        uint r = lid.x & 7u;
+        uint i = grp * 4u + sub;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gEvalSurfels[i];
+            float3 dir = genGiRayDir(i, r, 8u, passCfg.x, s.n_ds.xyz);
+            contrib = traceDxrFixedOpeningsRay(s.p_r.xyz, s.n_ds.xyz, dir, nOpenings);
+        }
+        float3 sum8 = waveReduce8(contrib, lid.x);
+        if (r == 0u && alive) {
+            gGiIrradOut[i] = float4(sum8 * (1.0f / 8.0f), 1.0f);
+        }
+    } else if (rps == 16u) {
+        uint sub = lid.x >> 4u;
+        uint r = lid.x & 15u;
+        uint i = grp * 2u + sub;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gEvalSurfels[i];
+            float3 dir = genGiRayDir(i, r, 16u, passCfg.x, s.n_ds.xyz);
+            contrib = traceDxrFixedOpeningsRay(s.p_r.xyz, s.n_ds.xyz, dir, nOpenings);
+        }
+        float3 sum16 = waveReduce16(contrib, lid.x);
+        if (r == 0u && alive) {
+            gGiIrradOut[i] = float4(sum16 * (1.0f / 16.0f), 1.0f);
+        }
+    } else {
+        uint chunksPerSurfel = rps >> 5u;
+        uint i = grp / chunksPerSurfel;
+        uint ch = grp - i * chunksPerSurfel;
+        uint r = ch * 32u + lid.x;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gEvalSurfels[i];
+            float3 dir = genGiRayDir(i, r, rps, passCfg.x, s.n_ds.xyz);
+            contrib = traceDxrFixedOpeningsRay(s.p_r.xyz, s.n_ds.xyz, dir, nOpenings);
+        }
+        float3 sum32 = WaveActiveSum(contrib);
+        if (lid.x == 0u && alive) {
+            float3 mean32 = sum32 * (1.0f / 32.0f);
+            gPtAccum[grp] = float4(mean32, 1.0f);
+            if (ch == 0u) gGiIrradOut[i] = float4(mean32, 1.0f);
+        }
+    }
+}
+
 // ---- Test 2 Method 1: Full DXR 2-Bounce Dynamic GI (Full triangle texture shading + DXR shadow at BOTH bounces!)
 float3 traceDxrFull2BounceRay(uint surfelIdx, uint rayIdx, float3 kp, float3 kn, float3 rd, uint nBreaches, bool checkBreach) {
     float3 ro = kp + kn * 0.04f;
@@ -2889,3 +3087,1316 @@ void csMicroTileResolve(uint3 wid : SV_GroupID, uint3 lid2 : SV_GroupThreadID) {
 }
 
 #endif // TEST3
+
+// ============================================================ TEST 1.5: BENT & SHATTERED GEOMETRY (GPU DEFORM + REAL GPU TRIANGLE RE-VOXELIZATION)
+#ifdef TEST15_VOX
+
+StructuredBuffer<float>    gT15SrcPos           : register(t0);
+StructuredBuffer<TriData>  gT15SrcTris          : register(t1);
+Texture2DArray<float4>     gT15Atlas            : register(t2);
+StructuredBuffer<uint>     gT15TriIds           : register(t3);
+StructuredBuffer<float>    gT15DefPosSRV        : register(t4);
+StructuredBuffer<TriData>  gT15DefTrisSRV       : register(t5);
+StructuredBuffer<uint64_t> gT15BitStatic64      : register(t6);
+StructuredBuffer<uint>     gT15BrickBase        : register(t7);
+StructuredBuffer<uint>     gT15OccCellRange     : register(t8);
+StructuredBuffer<uint>     gT15BitSurfCell      : register(t9);
+StructuredBuffer<uint64_t> gT15BrickChunkMask64 : register(t10);
+
+RWStructuredBuffer<float>    gT15DefPosUAV      : register(u0);
+RWStructuredBuffer<TriData>  gT15DefTrisUAV     : register(u1);
+RWStructuredBuffer<uint64_t> gT15BitLive64UAV   : register(u2);
+RWStructuredBuffer<uint>     gT15BitCoarse32UAV : register(u3);
+RWStructuredBuffer<uint>     gT15DefFine32UAV   : register(u4);
+RWStructuredBuffer<uint>     gT15DefCoarse32UAV : register(u5);
+RWStructuredBuffer<uint64_t> gT15DefVoxGeomUAV     : register(u6);
+RWStructuredBuffer<uint>     gT15ActiveBricksUAV   : register(u7);
+RWStructuredBuffer<uint>     gT15ActiveCountUAV    : register(u8);
+RWStructuredBuffer<uint>     gT15DefVoxFaceMaskUAV : register(u9);
+RWStructuredBuffer<uint2>    gT15LargeTilesUAV     : register(u10);
+
+uint bitRankU64Vox(uint64_t m, uint bit) {
+    uint mLo = uint(m);
+    if (bit < 32u) return countbits(mLo & ((1u << bit) - 1u));
+    return countbits(mLo) + countbits(uint(m >> 32) & ((1u << (bit - 32u)) - 1u));
+}
+
+float3 evalBendDisp(float3 p) {
+    return float3(
+        0.55f * sin(p.y * 0.85f + 0.7f),
+        0.25f * cos(p.x * 0.55f + 0.4f),
+        0.55f * sin(p.x * 0.45f - p.z * 0.50f + 0.9f)
+    );
+}
+
+float3 rotateAroundAxis(float3 v, float3 k, float angle) {
+    float c = cos(angle);
+    float s = sin(angle);
+    return v * c + cross(k, v) * s + k * (dot(k, v) * (1.0f - c));
+}
+
+// Mode A: Continuous non-rigid wave deformation of the k touched chunks' triangles + normal recompute
+[numthreads(64, 1, 1)]
+void csDeformChunkTris(uint3 id : SV_DispatchThreadID) {
+    uint tid = id.x;
+    if (tid >= counts.z) return;
+    uint triIdx = gT15TriIds[tid];
+    uint po = triIdx * 9u;
+
+    float3 p0 = float3(gT15SrcPos[po + 0u], gT15SrcPos[po + 1u], gT15SrcPos[po + 2u]);
+    float3 p1 = float3(gT15SrcPos[po + 3u], gT15SrcPos[po + 4u], gT15SrcPos[po + 5u]);
+    float3 p2 = float3(gT15SrcPos[po + 6u], gT15SrcPos[po + 7u], gT15SrcPos[po + 8u]);
+
+    float3 q0 = p0 + evalBendDisp(p0);
+    float3 q1 = p1 + evalBendDisp(p1);
+    float3 q2 = p2 + evalBendDisp(p2);
+
+    gT15DefPosUAV[po + 0u] = q0.x; gT15DefPosUAV[po + 1u] = q0.y; gT15DefPosUAV[po + 2u] = q0.z;
+    gT15DefPosUAV[po + 3u] = q1.x; gT15DefPosUAV[po + 4u] = q1.y; gT15DefPosUAV[po + 5u] = q1.z;
+    gT15DefPosUAV[po + 6u] = q2.x; gT15DefPosUAV[po + 7u] = q2.y; gT15DefPosUAV[po + 8u] = q2.z;
+
+    TriData tr = gT15SrcTris[triIdx];
+    float3 gn = cross(q1 - q0, q2 - q0);
+    float gl = length(gn);
+    tr.nor = (gl > 1e-8f) ? (gn / gl) : tr.nor;
+    gT15DefTrisUAV[triIdx] = tr;
+}
+
+// Mode B: Exploding/tumbling 4-triangle shards (0.6-1.4 rad rotation + 0.6-1.4 m outward+swirl displacement)
+[numthreads(64, 1, 1)]
+void csShatterChunkTris(uint3 id : SV_DispatchThreadID) {
+    uint tid = id.x;
+    if (tid >= counts.z) return;
+    uint triIdx = gT15TriIds[tid];
+    uint po = triIdx * 9u;
+
+    float3 p0 = float3(gT15SrcPos[po + 0u], gT15SrcPos[po + 1u], gT15SrcPos[po + 2u]);
+    float3 p1 = float3(gT15SrcPos[po + 3u], gT15SrcPos[po + 4u], gT15SrcPos[po + 5u]);
+    float3 p2 = float3(gT15SrcPos[po + 6u], gT15SrcPos[po + 7u], gT15SrcPos[po + 8u]);
+    float3 triCtr = (p0 + p1 + p2) * (1.0f / 3.0f);
+
+    // Group contiguous 4-tri strips into coherent tumbling shards; fall back to self if seam is > 1.2 m away
+    uint baseTri = triIdx & ~3u;
+    uint bpo = baseTri * 9u;
+    float3 bp0 = float3(gT15SrcPos[bpo + 0u], gT15SrcPos[bpo + 1u], gT15SrcPos[bpo + 2u]);
+    float3 bp1 = float3(gT15SrcPos[bpo + 3u], gT15SrcPos[bpo + 4u], gT15SrcPos[bpo + 5u]);
+    float3 bp2 = float3(gT15SrcPos[bpo + 6u], gT15SrcPos[bpo + 7u], gT15SrcPos[bpo + 8u]);
+    float3 baseCtr = (bp0 + bp1 + bp2) * (1.0f / 3.0f);
+    bool useBase = (dot(triCtr - baseCtr, triCtr - baseCtr) <= 1.44f);
+    float3 pivot = useBase ? baseCtr : triCtr;
+    uint shardId = useBase ? baseTri : triIdx;
+
+    TriData baseTr = gT15SrcTris[shardId];
+    float hA = hashU32(shardId * 2654435761u + 17u);
+    float hB = hashU32(shardId * 1597334677u + 53u);
+    float hC = hashU32(shardId * 2246822519u + 97u);
+    float hD = hashU32(shardId * 3266489917u + 131u);
+    float hE = hashU32(shardId * 668265263u  + 193u);
+
+    float angle = 0.6f + 0.8f * hA; // [0.6, 1.4] rad
+    float3 axis = normalize(float3(hB * 2.0f - 1.0f, hC * 2.0f - 1.0f, hD * 2.0f - 1.0f) + float3(0.013f, 0.029f, 0.017f));
+
+    float dispMag = 0.6f + 0.8f * hE; // [0.6, 1.4] m
+    float3 swirl = normalize(float3(-pivot.z * 0.25f + (hB - 0.5f) * 2.0f, (hC - 0.35f) * 1.6f, pivot.x * 0.25f + (hD - 0.5f) * 2.0f) + float3(0.02f, 0.03f, 0.01f));
+    float3 dispDir = normalize(baseTr.nor + 0.70f * swirl);
+    float3 disp = dispDir * dispMag;
+
+    // Reflect displacement inward if an outer-shell shard would leave the grid domain [gMin, gMax],
+    // keeping 100% of shattered geometry inside the room volume for both DXR and Bit-Surfel fairly
+    float3 gMin = gridMin_giStr.xyz;
+    float3 gMax = gMin + float3(128.0f, 64.0f, 96.0f) / fineInv_alpha.xyz;
+    float3 targetCtr = pivot + disp;
+    if (targetCtr.x < gMin.x + 0.30f || targetCtr.x > gMax.x - 0.30f) disp.x = -disp.x;
+    if (targetCtr.y < gMin.y + 0.30f || targetCtr.y > gMax.y - 0.30f) disp.y = -disp.y;
+    if (targetCtr.z < gMin.z + 0.30f || targetCtr.z > gMax.z - 0.30f) disp.z = -disp.z;
+
+    float3 q0 = pivot + rotateAroundAxis(p0 - pivot, axis, angle) + disp;
+    float3 q1 = pivot + rotateAroundAxis(p1 - pivot, axis, angle) + disp;
+    float3 q2 = pivot + rotateAroundAxis(p2 - pivot, axis, angle) + disp;
+
+    gT15DefPosUAV[po + 0u] = q0.x; gT15DefPosUAV[po + 1u] = q0.y; gT15DefPosUAV[po + 2u] = q0.z;
+    gT15DefPosUAV[po + 3u] = q1.x; gT15DefPosUAV[po + 4u] = q1.y; gT15DefPosUAV[po + 5u] = q1.z;
+    gT15DefPosUAV[po + 6u] = q2.x; gT15DefPosUAV[po + 7u] = q2.y; gT15DefPosUAV[po + 8u] = q2.z;
+
+    TriData tr = gT15SrcTris[triIdx];
+    float3 gn = cross(q1 - q0, q2 - q0);
+    float gl = length(gn);
+    tr.nor = (gl > 1e-8f) ? (gn / gl) : tr.nor;
+    gT15DefTrisUAV[triIdx] = tr;
+}
+
+// Step 1 of GPU Bit-Surfel Re-Voxelization: clear dirty dynamic voxels (6-face) + mask out touched chunks from static live bitfield
+[numthreads(32, 1, 1)]
+void csBitVoxClear(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint bId = wid.x * 32u + lid.x;
+    if (bId == 0u) {
+        gT15ActiveCountUAV[0] = 0u; // active dynamic bricks
+        gT15ActiveCountUAV[1] = 0u; // large-triangle 64-cell tiles
+    }
+    if (bId >= 12288u) return;
+
+    uint cz = bId / 512u;
+    uint rem = bId - cz * 512u;
+    uint cy = rem / 32u;
+    uint cx = rem - cy * 32u;
+
+    // 1. Clear previously occupied dynamic voxels & their occupied face slots (exact dirty-brick clear)
+    uint lo = gT15DefFine32UAV[bId * 2u];
+    uint hi = gT15DefFine32UAV[bId * 2u + 1u];
+    if ((lo | hi) != 0u) {
+        gT15DefFine32UAV[bId * 2u] = 0u;
+        gT15DefFine32UAV[bId * 2u + 1u] = 0u;
+        uint bx = cx << 2u, by = cy << 2u, bz = cz << 2u;
+        uint m = lo;
+        while (m != 0u) {
+            uint bit = firstbitlow(m);
+            m &= (m - 1u);
+            uint fx = bx | (bit & 3u);
+            uint fy = by | ((bit >> 2u) & 3u);
+            uint fz = bz | ((bit >> 4u) & 3u);
+            uint fCid = (fz * 64u + fy) * 128u + fx;
+            uint fm = gT15DefVoxFaceMaskUAV[fCid];
+            if (fm != 0u) {
+                gT15DefVoxFaceMaskUAV[fCid] = 0u;
+                while (fm != 0u) {
+                    uint face = firstbitlow(fm);
+                    fm &= (fm - 1u);
+                    gT15DefVoxGeomUAV[fCid * 6u + face] = 0ull;
+                }
+            }
+        }
+        m = hi;
+        while (m != 0u) {
+            uint bit = 32u + firstbitlow(m);
+            m &= (m - 1u);
+            uint fx = bx | (bit & 3u);
+            uint fy = by | ((bit >> 2u) & 3u);
+            uint fz = bz | ((bit >> 4u) & 3u);
+            uint fCid = (fz * 64u + fy) * 128u + fx;
+            uint fm = gT15DefVoxFaceMaskUAV[fCid];
+            if (fm != 0u) {
+                gT15DefVoxFaceMaskUAV[fCid] = 0u;
+                while (fm != 0u) {
+                    uint face = firstbitlow(fm);
+                    fm &= (fm - 1u);
+                    gT15DefVoxGeomUAV[fCid * 6u + face] = 0ull;
+                }
+            }
+        }
+    }
+
+    // 2. Mask out touched chunks from static live bitfield (preserving untouched neighbor chunks sharing a boundary brick!)
+    uint64_t touchedMask = uint64_t(dims.z) | (uint64_t(dims.w) << 32);
+    uint64_t staticMask = gT15BitStatic64[bId];
+    uint64_t liveMask = staticMask;
+    if (staticMask != 0ull) {
+        uint64_t brickChunks = gT15BrickChunkMask64[bId];
+        if ((brickChunks & touchedMask) != 0ull) {
+            if ((brickChunks & (~touchedMask)) == 0ull) {
+                liveMask = 0ull;
+            } else {
+                uint bBase = gT15BrickBase[bId];
+                uint64_t remBits = staticMask;
+                while (remBits != 0ull) {
+                    uint lo32 = uint(remBits);
+                    uint bit = (lo32 != 0u) ? firstbitlow(lo32) : (32u + firstbitlow(uint(remBits >> 32)));
+                    remBits &= (remBits - 1ull);
+                    uint occIdx = bBase + bitRankU64Vox(staticMask, bit);
+                    uint packed = gT15OccCellRange[occIdx];
+                    uint start = packed >> 4u;
+                    uint cnt = packed & 15u;
+                    bool hasUntouched = false;
+                    for (uint q = start; q < start + cnt; q++) {
+                        uint sChunk = (gT15BitSurfCell[q] >> 26u) & 63u;
+                        if (((touchedMask >> sChunk) & 1ull) == 0ull) {
+                            hasUntouched = true;
+                            break;
+                        }
+                    }
+                    if (!hasUntouched) {
+                        liveMask &= ~(1ull << bit);
+                    }
+                }
+            }
+        }
+    }
+    gT15BitLive64UAV[bId] = liveMask;
+}
+
+void packOct8Gpu(float3 n, out uint qx, out uint qy) {
+    float l1 = abs(n.x) + abs(n.y) + abs(n.z);
+    if (l1 < 1e-8f) l1 = 1.0f;
+    float ox = n.x / l1, oy = n.y / l1;
+    if (n.z < 0.0f) {
+        float t0 = (1.0f - abs(oy)) * ((ox >= 0.0f) ? 1.0f : -1.0f);
+        float t1 = (1.0f - abs(ox)) * ((oy >= 0.0f) ? 1.0f : -1.0f);
+        ox = t0; oy = t1;
+    }
+    qx = clamp(uint(floor((ox * 0.5f + 0.5f) * 255.0f + 0.5f)), 0u, 255u);
+    qy = clamp(uint(floor((oy * 0.5f + 0.5f) * 255.0f + 0.5f)), 0u, 255u);
+}
+
+void clampBaryGpu(float u, float v, out float cu, out float cv) {
+    if (u >= 0.0f && v >= 0.0f && u + v <= 1.0f) { cu = u; cv = v; return; }
+    cu = max(0.0f, u);
+    cv = max(0.0f, v);
+    if (cu + cv > 1.0f) {
+        float s = (cu + cv - 1.0f) * 0.5f;
+        cu = saturate(cu - s);
+        cv = saturate(1.0f - cu);
+    }
+}
+
+uint dominantFaceIdx(float3 n) {
+    float ax = abs(n.x), ay = abs(n.y), az = abs(n.z);
+    if (ax >= ay && ax >= az) return (n.x >= 0.0f) ? 0u : 1u;
+    if (ay >= az)             return (n.y >= 0.0f) ? 2u : 3u;
+    return (n.z >= 0.0f) ? 4u : 5u;
+}
+
+void writeDefFaceSlot(uint fCid, uint face, uint lx4, uint ly4, uint lz4, float3 n, uint dsBit, uint radIdx, uint w1) {
+    uint qx, qy;
+    packOct8Gpu(n, qx, qy);
+    uint w0 = lx4 | (ly4 << 4u) | (lz4 << 8u) | (qx << 12u) | (qy << 20u) | (dsBit << 28u) | (radIdx << 29u);
+    uint64_t packed = (uint64_t(w0) << 32) | uint64_t(w1);
+    InterlockedMax(gT15DefVoxGeomUAV[fCid * 6u + face], packed);
+}
+
+void emitDefVoxelGpu(int3 fc, float3 p, float u, float v, TriData tr, float3 un, float3 gMin, float3 fInv, float radM) {
+    float w = 1.0f - u - v;
+    float3 tint = unpackRGB9E5(tr.tintPacked);
+    float3 alb = float3(0.72f, 0.72f, 0.72f) * tint;
+    if (tr.texLayer >= 0) {
+        float2 uv = tr.uv0 * w + tr.uv1 * u + tr.uv2 * v;
+        float4 tx = gT15Atlas.SampleLevel(gLinearSmp, float3(uv, float(tr.texLayer)), 0.0f);
+        if (((tr.flags & 2u) != 0u) && tx.a < 0.42f) return;
+        alb = pow(max(tx.rgb, 0.0f), 2.2f) * tint;
+    }
+
+    float3 fracP = saturate((p - gMin) * fInv - float3(fc));
+    uint lx4 = min(15u, uint(floor(fracP.x * 16.0f)));
+    uint ly4 = min(15u, uint(floor(fracP.y * 16.0f)));
+    uint lz4 = min(15u, uint(floor(fracP.z * 16.0f)));
+    uint dsBit = (tr.flags & 1u);
+    uint radIdx = clamp(uint(floor((clamp(radM, 0.06f, 0.18f) - 0.06f) * 50.0f + 0.5f)), 0u, 6u);
+    uint w1 = packRGB9E5(alb);
+
+    uint bId = uint(((fc.z >> 2) * 16 + (fc.y >> 2)) * 32 + (fc.x >> 2));
+    uint bit = uint(((fc.z & 3) << 4) | ((fc.y & 3) << 2) | (fc.x & 3));
+    InterlockedOr(gT15DefFine32UAV[bId * 2u + (bit >> 5u)], 1u << (bit & 31u));
+
+    uint fCid = uint((fc.z * 64 + fc.y) * 128 + fc.x);
+    uint face = dominantFaceIdx(un);
+    uint faceBits = (1u << face);
+    writeDefFaceSlot(fCid, face, lx4, ly4, lz4, un, dsBit, radIdx, w1);
+    if (dsBit != 0u) {
+        uint oppFace = face ^ 1u;
+        faceBits |= (1u << oppFace);
+        writeDefFaceSlot(fCid, oppFace, lx4, ly4, lz4, -un, 1u, radIdx, w1);
+    }
+    InterlockedOr(gT15DefVoxFaceMaskUAV[fCid], faceBits);
+}
+
+void voxTestSingleCell(int3 fc, float3 a, float3 b, float3 c, float3 e1, float3 e2, float3 un,
+                       float dPlane, float planeTol, float d00, float d01, float d11, float invDen,
+                       float3 gMin, float3 fInv, float3 cellSz, float3 halfCell, float triArea, float cellPlaneArea, TriData tr) {
+    float3 cP = gMin + (float3(fc) + 0.5f) * cellSz;
+    float sd = dot(un, cP) - dPlane;
+    if (abs(sd) > planeTol) return;
+    float3 q = cP - un * sd;
+    float3 v2 = q - a;
+    float d20 = dot(v2, e1), d21 = dot(v2, e2);
+    float uRaw = (d11 * d20 - d01 * d21) * invDen;
+    float vRaw = (d00 * d21 - d01 * d20) * invDen;
+    float u = uRaw, v = vRaw;
+    bool interior = true;
+    float3 p = q;
+    if (u < 0.0f || v < 0.0f || u + v > 1.0f) {
+        interior = false;
+        clampBaryGpu(uRaw, vRaw, u, v);
+        p = a * (1.0f - u - v) + b * u + c * v;
+        if (any(abs(p - cP) > halfCell)) return;
+    }
+    float areaR = sqrt(min(triArea, cellPlaneArea) * (1.0f / 3.14159265f)) * 1.05f;
+    float coverR = (interior && triArea > cellPlaneArea * 0.75f) ? 0.162f : 0.0f;
+    float radM = clamp(max(coverR, areaR + 0.025f), 0.06f, 0.18f);
+    emitDefVoxelGpu(fc, p, u, v, tr, un, gMin, fInv, radM);
+}
+
+// Step 2a of GPU Bit-Surfel Re-Voxelization: Direct fast path for small/medium tris (<= 24 2D cells); queue 64-cell tiles for large tris!
+[numthreads(64, 1, 1)]
+void csBitVoxelizeDeformed(uint3 id : SV_DispatchThreadID) {
+    uint tid = id.x;
+    if (tid >= counts.z) return;
+    uint triIdx = gT15TriIds[tid];
+    uint po = triIdx * 9u;
+
+    float3 a = float3(gT15DefPosSRV[po + 0u], gT15DefPosSRV[po + 1u], gT15DefPosSRV[po + 2u]);
+    float3 b = float3(gT15DefPosSRV[po + 3u], gT15DefPosSRV[po + 4u], gT15DefPosSRV[po + 5u]);
+    float3 c = float3(gT15DefPosSRV[po + 6u], gT15DefPosSRV[po + 7u], gT15DefPosSRV[po + 8u]);
+
+    float3 e1 = b - a;
+    float3 e2 = c - a;
+    float3 cr = cross(e1, e2);
+    float nl = length(cr);
+    if (nl < 1e-8f) return;
+    float triArea = nl * 0.5f;
+    float3 un = cr / nl;
+
+    const int3 fDim = int3(128, 64, 96);
+    float3 gMin = gridMin_giStr.xyz;
+    float3 fInv = fineInv_alpha.xyz;
+    float3 cellSz = 1.0f / fInv;
+    float3 gMax = gMin + float3(fDim) * cellSz;
+
+    float3 tMin = min(a, min(b, c));
+    float3 tMax = max(a, max(b, c));
+    if (any(tMax < gMin) || any(tMin >= gMax)) return;
+
+    int3 i0 = clamp(int3(floor((tMin - gMin) * fInv)), int3(0, 0, 0), fDim - int3(1, 1, 1));
+    int3 i1 = clamp(int3(floor((tMax - gMin) * fInv)), int3(0, 0, 0), fDim - int3(1, 1, 1));
+    TriData tr = gT15DefTrisSRV[triIdx];
+
+    // Fast path 1: triangle fits inside a single fine voxel (~70% of Sponza tris)
+    if (all(i0 == i1)) {
+        float3 ctr = (a + b + c) * (1.0f / 3.0f);
+        if (all(ctr >= gMin) && all(ctr < gMax)) {
+            float halfDiag = 0.5f * length(tMax - tMin);
+            float areaR = sqrt(triArea * (1.0f / 3.14159265f)) * 1.05f;
+            float radM = clamp(max(halfDiag * 1.10f + 0.025f, areaR), 0.06f, 0.18f);
+            emitDefVoxelGpu(i0, ctr, 1.0f / 3.0f, 1.0f / 3.0f, tr, un, gMin, fInv, radM);
+        }
+        return;
+    }
+
+    float3 aun = abs(un);
+    int3 sp = i1 - i0 + int3(1, 1, 1);
+    uint dom = (aun.x >= aun.y && aun.x >= aun.z) ? 0u : ((aun.y >= aun.z) ? 1u : 2u);
+    uint n2D = (dom == 0u) ? uint(sp.y * sp.z) : ((dom == 1u) ? uint(sp.x * sp.z) : uint(sp.x * sp.y));
+
+    // Large triangle offload: split 2D grid into 64-cell tiles for full-GPU parallel csBitVoxelizeLarge (eliminates single-thread serial tail!)
+    if (n2D > 24u) {
+        uint nTiles = (n2D + 63u) >> 6u;
+        uint baseTile = 0u;
+        InterlockedAdd(gT15ActiveCountUAV[1], nTiles, baseTile);
+        for (uint t = 0u; t < nTiles; t++) {
+            uint slot = baseTile + t;
+            if (slot < 131072u) {
+                gT15LargeTilesUAV[slot] = uint2(triIdx, t * 64u);
+            }
+        }
+        return;
+    }
+
+    // Fast path 2: small/medium multi-voxel triangle (<= 24 2D cells) processed directly
+    float3 halfCell = cellSz * 0.54f;
+    float dPlane = dot(un, a);
+    float planeTol = dot(halfCell, aun);
+    float cellPlaneArea = (cellSz.x * cellSz.y + cellSz.y * cellSz.z + cellSz.z * cellSz.x) * (1.0f / 3.0f);
+    float d00 = dot(e1, e1), d01 = dot(e1, e2), d11 = dot(e2, e2);
+    float denom = d00 * d11 - d01 * d01;
+    if (abs(denom) < 1e-12f) return;
+    float invDen = 1.0f / denom;
+
+    if (dom == 0u) {
+        float invNx = 1.0f / un.x;
+        int spanX = max(1, int(ceil(planeTol * abs(invNx) * fInv.x)));
+        for (int iz = i0.z; iz <= i1.z; iz++) {
+            float czP = gMin.z + (float(iz) + 0.5f) * cellSz.z;
+            for (int iy = i0.y; iy <= i1.y; iy++) {
+                float cyP = gMin.y + (float(iy) + 0.5f) * cellSz.y;
+                int ixMid = int(floor(((dPlane - un.y * cyP - un.z * czP) * invNx - gMin.x) * fInv.x));
+                int xLo = max(i0.x, ixMid - spanX), xHi = min(i1.x, ixMid + spanX);
+                for (int ix = xLo; ix <= xHi; ix++)
+                    voxTestSingleCell(int3(ix, iy, iz), a, b, c, e1, e2, un, dPlane, planeTol, d00, d01, d11, invDen, gMin, fInv, cellSz, halfCell, triArea, cellPlaneArea, tr);
+            }
+        }
+    } else if (dom == 1u) {
+        float invNy = 1.0f / un.y;
+        int spanY = max(1, int(ceil(planeTol * abs(invNy) * fInv.y)));
+        for (int iz = i0.z; iz <= i1.z; iz++) {
+            float czP = gMin.z + (float(iz) + 0.5f) * cellSz.z;
+            for (int ix = i0.x; ix <= i1.x; ix++) {
+                float cxP = gMin.x + (float(ix) + 0.5f) * cellSz.x;
+                int iyMid = int(floor(((dPlane - un.x * cxP - un.z * czP) * invNy - gMin.y) * fInv.y));
+                int yLo = max(i0.y, iyMid - spanY), yHi = min(i1.y, iyMid + spanY);
+                for (int iy = yLo; iy <= yHi; iy++)
+                    voxTestSingleCell(int3(ix, iy, iz), a, b, c, e1, e2, un, dPlane, planeTol, d00, d01, d11, invDen, gMin, fInv, cellSz, halfCell, triArea, cellPlaneArea, tr);
+            }
+        }
+    } else {
+        float invNz = 1.0f / un.z;
+        int spanZ = max(1, int(ceil(planeTol * abs(invNz) * fInv.z)));
+        for (int iy = i0.y; iy <= i1.y; iy++) {
+            float cyP = gMin.y + (float(iy) + 0.5f) * cellSz.y;
+            for (int ix = i0.x; ix <= i1.x; ix++) {
+                float cxP = gMin.x + (float(ix) + 0.5f) * cellSz.x;
+                int izMid = int(floor(((dPlane - un.x * cxP - un.y * cyP) * invNz - gMin.z) * fInv.z));
+                int zLo = max(i0.z, izMid - spanZ), zHi = min(i1.z, izMid + spanZ);
+                for (int iz = zLo; iz <= zHi; iz++)
+                    voxTestSingleCell(int3(ix, iy, iz), a, b, c, e1, e2, un, dPlane, planeTol, d00, d01, d11, invDen, gMin, fInv, cellSz, halfCell, triArea, cellPlaneArea, tr);
+            }
+        }
+    }
+}
+
+[numthreads(1, 1, 1)]
+void csBitVoxPrepLarge(uint3 id : SV_DispatchThreadID) {
+    uint nTiles = min(gT15ActiveCountUAV[1], 131072u);
+    gT15ActiveCountUAV[8]  = nTiles;
+    gT15ActiveCountUAV[9]  = 1u;
+    gT15ActiveCountUAV[10] = 1u;
+}
+
+// Step 2b: Parallel tiled voxelization for large triangles (64 threads per tile across all SMs!)
+[numthreads(64, 1, 1)]
+void csBitVoxelizeLarge(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint2 tile = gT15LargeTilesUAV[wid.x];
+    uint triIdx = tile.x;
+    uint cellIdx = tile.y + lid.x;
+    uint po = triIdx * 9u;
+
+    float3 a = float3(gT15DefPosSRV[po + 0u], gT15DefPosSRV[po + 1u], gT15DefPosSRV[po + 2u]);
+    float3 b = float3(gT15DefPosSRV[po + 3u], gT15DefPosSRV[po + 4u], gT15DefPosSRV[po + 5u]);
+    float3 c = float3(gT15DefPosSRV[po + 6u], gT15DefPosSRV[po + 7u], gT15DefPosSRV[po + 8u]);
+
+    float3 e1 = b - a;
+    float3 e2 = c - a;
+    float3 cr = cross(e1, e2);
+    float nl = length(cr);
+    if (nl < 1e-8f) return;
+    float triArea = nl * 0.5f;
+    float3 un = cr / nl;
+
+    const int3 fDim = int3(128, 64, 96);
+    float3 gMin = gridMin_giStr.xyz;
+    float3 fInv = fineInv_alpha.xyz;
+    float3 cellSz = 1.0f / fInv;
+
+    float3 tMin = min(a, min(b, c));
+    float3 tMax = max(a, max(b, c));
+    int3 i0 = clamp(int3(floor((tMin - gMin) * fInv)), int3(0, 0, 0), fDim - int3(1, 1, 1));
+    int3 i1 = clamp(int3(floor((tMax - gMin) * fInv)), int3(0, 0, 0), fDim - int3(1, 1, 1));
+    int3 sp = i1 - i0 + int3(1, 1, 1);
+
+    float3 aun = abs(un);
+    uint dom = (aun.x >= aun.y && aun.x >= aun.z) ? 0u : ((aun.y >= aun.z) ? 1u : 2u);
+    uint n2D = (dom == 0u) ? uint(sp.y * sp.z) : ((dom == 1u) ? uint(sp.x * sp.z) : uint(sp.x * sp.y));
+    if (cellIdx >= n2D) return;
+
+    float3 halfCell = cellSz * 0.54f;
+    float dPlane = dot(un, a);
+    float planeTol = dot(halfCell, aun);
+    float cellPlaneArea = (cellSz.x * cellSz.y + cellSz.y * cellSz.z + cellSz.z * cellSz.x) * (1.0f / 3.0f);
+    float d00 = dot(e1, e1), d01 = dot(e1, e2), d11 = dot(e2, e2);
+    float denom = d00 * d11 - d01 * d01;
+    if (abs(denom) < 1e-12f) return;
+    float invDen = 1.0f / denom;
+    TriData tr = gT15DefTrisSRV[triIdx];
+
+    if (dom == 0u) {
+        int iz = i0.z + int(cellIdx / uint(sp.y));
+        int iy = i0.y + int(cellIdx % uint(sp.y));
+        float czP = gMin.z + (float(iz) + 0.5f) * cellSz.z;
+        float cyP = gMin.y + (float(iy) + 0.5f) * cellSz.y;
+        float invNx = 1.0f / un.x;
+        int spanX = max(1, int(ceil(planeTol * abs(invNx) * fInv.x)));
+        int ixMid = int(floor(((dPlane - un.y * cyP - un.z * czP) * invNx - gMin.x) * fInv.x));
+        int xLo = max(i0.x, ixMid - spanX), xHi = min(i1.x, ixMid + spanX);
+        for (int ix = xLo; ix <= xHi; ix++)
+            voxTestSingleCell(int3(ix, iy, iz), a, b, c, e1, e2, un, dPlane, planeTol, d00, d01, d11, invDen, gMin, fInv, cellSz, halfCell, triArea, cellPlaneArea, tr);
+    } else if (dom == 1u) {
+        int iz = i0.z + int(cellIdx / uint(sp.x));
+        int ix = i0.x + int(cellIdx % uint(sp.x));
+        float czP = gMin.z + (float(iz) + 0.5f) * cellSz.z;
+        float cxP = gMin.x + (float(ix) + 0.5f) * cellSz.x;
+        float invNy = 1.0f / un.y;
+        int spanY = max(1, int(ceil(planeTol * abs(invNy) * fInv.y)));
+        int iyMid = int(floor(((dPlane - un.x * cxP - un.z * czP) * invNy - gMin.y) * fInv.y));
+        int yLo = max(i0.y, iyMid - spanY), yHi = min(i1.y, iyMid + spanY);
+        for (int iy = yLo; iy <= yHi; iy++)
+            voxTestSingleCell(int3(ix, iy, iz), a, b, c, e1, e2, un, dPlane, planeTol, d00, d01, d11, invDen, gMin, fInv, cellSz, halfCell, triArea, cellPlaneArea, tr);
+    } else {
+        int iy = i0.y + int(cellIdx / uint(sp.x));
+        int ix = i0.x + int(cellIdx % uint(sp.x));
+        float cyP = gMin.y + (float(iy) + 0.5f) * cellSz.y;
+        float cxP = gMin.x + (float(ix) + 0.5f) * cellSz.x;
+        float invNz = 1.0f / un.z;
+        int spanZ = max(1, int(ceil(planeTol * abs(invNz) * fInv.z)));
+        int izMid = int(floor(((dPlane - un.x * cxP - un.y * cyP) * invNz - gMin.z) * fInv.z));
+        int zLo = max(i0.z, izMid - spanZ), zHi = min(i1.z, izMid + spanZ);
+        for (int iz = zLo; iz <= zHi; iz++)
+            voxTestSingleCell(int3(ix, iy, iz), a, b, c, e1, e2, un, dPlane, planeTol, d00, d01, d11, invDen, gMin, fInv, cellSz, halfCell, triArea, cellPlaneArea, tr);
+    }
+}
+
+// Step 3 of GPU Bit-Surfel Re-Voxelization: Refresh 2-level coarse masks + compact active dynamic bricks
+[numthreads(32, 1, 1)]
+void csBitVoxFinalize(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint bId = wid.x * 32u + lid.x;
+    uint combBit = 0u;
+    uint dynBit = 0u;
+    bool hasDyn = false;
+
+    if (bId < 12288u) {
+        uint64_t liveMask = gT15BitLive64UAV[bId];
+        uint lo = gT15DefFine32UAV[bId * 2u];
+        uint hi = gT15DefFine32UAV[bId * 2u + 1u];
+        hasDyn = ((lo | hi) != 0u);
+        if (hasDyn || liveMask != 0ull) combBit = 1u << lid.x;
+        if (hasDyn) dynBit = 1u << lid.x;
+    }
+
+    uint combWord = WaveActiveBitOr(combBit);
+    uint dynWord  = WaveActiveBitOr(dynBit);
+    if (lid.x == 0u && wid.x < 384u) {
+        gT15BitCoarse32UAV[wid.x] = combWord;
+        gT15DefCoarse32UAV[wid.x] = dynWord;
+    }
+
+    if (dynWord != 0u) {
+        uint nWave = countbits(dynWord);
+        uint baseSlot = 0u;
+        if (lid.x == 0u) {
+            InterlockedAdd(gT15ActiveCountUAV[0], nWave, baseSlot);
+        }
+        baseSlot = WaveReadLaneFirst(baseSlot);
+        if (hasDyn) {
+            uint localOff = countbits(dynWord & ((1u << lid.x) - 1u));
+            gT15ActiveBricksUAV[baseSlot + localOff] = bId;
+        }
+    }
+}
+
+[numthreads(1, 1, 1)]
+void csBitVoxPrepIndirect(uint3 id : SV_DispatchThreadID) {
+    uint nActive = min(gT15ActiveCountUAV[0], 12288u);
+    gT15ActiveCountUAV[4] = nActive;
+    gT15ActiveCountUAV[5] = 1u;
+    gT15ActiveCountUAV[6] = 1u;
+}
+
+#endif // TEST15_VOX
+
+#ifdef TEST15_TRACE
+
+StructuredBuffer<uint>       gT15R_DefFine32        : register(t0);
+StructuredBuffer<uint>       gT15R_DefCoarse32      : register(t1);
+StructuredBuffer<uint64_t>   gT15R_DefVoxGeom       : register(t2);
+StructuredBuffer<EvalSurfel> gT15R_EvalSurfels      : register(t3);
+StructuredBuffer<uint>       gT15R_DefVoxRadSRV     : register(t4);
+StructuredBuffer<uint>       gT15R_ActiveBricks     : register(t5);
+StructuredBuffer<uint64_t>   gT15R_BitFineLive64    : register(t6);
+StructuredBuffer<uint64_t>   gT15R_BitFineStatic64  : register(t7);
+StructuredBuffer<uint>       gT15R_BitCoarse32      : register(t8);
+StructuredBuffer<uint>       gT15R_BitBrickBase     : register(t9);
+StructuredBuffer<uint>       gT15R_OccCellRange     : register(t10);
+StructuredBuffer<uint2>      gT15R_BitSurfGeom      : register(t11);
+StructuredBuffer<uint>       gT15R_BitSurfCell      : register(t12);
+StructuredBuffer<uint>       gT15R_BitSurfRadSRV    : register(t13);
+StructuredBuffer<uint2>      gT15R_ProbeGridSRV     : register(t14);
+Texture2D<float>             gT15R_ShadowMap        : register(t15);
+StructuredBuffer<uint64_t>   gT15R_BrickChunkMask64 : register(t16);
+StructuredBuffer<uint>       gT15R_DefVoxFaceMask   : register(t17);
+
+RWStructuredBuffer<float4>   gT15R_GiIrradOut       : register(u0);
+RWStructuredBuffer<float4>   gT15R_PtAccum          : register(u1);
+RWStructuredBuffer<uint>     gT15R_BitSurfRadUAV    : register(u2);
+RWStructuredBuffer<uint2>    gT15R_ProbeGridUAV     : register(u3);
+RWStructuredBuffer<uint>     gT15R_DefVoxRadUAV     : register(u4);
+
+uint bitRankU64T15(uint64_t m, uint bit) {
+    uint mLo = uint(m);
+    if (bit < 32u) return countbits(mLo & ((1u << bit) - 1u));
+    return countbits(mLo) + countbits(uint(m >> 32) & ((1u << (bit - 32u)) - 1u));
+}
+
+uint64_t loadDefFine64(uint bId) {
+    return uint64_t(gT15R_DefFine32[bId * 2u]) | (uint64_t(gT15R_DefFine32[bId * 2u + 1u]) << 32);
+}
+
+float3 sampleProbeGridT15(float3 p, float3 n) {
+    const int3 pDim = int3(48, 24, 36);
+    float3 gMin = gridMin_giStr.xyz;
+    float3 pInv = probeInv_discMul.xyz;
+    float3 cellSz = 1.0f / pInv;
+    float cellLenN = length(n * cellSz);
+    float3 pOff = p + n * (0.28f * cellLenN);
+    float3 uvw = clamp((pOff - gMin) * pInv - 0.5f, 0.0f, float3(pDim - int3(1, 1, 1)) - 1e-4f);
+    int3 c0 = int3(floor(uvw));
+    int3 c1 = min(c0 + int3(1, 1, 1), pDim - int3(1, 1, 1));
+    float3 f = uvw - float3(c0);
+    float3 n2 = n * n;
+    uint fx = (n.x >= 0.0f) ? 0u : 1u;
+    uint fy = (n.y >= 0.0f) ? 2u : 3u;
+    uint fz = (n.z >= 0.0f) ? 4u : 5u;
+
+    float3 acc = 0.0f, accFb = 0.0f;
+    float wSum = 0.0f, wFb = 0.0f;
+    [unroll]
+    for (int dz = 0; dz < 2; dz++) {
+        float wz = (dz == 1) ? f.z : (1.0f - f.z);
+        int cz = (dz == 1) ? c1.z : c0.z;
+        [unroll]
+        for (int dy = 0; dy < 2; dy++) {
+            float wy = wz * ((dy == 1) ? f.y : (1.0f - f.y));
+            int cy = (dy == 1) ? c1.y : c0.y;
+            int row = (cz * pDim.y + cy) * pDim.x;
+            [unroll]
+            for (int dx = 0; dx < 2; dx++) {
+                float wTri = wy * ((dx == 1) ? f.x : (1.0f - f.x));
+                int cx = (dx == 1) ? c1.x : c0.x;
+                uint base = uint(row + cx) * 6u;
+                float4 px = unpackHalf4(gT15R_ProbeGridSRV[base + fx]);
+                float4 py = unpackHalf4(gT15R_ProbeGridSRV[base + fy]);
+                float4 pz = unpackHalf4(gT15R_ProbeGridSRV[base + fz]);
+                float valid = max(max(px.w, py.w), pz.w);
+                if (valid > 0.5f) {
+                    float3 prPos = gMin + (float3(cx, cy, cz) + 0.5f) * cellSz;
+                    float3 toPr = prPos - p;
+                    float3 dirPr = toPr / max(length(toPr), 1e-4f);
+                    float wDir = max(0.05f, dot(dirPr, n) * 0.5f + 0.5f);
+                    float wSide = wDir * wDir;
+                    float3 col = px.rgb * n2.x + py.rgb * n2.y + pz.rgb * n2.z;
+                    float w = wTri * wSide;
+                    acc += w * col; wSum += w;
+                    accFb += wTri * col; wFb += wTri;
+                }
+            }
+        }
+    }
+    if (wSum > 1e-5f) return acc / wSum;
+    return accFb / max(wFb, 1e-5f);
+}
+
+float3 genGiRayDirT15(uint surfelIdx, uint rayIdx, uint raysPerSurfel, uint frameIdx, float3 normal) {
+    uint gx, gy;
+    float invGx, invGy;
+    if (raysPerSurfel == 8u) {
+        gx = rayIdx & 3u; gy = rayIdx >> 2u; invGx = 0.25f; invGy = 0.5f;
+    } else if (raysPerSurfel == 16u) {
+        gx = rayIdx & 3u; gy = rayIdx >> 2u; invGx = 0.25f; invGy = 0.25f;
+    } else if (raysPerSurfel == 32u) {
+        gx = rayIdx & 7u; gy = rayIdx >> 3u; invGx = 0.125f; invGy = 0.25f;
+    } else if (raysPerSurfel == 64u) {
+        gx = rayIdx & 7u; gy = rayIdx >> 3u; invGx = 0.125f; invGy = 0.125f;
+    } else if (raysPerSurfel == 128u) {
+        gx = rayIdx & 15u; gy = rayIdx >> 4u; invGx = 0.0625f; invGy = 0.125f;
+    } else {
+        gx = rayIdx & 15u; gy = rayIdx >> 4u; invGx = 0.0625f; invGy = 0.0625f;
+    }
+    float h0 = hashU32(surfelIdx * 1973u + rayIdx * 26699u + 17u);
+    float h1 = hashU32(surfelIdx * 7919u + rayIdx * 104729u + 31u);
+    float j0 = frac(h0 + float(frameIdx) * 0.754877666f);
+    float j1 = frac(h1 + float(frameIdx) * 0.569840291f);
+    float u1 = clamp((float(gy) + j0) * invGy, 0.001f, 0.999f);
+    float phi = 6.2831853f * frac((float(gx) + j1) * invGx + float(frameIdx) * 0.61803399f);
+    return sampleHemi(normal, u1, phi);
+}
+
+float3 waveReduce8T15(float3 v, uint lane) {
+    v += WaveReadLaneAt(v, lane ^ 1u);
+    v += WaveReadLaneAt(v, lane ^ 2u);
+    v += WaveReadLaneAt(v, lane ^ 4u);
+    return v;
+}
+
+float3 waveReduce16T15(float3 v, uint lane) {
+    v += WaveReadLaneAt(v, lane ^ 1u);
+    v += WaveReadLaneAt(v, lane ^ 2u);
+    v += WaveReadLaneAt(v, lane ^ 4u);
+    v += WaveReadLaneAt(v, lane ^ 8u);
+    return v;
+}
+
+// Fast sun-shadow ray against dynamic deformed/shattered 96 KB bitfield ONLY
+bool traceDefBitShadow15(float3 ro, float3 rd, float tMax) {
+    float3 gMin = gridMin_giStr.xyz;
+    float3 fInv = fineInv_alpha.xyz;
+    float3 cellSz = 1.0f / fInv;
+    const int3 fDim = int3(128, 64, 96);
+    const int3 cDim = int3(32, 16, 24);
+    float3 cInv = fInv * 0.25f;
+    float3 cCellSz = cellSz * 4.0f;
+    float3 gMax = gMin + float3(fDim) * cellSz;
+
+    float3 safeRd = float3(
+        abs(rd.x) < 1e-6f ? (rd.x >= 0.0f ? 1e-6f : -1e-6f) : rd.x,
+        abs(rd.y) < 1e-6f ? (rd.y >= 0.0f ? 1e-6f : -1e-6f) : rd.y,
+        abs(rd.z) < 1e-6f ? (rd.z >= 0.0f ? 1e-6f : -1e-6f) : rd.z
+    );
+    float3 invD = 1.0f / safeRd;
+    float3 t0v = (gMin - ro) * invD;
+    float3 t1v = (gMax - ro) * invD;
+    float3 tlo = min(t0v, t1v);
+    float3 thi = max(t0v, t1v);
+    float tEnter = max(max(tlo.x, tlo.y), max(tlo.z, 0.05f));
+    float tExit = min(min(thi.x, thi.y), min(thi.z, tMax));
+    if (tEnter >= tExit) return false;
+
+    int3 stepSign = int3(rd.x >= 0.0f ? 1 : -1, rd.y >= 0.0f ? 1 : -1, rd.z >= 0.0f ? 1 : -1);
+    float3 stepOff = float3(rd.x >= 0.0f ? 1.0f : 0.0f, rd.y >= 0.0f ? 1.0f : 0.0f, rd.z >= 0.0f ? 1.0f : 0.0f);
+    float3 pStart = ro + rd * (tEnter + 1e-4f);
+    int3 cCell = clamp(int3(floor((pStart - gMin) * cInv)), int3(0, 0, 0), cDim - int3(1, 1, 1));
+    float3 cTNext = (gMin + (float3(cCell) + stepOff) * cCellSz - ro) * invD;
+    float3 cTDelta = abs(cCellSz * invD);
+    float3 fTDelta = abs(cellSz * invD);
+    float tCur = tEnter;
+
+    for (int cs = 0; cs < 72; cs++) {
+        float tCellExit = min(min(cTNext.x, min(cTNext.y, cTNext.z)), tExit);
+        uint bId = uint((cCell.z * 16 + cCell.y) * 32 + cCell.x);
+        uint cWord = gT15R_DefCoarse32[bId >> 5u];
+        if (((cWord >> (bId & 31u)) & 1u) != 0u) {
+            uint64_t dynMask = loadDefFine64(bId);
+            if (dynMask != 0ull) {
+                int3 fBase = cCell * 4;
+                float3 pF = ro + rd * (tCur + 1e-4f);
+                int3 lCell = clamp(int3(floor((pF - gMin) * fInv)) - fBase, int3(0, 0, 0), int3(3, 3, 3));
+                float3 fTNext = (gMin + (float3(fBase + lCell) + stepOff) * cellSz - ro) * invD;
+                for (int fs = 0; fs < 11; fs++) {
+                    uint bit = uint((lCell.z << 4) | (lCell.y << 2) | lCell.x);
+                    if (((dynMask >> bit) & 1ull) != 0ull) {
+                        int3 fc = fBase + lCell;
+                        uint fCid = uint((fc.z * 64 + fc.y) * 128 + fc.x);
+                        uint fm = gT15R_DefVoxFaceMask[fCid];
+                        float3 voxelMin = gMin + float3(fc) * cellSz;
+                        while (fm != 0u) {
+                            uint face = firstbitlow(fm);
+                            fm &= (fm - 1u);
+                            uint64_t pk = gT15R_DefVoxGeom[fCid * 6u + face];
+                            if (pk == 0ull) continue;
+                            UnpackedBitSurf us = unpackBitSurf(uint2(uint(pk >> 32), uint(pk)));
+                            float dn = dot(rd, us.nor);
+                            if (abs(dn) < 1e-4f) continue;
+                            float3 sp = voxelMin + us.localFrac * cellSz;
+                            float t = dot(sp - ro, us.nor) / dn;
+                            if (t <= 0.10f || t >= tExit) continue;
+                            float3 hp = ro + rd * t;
+                            if (any(hp < voxelMin - 0.015f) || any(hp > voxelMin + cellSz + 0.015f)) continue;
+                            float3 dv = hp - sp;
+                            if (dot(dv, dv) <= us.rad * us.rad) return true;
+                        }
+                    }
+                    float tFNext = min(fTNext.x, min(fTNext.y, fTNext.z));
+                    if (tFNext >= tCellExit) break;
+                    if (fTNext.x <= fTNext.y && fTNext.x <= fTNext.z) { lCell.x += stepSign.x; fTNext.x += fTDelta.x; }
+                    else if (fTNext.y <= fTNext.z)                    { lCell.y += stepSign.y; fTNext.y += fTDelta.y; }
+                    else                                              { lCell.z += stepSign.z; fTNext.z += fTDelta.z; }
+                    if (any(lCell < int3(0, 0, 0)) || any(lCell > int3(3, 3, 3))) break;
+                }
+            }
+        }
+        if (tCellExit >= tExit) break;
+        tCur = tCellExit;
+        if (cTNext.x <= cTNext.y && cTNext.x <= cTNext.z) { cCell.x += stepSign.x; cTNext.x += cTDelta.x; }
+        else if (cTNext.y <= cTNext.z)                    { cCell.y += stepSign.y; cTNext.y += cTDelta.y; }
+        else                                              { cCell.z += stepSign.z; cTNext.z += cTDelta.z; }
+        if (any(cCell < int3(0, 0, 0)) || any(cCell >= cDim)) break;
+    }
+    return false;
+}
+
+// Sun-shadow ray against COMBINED live static + dynamic deformed/shattered 96 KB bitfields
+bool traceCombinedBitShadow15(float3 ro, float3 rd, float tMax, uint64_t touchedMask) {
+    float3 gMin = gridMin_giStr.xyz;
+    float3 fInv = fineInv_alpha.xyz;
+    float3 cellSz = 1.0f / fInv;
+    const int3 fDim = int3(128, 64, 96);
+    const int3 cDim = int3(32, 16, 24);
+    float3 cInv = fInv * 0.25f;
+    float3 cCellSz = cellSz * 4.0f;
+    float3 gMax = gMin + float3(fDim) * cellSz;
+
+    float3 safeRd = float3(
+        abs(rd.x) < 1e-6f ? (rd.x >= 0.0f ? 1e-6f : -1e-6f) : rd.x,
+        abs(rd.y) < 1e-6f ? (rd.y >= 0.0f ? 1e-6f : -1e-6f) : rd.y,
+        abs(rd.z) < 1e-6f ? (rd.z >= 0.0f ? 1e-6f : -1e-6f) : rd.z
+    );
+    float3 invD = 1.0f / safeRd;
+    float3 t0v = (gMin - ro) * invD;
+    float3 t1v = (gMax - ro) * invD;
+    float3 tlo = min(t0v, t1v);
+    float3 thi = max(t0v, t1v);
+    float tEnter = max(max(tlo.x, tlo.y), max(tlo.z, 0.05f));
+    float tExit = min(min(thi.x, thi.y), min(thi.z, tMax));
+    if (tEnter >= tExit) return false;
+
+    int3 stepSign = int3(rd.x >= 0.0f ? 1 : -1, rd.y >= 0.0f ? 1 : -1, rd.z >= 0.0f ? 1 : -1);
+    float3 stepOff = float3(rd.x >= 0.0f ? 1.0f : 0.0f, rd.y >= 0.0f ? 1.0f : 0.0f, rd.z >= 0.0f ? 1.0f : 0.0f);
+    float3 pStart = ro + rd * (tEnter + 1e-4f);
+    int3 cCell = clamp(int3(floor((pStart - gMin) * cInv)), int3(0, 0, 0), cDim - int3(1, 1, 1));
+    float3 cTNext = (gMin + (float3(cCell) + stepOff) * cCellSz - ro) * invD;
+    float3 cTDelta = abs(cCellSz * invD);
+    float3 fTDelta = abs(cellSz * invD);
+    float tCur = tEnter;
+
+    for (int cs = 0; cs < 72; cs++) {
+        float tCellExit = min(min(cTNext.x, min(cTNext.y, cTNext.z)), tExit);
+        uint bId = uint((cCell.z * 16 + cCell.y) * 32 + cCell.x);
+        uint cWord = gT15R_BitCoarse32[bId >> 5u];
+        if (((cWord >> (bId & 31u)) & 1u) != 0u) {
+            uint64_t liveMask = gT15R_BitFineLive64[bId];
+            uint64_t dynMask = loadDefFine64(bId);
+            uint64_t combMask = liveMask | dynMask;
+            if (combMask != 0ull) {
+                uint64_t staticMask = (liveMask != 0ull) ? gT15R_BitFineStatic64[bId] : 0ull;
+                uint bBase = (liveMask != 0ull) ? gT15R_BitBrickBase[bId] : 0u;
+                int3 fBase = cCell * 4;
+                float3 pF = ro + rd * (tCur + 1e-4f);
+                int3 lCell = clamp(int3(floor((pF - gMin) * fInv)) - fBase, int3(0, 0, 0), int3(3, 3, 3));
+                float3 fTNext = (gMin + (float3(fBase + lCell) + stepOff) * cellSz - ro) * invD;
+                for (int fs = 0; fs < 11; fs++) {
+                    uint bit = uint((lCell.z << 4) | (lCell.y << 2) | lCell.x);
+                    if (((combMask >> bit) & 1ull) != 0ull) {
+                        int3 fc = fBase + lCell;
+                        float3 voxelMin = gMin + float3(fc) * cellSz;
+                        float3 cellMin = voxelMin - 0.015f;
+                        float3 cellMax = voxelMin + cellSz + 0.015f;
+                        if (((liveMask >> bit) & 1ull) != 0ull) {
+                            uint occIdx = bBase + bitRankU64T15(staticMask, bit);
+                            uint packed = gT15R_OccCellRange[occIdx];
+                            uint start = packed >> 4u;
+                            uint cnt = packed & 15u;
+                            for (uint q = start; q < start + cnt; q++) {
+                                uint sChunk = (gT15R_BitSurfCell[q] >> 26u) & 63u;
+                                if (((touchedMask >> sChunk) & 1ull) != 0ull) continue;
+                                UnpackedBitSurf us = unpackBitSurf(gT15R_BitSurfGeom[q]);
+                                float dn = dot(rd, us.nor);
+                                if (abs(dn) < 1e-4f) continue;
+                                float3 sp = voxelMin + us.localFrac * cellSz;
+                                float t = dot(sp - ro, us.nor) / dn;
+                                if (t <= 0.10f || t >= tExit) continue;
+                                float3 hp = ro + rd * t;
+                                if (any(hp < cellMin) || any(hp > cellMax)) continue;
+                                float3 dv = hp - sp;
+                                if (dot(dv, dv) <= us.rad * us.rad) return true;
+                            }
+                        }
+                        if (((dynMask >> bit) & 1ull) != 0ull) {
+                            uint fCid = uint((fc.z * 64 + fc.y) * 128 + fc.x);
+                            uint fm = gT15R_DefVoxFaceMask[fCid];
+                            while (fm != 0u) {
+                                uint face = firstbitlow(fm);
+                                fm &= (fm - 1u);
+                                uint64_t pk = gT15R_DefVoxGeom[fCid * 6u + face];
+                                if (pk == 0ull) continue;
+                                UnpackedBitSurf us = unpackBitSurf(uint2(uint(pk >> 32), uint(pk)));
+                                float dn = dot(rd, us.nor);
+                                if (abs(dn) < 1e-4f) continue;
+                                float3 sp = voxelMin + us.localFrac * cellSz;
+                                float t = dot(sp - ro, us.nor) / dn;
+                                if (t <= 0.10f || t >= tExit) continue;
+                                float3 hp = ro + rd * t;
+                                if (any(hp < cellMin) || any(hp > cellMax)) continue;
+                                float3 dv = hp - sp;
+                                if (dot(dv, dv) <= us.rad * us.rad) return true;
+                            }
+                        }
+                    }
+                    float tFNext = min(fTNext.x, min(fTNext.y, fTNext.z));
+                    if (tFNext >= tCellExit) break;
+                    if (fTNext.x <= fTNext.y && fTNext.x <= fTNext.z) { lCell.x += stepSign.x; fTNext.x += fTDelta.x; }
+                    else if (fTNext.y <= fTNext.z)                    { lCell.y += stepSign.y; fTNext.y += fTDelta.y; }
+                    else                                              { lCell.z += stepSign.z; fTNext.z += fTDelta.z; }
+                    if (any(lCell < int3(0, 0, 0)) || any(lCell > int3(3, 3, 3))) break;
+                }
+            }
+        }
+        if (tCellExit >= tExit) break;
+        tCur = tCellExit;
+        if (cTNext.x <= cTNext.y && cTNext.x <= cTNext.z) { cCell.x += stepSign.x; cTNext.x += cTDelta.x; }
+        else if (cTNext.y <= cTNext.z)                    { cCell.y += stepSign.y; cTNext.y += cTDelta.y; }
+        else                                              { cCell.z += stepSign.z; cTNext.z += cTDelta.z; }
+        if (any(cCell < int3(0, 0, 0)) || any(cCell >= cDim)) break;
+    }
+    return false;
+}
+
+// Shared static-shadow-map + fine-voxel moved-occluder + dynamic-bitfield sun visibility (ZERO shadow-map re-renders!)
+float evalDefSunVis15(float3 p, float3 n, uint64_t touchedMask) {
+    // Fast path when all 60 chunks moved: static live mask is empty, so only the dynamic bitfield exists
+    if ((touchedMask & 0x0FFFFFFFFFFFFFFFull) == 0x0FFFFFFFFFFFFFFFull) {
+        return traceDefBitShadow15(p + n * 0.06f, sunDir_int.xyz, 45.0f) ? 0.0f : 1.0f;
+    }
+    float3 rel = (p + n * 0.04f) - shOrigin_halfE.xyz;
+    float halfE = shOrigin_halfE.w;
+    float sx = dot(rel, shRight_dSpan.xyz) / halfE;
+    float sy = dot(rel, shUp_shRes.xyz) / halfE;
+    float sz = (dot(rel, shFwd_skyB.xyz) / shRight_dSpan.w) * 0.5f + 0.5f;
+    float vis = 1.0f;
+    bool tracedCombined = false;
+    if (abs(sx) <= 0.99f && abs(sy) <= 0.99f && sz > 0.0f && sz < 1.0f) {
+        float2 uv = float2(sx * 0.5f + 0.5f, 0.5f - sy * 0.5f);
+        float zRef = saturate(sz - sunCol_bias.w);
+        vis = gT15R_ShadowMap.SampleCmpLevelZero(gShadowSmp, uv, zRef);
+        if (vis < 0.99f) {
+            int2 texel = clamp(int2(uv * shUp_shRes.w), int2(0, 0), int2(int(shUp_shRes.w) - 1, int(shUp_shRes.w) - 1));
+            float smZ = gT15R_ShadowMap.Load(int3(texel, 0));
+            if (smZ < zRef) {
+                float3 pOcc = shOrigin_halfE.xyz
+                            + shRight_dSpan.xyz * (sx * halfE)
+                            + shUp_shRes.xyz    * (sy * halfE)
+                            + shFwd_skyB.xyz    * ((smZ - 0.5f) * 2.0f * shRight_dSpan.w);
+                int3 occCell = clamp(int3(floor((pOcc - gridMin_giStr.xyz) * fineInv_alpha.xyz)), int3(0, 0, 0), int3(127, 63, 95));
+                uint occBid = uint(((occCell.z >> 2) * 16 + (occCell.y >> 2)) * 32 + (occCell.x >> 2));
+                if ((gT15R_BrickChunkMask64[occBid] & touchedMask) != 0ull) {
+                    uint occBit = uint(((occCell.z & 3) << 4) | ((occCell.y & 3) << 2) | (occCell.x & 3));
+                    uint64_t occLive = gT15R_BitFineLive64[occBid];
+                    bool occMoved = (((occLive >> occBit) & 1ull) == 0ull);
+                    if (!occMoved) {
+                        uint64_t occStat = gT15R_BitFineStatic64[occBid];
+                        if (((occStat >> occBit) & 1ull) != 0ull) {
+                            uint occIdx = gT15R_BitBrickBase[occBid] + bitRankU64T15(occStat, occBit);
+                            uint packed = gT15R_OccCellRange[occIdx];
+                            uint s0 = packed >> 4u;
+                            uint sc = packed & 15u;
+                            for (uint oq = s0; oq < s0 + sc; oq++) {
+                                uint oChunk = (gT15R_BitSurfCell[oq] >> 26u) & 63u;
+                                if (((touchedMask >> oChunk) & 1ull) != 0ull) { occMoved = true; break; }
+                            }
+                        }
+                    }
+                    if (occMoved) {
+                        vis = traceCombinedBitShadow15(p + n * 0.06f, sunDir_int.xyz, 45.0f, touchedMask) ? 0.0f : 1.0f;
+                        tracedCombined = true;
+                    }
+                }
+            }
+        }
+        if (vis > 0.01f && !tracedCombined) {
+            if (traceDefBitShadow15(p + n * 0.06f, sunDir_int.xyz, 45.0f)) vis = 0.0f;
+        }
+    }
+    return vis;
+}
+
+// Relight all active dynamic voxels (6-face oriented surfels via ExecuteIndirect over nActive bricks, 64 threads/brick)
+[numthreads(64, 1, 1)]
+void csDefVoxRelight(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint bId = gT15R_ActiveBricks[wid.x];
+    uint bit = lid.x;
+    uint64_t dynMask = loadDefFine64(bId);
+    if (((dynMask >> bit) & 1ull) == 0ull) return;
+
+    uint cz = bId / 512u;
+    uint rem = bId - cz * 512u;
+    uint cy = rem / 32u;
+    uint cx = rem - cy * 32u;
+    uint fx = (cx << 2u) | (bit & 3u);
+    uint fy = (cy << 2u) | ((bit >> 2u) & 3u);
+    uint fz = (cz << 2u) | ((bit >> 4u) & 3u);
+    uint fCid = (fz * 64u + fy) * 128u + fx;
+
+    uint fm = gT15R_DefVoxFaceMask[fCid];
+    if (fm == 0u) return;
+
+    float3 cellSz = 1.0f / fineInv_alpha.xyz;
+    float3 voxelMin = gridMin_giStr.xyz + float3(fx, fy, fz) * cellSz;
+    uint64_t touchedMask = uint64_t(dims.z) | (uint64_t(dims.w) << 32);
+
+    while (fm != 0u) {
+        uint face = firstbitlow(fm);
+        fm &= (fm - 1u);
+        uint slot = fCid * 6u + face;
+        uint64_t pk = gT15R_DefVoxGeom[slot];
+        if (pk == 0ull) {
+            gT15R_DefVoxRadUAV[slot] = 0u;
+            continue;
+        }
+        UnpackedBitSurf us = unpackBitSurf(uint2(uint(pk >> 32), uint(pk)));
+        float3 p = voxelMin + us.localFrac * cellSz;
+        float ndl = max(dot(us.nor, sunDir_int.xyz), 0.0f);
+        float3 dirIrr = 0.0f;
+        if (ndl > 0.0f) {
+            float vis = evalDefSunVis15(p, us.nor, touchedMask);
+            dirIrr = sunCol_bias.rgb * (sunDir_int.w * ndl * vis);
+        }
+        float3 indIrr = (passCfg.y != 0u) ? sampleProbeGridT15(p, us.nor) : 0.0f;
+        float3 rad = us.alb * dirIrr + min(us.alb, 0.94f) * indIrr;
+        gT15R_DefVoxRadUAV[slot] = packRGB9E5(rad);
+    }
+}
+
+// Relight untouched static bit-surfels with dynamic shadow casting + un-shadowing (ZERO RT cores, ZERO shadow-map re-render!)
+[numthreads(64, 1, 1)]
+void csBitRelightDef(uint3 id : SV_DispatchThreadID) {
+    uint q = id.x;
+    if (q >= counts.y) return;
+
+    uint coord = gT15R_BitSurfCell[q];
+    uint sChunk = (coord >> 26u) & 63u;
+    uint64_t touchedMask = uint64_t(dims.z) | (uint64_t(dims.w) << 32);
+    if (((touchedMask >> sChunk) & 1ull) != 0ull) {
+        gT15R_BitSurfRadUAV[q] = 0u;
+        return;
+    }
+
+    uint fx = coord & 127u;
+    uint fy = (coord >> 7u) & 63u;
+    uint fz = (coord >> 13u) & 127u;
+    uint bit = (coord >> 20u) & 63u;
+    uint bId = ((fz >> 2u) * 16u + (fy >> 2u)) * 32u + (fx >> 2u);
+    if (((gT15R_BitFineLive64[bId] >> bit) & 1ull) == 0ull) {
+        gT15R_BitSurfRadUAV[q] = 0u;
+        return;
+    }
+
+    float3 cellSz = 1.0f / fineInv_alpha.xyz;
+    UnpackedBitSurf us = unpackBitSurf(gT15R_BitSurfGeom[q]);
+    float3 p = gridMin_giStr.xyz + (float3(fx, fy, fz) + us.localFrac) * cellSz;
+    float3 n = us.nor;
+    float3 alb = us.alb;
+
+    float ndlSun = max(dot(n, sunDir_int.xyz), 0.0f);
+    float3 dirIrr = 0.0f;
+    if (ndlSun > 0.0f) {
+        float vis = evalDefSunVis15(p, n, touchedMask);
+        dirIrr = sunCol_bias.rgb * (sunDir_int.w * ndlSun * vis);
+    }
+    float3 indIrr = (passCfg.y != 0u) ? sampleProbeGridT15(p, n) : 0.0f;
+    float3 rad = alb * dirIrr + min(alb, 0.94f) * indIrr;
+    gT15R_BitSurfRadUAV[q] = packRGB9E5(rad);
+}
+
+// Combined Static Live + Re-Voxelized Dynamic Bit-Surfel GI Ray Traversal
+float3 traceBitSurfelU64Def(float3 kp, float3 kn, float3 rd, float tMax, uint64_t touchedMask) {
+    float3 gMin = gridMin_giStr.xyz;
+    float3 fInv = fineInv_alpha.xyz;
+    float3 cellSz = 1.0f / fInv;
+    const int3 fDim = int3(128, 64, 96);
+    const int3 cDim = int3(32, 16, 24);
+    float3 cInv = fInv * 0.25f;
+    float3 cCellSz = cellSz * 4.0f;
+    float3 gMax = gMin + float3(fDim) * cellSz;
+
+    float3 ro = kp + kn * 0.04f;
+    float3 safeRd = float3(
+        abs(rd.x) < 1e-6f ? (rd.x >= 0.0f ? 1e-6f : -1e-6f) : rd.x,
+        abs(rd.y) < 1e-6f ? (rd.y >= 0.0f ? 1e-6f : -1e-6f) : rd.y,
+        abs(rd.z) < 1e-6f ? (rd.z >= 0.0f ? 1e-6f : -1e-6f) : rd.z
+    );
+    float3 invD = 1.0f / safeRd;
+    float3 t0v = (gMin - ro) * invD;
+    float3 t1v = (gMax - ro) * invD;
+    float3 tlo = min(t0v, t1v);
+    float3 thi = max(t0v, t1v);
+    float tEnter = max(max(tlo.x, tlo.y), max(tlo.z, 0.0f));
+    float tExit = min(min(thi.x, thi.y), min(thi.z, tMax));
+    if (tEnter >= tExit) return evalSky(rd) * shFwd_skyB.w;
+
+    int3 stepSign = int3(rd.x >= 0.0f ? 1 : -1, rd.y >= 0.0f ? 1 : -1, rd.z >= 0.0f ? 1 : -1);
+    float3 stepOff = float3(rd.x >= 0.0f ? 1.0f : 0.0f, rd.y >= 0.0f ? 1.0f : 0.0f, rd.z >= 0.0f ? 1.0f : 0.0f);
+    float3 pStart = ro + rd * (tEnter + 1e-4f);
+    int3 cCell = clamp(int3(floor((pStart - gMin) * cInv)), int3(0, 0, 0), cDim - int3(1, 1, 1));
+    float3 cTNext = (gMin + (float3(cCell) + stepOff) * cCellSz - ro) * invD;
+    float3 cTDelta = abs(cCellSz * invD);
+    float3 fTDelta = abs(cellSz * invD);
+
+    float tCur = tEnter;
+    float bestT = tExit;
+    float3 bestRad = 0.0f;
+    bool hasHit = false;
+
+    for (int cs = 0; cs < 72; cs++) {
+        float tCellExit = min(min(cTNext.x, min(cTNext.y, cTNext.z)), bestT);
+        uint bId = uint((cCell.z * 16 + cCell.y) * 32 + cCell.x);
+        uint cWord = gT15R_BitCoarse32[bId >> 5u];
+        if (((cWord >> (bId & 31u)) & 1u) != 0u) {
+            uint64_t liveMask = gT15R_BitFineLive64[bId];
+            uint64_t dynMask = loadDefFine64(bId);
+            uint64_t combMask = liveMask | dynMask;
+            if (combMask != 0ull) {
+                uint64_t staticMask = (liveMask != 0ull) ? gT15R_BitFineStatic64[bId] : 0ull;
+                uint bBase = (liveMask != 0ull) ? gT15R_BitBrickBase[bId] : 0u;
+                int3 fBase = cCell * 4;
+                float tInnerExit = min(tCellExit, bestT);
+                float3 pF = ro + rd * (tCur + 1e-4f);
+                int3 lCell = clamp(int3(floor((pF - gMin) * fInv)) - fBase, int3(0, 0, 0), int3(3, 3, 3));
+                float3 fTNext = (gMin + (float3(fBase + lCell) + stepOff) * cellSz - ro) * invD;
+                for (int fs = 0; fs < 11; fs++) {
+                    uint bit = uint((lCell.z << 4) | (lCell.y << 2) | lCell.x);
+                    if (((combMask >> bit) & 1ull) != 0ull) {
+                        int3 fc = fBase + lCell;
+                        float3 voxelMin = gMin + float3(fc) * cellSz;
+                        float3 cellMin = voxelMin - 0.012f;
+                        float3 cellMax = voxelMin + cellSz + 0.012f;
+
+                        if (((liveMask >> bit) & 1ull) != 0ull) {
+                            uint occIdx = bBase + bitRankU64T15(staticMask, bit);
+                            uint packed = gT15R_OccCellRange[occIdx];
+                            uint start = packed >> 4u;
+                            uint cnt = packed & 15u;
+                            for (uint q = start; q < start + cnt; q++) {
+                                uint sChunk = (gT15R_BitSurfCell[q] >> 26u) & 63u;
+                                if (((touchedMask >> sChunk) & 1ull) != 0ull) continue;
+                                UnpackedBitSurf us = unpackBitSurf(gT15R_BitSurfGeom[q]);
+                                float3 sn = us.nor;
+                                float dn = dot(rd, sn);
+                                if (abs(dn) < 1e-4f) continue;
+                                if (dn > 0.0f && us.ds > 0.5f) continue;
+                                float3 sp = voxelMin + us.localFrac * cellSz;
+                                float t = dot(sp - ro, sn) / dn;
+                                if (t <= 0.015f || t >= bestT) continue;
+                                if (dn > 0.0f && dot(sp - kp, kn) < 0.075f && dot(sn, kn) > 0.45f) continue;
+                                float3 hp = ro + rd * t;
+                                if (any(hp < cellMin) || any(hp > cellMax)) continue;
+                                float3 dv = hp - sp;
+                                if (dot(dv, dv) <= us.rad * us.rad) {
+                                    bestT = t;
+                                    hasHit = true;
+                                    bestRad = (dn > 0.0f) ? 0.0f : unpackRGB9E5(gT15R_BitSurfRadSRV[q]);
+                                }
+                            }
+                        }
+
+                        if (((dynMask >> bit) & 1ull) != 0ull) {
+                            uint fCid = uint((fc.z * 64 + fc.y) * 128 + fc.x);
+                            uint fm = gT15R_DefVoxFaceMask[fCid];
+                            while (fm != 0u) {
+                                uint face = firstbitlow(fm);
+                                fm &= (fm - 1u);
+                                uint slot = fCid * 6u + face;
+                                uint64_t pk = gT15R_DefVoxGeom[slot];
+                                if (pk == 0ull) continue;
+                                UnpackedBitSurf us = unpackBitSurf(uint2(uint(pk >> 32), uint(pk)));
+                                float3 sn = us.nor;
+                                float dn = dot(rd, sn);
+                                if (abs(dn) < 1e-4f) continue;
+                                if (dn > 0.0f && us.ds > 0.5f) continue;
+                                float3 sp = voxelMin + us.localFrac * cellSz;
+                                float t = dot(sp - ro, sn) / dn;
+                                if (t <= 0.015f || t >= bestT) continue;
+                                if (dn > 0.0f && dot(sp - kp, kn) < 0.075f && dot(sn, kn) > 0.45f) continue;
+                                float3 hp = ro + rd * t;
+                                if (any(hp < cellMin) || any(hp > cellMax)) continue;
+                                float3 dv = hp - sp;
+                                if (dot(dv, dv) <= us.rad * us.rad) {
+                                    bestT = t;
+                                    hasHit = true;
+                                    bestRad = (dn > 0.0f) ? 0.0f : unpackRGB9E5(gT15R_DefVoxRadSRV[slot]);
+                                }
+                            }
+                        }
+                    }
+                    float tFNext = min(fTNext.x, min(fTNext.y, fTNext.z));
+                    if (hasHit && bestT <= min(tFNext, tInnerExit) + 0.005f) break;
+                    if (tFNext >= tInnerExit) break;
+                    if (fTNext.x <= fTNext.y && fTNext.x <= fTNext.z) { lCell.x += stepSign.x; fTNext.x += fTDelta.x; }
+                    else if (fTNext.y <= fTNext.z)                    { lCell.y += stepSign.y; fTNext.y += fTDelta.y; }
+                    else                                              { lCell.z += stepSign.z; fTNext.z += fTDelta.z; }
+                    if (any(lCell < int3(0, 0, 0)) || any(lCell > int3(3, 3, 3))) break;
+                }
+            }
+            if (hasHit && bestT <= tCellExit + 0.001f) break;
+        }
+        if (tCellExit >= bestT) break;
+        tCur = tCellExit;
+        if (cTNext.x <= cTNext.y && cTNext.x <= cTNext.z) { cCell.x += stepSign.x; cTNext.x += cTDelta.x; }
+        else if (cTNext.y <= cTNext.z)                    { cCell.y += stepSign.y; cTNext.y += cTDelta.y; }
+        else                                              { cCell.z += stepSign.z; cTNext.z += cTDelta.z; }
+        if (any(cCell < int3(0, 0, 0)) || any(cCell >= cDim)) break;
+    }
+    return hasHit ? bestRad : (evalSky(rd) * shFwd_skyB.w);
+}
+
+[numthreads(32, 1, 1)]
+void csBitGiU64Def_8(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint sub = lid.x >> 3u;
+    uint r = lid.x & 7u;
+    uint i = wid.x * 4u + sub;
+    bool alive = i < counts.x;
+    uint64_t touchedMask = uint64_t(dims.z) | (uint64_t(dims.w) << 32);
+    float3 contrib = 0.0f;
+    if (alive) {
+        EvalSurfel s = gT15R_EvalSurfels[i];
+        float3 dir = genGiRayDirT15(i, r, 8u, passCfg.x, s.n_ds.xyz);
+        contrib = traceBitSurfelU64Def(s.p_r.xyz, s.n_ds.xyz, dir, 45.0f, touchedMask);
+    }
+    float3 sum8 = waveReduce8T15(contrib, lid.x);
+    if (r == 0u && alive) {
+        float3 sampleIrr = sum8 * (1.0f / 8.0f);
+        float4 prev = gT15R_GiIrradOut[i];
+        float alpha = (prev.w < 0.5f || fineInv_alpha.w >= 0.99f) ? 1.0f : fineInv_alpha.w;
+        gT15R_GiIrradOut[i] = float4(lerp(prev.rgb, sampleIrr, alpha), 1.0f);
+    }
+}
+
+[numthreads(32, 1, 1)]
+void csBitGiU64Def_32(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint i = wid.x;
+    uint r = lid.x;
+    bool alive = i < counts.x;
+    uint64_t touchedMask = uint64_t(dims.z) | (uint64_t(dims.w) << 32);
+    float3 contrib = 0.0f;
+    if (alive) {
+        EvalSurfel s = gT15R_EvalSurfels[i];
+        float3 dir = genGiRayDirT15(i, r, 32u, passCfg.x, s.n_ds.xyz);
+        contrib = traceBitSurfelU64Def(s.p_r.xyz, s.n_ds.xyz, dir, 45.0f, touchedMask);
+    }
+    float3 sum32 = WaveActiveSum(contrib);
+    if (r == 0u && alive) {
+        float3 sampleIrr = sum32 * (1.0f / 32.0f);
+        float4 prev = gT15R_GiIrradOut[i];
+        float alpha = (prev.w < 0.5f || fineInv_alpha.w >= 0.99f) ? 1.0f : fineInv_alpha.w;
+        gT15R_GiIrradOut[i] = float4(lerp(prev.rgb, sampleIrr, alpha), 1.0f);
+    }
+}
+
+[numthreads(32, 1, 1)]
+void csBitGiU64DefSweep(uint3 wid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    uint grp = wid.y * 65535u + wid.x;
+    uint rps = max(passCfg.z, 8u);
+    uint64_t touchedMask = uint64_t(dims.z) | (uint64_t(dims.w) << 32);
+    if (rps == 8u) {
+        uint sub = lid.x >> 3u;
+        uint r = lid.x & 7u;
+        uint i = grp * 4u + sub;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gT15R_EvalSurfels[i];
+            float3 dir = genGiRayDirT15(i, r, 8u, passCfg.x, s.n_ds.xyz);
+            contrib = traceBitSurfelU64Def(s.p_r.xyz, s.n_ds.xyz, dir, 45.0f, touchedMask);
+        }
+        float3 sum8 = waveReduce8T15(contrib, lid.x);
+        if (r == 0u && alive) {
+            gT15R_GiIrradOut[i] = float4(sum8 * (1.0f / 8.0f), 1.0f);
+        }
+    } else if (rps == 16u) {
+        uint sub = lid.x >> 4u;
+        uint r = lid.x & 15u;
+        uint i = grp * 2u + sub;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gT15R_EvalSurfels[i];
+            float3 dir = genGiRayDirT15(i, r, 16u, passCfg.x, s.n_ds.xyz);
+            contrib = traceBitSurfelU64Def(s.p_r.xyz, s.n_ds.xyz, dir, 45.0f, touchedMask);
+        }
+        float3 sum16 = waveReduce16T15(contrib, lid.x);
+        if (r == 0u && alive) {
+            gT15R_GiIrradOut[i] = float4(sum16 * (1.0f / 16.0f), 1.0f);
+        }
+    } else {
+        uint chunksPerSurfel = rps >> 5u;
+        uint i = grp / chunksPerSurfel;
+        uint ch = grp - i * chunksPerSurfel;
+        uint r = ch * 32u + lid.x;
+        bool alive = i < counts.x;
+        float3 contrib = 0.0f;
+        if (alive) {
+            EvalSurfel s = gT15R_EvalSurfels[i];
+            float3 dir = genGiRayDirT15(i, r, rps, passCfg.x, s.n_ds.xyz);
+            contrib = traceBitSurfelU64Def(s.p_r.xyz, s.n_ds.xyz, dir, 45.0f, touchedMask);
+        }
+        float3 sum32 = WaveActiveSum(contrib);
+        if (lid.x == 0u && alive) {
+            float3 mean32 = sum32 * (1.0f / 32.0f);
+            gT15R_PtAccum[grp] = float4(mean32, 1.0f);
+            if (ch == 0u) gT15R_GiIrradOut[i] = float4(mean32, 1.0f);
+        }
+    }
+}
+
+#endif // TEST15_TRACE

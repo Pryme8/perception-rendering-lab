@@ -332,7 +332,7 @@ struct Dx12Ctx {
 
         D3D12_DESCRIPTOR_HEAP_DESC shd{};
         shd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        shd.NumDescriptors = 512;
+        shd.NumDescriptors = 640;
         shd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         HR_CHECK(device->CreateDescriptorHeap(&shd, IID_PPV_ARGS(&srvHeap)));
         srvInc = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -789,12 +789,44 @@ int main(int argc, char** argv) {
 
     auto evalSet = scatterEvalSurfels(sc, gMin, gMax, 8192, 4.0f);
     uint32_t NK = static_cast<uint32_t>(evalSet.surfels.size());
-    auto bitGrid = buildBitSurfelGrid(sc, gMin, gMax);
     auto chunked = buildChunkedSponza(sc);
     uint32_t N_CHUNKS = static_cast<uint32_t>(chunked.chunks.size());
+    auto bitGrid = buildBitSurfelGrid(sc, gMin, gMax, &chunked);
     auto dyn32 = buildDynamicMatter32(chunked);
     printf("Eval surfels: %u | Bit-Surfel Grid: %u cells, %u surfels | Spatial Chunks (8x2x4): %u non-empty | Test2 breaches touch %zu chunks\n",
            NK, bitGrid.occCells, bitGrid.nSurfels, N_CHUNKS, dyn32.touchedChunks.size());
+
+    // Map each eval surfel to its spatial chunk index (0..N_CHUNKS-1) and build flat touch-order triangle index table for Test 1.5
+    std::vector<uint32_t> evalChunkId(NK, 0u);
+    {
+        int8_t cellToChunk[64];
+        std::fill(std::begin(cellToChunk), std::end(cellToChunk), static_cast<int8_t>(0));
+        for (uint32_t ci = 0; ci < N_CHUNKS; ci++) {
+            uint32_t cellId = chunked.chunks[ci].cellId;
+            if (cellId < 64u) cellToChunk[cellId] = static_cast<int8_t>(ci);
+        }
+        float scSpan[3] = {
+            std::max(sc.bMax[0] - sc.bMin[0], 1e-4f),
+            std::max(sc.bMax[1] - sc.bMin[1], 1e-4f),
+            std::max(sc.bMax[2] - sc.bMin[2], 1e-4f)
+        };
+        for (uint32_t i = 0; i < NK; i++) {
+            const auto& s = evalSet.surfels[i];
+            uint32_t gx = static_cast<uint32_t>(std::max(0, std::min(7, static_cast<int>(std::floor((s.p_r[0] - sc.bMin[0]) / scSpan[0] * 8.0f)))));
+            uint32_t gy = static_cast<uint32_t>(std::max(0, std::min(1, static_cast<int>(std::floor((s.p_r[1] - sc.bMin[1]) / scSpan[1] * 2.0f)))));
+            uint32_t gz = static_cast<uint32_t>(std::max(0, std::min(3, static_cast<int>(std::floor((s.p_r[2] - sc.bMin[2]) / scSpan[2] * 4.0f)))));
+            evalChunkId[i] = static_cast<uint32_t>(cellToChunk[(gz * 2u + gy) * 8u + gx]);
+        }
+    }
+    std::vector<uint32_t> touchOrderTriIds;
+    touchOrderTriIds.reserve(sc.nT);
+    for (uint32_t j = 0; j < N_CHUNKS; j++) {
+        const auto& ch = chunked.chunks[chunked.touchOrder[j]];
+        uint32_t nChTris = ch.nOpaque + ch.nAlphaMask;
+        for (uint32_t t = 0; t < nChTris; t++) {
+            touchOrderTriIds.push_back(ch.triBase + t);
+        }
+    }
 
     // 2. Upload Sponza Texture Array
     uint32_t numTex = static_cast<uint32_t>(sc.texs.size());
@@ -965,6 +997,14 @@ int main(int argc, char** argv) {
         dx.execAndWait();
     }
     TlasObj t2GtTlas = buildTlas(dx, { sponzaAllNonOpaqueBlas.blas.Get(), dynBoxBlas.blas.Get() });
+
+    // Fixed-Building + Analytic Per-Hit Openings 1-instance FAST_BUILD TLAS for Test 1 (0.000 ms BLAS rebuild!)
+    D3D12_RAYTRACING_INSTANCE_DESC fixedOpenInst{};
+    fixedOpenInst.Transform[0][0] = 1.0f; fixedOpenInst.Transform[1][1] = 1.0f; fixedOpenInst.Transform[2][2] = 1.0f;
+    fixedOpenInst.InstanceID = 0u;
+    fixedOpenInst.InstanceMask = 0xFF;
+    fixedOpenInst.AccelerationStructure = sponzaAllNonOpaqueBlas.blas->GetGPUVirtualAddress();
+    TlasObj fixedOpeningsTlas = buildTlasCustom(dx, { fixedOpenInst }, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD);
     std::vector<TriData> t2GtTris = sc.triData;
     t2GtTris.insert(t2GtTris.end(), dyn32.boxTriData.begin(), dyn32.boxTriData.end());
     auto t2GtTriDataBuf = dx.uploadBufferData(t2GtTris.data(), t2GtTris.size() * sizeof(TriData), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -1114,6 +1154,53 @@ int main(int argc, char** argv) {
     auto dynBrickObjMaskBuf = dx.uploadBufferData(zero48KB.data(), 12288ull * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     auto dynBoxRadBuf = dx.uploadBufferData(zero48KB.data(), 256ull * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
 
+    // Test 1.5: Bent & Shattered Geometry Dynamic Geometry Buffers, Dedicated Chunk BLAS/TLAS Pools, and Real GPU Re-Voxelization Buffers
+    auto touchOrderTriIdsBuf = dx.uploadBufferData(touchOrderTriIds.data(), touchOrderTriIds.size() * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto defChunkPosBuf = dx.uploadBufferData(chunked.blasPos.data(), chunked.blasPos.size() * sizeof(float), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    auto defChunkTriDataBuf = dx.uploadBufferData(chunked.triData.data(), chunked.triData.size() * sizeof(TriData), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    auto brickChunkMask64Buf = dx.uploadBufferData(bitGrid.brickChunkMask64.data(), bitGrid.brickChunkMask64.size() * 8ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+    std::vector<uint32_t> zeroDefFine32(24576, 0u);
+    auto defFine32Buf = dx.uploadBufferData(zeroDefFine32.data(), 24576ull * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    auto defCoarse32Buf = dx.uploadBufferData(zero48KB.data(), 384ull * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    auto defActiveBricksBuf = dx.uploadBufferData(zero48KB.data(), 12288ull * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    auto defActiveCountBuf = dx.uploadBufferData(zero48KB.data(), 64ull * 4ull, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    const uint32_t F_VOXELS = BitSurfelGrid::F_CELLS; // 128 * 64 * 96 = 786,432
+    const uint32_t F_VOX_FACES = F_VOXELS * 6u;       // 6-face oriented dynamic voxel slots (+X,-X,+Y,-Y,+Z,-Z)
+    const uint32_t MAX_LARGE_TILES = 131072u;
+    std::vector<uint64_t> zeroDefVox6(F_VOX_FACES, 0ull);
+    std::vector<uint32_t> zeroDefVoxU32(F_VOX_FACES, 0u);
+    auto defVoxGeomBuf     = dx.uploadBufferData(zeroDefVox6.data(),   static_cast<uint64_t>(F_VOX_FACES) * 8ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    auto defVoxRadBuf      = dx.uploadBufferData(zeroDefVoxU32.data(), static_cast<uint64_t>(F_VOX_FACES) * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    auto defVoxFaceMaskBuf = dx.uploadBufferData(zeroDefVoxU32.data(), static_cast<uint64_t>(F_VOXELS)    * 4ull, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    auto defLargeTilesBuf  = dx.createBuffer(static_cast<uint64_t>(MAX_LARGE_TILES) * 8ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+    std::vector<BlasObj> defChunkBlasFB(N_CHUNKS), defChunkBlasUpd(N_CHUNKS);
+    uint64_t defScratchFBBytes = 0, defScratchUpdBytes = 0;
+    D3D12_GPU_VIRTUAL_ADDRESS defVertAddr = defChunkPosBuf->GetGPUVirtualAddress();
+    for (uint32_t c = 0; c < N_CHUNKS; c++) {
+        const auto& ch = chunked.chunks[c];
+        defChunkBlasFB[c] = prepareBlas(dx, defVertAddr, ch.triBase, ch.nOpaque, ch.nAlphaMask, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD, false);
+        defChunkBlasFB[c].scratchPoolOffset = defScratchFBBytes;
+        defScratchFBBytes += defChunkBlasFB[c].scratchBytes;
+
+        defChunkBlasUpd[c] = prepareBlas(dx, defVertAddr, ch.triBase, ch.nOpaque, ch.nAlphaMask,
+                                         D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE, false);
+        defChunkBlasUpd[c].scratchPoolOffset = defScratchUpdBytes;
+        defScratchUpdBytes += defChunkBlasUpd[c].scratchBytes;
+    }
+    auto defChunkScratchFB  = dx.createBuffer(defScratchFBBytes,  D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    auto defChunkScratchUpd = dx.createBuffer(defScratchUpdBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    initialBuildAllChunks(defChunkBlasFB,  defChunkScratchFB.Get());
+    initialBuildAllChunks(defChunkBlasUpd, defChunkScratchUpd.Get());
+    std::vector<ID3D12Resource*> defFbPtrs(N_CHUNKS), defUpdPtrs(N_CHUNKS);
+    for (uint32_t c = 0; c < N_CHUNKS; c++) {
+        defFbPtrs[c] = defChunkBlasFB[c].blas.Get();
+        defUpdPtrs[c] = defChunkBlasUpd[c].blas.Get();
+    }
+    TlasObj defChunkTlasFB  = buildTlas(dx, defFbPtrs);
+    TlasObj defChunkTlasUpd = buildTlas(dx, defUpdPtrs);
+
     const uint32_t P_PROBES = 48u * 24u * 36u;
     const uint32_t PT_ACCUM_ELEMS = std::max<uint32_t>(NK * 8u, 65536u);
     auto probeGridBuf = dx.createBuffer(P_PROBES * 6ull * 8ull, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -1212,12 +1299,22 @@ int main(int argc, char** argv) {
     const UINT T12_UAV = 168;
     const UINT T12_SRV_MONO_FB = 296;
     const UINT T12_SRV_T2_INSTBOX = 320;
+    const UINT T12_SRV_FIXED_OPEN_T1 = 344;
+    const UINT T12_SRV_DEF_FB = 368;
+    const UINT T12_SRV_DEF_UPD = 392;
+    const UINT T15_SRV_VOX = 416;
+    const UINT T15_UAV_VOX = 440;
+    const UINT T15_SRV_TRACE = 456;
+    const UINT T15_UAV_TRACE = 480;
 
     fillT12Srv(T12_SRV_MONO,        monoTlasFT.tlas.Get(),   monoTriDataBuf.Get(),   sc.nT,                                            monoGeomBaseBuf.Get(),       1,                           t1EditsBuf.Get(),    N_CHUNKS);
     fillT12Srv(T12_SRV_MONO_FB,     monoTlasFB.tlas.Get(),   monoTriDataBuf.Get(),   sc.nT,                                            monoGeomBaseBuf.Get(),       1,                           t1EditsBuf.Get(),    N_CHUNKS);
+    fillT12Srv(T12_SRV_FIXED_OPEN_T1, fixedOpeningsTlas.tlas.Get(), monoTriDataBuf.Get(), sc.nT,                                       monoGeomBaseBuf.Get(),       1,                           t1EditsBuf.Get(),    N_CHUNKS);
     fillT12Srv(T12_SRV_CHUNKED,     chunkTlasFT.tlas.Get(),  chunkTriDataBuf.Get(),  sc.nT,                                            chunkGeomBaseBuf.Get(),      N_CHUNKS,                    t1EditsBuf.Get(),    N_CHUNKS);
     fillT12Srv(T12_SRV_CHUNKED_FB,  chunkTlasFB.tlas.Get(),  chunkTriDataBuf.Get(),  sc.nT,                                            chunkGeomBaseBuf.Get(),      N_CHUNKS,                    t1EditsBuf.Get(),    N_CHUNKS);
     fillT12Srv(T12_SRV_CHUNKED_UPD, chunkTlasUpd.tlas.Get(), chunkTriDataBuf.Get(),  sc.nT,                                            chunkGeomBaseBuf.Get(),      N_CHUNKS,                    t1EditsBuf.Get(),    N_CHUNKS);
+    fillT12Srv(T12_SRV_DEF_FB,      defChunkTlasFB.tlas.Get(),  defChunkTriDataBuf.Get(), sc.nT,                                       chunkGeomBaseBuf.Get(),      N_CHUNKS,                    t1EditsBuf.Get(),    N_CHUNKS);
+    fillT12Srv(T12_SRV_DEF_UPD,     defChunkTlasUpd.tlas.Get(), defChunkTriDataBuf.Get(), sc.nT,                                       chunkGeomBaseBuf.Get(),      N_CHUNKS,                    t1EditsBuf.Get(),    N_CHUNKS);
     fillT12Srv(T12_SRV_T2_GT,       t2GtTlas.tlas.Get(),     t2GtTriDataBuf.Get(),   static_cast<UINT>(t2GtTris.size()),               t2GtGeomBaseBuf.Get(),       2,                           t2BreachesBuf.Get(), DynamicMatterSet::N_BREACHES);
     fillT12Srv(T12_SRV_T2_INSTBOX,  t2InstBoxTlas.tlas.Get(), t2GtTriDataBuf.Get(),  static_cast<UINT>(t2GtTris.size()),               t2InstBoxGeomBaseBuf.Get(),  1u + DynamicMatterSet::N_BOXES, t2BreachesBuf.Get(), DynamicMatterSet::N_BREACHES);
     fillT12Srv(T12_SRV_T2_CARVED,   t2CarvedTlas.tlas.Get(), carvedTriDataBuf.Get(), static_cast<UINT>(carvedChunked.triData.size()),  t2CarvedGeomBaseBuf.Get(),   N_CARVED_CHUNKS + 1u,        t2BreachesBuf.Get(), DynamicMatterSet::N_BREACHES);
@@ -1234,6 +1331,57 @@ int main(int argc, char** argv) {
     dx.createStructUAV(T12_UAV + 8, dynBrickObjMaskBuf.Get(), 12288, 4);
     dx.createStructUAV(T12_UAV + 9, dynBoxRadBuf.Get(), 256, 4);
 
+    // Test 1.5 VOX descriptor table (matches TEST15_VOX in shaders.hlsl)
+    dx.createStructSRV(T15_SRV_VOX + 0, chunkBlasPosBuf.Get(), static_cast<UINT>(chunked.blasPos.size()), 4);
+    dx.createStructSRV(T15_SRV_VOX + 1, chunkTriDataBuf.Get(), sc.nT, sizeof(TriData));
+    writeAtlasSRV(T15_SRV_VOX + 2);
+    dx.createStructSRV(T15_SRV_VOX + 3, touchOrderTriIdsBuf.Get(), sc.nT, 4);
+    dx.createStructSRV(T15_SRV_VOX + 4, defChunkPosBuf.Get(), static_cast<UINT>(chunked.blasPos.size()), 4);
+    dx.createStructSRV(T15_SRV_VOX + 5, defChunkTriDataBuf.Get(), sc.nT, sizeof(TriData));
+    dx.createStructSRV(T15_SRV_VOX + 6, bitFineStatic64Buf.Get(), 12288, 8);
+    dx.createStructSRV(T15_SRV_VOX + 7, bitBrickBaseBuf.Get(), 12288, 4);
+    dx.createStructSRV(T15_SRV_VOX + 8, occCellRangeBuf.Get(), std::max(1u, bitGrid.occCells), 4);
+    dx.createStructSRV(T15_SRV_VOX + 9, bitSurfCellBuf.Get(), std::max(1u, bitGrid.nSurfels), 4);
+    dx.createStructSRV(T15_SRV_VOX + 10, brickChunkMask64Buf.Get(), 12288, 8);
+
+    dx.createStructUAV(T15_UAV_VOX + 0, defChunkPosBuf.Get(), static_cast<UINT>(chunked.blasPos.size()), 4);
+    dx.createStructUAV(T15_UAV_VOX + 1, defChunkTriDataBuf.Get(), sc.nT, sizeof(TriData));
+    dx.createStructUAV(T15_UAV_VOX + 2, bitFineLive64Buf.Get(), 12288, 8);
+    dx.createStructUAV(T15_UAV_VOX + 3, bitCoarse32Buf.Get(), 384, 4);
+    dx.createStructUAV(T15_UAV_VOX + 4, defFine32Buf.Get(), 24576, 4);
+    dx.createStructUAV(T15_UAV_VOX + 5, defCoarse32Buf.Get(), 384, 4);
+    dx.createStructUAV(T15_UAV_VOX + 6, defVoxGeomBuf.Get(), F_VOX_FACES, 8);
+    dx.createStructUAV(T15_UAV_VOX + 7, defActiveBricksBuf.Get(), 12288, 4);
+    dx.createStructUAV(T15_UAV_VOX + 8, defActiveCountBuf.Get(), 64, 4);
+    dx.createStructUAV(T15_UAV_VOX + 9, defVoxFaceMaskBuf.Get(), F_VOXELS, 4);
+    dx.createStructUAV(T15_UAV_VOX + 10, defLargeTilesBuf.Get(), MAX_LARGE_TILES, 8);
+
+    // Test 1.5 TRACE descriptor table (matches TEST15_TRACE in shaders.hlsl)
+    dx.createStructSRV(T15_SRV_TRACE + 0, defFine32Buf.Get(), 24576, 4);
+    dx.createStructSRV(T15_SRV_TRACE + 1, defCoarse32Buf.Get(), 384, 4);
+    dx.createStructSRV(T15_SRV_TRACE + 2, defVoxGeomBuf.Get(), F_VOX_FACES, 8);
+    dx.createStructSRV(T15_SRV_TRACE + 3, evalSurfelBuf.Get(), NK, sizeof(EvalSurfel));
+    dx.createStructSRV(T15_SRV_TRACE + 4, defVoxRadBuf.Get(), F_VOX_FACES, 4);
+    dx.createStructSRV(T15_SRV_TRACE + 5, defActiveBricksBuf.Get(), 12288, 4);
+    dx.createStructSRV(T15_SRV_TRACE + 6, bitFineLive64Buf.Get(), 12288, 8);
+    dx.createStructSRV(T15_SRV_TRACE + 7, bitFineStatic64Buf.Get(), 12288, 8);
+    dx.createStructSRV(T15_SRV_TRACE + 8, bitCoarse32Buf.Get(), 384, 4);
+    dx.createStructSRV(T15_SRV_TRACE + 9, bitBrickBaseBuf.Get(), 12288, 4);
+    dx.createStructSRV(T15_SRV_TRACE + 10, occCellRangeBuf.Get(), std::max(1u, bitGrid.occCells), 4);
+    dx.createStructSRV(T15_SRV_TRACE + 11, bitSurfGeomBuf.Get(), std::max(1u, bitGrid.nSurfels), 8);
+    dx.createStructSRV(T15_SRV_TRACE + 12, bitSurfCellBuf.Get(), std::max(1u, bitGrid.nSurfels), 4);
+    dx.createStructSRV(T15_SRV_TRACE + 13, bitSurfRadBuf.Get(), std::max(1u, bitGrid.nSurfels), 4);
+    dx.createStructSRV(T15_SRV_TRACE + 14, probeGridBuf.Get(), P_PROBES * 6u, 8);
+    writeShadowSRV(T15_SRV_TRACE + 15);
+    dx.createStructSRV(T15_SRV_TRACE + 16, brickChunkMask64Buf.Get(), 12288, 8);
+    dx.createStructSRV(T15_SRV_TRACE + 17, defVoxFaceMaskBuf.Get(), F_VOXELS, 4);
+
+    dx.createStructUAV(T15_UAV_TRACE + 0, giIrradBuf.Get(), NK, 16);
+    dx.createStructUAV(T15_UAV_TRACE + 1, ptAccumBuf.Get(), PT_ACCUM_ELEMS, 16);
+    dx.createStructUAV(T15_UAV_TRACE + 2, bitSurfRadBuf.Get(), std::max(1u, bitGrid.nSurfels), 4);
+    dx.createStructUAV(T15_UAV_TRACE + 3, probeGridBuf.Get(), P_PROBES * 6u, 8);
+    dx.createStructUAV(T15_UAV_TRACE + 4, defVoxRadBuf.Get(), F_VOX_FACES, 4);
+
     // 7. Create All Compute & Graphics PSOs
     auto psoDirectSun       = dx.createComputePSO(dxilDir + "csDirectSun.dxil");
     auto psoPtGt512         = dx.createComputePSO(dxilDir + "csPtGt512.dxil");
@@ -1245,6 +1393,9 @@ int main(int argc, char** argv) {
     auto psoDxrGi8          = dx.createComputePSO(dxilDir + "csDxrGi8.dxil");
     auto psoDxrGi32         = dx.createComputePSO(dxilDir + "csDxrGi32.dxil");
     auto psoDxrGiSweep      = dx.createComputePSO(dxilDir + "csDxrGiSweep.dxil");
+    auto psoDxrFixedOpen8   = dx.createComputePSO(dxilDir + "csDxrFixedOpenings8.dxil");
+    auto psoDxrFixedOpen32  = dx.createComputePSO(dxilDir + "csDxrFixedOpenings32.dxil");
+    auto psoDxrFixedOpenSw  = dx.createComputePSO(dxilDir + "csDxrFixedOpeningsSweep.dxil");
     auto psoDxrFull2B8      = dx.createComputePSO(dxilDir + "csDxrFull2Bounce8.dxil");
     auto psoDxrFull2B32     = dx.createComputePSO(dxilDir + "csDxrFull2Bounce32.dxil");
     auto psoBitGiU64_8      = dx.createComputePSO(dxilDir + "csBitGiU64_8.dxil");
@@ -1252,6 +1403,19 @@ int main(int argc, char** argv) {
     auto psoBitGiU64Sweep   = dx.createComputePSO(dxilDir + "csBitGiU64Sweep.dxil");
     auto psoHybrid8         = dx.createComputePSO(dxilDir + "csHybridDxr1BitMb8.dxil");
     auto psoHybrid32        = dx.createComputePSO(dxilDir + "csHybridDxr1BitMb32.dxil");
+    auto psoDeformChunkTris = dx.createComputePSO(dxilDir + "csDeformChunkTris.dxil");
+    auto psoShatterChunkTris= dx.createComputePSO(dxilDir + "csShatterChunkTris.dxil");
+    auto psoBitVoxClear     = dx.createComputePSO(dxilDir + "csBitVoxClear.dxil");
+    auto psoBitVoxelizeDef  = dx.createComputePSO(dxilDir + "csBitVoxelizeDeformed.dxil");
+    auto psoBitVoxPrepLarge = dx.createComputePSO(dxilDir + "csBitVoxPrepLarge.dxil");
+    auto psoBitVoxelizeLrg  = dx.createComputePSO(dxilDir + "csBitVoxelizeLarge.dxil");
+    auto psoBitVoxFinalize  = dx.createComputePSO(dxilDir + "csBitVoxFinalize.dxil");
+    auto psoBitVoxPrepInd   = dx.createComputePSO(dxilDir + "csBitVoxPrepIndirect.dxil");
+    auto psoDefVoxRelight   = dx.createComputePSO(dxilDir + "csDefVoxRelight.dxil");
+    auto psoBitRelightDef   = dx.createComputePSO(dxilDir + "csBitRelightDef.dxil");
+    auto psoBitGiU64Def_8   = dx.createComputePSO(dxilDir + "csBitGiU64Def_8.dxil");
+    auto psoBitGiU64Def_32  = dx.createComputePSO(dxilDir + "csBitGiU64Def_32.dxil");
+    auto psoBitGiU64DefSw   = dx.createComputePSO(dxilDir + "csBitGiU64DefSweep.dxil");
 
     auto psoMicroA64Clear   = dx.createComputePSO(dxilDir + "csMicroA64Clear.dxil");
     auto psoMicroA64Splat   = dx.createComputePSO(dxilDir + "csMicroA64Splat.dxil");
@@ -1533,13 +1697,98 @@ int main(int argc, char** argv) {
         dx.execAndWait();
     }
 
-    auto qMono32     = evalGiQual(psoDxrGi32.Get(), 32, false, false, T12_SRV_MONO,        baseCB, staticGtIrrad, staticShadowMask);
-    auto qChunk32    = evalGiQual(psoDxrGi32.Get(), 32, false, false, T12_SRV_CHUNKED,     baseCB, staticGtIrrad, staticShadowMask);
-    auto qChunkFb32  = evalGiQual(psoDxrGi32.Get(), 32, false, false, T12_SRV_CHUNKED_FB,  baseCB, staticGtIrrad, staticShadowMask);
-    auto qChunkUpd32 = evalGiQual(psoDxrGi32.Get(), 32, false, false, T12_SRV_CHUNKED_UPD, baseCB, staticGtIrrad, staticShadowMask);
-    auto qBit32      = evalGiQual(psoBitGiU64_32.Get(), 32, true, false, T12_SRV_MONO,     baseCB, staticGtIrrad, staticShadowMask);
-    printf("  Static Accuracy Parity (32 rps): Mono=%.5f | ChunkFT=%.5f | ChunkFB=%.5f | ChunkUpd=%.5f | BitSurfel=%.5f\n",
-           qMono32.rmseAll, qChunk32.rmseAll, qChunkFb32.rmseAll, qChunkUpd32.rmseAll, qBit32.rmseAll);
+    auto qMono32      = evalGiQual(psoDxrGi32.Get(), 32, false, false, T12_SRV_MONO,        baseCB, staticGtIrrad, staticShadowMask);
+    auto qChunk32     = evalGiQual(psoDxrGi32.Get(), 32, false, false, T12_SRV_CHUNKED,     baseCB, staticGtIrrad, staticShadowMask);
+    auto qChunkFb32   = evalGiQual(psoDxrGi32.Get(), 32, false, false, T12_SRV_CHUNKED_FB,  baseCB, staticGtIrrad, staticShadowMask);
+    auto qChunkUpd32  = evalGiQual(psoDxrGi32.Get(), 32, false, false, T12_SRV_CHUNKED_UPD, baseCB, staticGtIrrad, staticShadowMask);
+    auto qFixedOpen0  = evalGiQual(psoDxrFixedOpen32.Get(), 32, false, false, T12_SRV_FIXED_OPEN_T1, baseCB, staticGtIrrad, staticShadowMask);
+    auto qBit32       = evalGiQual(psoBitGiU64_32.Get(), 32, true, false, T12_SRV_MONO,     baseCB, staticGtIrrad, staticShadowMask);
+    printf("  Static Accuracy Parity (32 rps): Mono=%.5f | ChunkFT=%.5f | ChunkFB=%.5f | ChunkUpd=%.5f | FixedOpen0=%.5f | BitSurfel=%.5f\n",
+           qMono32.rmseAll, qChunk32.rmseAll, qChunkFb32.rmseAll, qChunkUpd32.rmseAll, qFixedOpen0.rmseAll, qBit32.rmseAll);
+
+    // Verify dynamic opening accuracy parity vs exact k-opening 512-spp PT GT (proves per-hit openings carve geometry, not a no-op!)
+    struct T1OpenAccRow {
+        uint32_t k = 0;
+        uint32_t breachedSurfels = 0;
+        double gtShiftRmseVsStatic = 0.0;
+        double gtMeanLum = 0.0;
+        GiQual fixedOpen8;
+        GiQual fixedOpen32;
+        GiQual bitSurfel8;
+        GiQual bitSurfel32;
+    };
+    std::vector<T1OpenAccRow> t1OpenAccRows;
+    for (uint32_t kAcc : { 1u, 8u, N_CHUNKS }) {
+        CrossoverCB cbGtK = baseCB;
+        cbGtK.misc0[0] = static_cast<float>(kAcc);
+        cbGtK.misc0[2] = 1.0f; // enable breach carving in csPtGt512
+        std::vector<float> gtK;
+        runPtGt512(T12_SRV_FIXED_OPEN_T1, cbGtK, gtK);
+        std::vector<uint8_t> shadMaskK;
+        classifyShadowed(T12_SRV_FIXED_OPEN_T1, cbGtK, shadMaskK);
+
+        uint32_t nBreached = 0, nSurv = 0;
+        double shiftSq = 0.0, gtLumSum = 0.0;
+        for (uint32_t i = 0; i < NK; i++) {
+            if (gtK[i * 4u + 3u] < 0.0f) { nBreached++; continue; }
+            for (int c = 0; c < 3; c++) {
+                double d = gtK[i * 4u + c] - staticGtIrrad[i * 4u + c];
+                shiftSq += d * d;
+            }
+            gtLumSum += 0.299 * gtK[i * 4u] + 0.587 * gtK[i * 4u + 1u] + 0.114 * gtK[i * 4u + 2u];
+            nSurv++;
+        }
+
+        // Update 96 KB bitfield for kAcc openings before evaluating bit_surfel_u32
+        CrossoverCB cbKAcc = baseCB;
+        cbKAcc.misc0[0] = static_cast<float>(kAcc);
+        {
+            dx.resetCmd();
+            dx.transition(bitFineLive64Buf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            dx.transition(bitCoarse32Buf.Get(),   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+            dx.cmd->SetPipelineState(psoBitUpdMulti.Get());
+            dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T12_SRV_MONO));
+            dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T12_UAV));
+            dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cbKAcc));
+            dx.cmd->Dispatch(384u, 1, 1);
+            dx.transition(bitFineLive64Buf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            dx.transition(bitCoarse32Buf.Get(),   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            dx.execAndWait();
+        }
+
+        T1OpenAccRow row{};
+        row.k = kAcc;
+        row.breachedSurfels = nBreached;
+        row.gtShiftRmseVsStatic = std::sqrt(shiftSq / std::max(1u, nSurv * 3u));
+        row.gtMeanLum = gtLumSum / std::max(1u, nSurv);
+        row.fixedOpen8  = evalGiQual(psoDxrFixedOpen8.Get(),  8,  false, false, T12_SRV_FIXED_OPEN_T1, cbKAcc, gtK, shadMaskK);
+        row.fixedOpen32 = evalGiQual(psoDxrFixedOpen32.Get(), 32, false, false, T12_SRV_FIXED_OPEN_T1, cbKAcc, gtK, shadMaskK);
+        row.bitSurfel8  = evalGiQual(psoBitGiU64_8.Get(),     8,  true,  false, T12_SRV_MONO,          cbKAcc, gtK, shadMaskK);
+        row.bitSurfel32 = evalGiQual(psoBitGiU64_32.Get(),    32, true,  false, T12_SRV_MONO,          cbKAcc, gtK, shadMaskK);
+        t1OpenAccRows.push_back(row);
+        printf("  [T1 OpenAcc k=%2u] breached=%4u | GT shift vs static=%.5f (gtLum=%.4f) | FixedOpen RMSE(8r/32r)=%.5f/%.5f | BitSurfel RMSE(8r/32r)=%.5f/%.5f\n",
+               kAcc, nBreached, row.gtShiftRmseVsStatic, row.gtMeanLum,
+               row.fixedOpen8.rmseAll, row.fixedOpen32.rmseAll,
+               row.bitSurfel8.rmseAll, row.bitSurfel32.rmseAll);
+    }
+
+    // Restore static k=0 bitfield & probe grid before static trace timing
+    {
+        dx.resetCmd();
+        dx.transition(bitFineLive64Buf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(bitCoarse32Buf.Get(),   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+        dx.cmd->SetPipelineState(psoBitUpdMulti.Get());
+        dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T12_SRV_MONO));
+        dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T12_UAV));
+        dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(baseCB));
+        dx.cmd->Dispatch(384u, 1, 1);
+        dx.transition(bitFineLive64Buf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(bitCoarse32Buf.Get(),   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.execAndWait();
+        evalGiQual(psoDxrGi32.Get(), 32, false, false, T12_SRV_MONO, baseCB, staticGtIrrad, staticShadowMask);
+    }
 
     // 1.2 Measure Static Trace Speed: Monolithic 1-BLAS vs Chunked N_CHUNKS-BLAS + csProbeBake
     auto timeComputePass = [&](ID3D12PipelineState* pso, UINT srvTbl, const CrossoverCB& cbIn, uint32_t gx, uint32_t nIter,
@@ -1600,6 +1849,45 @@ int main(int argc, char** argv) {
            chunkFb32S.median, chunkFb32S.median / mono32S.median,
            chunkUpd32S.median, chunkUpd32S.median / mono32S.median, probeBakeS.median);
 
+    // Measure TLAS-only rebuild cost for fixed-building + openings:
+    //   (a) 1-instance FAST_BUILD TLAS (fixedOpeningsTlas, minimal single-building TLAS)
+    //   (b) 25-instance FAST_BUILD TLAS (t2InstBoxTlas, 1 frozen building + 24 moving instances, matching Test 2's ~0.040 ms TLAS update)
+    auto timeTlasOnlyRebuild = [&](TlasObj& tlasObj, std::vector<double>& outMs) {
+        dx.resetCmd();
+        for (uint32_t w = 0; w < 2u; w++) {
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+            td.DestAccelerationStructureData = tlasObj.tlas->GetGPUVirtualAddress();
+            td.Inputs = tlasObj.inputs;
+            td.ScratchAccelerationStructureData = tlasObj.scratch->GetGPUVirtualAddress();
+            dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+            dx.uavBarrier(tlasObj.tlas.Get());
+        }
+        for (uint32_t it = 0; it < 40u; it++) {
+            dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+            td.DestAccelerationStructureData = tlasObj.tlas->GetGPUVirtualAddress();
+            td.Inputs = tlasObj.inputs;
+            td.ScratchAccelerationStructureData = tlasObj.scratch->GetGPUVirtualAddress();
+            dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+            dx.uavBarrier(tlasObj.tlas.Get());
+            dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+        }
+        dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 80, dx.tsReadback.Get(), 0);
+        dx.execAndWait();
+        std::vector<uint64_t> ticks; dx.readTimestamps(80, ticks);
+        for (uint32_t it = 0; it < 40u; it++) outMs.push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+    };
+    std::vector<double> tlas1R[3], tlas25R[3];
+    for (int r = 0; r < 3; r++) {
+        timeTlasOnlyRebuild(fixedOpeningsTlas, tlas1R[r]);
+        timeTlasOnlyRebuild(t2InstBoxTlas,     tlas25R[r]);
+    }
+    auto fixedOpenTlas1InstS  = summarizeRounds(tlas1R);
+    auto fixedOpenTlas25InstS = summarizeRounds(tlas25R);
+    printf("  Fixed-Bldg TLAS-Only Rebuild (FAST_BUILD): 1-inst=%.4f ms (spread=%.4f) | 25-inst=%.4f ms (spread=%.4f)\n",
+           fixedOpenTlas1InstS.median, fixedOpenTlas1InstS.roundSpread,
+           fixedOpenTlas25InstS.median, fixedOpenTlas25InstS.roundSpread);
+
     // 1.3 Sweep k in {0, 1, 2, 4, 8, 16, 32, N_CHUNKS}
     std::vector<uint32_t> kValues;
     for (uint32_t cand : { 0u, 1u, 2u, 4u, 8u, 16u, 32u, N_CHUNKS }) {
@@ -1611,12 +1899,16 @@ int main(int argc, char** argv) {
         uint32_t touchedTris = 0;
         StatsSummary dxrRebuildPlusTlas;
         StatsSummary dxrRefitPlusTlas;
+        StatsSummary dxrFixedOpenTrace8;
+        StatsSummary dxrFixedOpenTrace32;
         StatsSummary bitUpdDyn;
         StatsSummary bitRelight;
         StatsSummary bitTrace8;
         StatsSummary bitTrace32;
         double dxrRebuildTotal8 = 0, dxrRebuildTotal32 = 0;
         double dxrRefitTotal8 = 0,   dxrRefitTotal32 = 0;
+        double dxrFixedOpenNoTlasTotal8 = 0,   dxrFixedOpenNoTlasTotal32 = 0;
+        double dxrFixedOpenWithTlasTotal8 = 0, dxrFixedOpenWithTlasTotal32 = 0;
         double bitTotal8 = 0,        bitTotal32 = 0;
     };
     std::vector<T1Point> t1Curve(kValues.size());
@@ -1696,10 +1988,14 @@ int main(int argc, char** argv) {
         CrossoverCB cbK = baseCB;
         cbK.misc0[0] = static_cast<float>(k);
 
-        std::vector<double> rebR[3], refR[3], bUpdR[3], bRelR[3], bT8R[3], bT32R[3];
+        std::vector<double> rebR[3], refR[3], foT8R[3], foT32R[3], bUpdR[3], bRelR[3], bT8R[3], bT32R[3];
         for (int round = 0; round < 3; round++) {
             timeChunkedDxrUpdate(k, false, rebR[round]);
             timeChunkedDxrUpdate(k, true,  refR[round]);
+            timeComputePass(psoDxrFixedOpen8.Get(),  T12_SRV_FIXED_OPEN_T1, cbK, (NK + 3u) / 4u, 40, giIrradBuf.Get(),
+                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, foT8R[round]);
+            timeComputePass(psoDxrFixedOpen32.Get(), T12_SRV_FIXED_OPEN_T1, cbK, NK,             40, giIrradBuf.Get(),
+                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, foT32R[round]);
 
             // Time csBitUpdateDynMulti(k) (also leaves live64 & coarse32 updated for k!)
             {
@@ -1733,12 +2029,14 @@ int main(int argc, char** argv) {
         }
 
         auto& pt = t1Curve[idx];
-        pt.dxrRebuildPlusTlas = summarizeRounds(rebR);
-        pt.dxrRefitPlusTlas   = summarizeRounds(refR);
-        pt.bitUpdDyn          = summarizeRounds(bUpdR);
-        pt.bitRelight         = summarizeRounds(bRelR);
-        pt.bitTrace8          = summarizeRounds(bT8R);
-        pt.bitTrace32         = summarizeRounds(bT32R);
+        pt.dxrRebuildPlusTlas  = summarizeRounds(rebR);
+        pt.dxrRefitPlusTlas    = summarizeRounds(refR);
+        pt.dxrFixedOpenTrace8  = summarizeRounds(foT8R);
+        pt.dxrFixedOpenTrace32 = summarizeRounds(foT32R);
+        pt.bitUpdDyn           = summarizeRounds(bUpdR);
+        pt.bitRelight          = summarizeRounds(bRelR);
+        pt.bitTrace8           = summarizeRounds(bT8R);
+        pt.bitTrace32          = summarizeRounds(bT32R);
 
         double traceReb8  = (k > 0) ? chunkFb8S.median  : chunk8S.median;
         double traceReb32 = (k > 0) ? chunkFb32S.median : chunk32S.median;
@@ -1748,30 +2046,44 @@ int main(int argc, char** argv) {
         pt.dxrRebuildTotal32 = pt.dxrRebuildPlusTlas.median + traceReb32 + probeBakeS.median;
         pt.dxrRefitTotal8    = pt.dxrRefitPlusTlas.median   + traceRef8  + probeBakeS.median;
         pt.dxrRefitTotal32   = pt.dxrRefitPlusTlas.median   + traceRef32 + probeBakeS.median;
+        pt.dxrFixedOpenNoTlasTotal8    = pt.dxrFixedOpenTrace8.median  + probeBakeS.median;
+        pt.dxrFixedOpenNoTlasTotal32   = pt.dxrFixedOpenTrace32.median + probeBakeS.median;
+        pt.dxrFixedOpenWithTlasTotal8  = (k > 0 ? fixedOpenTlas25InstS.median : 0.0) + pt.dxrFixedOpenTrace8.median  + probeBakeS.median;
+        pt.dxrFixedOpenWithTlasTotal32 = (k > 0 ? fixedOpenTlas25InstS.median : 0.0) + pt.dxrFixedOpenTrace32.median + probeBakeS.median;
         pt.bitTotal8         = (k > 0 ? pt.bitUpdDyn.median : 0.0) + pt.bitRelight.median + pt.bitTrace8.median  + probeBakeS.median;
         pt.bitTotal32        = (k > 0 ? pt.bitUpdDyn.median : 0.0) + pt.bitRelight.median + pt.bitTrace32.median + probeBakeS.median;
 
-        printf("  k=%2u (%6u tris) | DXR_Reb+TLAS=%.4f ms (8r=%.4f, 32r=%.4f) | DXR_Ref+TLAS=%.4f ms (8r=%.4f, 32r=%.4f) | BitUpd=%.4f ms (8r=%.4f, 32r=%.4f)\n",
+        printf("  k=%2u (%6u tris) | FixedOpen tr(8/32)=%.4f/%.4f noTLAS=%.4f/%.4f +TLAS=%.4f/%.4f | DXR_Reb=%.4f/%.4f | DXR_Ref=%.4f/%.4f | Bit=%.4f/%.4f\n",
                k, tTris,
-               pt.dxrRebuildPlusTlas.median, pt.dxrRebuildTotal8, pt.dxrRebuildTotal32,
-               pt.dxrRefitPlusTlas.median,   pt.dxrRefitTotal8,   pt.dxrRefitTotal32,
-               pt.bitUpdDyn.median,          pt.bitTotal8,        pt.bitTotal32);
+               pt.dxrFixedOpenTrace8.median, pt.dxrFixedOpenTrace32.median,
+               pt.dxrFixedOpenNoTlasTotal8,  pt.dxrFixedOpenNoTlasTotal32,
+               pt.dxrFixedOpenWithTlasTotal8, pt.dxrFixedOpenWithTlasTotal32,
+               pt.dxrRebuildTotal8, pt.dxrRebuildTotal32,
+               pt.dxrRefitTotal8,   pt.dxrRefitTotal32,
+               pt.bitTotal8,        pt.bitTotal32);
     }
 
-    // Compute exact crossover k* values
-    std::vector<double> ksD, dxrReb8V, dxrReb32V, dxrRef8V, dxrRef32V, bit8V, bit32V;
+    // Compute exact crossover k* values (Bit-Surfel Total <= DXR Total, for k >= 1)
+    std::vector<double> ksD, dxrReb8V, dxrReb32V, dxrRef8V, dxrRef32V, foNoT8V, foNoT32V, foWT8V, foWT32V, bit8V, bit32V;
     for (const auto& pt : t1Curve) {
         ksD.push_back(static_cast<double>(pt.k));
-        dxrReb8V.push_back(pt.dxrRebuildTotal8);   dxrReb32V.push_back(pt.dxrRebuildTotal32);
-        dxrRef8V.push_back(pt.dxrRefitTotal8);     dxrRef32V.push_back(pt.dxrRefitTotal32);
-        bit8V.push_back(pt.bitTotal8);             bit32V.push_back(pt.bitTotal32);
+        dxrReb8V.push_back(pt.dxrRebuildTotal8);          dxrReb32V.push_back(pt.dxrRebuildTotal32);
+        dxrRef8V.push_back(pt.dxrRefitTotal8);            dxrRef32V.push_back(pt.dxrRefitTotal32);
+        foNoT8V.push_back(pt.dxrFixedOpenNoTlasTotal8);   foNoT32V.push_back(pt.dxrFixedOpenNoTlasTotal32);
+        foWT8V.push_back(pt.dxrFixedOpenWithTlasTotal8);  foWT32V.push_back(pt.dxrFixedOpenWithTlasTotal32);
+        bit8V.push_back(pt.bitTotal8);                    bit32V.push_back(pt.bitTotal32);
     }
-    double kStarReb8  = findCrossoverX(ksD, bit8V,  dxrReb8V,  1);
-    double kStarReb32 = findCrossoverX(ksD, bit32V, dxrReb32V, 1);
-    double kStarRef8  = findCrossoverX(ksD, bit8V,  dxrRef8V,  1);
-    double kStarRef32 = findCrossoverX(ksD, bit32V, dxrRef32V, 1);
-    printf("  >> Crossovers k* (Bit-Surfel <= Chunked DXR): Rebuild@8r=%.2f | Rebuild@32r=%.2f | Refit@8r=%.2f | Refit@32r=%.2f\n",
-           kStarReb8, kStarReb32, kStarRef8, kStarRef32);
+    double kStarReb8         = findCrossoverX(ksD, bit8V,  dxrReb8V,  1);
+    double kStarReb32        = findCrossoverX(ksD, bit32V, dxrReb32V, 1);
+    double kStarRef8         = findCrossoverX(ksD, bit8V,  dxrRef8V,  1);
+    double kStarRef32        = findCrossoverX(ksD, bit32V, dxrRef32V, 1);
+    double kStarFixedNoT8    = findCrossoverX(ksD, bit8V,  foNoT8V,   1);
+    double kStarFixedNoT32   = findCrossoverX(ksD, bit32V, foNoT32V,  1);
+    double kStarFixedWithT8  = findCrossoverX(ksD, bit8V,  foWT8V,    1);
+    double kStarFixedWithT32 = findCrossoverX(ksD, bit32V, foWT32V,   1);
+    printf("  >> Crossovers k* (Bit-Surfel <= DXR): Reb@8r=%.2f | Reb@32r=%.2f | Ref@8r=%.2f | Ref@32r=%.2f | FixedOpen_noTLAS@8r=%.2f | FixedOpen_noTLAS@32r=%.2f | FixedOpen_withTLAS@8r=%.2f | FixedOpen_withTLAS@32r=%.2f\n",
+           kStarReb8, kStarReb32, kStarRef8, kStarRef32,
+           kStarFixedNoT8, kStarFixedNoT32, kStarFixedWithT8, kStarFixedWithT32);
 
     // 1.4 2D Ray-Budget Sweep (58k -> 1.87M rays/dispatch: raysPerSurfel in {8, 16, 32, 64, 128, 256})
     //     Uses 2D dispatch (min(groups, 65535), ceil(groups / 65535), 1) so DX12's 65,535-group limit is never exceeded!
@@ -1878,22 +2190,33 @@ int main(int argc, char** argv) {
         uint32_t totalGroups = 0;
         uint32_t dispatchX = 0, dispatchY = 0;
         StatsSummary dxrStaticTrace;
+        StatsSummary dxrFixedOpen1Trace;
+        StatsSummary dxrFixedOpen8Trace;
         StatsSummary dxrChunk1RebTrace;
         StatsSummary dxrChunk1RefTrace;
         StatsSummary dxrMonoRebTrace;
         StatsSummary bitSurfelTrace;
         double dxrStaticTotal = 0.0;
+        double dxrFixedOpen1NoTlasTotal = 0.0;
+        double dxrFixedOpen1WithTlasTotal = 0.0;
+        double dxrFixedOpen8NoTlasTotal = 0.0;
+        double dxrFixedOpen8WithTlasTotal = 0.0;
         double dxrChunk1RebTotal = 0.0;
         double dxrChunk1RefTotal = 0.0;
         double dxrMonoRebTotal = 0.0;
         double bitSurfelTotal = 0.0;
+        double bitSurfelK8Total = 0.0;
     };
     const uint32_t rpsList[6] = { 8u, 16u, 32u, 64u, 128u, 256u };
     std::vector<RayBudgetPoint> raySweep(6);
-    // k=1 fixed dynamic update overhead from t1Curve[1] (kValues[1] == 1)
+    // k=1 and k=8 fixed dynamic update overheads from t1Curve
     double k1ChunkRebUpdMs = t1Curve[1].dxrRebuildPlusTlas.median;
     double k1ChunkRefUpdMs = t1Curve[1].dxrRefitPlusTlas.median;
     double k1BitUpdMs      = t1Curve[1].bitUpdDyn.median + t1Curve[1].bitRelight.median;
+    double k8BitUpdMs      = k1BitUpdMs;
+    for (const auto& pt : t1Curve) {
+        if (pt.k == 8u) { k8BitUpdMs = pt.bitUpdDyn.median + pt.bitRelight.median; break; }
+    }
 
     for (size_t ri = 0; ri < 6; ri++) {
         uint32_t rps = rpsList[ri];
@@ -1909,47 +2232,57 @@ int main(int argc, char** argv) {
         CrossoverCB cbR = cbSweepK1;
         cbR.passCfg[1] = 1u;
         cbR.passCfg[2] = rps;
+        CrossoverCB cbR8 = cbR;
+        cbR8.misc0[0] = 8.0f; // 8 analytic openings (matching Test 2's 8 wall breaches)
         uint32_t nIter = (rps >= 128u) ? 24u : 40u;
 
-        std::vector<double> stR[3], c1FbR[3], c1UpdR[3], monoFbR[3], bitR[3];
+        std::vector<double> stR[3], fo1R[3], fo8R[3], c1FbR[3], c1UpdR[3], monoFbR[3], bitR[3];
         for (int round = 0; round < 3; round++) {
-            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_MONO,        cbR, totalGroups, nIter, stR[round]);
-            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_CHUNKED_FB,  cbR, totalGroups, nIter, c1FbR[round]);
-            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_CHUNKED_UPD, cbR, totalGroups, nIter, c1UpdR[round]);
-            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_MONO_FB,     cbR, totalGroups, nIter, monoFbR[round]);
-            timeComputePass2D(psoBitGiU64Sweep.Get(), T12_SRV_MONO,        cbR, totalGroups, nIter, bitR[round]);
+            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_MONO,          cbR,  totalGroups, nIter, stR[round]);
+            timeComputePass2D(psoDxrFixedOpenSw.Get(),T12_SRV_FIXED_OPEN_T1, cbR,  totalGroups, nIter, fo1R[round]);
+            timeComputePass2D(psoDxrFixedOpenSw.Get(),T12_SRV_FIXED_OPEN_T1, cbR8, totalGroups, nIter, fo8R[round]);
+            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_CHUNKED_FB,    cbR,  totalGroups, nIter, c1FbR[round]);
+            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_CHUNKED_UPD,   cbR,  totalGroups, nIter, c1UpdR[round]);
+            timeComputePass2D(psoDxrGiSweep.Get(),    T12_SRV_MONO_FB,       cbR,  totalGroups, nIter, monoFbR[round]);
+            timeComputePass2D(psoBitGiU64Sweep.Get(), T12_SRV_MONO,          cbR,  totalGroups, nIter, bitR[round]);
         }
 
-        rp.dxrStaticTrace    = summarizeRounds(stR);
-        rp.dxrChunk1RebTrace = summarizeRounds(c1FbR);
-        rp.dxrChunk1RefTrace = summarizeRounds(c1UpdR);
-        rp.dxrMonoRebTrace   = summarizeRounds(monoFbR);
-        rp.bitSurfelTrace    = summarizeRounds(bitR);
+        rp.dxrStaticTrace     = summarizeRounds(stR);
+        rp.dxrFixedOpen1Trace = summarizeRounds(fo1R);
+        rp.dxrFixedOpen8Trace = summarizeRounds(fo8R);
+        rp.dxrChunk1RebTrace  = summarizeRounds(c1FbR);
+        rp.dxrChunk1RefTrace  = summarizeRounds(c1UpdR);
+        rp.dxrMonoRebTrace    = summarizeRounds(monoFbR);
+        rp.bitSurfelTrace     = summarizeRounds(bitR);
 
-        rp.dxrStaticTotal    = rp.dxrStaticTrace.median    + probeBakeS.median;
-        rp.dxrChunk1RebTotal = rp.dxrChunk1RebTrace.median + k1ChunkRebUpdMs + probeBakeS.median;
-        rp.dxrChunk1RefTotal = rp.dxrChunk1RefTrace.median + k1ChunkRefUpdMs + probeBakeS.median;
-        rp.dxrMonoRebTotal   = rp.dxrMonoRebTrace.median   + monoFbRebS.median + probeBakeS.median;
-        rp.bitSurfelTotal    = rp.bitSurfelTrace.median    + k1BitUpdMs + probeBakeS.median;
+        rp.dxrStaticTotal             = rp.dxrStaticTrace.median     + probeBakeS.median;
+        rp.dxrFixedOpen1NoTlasTotal   = rp.dxrFixedOpen1Trace.median + probeBakeS.median;
+        rp.dxrFixedOpen1WithTlasTotal = rp.dxrFixedOpen1Trace.median + fixedOpenTlas25InstS.median + probeBakeS.median;
+        rp.dxrFixedOpen8NoTlasTotal   = rp.dxrFixedOpen8Trace.median + probeBakeS.median;
+        rp.dxrFixedOpen8WithTlasTotal = rp.dxrFixedOpen8Trace.median + fixedOpenTlas25InstS.median + probeBakeS.median;
+        rp.dxrChunk1RebTotal          = rp.dxrChunk1RebTrace.median  + k1ChunkRebUpdMs + probeBakeS.median;
+        rp.dxrChunk1RefTotal          = rp.dxrChunk1RefTrace.median  + k1ChunkRefUpdMs + probeBakeS.median;
+        rp.dxrMonoRebTotal            = rp.dxrMonoRebTrace.median    + monoFbRebS.median + probeBakeS.median;
+        rp.bitSurfelTotal             = rp.bitSurfelTrace.median     + k1BitUpdMs + probeBakeS.median;
+        rp.bitSurfelK8Total           = rp.bitSurfelTrace.median     + k8BitUpdMs + probeBakeS.median;
 
-        printf("  rps=%3u (%7u rays, %5u grps [%ux%u]) | dxr_st=%.4f | c1_ref=%.4f (tr=%.4f) | c1_reb=%.4f (tr=%.4f) | mono_reb=%.4f (tr=%.4f) | bit_u32=%.4f (tr=%.4f) ms\n",
-               rps, totalRays, totalGroups, rp.dispatchX, rp.dispatchY,
-               rp.dxrStaticTotal,
-               rp.dxrChunk1RefTotal, rp.dxrChunk1RefTrace.median,
-               rp.dxrChunk1RebTotal, rp.dxrChunk1RebTrace.median,
-               rp.dxrMonoRebTotal,   rp.dxrMonoRebTrace.median,
-               rp.bitSurfelTotal,    rp.bitSurfelTrace.median);
+        printf("  rps=%3u (%7u rays) | fo1(noT/+T)=%.4f/%.4f (tr=%.4f) | fo8(noT/+T)=%.4f/%.4f (tr=%.4f) | c1_ref=%.4f | c1_reb=%.4f | mono=%.4f | bit=%.4f ms\n",
+               rps, totalRays,
+               rp.dxrFixedOpen1NoTlasTotal, rp.dxrFixedOpen1WithTlasTotal, rp.dxrFixedOpen1Trace.median,
+               rp.dxrFixedOpen8NoTlasTotal, rp.dxrFixedOpen8WithTlasTotal, rp.dxrFixedOpen8Trace.median,
+               rp.dxrChunk1RefTotal, rp.dxrChunk1RebTotal, rp.dxrMonoRebTotal, rp.bitSurfelTotal);
     }
 
     // Verify zero out-of-bounds / NaN / unwritten chunks at 1.87M rays (256 rps -> 58,344 chunks)
-    uint32_t sweepVerifyBadDxr = 0, sweepVerifyBadBit = 0;
-    double sweepVerifyMeanLumDxr = 0.0, sweepVerifyMeanLumBit = 0.0;
+    uint32_t sweepVerifyBadDxr = 0, sweepVerifyBadBit = 0, sweepVerifyBadFo1 = 0, sweepVerifyBadFo8 = 0;
+    double sweepVerifyMeanLumDxr = 0.0, sweepVerifyMeanLumBit = 0.0, sweepVerifyMeanLumFo1 = 0.0, sweepVerifyMeanLumFo8 = 0.0;
     {
         uint32_t totalGroups256 = NK * 8u;
         uint32_t gx = std::min<uint32_t>(totalGroups256, 65535u);
         uint32_t gy = (totalGroups256 + 65534u) / 65535u;
         CrossoverCB cbV = cbSweepK1; cbV.passCfg[0] = 7u; cbV.passCfg[1] = 1u; cbV.passCfg[2] = 256u;
-        auto verifySweepPass = [&](ID3D12PipelineState* pso, UINT srvTbl, uint32_t& badOut, double& meanLumOut) {
+        CrossoverCB cbV8 = cbV; cbV8.misc0[0] = 8.0f;
+        auto verifySweepPass = [&](ID3D12PipelineState* pso, UINT srvTbl, const CrossoverCB& cbUse, uint32_t& badOut, double& meanLumOut) {
             dx.resetCmd();
             dx.transition(ptAccumBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
             dx.cmd->CopyBufferRegion(ptAccumBuf.Get(), 0, zeroIrradStg.Get(), 0, static_cast<uint64_t>(totalGroups256) * 16ull);
@@ -1958,7 +2291,7 @@ int main(int argc, char** argv) {
             dx.cmd->SetPipelineState(pso);
             dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(srvTbl));
             dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T12_UAV));
-            dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cbV));
+            dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cbUse));
             dx.cmd->Dispatch(gx, gy, 1);
             dx.uavBarrier(ptAccumBuf.Get());
             dx.execAndWait();
@@ -1973,26 +2306,860 @@ int main(int argc, char** argv) {
             badOut = bad;
             meanLumOut = lumSum / std::max<uint32_t>(1u, totalGroups256 - bad);
         };
-        verifySweepPass(psoDxrGiSweep.Get(),    T12_SRV_MONO, sweepVerifyBadDxr, sweepVerifyMeanLumDxr);
-        verifySweepPass(psoBitGiU64Sweep.Get(), T12_SRV_MONO, sweepVerifyBadBit, sweepVerifyMeanLumBit);
-        printf("  [1.87M Ray Sanity Check] 58,344 chunks: DXR bad=%u (meanLum=%.4f) | Bit-Surfel bad=%u (meanLum=%.4f)\n",
-               sweepVerifyBadDxr, sweepVerifyMeanLumDxr, sweepVerifyBadBit, sweepVerifyMeanLumBit);
+        verifySweepPass(psoDxrGiSweep.Get(),     T12_SRV_MONO,          cbV,  sweepVerifyBadDxr, sweepVerifyMeanLumDxr);
+        verifySweepPass(psoDxrFixedOpenSw.Get(), T12_SRV_FIXED_OPEN_T1, cbV,  sweepVerifyBadFo1, sweepVerifyMeanLumFo1);
+        verifySweepPass(psoDxrFixedOpenSw.Get(), T12_SRV_FIXED_OPEN_T1, cbV8, sweepVerifyBadFo8, sweepVerifyMeanLumFo8);
+        verifySweepPass(psoBitGiU64Sweep.Get(),  T12_SRV_MONO,          cbV,  sweepVerifyBadBit, sweepVerifyMeanLumBit);
+        printf("  [1.87M Ray Sanity Check] 58,344 chunks: DXR bad=%u (lum=%.4f) | FixedOpen1 bad=%u (lum=%.4f) | FixedOpen8 bad=%u (lum=%.4f) | Bit bad=%u (lum=%.4f)\n",
+               sweepVerifyBadDxr, sweepVerifyMeanLumDxr,
+               sweepVerifyBadFo1, sweepVerifyMeanLumFo1,
+               sweepVerifyBadFo8, sweepVerifyMeanLumFo8,
+               sweepVerifyBadBit, sweepVerifyMeanLumBit);
     }
 
     // Break-even ray counts R* where DXR total <= Bit-Surfel total (k=1 dynamic)
-    std::vector<double> rayCountsD, rDxrC1RefV, rDxrC1RebV, rDxrMonoRebV, rBitV;
+    // Note: if DXR is ALREADY faster at R_min = 58,344 rays (8 rps), Bit-Surfel NEVER wins at any tested ray budget -> R* = null (-1.0) + explicit status!
+    auto findRayBudgetBreakEven = [&](const std::vector<double>& xs, const std::vector<double>& dxrV, const std::vector<double>& bitV, std::string& statusOut) -> double {
+        if (dxrV[0] <= bitV[0]) {
+            statusOut = "dxr_faster_at_all_tested_ray_budgets";
+            return -1.0;
+        }
+        double rStar = findCrossoverX(xs, dxrV, bitV, 0);
+        if (rStar < 0.0) {
+            statusOut = "bit_surfel_faster_at_all_tested_ray_budgets";
+            return -1.0;
+        }
+        statusOut = "crossover";
+        return rStar;
+    };
+    std::vector<double> rayCountsD, rDxrC1RefV, rDxrC1RebV, rDxrMonoRebV, rFo1NoTV, rFo1WTV, rFo8NoTV, rFo8WTV, rBitV, rBitK8V;
     for (const auto& rp : raySweep) {
         rayCountsD.push_back(static_cast<double>(rp.totalRays));
         rDxrC1RefV.push_back(rp.dxrChunk1RefTotal);
         rDxrC1RebV.push_back(rp.dxrChunk1RebTotal);
         rDxrMonoRebV.push_back(rp.dxrMonoRebTotal);
+        rFo1NoTV.push_back(rp.dxrFixedOpen1NoTlasTotal);
+        rFo1WTV.push_back(rp.dxrFixedOpen1WithTlasTotal);
+        rFo8NoTV.push_back(rp.dxrFixedOpen8NoTlasTotal);
+        rFo8WTV.push_back(rp.dxrFixedOpen8WithTlasTotal);
         rBitV.push_back(rp.bitSurfelTotal);
+        rBitK8V.push_back(rp.bitSurfelK8Total);
     }
     double rStarVsChunk1Refit   = findCrossoverX(rayCountsD, rDxrC1RefV,   rBitV, 0);
     double rStarVsChunk1Rebuild = findCrossoverX(rayCountsD, rDxrC1RebV,   rBitV, 0);
     double rStarVsMonoRebuild   = findCrossoverX(rayCountsD, rDxrMonoRebV, rBitV, 0);
-    printf("  >> Measured Break-Even Ray Counts R* (DXR <= Bit-Surfel @ k=1): vsChunk1Refit=%.0f | vsChunk1Rebuild=%.0f | vsMonoRebuild=%.0f rays\n",
+    std::string stFo1NoT, stFo1WT, stFo8NoT, stFo8WT, stFo8NoTK8, stFo8WTK8;
+    double rStarVsFo1NoT   = findRayBudgetBreakEven(rayCountsD, rFo1NoTV, rBitV,   stFo1NoT);
+    double rStarVsFo1WT    = findRayBudgetBreakEven(rayCountsD, rFo1WTV,  rBitV,   stFo1WT);
+    double rStarVsFo8NoT   = findRayBudgetBreakEven(rayCountsD, rFo8NoTV, rBitV,   stFo8NoT);
+    double rStarVsFo8WT    = findRayBudgetBreakEven(rayCountsD, rFo8WTV,  rBitV,   stFo8WT);
+    double rStarVsFo8NoTK8 = findRayBudgetBreakEven(rayCountsD, rFo8NoTV, rBitK8V, stFo8NoTK8);
+    double rStarVsFo8WTK8  = findRayBudgetBreakEven(rayCountsD, rFo8WTV,  rBitK8V, stFo8WTK8);
+    printf("  >> Measured Break-Even Ray Counts R* (DXR <= Bit-Surfel @ k=1): vsChunk1Refit=%.0f | vsChunk1Rebuild=%.0f | vsMonoRebuild=%.0f\n",
            rStarVsChunk1Refit, rStarVsChunk1Rebuild, rStarVsMonoRebuild);
+    printf("  >> Fixed-Bldg Per-Hit Openings R*: open1_noTLAS=%.0f (%s) | open1_withTLAS=%.0f (%s) | open8_noTLAS=%.0f (%s) | open8_withTLAS=%.0f (%s)\n",
+           rStarVsFo1NoT, stFo1NoT.c_str(), rStarVsFo1WT, stFo1WT.c_str(),
+           rStarVsFo8NoT, stFo8NoT.c_str(), rStarVsFo8WT, stFo8WT.c_str());
+
+    // ============================================================ TEST 1.5: BENT & SHATTERED GEOMETRY (NON-ANALYTIC DEFORMATION)
+    printf("\n==================== TEST 1.5: Bent & Shattered Geometry (k = 1, 8, %u) — DXR Rebuild/Refit vs Real GPU Re-Voxelization ====================\n", N_CHUNKS);
+
+    // Cache stale static k=0 Bit-Surfel GI irradiance (8r and 32r) once so we can prove GPU re-voxelization improves RMSE toward bent/shattered GT!
+    std::vector<float> staleBitIrrad8(NK * 4u, 0.0f), staleBitIrrad32(NK * 4u, 0.0f);
+    {
+        dx.resetCmd();
+        dx.transition(bitFineLive64Buf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(bitCoarse32Buf.Get(),   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+        dx.cmd->SetPipelineState(psoBitUpdMulti.Get());
+        dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T12_SRV_MONO));
+        dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T12_UAV));
+        dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(baseCB));
+        dx.cmd->Dispatch(384u, 1, 1);
+        dx.transition(bitFineLive64Buf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(bitCoarse32Buf.Get(),   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.execAndWait();
+
+        evalGiQual(psoBitGiU64_8.Get(), 8, true, false, T12_SRV_MONO, baseCB, staticGtIrrad, staticShadowMask);
+        dx.readbackBuffer(giIrradBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, staleBitIrrad8.data(), NK * 16ull);
+        evalGiQual(psoBitGiU64_32.Get(), 32, true, false, T12_SRV_MONO, baseCB, staticGtIrrad, staticShadowMask);
+        dx.readbackBuffer(giIrradBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, staleBitIrrad32.data(), NK * 16ull);
+    }
+
+    struct T15SweepPoint {
+        uint32_t raysPerSurfel = 0;
+        uint32_t totalRays = 0;
+        uint32_t totalGroups = 0;
+        uint32_t dispatchX = 0, dispatchY = 0;
+        StatsSummary dxrRebTrace;
+        StatsSummary dxrRefTrace;
+        StatsSummary bitVoxTrace;
+        double dxrRebTotalMs = 0.0;
+        double dxrRefTotalMs = 0.0;
+        double bitVoxTotalMs = 0.0;
+    };
+    struct T15RaySweep {
+        std::string mode;
+        uint32_t k = 0;
+        uint32_t touchedTris = 0;
+        double deformMs = 0.0;
+        double dxrRebAsMs = 0.0;
+        double dxrRefAsMs = 0.0;
+        double bitVoxPlusRelightMs = 0.0;
+        double probeBakeMs = 0.0;
+        double rStarVsRefit = -1.0;
+        std::string statusVsRefit;
+        double rStarVsRebuild = -1.0;
+        std::string statusVsRebuild;
+        std::vector<T15SweepPoint> points;
+    };
+    struct T15Row {
+        std::string mode;
+        uint32_t k = 0;
+        uint32_t touchedTris = 0;
+        std::vector<uint32_t> chunkIds;
+        uint32_t activeDynBricks = 0;
+        uint32_t largeTiles = 0;
+        uint32_t scoredEvalSurfels = 0;
+        uint32_t untouchedEvalSurfels = 0;
+        uint32_t scoredShadowedSurfels = 0;
+        double gtShiftVsStaticRms = 0.0;
+        double gtMeanLum = 0.0;
+        StatsSummary deform;
+        StatsSummary dxrRebAs;
+        StatsSummary dxrRebTrace8;
+        StatsSummary dxrRebTrace32;
+        StatsSummary dxrRefAs;
+        StatsSummary dxrRefTrace8;
+        StatsSummary dxrRefTrace32;
+        StatsSummary bitVoxelize;
+        StatsSummary bitRelight;
+        StatsSummary bitTrace8;
+        StatsSummary bitTrace32;
+        double dxrRebTotal8 = 0.0, dxrRebTotal32 = 0.0;
+        double dxrRefTotal8 = 0.0, dxrRefTotal32 = 0.0;
+        double bitTotal8 = 0.0,    bitTotal32 = 0.0;
+        GiQual qDxrReb8, qDxrReb32;
+        GiQual qDxrRef8, qDxrRef32;
+        GiQual qBitVox8, qBitVox32;
+        GiQual qBitStale8, qBitStale32;
+    };
+    std::vector<T15Row> t15Rows;
+    std::vector<T15RaySweep> t15Sweeps;
+
+    auto scoreIrradOnMask = [&](const std::vector<float>& irrad, const std::vector<float>& gt,
+                                const std::vector<uint8_t>& scoreMask, const std::vector<uint8_t>& shadMask) -> GiQual {
+        double sqAll = 0.0, gtSqAll = 0.0, sqSh = 0.0, gtSqSh = 0.0, lumSum = 0.0;
+        uint32_t cAll = 0, cSh = 0;
+        for (uint32_t i = 0; i < NK; i++) {
+            if (!scoreMask[i] || gt[i * 4u + 3u] < 0.0f || irrad[i * 4u + 3u] < 0.0f) continue;
+            for (int c = 0; c < 3; c++) {
+                double d = irrad[i * 4u + c] - gt[i * 4u + c];
+                double g = gt[i * 4u + c];
+                sqAll += d * d; gtSqAll += g * g;
+                if (shadMask[i]) { sqSh += d * d; gtSqSh += g * g; }
+            }
+            lumSum += 0.299 * irrad[i * 4u] + 0.587 * irrad[i * 4u + 1u] + 0.114 * irrad[i * 4u + 2u];
+            cAll++;
+            if (shadMask[i]) cSh++;
+        }
+        GiQual q{};
+        q.rmseAll = std::sqrt(sqAll / std::max(1u, cAll * 3u));
+        q.relAllPct = 100.0 * std::sqrt(sqAll / std::max(1e-9, gtSqAll));
+        q.rmseShad = std::sqrt(sqSh / std::max(1u, cSh * 3u));
+        q.relShadPct = 100.0 * std::sqrt(sqSh / std::max(1e-9, gtSqSh));
+        q.meanLum = lumSum / std::max(1u, cAll);
+        return q;
+    };
+
+    auto resetDeformedBuffersToStatic = [&]() {
+        dx.resetCmd();
+        dx.transition(chunkBlasPosBuf.Get(),    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        dx.transition(chunkTriDataBuf.Get(),    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        dx.transition(defChunkPosBuf.Get(),     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+        dx.transition(defChunkTriDataBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+        dx.cmd->CopyBufferRegion(defChunkPosBuf.Get(),     0, chunkBlasPosBuf.Get(), 0, chunked.blasPos.size() * sizeof(float));
+        dx.cmd->CopyBufferRegion(defChunkTriDataBuf.Get(), 0, chunkTriDataBuf.Get(), 0, chunked.triData.size() * sizeof(TriData));
+        dx.transition(chunkBlasPosBuf.Get(),    D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(chunkTriDataBuf.Get(),    D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(defChunkPosBuf.Get(),     D3D12_RESOURCE_STATE_COPY_DEST,   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(defChunkTriDataBuf.Get(), D3D12_RESOURCE_STATE_COPY_DEST,   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.execAndWait();
+        initialBuildAllChunks(defChunkBlasFB,  defChunkScratchFB.Get());
+        initialBuildAllChunks(defChunkBlasUpd, defChunkScratchUpd.Get());
+    };
+
+    auto runDeformOnce = [&](ID3D12PipelineState* deformPso, const CrossoverCB& cbDef, uint32_t touchedTris) {
+        dx.resetCmd();
+        dx.transition(defChunkPosBuf.Get(),     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(defChunkTriDataBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+        dx.cmd->SetPipelineState(deformPso);
+        dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T15_SRV_VOX));
+        dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T15_UAV_VOX));
+        dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cbDef));
+        dx.cmd->Dispatch((touchedTris + 63u) / 64u, 1, 1);
+        dx.uavBarrier(defChunkPosBuf.Get());
+        dx.uavBarrier(defChunkTriDataBuf.Get());
+        dx.transition(defChunkPosBuf.Get(),     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(defChunkTriDataBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.execAndWait();
+    };
+
+    auto runDefDxrUpdateOnce = [&](uint32_t k, bool isRefit) {
+        auto& blasVec = isRefit ? defChunkBlasUpd : defChunkBlasFB;
+        ID3D12Resource* scratchPool = isRefit ? defChunkScratchUpd.Get() : defChunkScratchFB.Get();
+        TlasObj& tlasObj = isRefit ? defChunkTlasUpd : defChunkTlasFB;
+        D3D12_GPU_VIRTUAL_ADDRESS sBase = scratchPool->GetGPUVirtualAddress();
+        dx.resetCmd();
+        for (uint32_t j = 0; j < k; j++) {
+            uint32_t cid = chunked.touchOrder[j];
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+            bd.DestAccelerationStructureData = blasVec[cid].blas->GetGPUVirtualAddress();
+            bd.ScratchAccelerationStructureData = sBase + blasVec[cid].scratchPoolOffset;
+            if (isRefit) {
+                bd.SourceAccelerationStructureData = chunkBlasUpd[cid].blas->GetGPUVirtualAddress();
+                bd.Inputs = blasVec[cid].inputs(blasVec[cid].baseFlags | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE);
+            } else {
+                bd.Inputs = blasVec[cid].inputs();
+            }
+            dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+        }
+        dx.uavBarrier(nullptr);
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+        td.DestAccelerationStructureData = tlasObj.tlas->GetGPUVirtualAddress();
+        td.Inputs = tlasObj.inputs;
+        td.ScratchAccelerationStructureData = tlasObj.scratch->GetGPUVirtualAddress();
+        dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+        dx.uavBarrier(tlasObj.tlas.Get());
+        dx.execAndWait();
+    };
+
+    auto recordBitVoxPass = [&](uint32_t touchedTris) {
+        dx.cmd->SetPipelineState(psoBitVoxClear.Get());     dx.cmd->Dispatch(384u, 1, 1); dx.uavBarrier(nullptr);
+        dx.cmd->SetPipelineState(psoBitVoxelizeDef.Get());  dx.cmd->Dispatch((touchedTris + 63u) / 64u, 1, 1); dx.uavBarrier(nullptr);
+        dx.cmd->SetPipelineState(psoBitVoxPrepLarge.Get()); dx.cmd->Dispatch(1, 1, 1); dx.uavBarrier(defActiveCountBuf.Get());
+        dx.transition(defActiveCountBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        dx.cmd->SetPipelineState(psoBitVoxelizeLrg.Get());  dx.cmd->ExecuteIndirect(dx.dispatchIndirectSig.Get(), 1, defActiveCountBuf.Get(), 32, nullptr, 0); dx.uavBarrier(nullptr);
+        dx.transition(defActiveCountBuf.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.cmd->SetPipelineState(psoBitVoxFinalize.Get());  dx.cmd->Dispatch(384u, 1, 1); dx.uavBarrier(nullptr);
+        dx.cmd->SetPipelineState(psoBitVoxPrepInd.Get());   dx.cmd->Dispatch(1, 1, 1); dx.uavBarrier(nullptr);
+    };
+
+    auto runBitVoxelizeOnce = [&](const CrossoverCB& cbDef, uint32_t touchedTris) {
+        dx.resetCmd();
+        dx.transition(bitFineLive64Buf.Get(),   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(bitCoarse32Buf.Get(),     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(defFine32Buf.Get(),       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(defCoarse32Buf.Get(),     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(defVoxGeomBuf.Get(),      D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(defVoxFaceMaskBuf.Get(),  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(defActiveBricksBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(defActiveCountBuf.Get(),  D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+        dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+        dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T15_SRV_VOX));
+        dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T15_UAV_VOX));
+        auto cbAddr = dx.allocCB(cbDef);
+        dx.cmd->SetComputeRootConstantBufferView(0, cbAddr);
+
+        recordBitVoxPass(touchedTris);
+
+        dx.transition(bitFineLive64Buf.Get(),   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(bitCoarse32Buf.Get(),     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(defFine32Buf.Get(),       D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(defCoarse32Buf.Get(),     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(defVoxGeomBuf.Get(),      D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(defVoxFaceMaskBuf.Get(),  D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(defActiveBricksBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(defActiveCountBuf.Get(),  D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        dx.execAndWait();
+    };
+
+    auto evalDefGiQual = [&](bool isBitDef, ID3D12PipelineState* bouncePso, uint32_t rays, UINT srvTbl, UINT uavTbl,
+                             const CrossoverCB& cbIn, const std::vector<float>& gt,
+                             const std::vector<uint8_t>& scoreMask, const std::vector<uint8_t>& shadMask) -> GiQual {
+        resetGiIrrad();
+        dx.resetCmd();
+        dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+
+        auto doDefRelight = [&](bool bounceOn) {
+            if (!isBitDef) return;
+            CrossoverCB cbR = cbIn; cbR.passCfg[1] = bounceOn ? 1u : 0u; cbR.passCfg[2] = 1u;
+            dx.transition(bitSurfRadBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            dx.transition(defVoxRadBuf.Get(),  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T15_SRV_TRACE));
+            dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T15_UAV_TRACE));
+            auto cbRAddr = dx.allocCB(cbR);
+            dx.cmd->SetComputeRootConstantBufferView(0, cbRAddr);
+            dx.cmd->SetPipelineState(psoBitRelightDef.Get());
+            dx.cmd->Dispatch((bitGrid.nSurfels + 63u) / 64u, 1, 1);
+            dx.cmd->SetPipelineState(psoDefVoxRelight.Get());
+            dx.cmd->ExecuteIndirect(dx.dispatchIndirectSig.Get(), 1, defActiveCountBuf.Get(), 16, nullptr, 0);
+            dx.uavBarrier(bitSurfRadBuf.Get());
+            dx.uavBarrier(defVoxRadBuf.Get());
+            dx.transition(bitSurfRadBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            dx.transition(defVoxRadBuf.Get(),  D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        };
+        doDefRelight(false);
+
+        uint32_t groups = (rays == 8u) ? ((NK + 3u) / 4u) : NK;
+        for (uint32_t f = 0; f < 48u; f++) {
+            CrossoverCB cb = cbIn;
+            cb.passCfg[0] = f; cb.passCfg[1] = (f == 0u) ? 0u : 1u;
+            cb.fineInv_alpha[3] = (f < 4u) ? 1.0f : 0.14f;
+
+            dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(srvTbl));
+            dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(uavTbl));
+            dx.cmd->SetPipelineState(bouncePso);
+            dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cb));
+            dx.cmd->Dispatch(groups, 1, 1);
+            dx.uavBarrier(giIrradBuf.Get());
+
+            dx.transition(probeGridBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T12_SRV_MONO));
+            dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T12_UAV));
+            dx.cmd->SetPipelineState(psoProbeBake.Get());
+            dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cb));
+            dx.cmd->Dispatch((P_PROBES + 63u) / 64u, 1, 1);
+            dx.transition(probeGridBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+            doDefRelight(true);
+        }
+        dx.execAndWait();
+
+        std::vector<float> outIrr(NK * 4u);
+        dx.readbackBuffer(giIrradBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, outIrr.data(), NK * 16ull);
+        return scoreIrradOnMask(outIrr, gt, scoreMask, shadMask);
+    };
+
+    auto timeComputePassUav = [&](ID3D12PipelineState* pso, UINT srvTbl, UINT uavTbl, const CrossoverCB& cbIn, uint32_t gx, uint32_t nIter,
+                                  ID3D12Resource* barrierRes, std::vector<double>& outMs) {
+        const uint32_t maxBatch = 20u; // contiguous batch keeps P0 clocks pinned while staying under WDDM preemption
+        uint32_t done = 0u;
+        while (done < nIter) {
+            uint32_t batch = std::min<uint32_t>(maxBatch, nIter - done);
+            dx.resetCmd();
+            dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+            dx.cmd->SetPipelineState(pso);
+            dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(srvTbl));
+            dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(uavTbl));
+            for (uint32_t w = 0; w < 4u; w++) {
+                CrossoverCB cb = cbIn; cb.passCfg[0] = w;
+                dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cb));
+                dx.cmd->Dispatch(gx, 1, 1);
+                dx.uavBarrier(barrierRes);
+            }
+            for (uint32_t it = 0; it < batch; it++) {
+                CrossoverCB cb = cbIn; cb.passCfg[0] = 10u + done + it;
+                dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cb));
+                dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+                dx.cmd->Dispatch(gx, 1, 1);
+                dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+                dx.uavBarrier(barrierRes);
+            }
+            dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, batch * 2u, dx.tsReadback.Get(), 0);
+            dx.execAndWait();
+            std::vector<uint64_t> ticks; dx.readTimestamps(batch * 2u, ticks);
+            for (uint32_t it = 0; it < batch; it++) outMs.push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+            done += batch;
+        }
+    };
+
+    auto timeComputePass2DUav = [&](ID3D12PipelineState* pso, UINT srvTbl, UINT uavTbl, const CrossoverCB& cbIn, uint32_t totalGroups, uint32_t nIter, std::vector<double>& outMs) {
+        uint32_t gx = std::min<uint32_t>(totalGroups, 65535u);
+        uint32_t gy = (totalGroups + 65534u) / 65535u;
+        const uint32_t maxBatch = (totalGroups >= 50000u) ? 10u : ((totalGroups >= 25000u) ? 20u : 40u);
+        uint32_t done = 0u;
+        while (done < nIter) {
+            uint32_t batch = std::min<uint32_t>(maxBatch, nIter - done);
+            dx.resetCmd();
+            dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+            dx.cmd->SetPipelineState(pso);
+            dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(srvTbl));
+            dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(uavTbl));
+            for (uint32_t w = 0; w < 4u; w++) {
+                CrossoverCB cb = cbIn; cb.passCfg[0] = w;
+                dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cb));
+                dx.cmd->Dispatch(gx, gy, 1);
+                dx.uavBarrier(ptAccumBuf.Get());
+                dx.uavBarrier(giIrradBuf.Get());
+            }
+            for (uint32_t it = 0; it < batch; it++) {
+                CrossoverCB cb = cbIn; cb.passCfg[0] = 10u + done + it;
+                dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cb));
+                dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+                dx.cmd->Dispatch(gx, gy, 1);
+                dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+                dx.uavBarrier(ptAccumBuf.Get());
+                dx.uavBarrier(giIrradBuf.Get());
+            }
+            dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, batch * 2u, dx.tsReadback.Get(), 0);
+            dx.execAndWait();
+            std::vector<uint64_t> ticks; dx.readTimestamps(batch * 2u, ticks);
+            for (uint32_t it = 0; it < batch; it++) outMs.push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+            done += batch;
+        }
+    };
+
+    const char* t15Modes[2] = { "bent", "shattered" };
+    const uint32_t t15Ks[3] = { 1u, 8u, N_CHUNKS };
+
+    for (int mi = 0; mi < 2; mi++) {
+        const char* modeName = t15Modes[mi];
+        ID3D12PipelineState* deformPso = (mi == 0) ? psoDeformChunkTris.Get() : psoShatterChunkTris.Get();
+
+        for (uint32_t k : t15Ks) {
+            T15Row row{};
+            row.mode = modeName;
+            row.k = k;
+
+            uint64_t touchedMask64 = 0ull;
+            uint32_t touchedTris = 0u;
+            for (uint32_t j = 0; j < k; j++) {
+                uint32_t cid = chunked.touchOrder[j];
+                row.chunkIds.push_back(cid);
+                touchedMask64 |= (1ull << cid);
+                touchedTris += chunked.chunks[cid].nOpaque + chunked.chunks[cid].nAlphaMask;
+            }
+            row.touchedTris = touchedTris;
+
+            CrossoverCB cbDef = baseCB;
+            cbDef.counts[2] = touchedTris;
+            cbDef.dims[2] = static_cast<uint32_t>(touchedMask64 & 0xFFFFFFFFull);
+            cbDef.dims[3] = static_cast<uint32_t>(touchedMask64 >> 32);
+
+            // Reset deformed buffers & BLASes to static, then deform ONLY the k touched chunks, rebuild FB, refit Upd from static, and GPU re-voxelize!
+            resetDeformedBuffersToStatic();
+            runDeformOnce(deformPso, cbDef, touchedTris);
+            runDefDxrUpdateOnce(k, false); // exact rebuilt bent/shattered TLAS (defChunkTlasFB)
+            runDefDxrUpdateOnce(k, true);  // exact post-refit bent/shattered TLAS (defChunkTlasUpd, refit from static chunkBlasUpd)
+            runBitVoxelizeOnce(cbDef, touchedTris);
+            uint32_t defCountsCpu[2] = { 0u, 0u };
+            dx.readbackBuffer(defActiveCountBuf.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, defCountsCpu, sizeof(defCountsCpu));
+            row.activeDynBricks = defCountsCpu[0];
+            row.largeTiles = defCountsCpu[1];
+            if (row.largeTiles > MAX_LARGE_TILES) {
+                fprintf(stderr, "WARNING: Test 1.5 largeTiles (%u) exceeded MAX_LARGE_TILES (%u)!\n", row.largeTiles, MAX_LARGE_TILES);
+            }
+
+            // Exact 512-spp PT GT + shadowed interior classification on the rebuilt bent/shattered TLAS!
+            std::vector<float> defGtIrrad;
+            runPtGt512(T12_SRV_DEF_FB, cbDef, defGtIrrad);
+            std::vector<uint8_t> defShadMask;
+            classifyShadowed(T12_SRV_DEF_FB, cbDef, defShadMask);
+
+            // Receiver scoring mask: for k < N_CHUNKS, untouched eval surfels strictly outside every touched chunk's
+            // 8x2x4 spatial cell expanded by a seam clearance (prevents un-moved seam surfels from being buried inside
+            // bent/shattered neighbor geometry while preserving untouched courtyard & shadowed interior receivers);
+            // for k == N_CHUNKS (all 60 chunks move), score all 7,293 fixed eval probes room-wide.
+            const float seamMargin = (mi == 0) ? 0.40f : 0.60f;
+            const float cellStep[3] = {
+                std::max(sc.bMax[0] - sc.bMin[0], 1e-4f) / 8.0f,
+                std::max(sc.bMax[1] - sc.bMin[1], 1e-4f) / 2.0f,
+                std::max(sc.bMax[2] - sc.bMin[2], 1e-4f) / 4.0f
+            };
+            std::vector<uint8_t> scoreMask(NK, 0);
+            uint32_t nUntouched = 0, nScored = 0, nScoredShad = 0;
+            double shiftSq = 0.0, gtLumSum = 0.0;
+            for (uint32_t i = 0; i < NK; i++) {
+                bool isUntouched = ((touchedMask64 >> evalChunkId[i]) & 1ull) == 0ull;
+                if (isUntouched && k < N_CHUNKS) {
+                    const float* sp = evalSet.surfels[i].p_r;
+                    for (uint32_t cid : row.chunkIds) {
+                        const auto& ch = chunked.chunks[cid];
+                        float cMinX = sc.bMin[0] + ch.gx * cellStep[0] - seamMargin;
+                        float cMaxX = sc.bMin[0] + (ch.gx + 1u) * cellStep[0] + seamMargin;
+                        float cMinY = sc.bMin[1] + ch.gy * cellStep[1] - seamMargin;
+                        float cMaxY = sc.bMin[1] + (ch.gy + 1u) * cellStep[1] + seamMargin;
+                        float cMinZ = sc.bMin[2] + ch.gz * cellStep[2] - seamMargin;
+                        float cMaxZ = sc.bMin[2] + (ch.gz + 1u) * cellStep[2] + seamMargin;
+                        if (sp[0] >= cMinX && sp[0] <= cMaxX &&
+                            sp[1] >= cMinY && sp[1] <= cMaxY &&
+                            sp[2] >= cMinZ && sp[2] <= cMaxZ) {
+                            isUntouched = false;
+                            break;
+                        }
+                    }
+                }
+                if (isUntouched) nUntouched++;
+                bool keep = (k < N_CHUNKS) ? isUntouched : true;
+                if (keep && defGtIrrad[i * 4u + 3u] >= 0.0f) {
+                    scoreMask[i] = 1;
+                    nScored++;
+                    if (defShadMask[i]) nScoredShad++;
+                    for (int c = 0; c < 3; c++) {
+                        double d = defGtIrrad[i * 4u + c] - staticGtIrrad[i * 4u + c];
+                        shiftSq += d * d;
+                    }
+                    gtLumSum += 0.299 * defGtIrrad[i * 4u] + 0.587 * defGtIrrad[i * 4u + 1u] + 0.114 * defGtIrrad[i * 4u + 2u];
+                }
+            }
+            row.untouchedEvalSurfels = nUntouched;
+            row.scoredEvalSurfels = nScored;
+            row.scoredShadowedSurfels = nScoredShad;
+            row.gtShiftVsStaticRms = std::sqrt(shiftSq / std::max(1u, nScored * 3u));
+            row.gtMeanLum = gtLumSum / std::max(1u, nScored);
+
+            // Accuracy evaluation (48-frame converged GI vs bent/shattered 512-spp PT GT)
+            row.qDxrReb8   = evalDefGiQual(false, psoDxrGi8.Get(),        8,  T12_SRV_DEF_FB,  T12_UAV,       cbDef, defGtIrrad, scoreMask, defShadMask);
+            row.qDxrReb32  = evalDefGiQual(false, psoDxrGi32.Get(),       32, T12_SRV_DEF_FB,  T12_UAV,       cbDef, defGtIrrad, scoreMask, defShadMask);
+            row.qDxrRef8   = evalDefGiQual(false, psoDxrGi8.Get(),        8,  T12_SRV_DEF_UPD, T12_UAV,       cbDef, defGtIrrad, scoreMask, defShadMask);
+            row.qDxrRef32  = evalDefGiQual(false, psoDxrGi32.Get(),       32, T12_SRV_DEF_UPD, T12_UAV,       cbDef, defGtIrrad, scoreMask, defShadMask);
+            row.qBitVox8   = evalDefGiQual(true,  psoBitGiU64Def_8.Get(), 8,  T15_SRV_TRACE,   T15_UAV_TRACE, cbDef, defGtIrrad, scoreMask, defShadMask);
+            row.qBitVox32  = evalDefGiQual(true,  psoBitGiU64Def_32.Get(),32, T15_SRV_TRACE,   T15_UAV_TRACE, cbDef, defGtIrrad, scoreMask, defShadMask);
+            row.qBitStale8  = scoreIrradOnMask(staleBitIrrad8,  defGtIrrad, scoreMask, defShadMask);
+            row.qBitStale32 = scoreIrradOnMask(staleBitIrrad32, defGtIrrad, scoreMask, defShadMask);
+
+            // Re-lock GPU P0 boost clocks after CPU readback/scoring before timing this (mode, k)
+            {
+                dx.resetCmd();
+                dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+                dx.cmd->SetPipelineState(psoBitGiU64Def_32.Get());
+                dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T15_SRV_TRACE));
+                dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T15_UAV_TRACE));
+                for (uint32_t w = 0; w < 60u; w++) {
+                    CrossoverCB cbW = cbDef; cbW.passCfg[0] = w; cbW.passCfg[1] = 1u;
+                    dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cbW));
+                    dx.cmd->Dispatch(NK, 1, 1);
+                    dx.uavBarrier(giIrradBuf.Get());
+                }
+                dx.execAndWait();
+            }
+
+            // Interleaved 3-round x 40-iteration GPU timing for every sub-pass!
+            std::vector<double> defR[3], rebAsR[3], rebT8R[3], rebT32R[3], refAsR[3], refT8R[3], refT32R[3];
+            std::vector<double> voxR[3], relR[3], bitT8R[3], bitT32R[3];
+
+            for (int round = 0; round < 3; round++) {
+                // (a) Time csDeformChunkTris / csShatterChunkTris
+                {
+                    dx.resetCmd();
+                    dx.transition(defChunkPosBuf.Get(),     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.transition(defChunkTriDataBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+                    dx.cmd->SetPipelineState(deformPso);
+                    dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T15_SRV_VOX));
+                    dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T15_UAV_VOX));
+                    auto cbAddr = dx.allocCB(cbDef);
+                    dx.cmd->SetComputeRootConstantBufferView(0, cbAddr);
+                    for (uint32_t w = 0; w < 4u; w++) {
+                        dx.cmd->Dispatch((touchedTris + 63u) / 64u, 1, 1);
+                        dx.uavBarrier(defChunkPosBuf.Get());
+                    }
+                    for (uint32_t it = 0; it < 40u; it++) {
+                        dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+                        dx.cmd->Dispatch((touchedTris + 63u) / 64u, 1, 1);
+                        dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+                        dx.uavBarrier(defChunkPosBuf.Get());
+                        dx.uavBarrier(defChunkTriDataBuf.Get());
+                    }
+                    dx.transition(defChunkPosBuf.Get(),     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.transition(defChunkTriDataBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 80, dx.tsReadback.Get(), 0);
+                    dx.execAndWait();
+                    std::vector<uint64_t> ticks; dx.readTimestamps(80, ticks);
+                    for (uint32_t it = 0; it < 40u; it++) defR[round].push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+                }
+
+                // (b) Time DXR chunk FAST_BUILD rebuild + TLAS rebuild
+                {
+                    D3D12_GPU_VIRTUAL_ADDRESS sBase = defChunkScratchFB->GetGPUVirtualAddress();
+                    dx.resetCmd();
+                    for (uint32_t w = 0; w < 2u; w++) {
+                        for (uint32_t j = 0; j < k; j++) {
+                            uint32_t cid = chunked.touchOrder[j];
+                            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+                            bd.DestAccelerationStructureData = defChunkBlasFB[cid].blas->GetGPUVirtualAddress();
+                            bd.Inputs = defChunkBlasFB[cid].inputs();
+                            bd.ScratchAccelerationStructureData = sBase + defChunkBlasFB[cid].scratchPoolOffset;
+                            dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+                        }
+                        dx.uavBarrier(nullptr);
+                        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+                        td.DestAccelerationStructureData = defChunkTlasFB.tlas->GetGPUVirtualAddress();
+                        td.Inputs = defChunkTlasFB.inputs;
+                        td.ScratchAccelerationStructureData = defChunkTlasFB.scratch->GetGPUVirtualAddress();
+                        dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+                        dx.uavBarrier(defChunkTlasFB.tlas.Get());
+                    }
+                    for (uint32_t it = 0; it < 40u; it++) {
+                        dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+                        for (uint32_t j = 0; j < k; j++) {
+                            uint32_t cid = chunked.touchOrder[j];
+                            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+                            bd.DestAccelerationStructureData = defChunkBlasFB[cid].blas->GetGPUVirtualAddress();
+                            bd.Inputs = defChunkBlasFB[cid].inputs();
+                            bd.ScratchAccelerationStructureData = sBase + defChunkBlasFB[cid].scratchPoolOffset;
+                            dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+                        }
+                        dx.uavBarrier(nullptr);
+                        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+                        td.DestAccelerationStructureData = defChunkTlasFB.tlas->GetGPUVirtualAddress();
+                        td.Inputs = defChunkTlasFB.inputs;
+                        td.ScratchAccelerationStructureData = defChunkTlasFB.scratch->GetGPUVirtualAddress();
+                        dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+                        dx.uavBarrier(defChunkTlasFB.tlas.Get());
+                        dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+                    }
+                    dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 80, dx.tsReadback.Get(), 0);
+                    dx.execAndWait();
+                    std::vector<uint64_t> ticks; dx.readTimestamps(80, ticks);
+                    for (uint32_t it = 0; it < 40u; it++) rebAsR[round].push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+                }
+
+                // (c) Time DXR chunk ALLOW_UPDATE refit (from static chunkBlasUpd -> deformed defChunkBlasUpd) + TLAS rebuild
+                {
+                    D3D12_GPU_VIRTUAL_ADDRESS sBase = defChunkScratchUpd->GetGPUVirtualAddress();
+                    dx.resetCmd();
+                    for (uint32_t w = 0; w < 2u; w++) {
+                        for (uint32_t j = 0; j < k; j++) {
+                            uint32_t cid = chunked.touchOrder[j];
+                            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+                            bd.DestAccelerationStructureData = defChunkBlasUpd[cid].blas->GetGPUVirtualAddress();
+                            bd.SourceAccelerationStructureData = chunkBlasUpd[cid].blas->GetGPUVirtualAddress();
+                            bd.Inputs = defChunkBlasUpd[cid].inputs(defChunkBlasUpd[cid].baseFlags | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE);
+                            bd.ScratchAccelerationStructureData = sBase + defChunkBlasUpd[cid].scratchPoolOffset;
+                            dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+                        }
+                        dx.uavBarrier(nullptr);
+                        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+                        td.DestAccelerationStructureData = defChunkTlasUpd.tlas->GetGPUVirtualAddress();
+                        td.Inputs = defChunkTlasUpd.inputs;
+                        td.ScratchAccelerationStructureData = defChunkTlasUpd.scratch->GetGPUVirtualAddress();
+                        dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+                        dx.uavBarrier(defChunkTlasUpd.tlas.Get());
+                    }
+                    for (uint32_t it = 0; it < 40u; it++) {
+                        dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+                        for (uint32_t j = 0; j < k; j++) {
+                            uint32_t cid = chunked.touchOrder[j];
+                            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bd{};
+                            bd.DestAccelerationStructureData = defChunkBlasUpd[cid].blas->GetGPUVirtualAddress();
+                            bd.SourceAccelerationStructureData = chunkBlasUpd[cid].blas->GetGPUVirtualAddress();
+                            bd.Inputs = defChunkBlasUpd[cid].inputs(defChunkBlasUpd[cid].baseFlags | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE);
+                            bd.ScratchAccelerationStructureData = sBase + defChunkBlasUpd[cid].scratchPoolOffset;
+                            dx.cmd->BuildRaytracingAccelerationStructure(&bd, 0, nullptr);
+                        }
+                        dx.uavBarrier(nullptr);
+                        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC td{};
+                        td.DestAccelerationStructureData = defChunkTlasUpd.tlas->GetGPUVirtualAddress();
+                        td.Inputs = defChunkTlasUpd.inputs;
+                        td.ScratchAccelerationStructureData = defChunkTlasUpd.scratch->GetGPUVirtualAddress();
+                        dx.cmd->BuildRaytracingAccelerationStructure(&td, 0, nullptr);
+                        dx.uavBarrier(defChunkTlasUpd.tlas.Get());
+                        dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+                    }
+                    dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 80, dx.tsReadback.Get(), 0);
+                    dx.execAndWait();
+                    std::vector<uint64_t> ticks; dx.readTimestamps(80, ticks);
+                    for (uint32_t it = 0; it < 40u; it++) refAsR[round].push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+                }
+
+                // (d) Time ACTUAL DXR traces on rebuilt FB TLAS and post-refit Upd TLAS (8r & 32r)
+                timeComputePassUav(psoDxrGi8.Get(),  T12_SRV_DEF_FB,  T12_UAV, cbDef, (NK + 3u) / 4u, 40, giIrradBuf.Get(), rebT8R[round]);
+                timeComputePassUav(psoDxrGi32.Get(), T12_SRV_DEF_FB,  T12_UAV, cbDef, NK,             40, giIrradBuf.Get(), rebT32R[round]);
+                timeComputePassUav(psoDxrGi8.Get(),  T12_SRV_DEF_UPD, T12_UAV, cbDef, (NK + 3u) / 4u, 40, giIrradBuf.Get(), refT8R[round]);
+                timeComputePassUav(psoDxrGi32.Get(), T12_SRV_DEF_UPD, T12_UAV, cbDef, NK,             40, giIrradBuf.Get(), refT32R[round]);
+
+                // (e) Time REAL GPU Bit-Surfel Re-Voxelization (Clear -> Small/Large Tiled Tri Voxelize -> Finalize -> PrepIndirect) in ONE contiguous bracket!
+                {
+                    dx.resetCmd();
+                    dx.transition(bitFineLive64Buf.Get(),   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.transition(bitCoarse32Buf.Get(),     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.transition(defFine32Buf.Get(),       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.transition(defCoarse32Buf.Get(),     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.transition(defVoxGeomBuf.Get(),      D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.transition(defVoxFaceMaskBuf.Get(),  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.transition(defActiveBricksBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.transition(defActiveCountBuf.Get(),  D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+                    dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+                    dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T15_SRV_VOX));
+                    dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T15_UAV_VOX));
+                    auto cbAddr = dx.allocCB(cbDef);
+                    dx.cmd->SetComputeRootConstantBufferView(0, cbAddr);
+
+                    for (uint32_t w = 0; w < 2u; w++) {
+                        recordBitVoxPass(touchedTris);
+                    }
+                    for (uint32_t it = 0; it < 40u; it++) {
+                        dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+                        recordBitVoxPass(touchedTris);
+                        dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+                    }
+
+                    dx.transition(bitFineLive64Buf.Get(),   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.transition(bitCoarse32Buf.Get(),     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.transition(defFine32Buf.Get(),       D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.transition(defCoarse32Buf.Get(),     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.transition(defVoxGeomBuf.Get(),      D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.transition(defVoxFaceMaskBuf.Get(),  D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.transition(defActiveBricksBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.transition(defActiveCountBuf.Get(),  D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+                    dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 80, dx.tsReadback.Get(), 0);
+                    dx.execAndWait();
+                    std::vector<uint64_t> ticks; dx.readTimestamps(80, ticks);
+                    for (uint32_t it = 0; it < 40u; it++) voxR[round].push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+                }
+
+                // (f) Time Combined Relight (csBitRelightDef + csDefVoxRelight ExecuteIndirect) in ONE contiguous bracket!
+                {
+                    CrossoverCB cbRel = cbDef; cbRel.passCfg[1] = 1u; cbRel.passCfg[2] = 1u;
+                    dx.resetCmd();
+                    dx.transition(bitSurfRadBuf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.transition(defVoxRadBuf.Get(),  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+                    dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T15_SRV_TRACE));
+                    dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T15_UAV_TRACE));
+                    auto cbAddr = dx.allocCB(cbRel);
+                    dx.cmd->SetComputeRootConstantBufferView(0, cbAddr);
+                    for (uint32_t w = 0; w < 2u; w++) {
+                        dx.cmd->SetPipelineState(psoBitRelightDef.Get()); dx.cmd->Dispatch((bitGrid.nSurfels + 63u) / 64u, 1, 1);
+                        dx.cmd->SetPipelineState(psoDefVoxRelight.Get()); dx.cmd->ExecuteIndirect(dx.dispatchIndirectSig.Get(), 1, defActiveCountBuf.Get(), 16, nullptr, 0);
+                        dx.uavBarrier(bitSurfRadBuf.Get()); dx.uavBarrier(defVoxRadBuf.Get());
+                    }
+                    for (uint32_t it = 0; it < 40u; it++) {
+                        dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u);
+                        dx.cmd->SetPipelineState(psoBitRelightDef.Get()); dx.cmd->Dispatch((bitGrid.nSurfels + 63u) / 64u, 1, 1);
+                        dx.cmd->SetPipelineState(psoDefVoxRelight.Get()); dx.cmd->ExecuteIndirect(dx.dispatchIndirectSig.Get(), 1, defActiveCountBuf.Get(), 16, nullptr, 0);
+                        dx.uavBarrier(bitSurfRadBuf.Get()); dx.uavBarrier(defVoxRadBuf.Get());
+                        dx.cmd->EndQuery(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, it * 2u + 1u);
+                    }
+                    dx.transition(bitSurfRadBuf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.transition(defVoxRadBuf.Get(),  D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    dx.cmd->ResolveQueryData(dx.tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 80, dx.tsReadback.Get(), 0);
+                    dx.execAndWait();
+                    std::vector<uint64_t> ticks; dx.readTimestamps(80, ticks);
+                    for (uint32_t it = 0; it < 40u; it++) relR[round].push_back(dx.ticksToMs(ticks[it * 2u], ticks[it * 2u + 1u]));
+                }
+
+                // (g) Time Combined Static + Re-Voxelized Bit-Surfel GI Traces (8r & 32r)
+                timeComputePassUav(psoBitGiU64Def_8.Get(),  T15_SRV_TRACE, T15_UAV_TRACE, cbDef, (NK + 3u) / 4u, 40, giIrradBuf.Get(), bitT8R[round]);
+                timeComputePassUav(psoBitGiU64Def_32.Get(), T15_SRV_TRACE, T15_UAV_TRACE, cbDef, NK,             40, giIrradBuf.Get(), bitT32R[round]);
+            }
+
+            row.deform        = summarizeRounds(defR);
+            row.dxrRebAs      = summarizeRounds(rebAsR);
+            row.dxrRebTrace8  = summarizeRounds(rebT8R);
+            row.dxrRebTrace32 = summarizeRounds(rebT32R);
+            row.dxrRefAs      = summarizeRounds(refAsR);
+            row.dxrRefTrace8  = summarizeRounds(refT8R);
+            row.dxrRefTrace32 = summarizeRounds(refT32R);
+            row.bitVoxelize   = summarizeRounds(voxR);
+            row.bitRelight    = summarizeRounds(relR);
+            row.bitTrace8     = summarizeRounds(bitT8R);
+            row.bitTrace32    = summarizeRounds(bitT32R);
+
+            row.dxrRebTotal8  = row.deform.median + row.dxrRebAs.median + row.dxrRebTrace8.median  + probeBakeS.median;
+            row.dxrRebTotal32 = row.deform.median + row.dxrRebAs.median + row.dxrRebTrace32.median + probeBakeS.median;
+            row.dxrRefTotal8  = row.deform.median + row.dxrRefAs.median + row.dxrRefTrace8.median  + probeBakeS.median;
+            row.dxrRefTotal32 = row.deform.median + row.dxrRefAs.median + row.dxrRefTrace32.median + probeBakeS.median;
+            row.bitTotal8     = row.deform.median + row.bitVoxelize.median + row.bitRelight.median + row.bitTrace8.median  + probeBakeS.median;
+            row.bitTotal32    = row.deform.median + row.bitVoxelize.median + row.bitRelight.median + row.bitTrace32.median + probeBakeS.median;
+
+            printf("  [T1.5 %-9s k=%2u (%6u tris, %4u dynBricks, %5u largeTiles, %4u scored, shift=%.5f)]\n",
+                   modeName, k, touchedTris, row.activeDynBricks, row.largeTiles, row.scoredEvalSurfels, row.gtShiftVsStaticRms);
+            printf("    Time(ms): def=%.4f | DXR_Reb(as=%.4f tr8/32=%.4f/%.4f tot=%.4f/%.4f) | DXR_Ref(as=%.4f tr8/32=%.4f/%.4f tot=%.4f/%.4f) | BitVox(vox=%.4f rel=%.4f tr8/32=%.4f/%.4f tot=%.4f/%.4f)\n",
+                   row.deform.median,
+                   row.dxrRebAs.median, row.dxrRebTrace8.median, row.dxrRebTrace32.median, row.dxrRebTotal8, row.dxrRebTotal32,
+                   row.dxrRefAs.median, row.dxrRefTrace8.median, row.dxrRefTrace32.median, row.dxrRefTotal8, row.dxrRefTotal32,
+                   row.bitVoxelize.median, row.bitRelight.median, row.bitTrace8.median, row.bitTrace32.median, row.bitTotal8, row.bitTotal32);
+            printf("    RMSE(8r/32r): DXR_Reb=%.5f/%.5f | DXR_Ref=%.5f/%.5f | BitVox=%.5f/%.5f | StaleBit=%.5f/%.5f\n",
+                   row.qDxrReb8.rmseAll, row.qDxrReb32.rmseAll,
+                   row.qDxrRef8.rmseAll, row.qDxrRef32.rmseAll,
+                   row.qBitVox8.rmseAll, row.qBitVox32.rmseAll,
+                   row.qBitStale8.rmseAll, row.qBitStale32.rmseAll);
+
+            t15Rows.push_back(row);
+
+            // Ray-Budget Sweep (8, 16, 32, 64, 128, 256 rps = 58k -> 1.87M rays) on k = 1 and k = 8
+            if (k == 1u || k == 8u) {
+                T15RaySweep sw{};
+                sw.mode = modeName;
+                sw.k = k;
+                sw.touchedTris = touchedTris;
+                sw.deformMs = row.deform.median;
+                sw.dxrRebAsMs = row.dxrRebAs.median;
+                sw.dxrRefAsMs = row.dxrRefAs.median;
+                sw.bitVoxPlusRelightMs = row.bitVoxelize.median + row.bitRelight.median;
+                sw.probeBakeMs = probeBakeS.median;
+
+                std::vector<double> swRaysD, swRebV, swRefV, swBitV;
+                for (uint32_t rps : rpsList) {
+                    T15SweepPoint sp{};
+                    sp.raysPerSurfel = rps;
+                    sp.totalRays = NK * rps;
+                    sp.totalGroups = (rps == 8u) ? ((NK + 3u) / 4u) : (rps == 16u ? ((NK + 1u) / 2u) : (NK * (rps / 32u)));
+                    sp.dispatchX = std::min<uint32_t>(sp.totalGroups, 65535u);
+                    sp.dispatchY = (sp.totalGroups + 65534u) / 65535u;
+
+                    CrossoverCB cbSw = cbDef;
+                    cbSw.passCfg[1] = 1u;
+                    cbSw.passCfg[2] = rps;
+                    uint32_t nIter = (rps >= 128u) ? 20u : 40u;
+
+                    // Brief P0 boost warmup before each sweep point so round 0 matches rounds 1-2
+                    if (rps >= 64u) {
+                        dx.resetCmd();
+                        dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+                        dx.cmd->SetPipelineState(psoBitGiU64DefSw.Get());
+                        dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T15_SRV_TRACE));
+                        dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T15_UAV_TRACE));
+                        uint32_t wCnt = (rps >= 256u) ? 8u : 12u;
+                        for (uint32_t w = 0; w < wCnt; w++) {
+                            CrossoverCB cbW = cbSw; cbW.passCfg[0] = w;
+                            dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(cbW));
+                            dx.cmd->Dispatch(sp.dispatchX, sp.dispatchY, 1);
+                            dx.uavBarrier(ptAccumBuf.Get());
+                            dx.uavBarrier(giIrradBuf.Get());
+                        }
+                        dx.execAndWait();
+                    }
+
+                    std::vector<double> rebSR[3], refSR[3], bitSR[3];
+                    for (int round = 0; round < 3; round++) {
+                        timeComputePass2DUav(psoDxrGiSweep.Get(),    T12_SRV_DEF_FB,  T12_UAV,       cbSw, sp.totalGroups, nIter, rebSR[round]);
+                        timeComputePass2DUav(psoDxrGiSweep.Get(),    T12_SRV_DEF_UPD, T12_UAV,       cbSw, sp.totalGroups, nIter, refSR[round]);
+                        timeComputePass2DUav(psoBitGiU64DefSw.Get(), T15_SRV_TRACE,   T15_UAV_TRACE, cbSw, sp.totalGroups, nIter, bitSR[round]);
+                    }
+                    sp.dxrRebTrace = summarizeRounds(rebSR);
+                    sp.dxrRefTrace = summarizeRounds(refSR);
+                    sp.bitVoxTrace = summarizeRounds(bitSR);
+                    sp.dxrRebTotalMs = sw.deformMs + sw.dxrRebAsMs + sp.dxrRebTrace.median + sw.probeBakeMs;
+                    sp.dxrRefTotalMs = sw.deformMs + sw.dxrRefAsMs + sp.dxrRefTrace.median + sw.probeBakeMs;
+                    sp.bitVoxTotalMs = sw.deformMs + sw.bitVoxPlusRelightMs + sp.bitVoxTrace.median + sw.probeBakeMs;
+
+                    swRaysD.push_back(static_cast<double>(sp.totalRays));
+                    swRebV.push_back(sp.dxrRebTotalMs);
+                    swRefV.push_back(sp.dxrRefTotalMs);
+                    swBitV.push_back(sp.bitVoxTotalMs);
+                    sw.points.push_back(sp);
+                }
+                sw.rStarVsRefit   = findRayBudgetBreakEven(swRaysD, swRefV, swBitV, sw.statusVsRefit);
+                sw.rStarVsRebuild = findRayBudgetBreakEven(swRaysD, swRebV, swBitV, sw.statusVsRebuild);
+                printf("    >> [T1.5 Sweep %-9s k=%u] Break-even R* (DXR <= BitVox): vsRefit=%.0f (%s) | vsRebuild=%.0f (%s)\n",
+                       modeName, k, sw.rStarVsRefit, sw.statusVsRefit.c_str(), sw.rStarVsRebuild, sw.statusVsRebuild.c_str());
+                t15Sweeps.push_back(sw);
+            }
+        }
+    }
+
+    // Restore static k=0 live bitfield cleanly before Test 2
+    {
+        dx.resetCmd();
+        dx.transition(bitFineLive64Buf.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.transition(bitCoarse32Buf.Get(),   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        dx.cmd->SetComputeRootSignature(dx.rootSig.Get());
+        dx.cmd->SetPipelineState(psoBitUpdMulti.Get());
+        dx.cmd->SetComputeRootDescriptorTable(1, dx.srvGpu(T12_SRV_MONO));
+        dx.cmd->SetComputeRootDescriptorTable(2, dx.srvGpu(T12_UAV));
+        dx.cmd->SetComputeRootConstantBufferView(0, dx.allocCB(baseCB));
+        dx.cmd->Dispatch(384u, 1, 1);
+        dx.transition(bitFineLive64Buf.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.transition(bitCoarse32Buf.Get(),   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        dx.execAndWait();
+    }
 
     // ============================================================ TEST 2: HYBRID DXR 1ST-BOUNCE + BIT-SURFEL MULTI-BOUNCE & DYNAMIC MATTER
     printf("\n==================== TEST 2: Hybrid DXR 1st-Bounce + Bit-Surfel Multi-Bounce & 32 Live Dynamic Objects ====================\n");
@@ -2830,6 +3997,8 @@ int main(int argc, char** argv) {
     j << "    \"vramBytes\": {\n";
     j << "      \"monoBlasFastTrace\": " << monoBlasFT.blasBytes << ",\n";
     j << "      \"monoTlas\": " << monoTlasFT.tlasBytes << ",\n";
+    j << "      \"fixedOpeningsBlasFastTraceAllNonOpaque\": " << sponzaAllNonOpaqueBlas.blasBytes << ",\n";
+    j << "      \"fixedOpeningsTlas1Inst\": " << fixedOpeningsTlas.tlasBytes << ",\n";
     j << "      \"chunkedBlasFastTrace\": " << totalChunkFTBytes << ",\n";
     j << "      \"chunkedBlasFastBuild\": " << totalChunkFBBytes << ",\n";
     j << "      \"chunkedBlasAllowUpdate\": " << totalChunkUpdBytes << ",\n";
@@ -2851,17 +4020,39 @@ int main(int argc, char** argv) {
     j << "      \"chunkTraceSlowdown32x\": " << (chunk32S.median / mono32S.median) << ",\n";
     j << "      \"chunkFbTraceSlowdown32x\": " << (chunkFb32S.median / mono32S.median) << ",\n";
     j << "      \"probeBake\": "; writeStatsJson(j, probeBakeS); j << ",\n";
+    j << "      \"fixedOpenTlas1InstRebuild\": "; writeStatsJson(j, fixedOpenTlas1InstS); j << ",\n";
+    j << "      \"fixedOpenTlas25InstRebuild\": "; writeStatsJson(j, fixedOpenTlas25InstS); j << ",\n";
     j << "      \"monoDxr32RmseAll\": " << qMono32.rmseAll << ",\n";
     j << "      \"chunkedDxr32RmseAll\": " << qChunk32.rmseAll << ",\n";
     j << "      \"chunkedDxrFb32RmseAll\": " << qChunkFb32.rmseAll << ",\n";
     j << "      \"chunkedDxrUpd32RmseAll\": " << qChunkUpd32.rmseAll << ",\n";
+    j << "      \"fixedOpen0Dxr32RmseAll\": " << qFixedOpen0.rmseAll << ",\n";
     j << "      \"bitSurfel32RmseAll\": " << qBit32.rmseAll << "\n";
     j << "    },\n";
+    j << "    \"openingAccuracyParity\": [\n";
+    for (size_t i = 0; i < t1OpenAccRows.size(); i++) {
+        const auto& a = t1OpenAccRows[i];
+        j << "      {\n";
+        j << "        \"k\": " << a.k << ",\n";
+        j << "        \"breachedEvalSurfels\": " << a.breachedSurfels << ",\n";
+        j << "        \"gtShiftRmseVsStatic\": " << a.gtShiftRmseVsStatic << ",\n";
+        j << "        \"gtMeanLum\": " << a.gtMeanLum << ",\n";
+        j << "        \"dxrFixedOpen8RmseAll\": " << a.fixedOpen8.rmseAll << ", \"dxrFixedOpen8RelErrPct\": " << a.fixedOpen8.relAllPct << ", \"dxrFixedOpen8RmseShad\": " << a.fixedOpen8.rmseShad << ",\n";
+        j << "        \"dxrFixedOpen32RmseAll\": " << a.fixedOpen32.rmseAll << ", \"dxrFixedOpen32RelErrPct\": " << a.fixedOpen32.relAllPct << ", \"dxrFixedOpen32RmseShad\": " << a.fixedOpen32.rmseShad << ",\n";
+        j << "        \"bitSurfel8RmseAll\": " << a.bitSurfel8.rmseAll << ", \"bitSurfel8RelErrPct\": " << a.bitSurfel8.relAllPct << ", \"bitSurfel8RmseShad\": " << a.bitSurfel8.rmseShad << ",\n";
+        j << "        \"bitSurfel32RmseAll\": " << a.bitSurfel32.rmseAll << ", \"bitSurfel32RelErrPct\": " << a.bitSurfel32.relAllPct << ", \"bitSurfel32RmseShad\": " << a.bitSurfel32.rmseShad << "\n";
+        j << "      }" << (i + 1 < t1OpenAccRows.size() ? "," : "") << "\n";
+    }
+    j << "    ],\n";
     j << "    \"crossoversKStar\": {\n";
-    j << "      \"bitVsChunkedRebuild_8rps\": ";  writeNullableDouble(j, kStarReb8); j << ",\n";
-    j << "      \"bitVsChunkedRebuild_32rps\": "; writeNullableDouble(j, kStarReb32); j << ",\n";
-    j << "      \"bitVsChunkedRefit_8rps\": ";    writeNullableDouble(j, kStarRef8); j << ",\n";
-    j << "      \"bitVsChunkedRefit_32rps\": ";   writeNullableDouble(j, kStarRef32); j << "\n";
+    j << "      \"bitVsChunkedRebuild_8rps\": ";           writeNullableDouble(j, kStarReb8); j << ",\n";
+    j << "      \"bitVsChunkedRebuild_32rps\": ";          writeNullableDouble(j, kStarReb32); j << ",\n";
+    j << "      \"bitVsChunkedRefit_8rps\": ";             writeNullableDouble(j, kStarRef8); j << ",\n";
+    j << "      \"bitVsChunkedRefit_32rps\": ";            writeNullableDouble(j, kStarRef32); j << ",\n";
+    j << "      \"bitVsFixedOpenNoTlas_8rps\": ";          writeNullableDouble(j, kStarFixedNoT8); j << ",\n";
+    j << "      \"bitVsFixedOpenNoTlas_32rps\": ";         writeNullableDouble(j, kStarFixedNoT32); j << ",\n";
+    j << "      \"bitVsFixedOpenWithTlas_8rps\": ";        writeNullableDouble(j, kStarFixedWithT8); j << ",\n";
+    j << "      \"bitVsFixedOpenWithTlas_32rps\": ";       writeNullableDouble(j, kStarFixedWithT32); j << "\n";
     j << "    },\n";
     j << "    \"curve\": [\n";
     for (size_t i = 0; i < t1Curve.size(); i++) {
@@ -2871,6 +4062,8 @@ int main(int argc, char** argv) {
         j << "        \"touchedTriangles\": " << pt.touchedTris << ",\n";
         j << "        \"dxrChunkedRebuildPlusTlas\": "; writeStatsJson(j, pt.dxrRebuildPlusTlas); j << ",\n";
         j << "        \"dxrChunkedRefitPlusTlas\": "; writeStatsJson(j, pt.dxrRefitPlusTlas); j << ",\n";
+        j << "        \"dxrFixedOpenTrace8\": "; writeStatsJson(j, pt.dxrFixedOpenTrace8); j << ",\n";
+        j << "        \"dxrFixedOpenTrace32\": "; writeStatsJson(j, pt.dxrFixedOpenTrace32); j << ",\n";
         j << "        \"bitUpdateDynMulti\": "; writeStatsJson(j, pt.bitUpdDyn); j << ",\n";
         j << "        \"bitRelight\": "; writeStatsJson(j, pt.bitRelight); j << ",\n";
         j << "        \"bitTrace8\": "; writeStatsJson(j, pt.bitTrace8); j << ",\n";
@@ -2878,30 +4071,53 @@ int main(int argc, char** argv) {
         j << "        \"totalPerFrameMs\": {\n";
         j << "          \"dxrRebuild8\": " << pt.dxrRebuildTotal8 << ", \"dxrRebuild32\": " << pt.dxrRebuildTotal32 << ",\n";
         j << "          \"dxrRefit8\": "   << pt.dxrRefitTotal8   << ", \"dxrRefit32\": "   << pt.dxrRefitTotal32   << ",\n";
+        j << "          \"dxrFixedOpenNoTlas8\": "   << pt.dxrFixedOpenNoTlasTotal8   << ", \"dxrFixedOpenNoTlas32\": "   << pt.dxrFixedOpenNoTlasTotal32   << ",\n";
+        j << "          \"dxrFixedOpenWithTlas8\": " << pt.dxrFixedOpenWithTlasTotal8 << ", \"dxrFixedOpenWithTlas32\": " << pt.dxrFixedOpenWithTlasTotal32 << ",\n";
         j << "          \"bitSurfel8\": "  << pt.bitTotal8        << ", \"bitSurfel32\": "  << pt.bitTotal32        << "\n";
         j << "        }\n";
         j << "      }" << (i + 1 < t1Curve.size() ? "," : "") << "\n";
     }
     j << "    ],\n";
     j << "    \"rayBudgetSweep\": {\n";
+    j << "      \"withTlasModel\": \"25-instance FAST_BUILD TLAS rebuild (t2InstBoxTlas, conservative vs 1-instance fixedOpeningsTlas)\",\n";
     j << "      \"fixedDynamicUpdateMs\": {\n";
     j << "        \"dxrChunk1RebuildPlusTlas\": " << k1ChunkRebUpdMs << ",\n";
     j << "        \"dxrChunk1RefitPlusTlas\": " << k1ChunkRefUpdMs << ",\n";
     j << "        \"dxrMonoRebuildPlusTlas\": "; writeStatsJson(j, monoFbRebS); j << ",\n";
+    j << "        \"dxrFixedOpenNoTlas\": 0.00000,\n";
+    j << "        \"dxrFixedOpenTlas1InstRebuild\": "; writeStatsJson(j, fixedOpenTlas1InstS); j << ",\n";
+    j << "        \"dxrFixedOpenTlas25InstRebuild\": "; writeStatsJson(j, fixedOpenTlas25InstS); j << ",\n";
     j << "        \"bitSurfelK1UpdatePlusRelight\": " << k1BitUpdMs << ",\n";
+    j << "        \"bitSurfelK8UpdatePlusRelight\": " << k8BitUpdMs << ",\n";
     j << "        \"probeBake\": " << probeBakeS.median << "\n";
     j << "      },\n";
     j << "      \"verificationAt1867kRays\": {\n";
     j << "        \"chunksChecked\": " << (NK * 8u) << ",\n";
     j << "        \"dxrBadChunks\": " << sweepVerifyBadDxr << ",\n";
     j << "        \"dxrMeanLum\": " << sweepVerifyMeanLumDxr << ",\n";
+    j << "        \"dxrFixedOpen1BadChunks\": " << sweepVerifyBadFo1 << ",\n";
+    j << "        \"dxrFixedOpen1MeanLum\": " << sweepVerifyMeanLumFo1 << ",\n";
+    j << "        \"dxrFixedOpen8BadChunks\": " << sweepVerifyBadFo8 << ",\n";
+    j << "        \"dxrFixedOpen8MeanLum\": " << sweepVerifyMeanLumFo8 << ",\n";
     j << "        \"bitSurfelBadChunks\": " << sweepVerifyBadBit << ",\n";
     j << "        \"bitSurfelMeanLum\": " << sweepVerifyMeanLumBit << "\n";
     j << "      },\n";
     j << "      \"breakEvenRayCountRStar\": {\n";
     j << "        \"dxrChunk1RefitVsBitSurfel\": "; writeNullableDouble(j, rStarVsChunk1Refit); j << ",\n";
     j << "        \"dxrChunk1RebuildVsBitSurfel\": "; writeNullableDouble(j, rStarVsChunk1Rebuild); j << ",\n";
-    j << "        \"dxrMonoRebuildVsBitSurfel\": "; writeNullableDouble(j, rStarVsMonoRebuild); j << "\n";
+    j << "        \"dxrMonoRebuildVsBitSurfel\": "; writeNullableDouble(j, rStarVsMonoRebuild); j << ",\n";
+    j << "        \"dxrFixedOpen1NoTlasVsBitSurfel\": "; writeNullableDouble(j, rStarVsFo1NoT); j << ",\n";
+    j << "        \"dxrFixedOpen1NoTlasStatus\": \"" << stFo1NoT << "\",\n";
+    j << "        \"dxrFixedOpen1WithTlasVsBitSurfel\": "; writeNullableDouble(j, rStarVsFo1WT); j << ",\n";
+    j << "        \"dxrFixedOpen1WithTlasStatus\": \"" << stFo1WT << "\",\n";
+    j << "        \"dxrFixedOpen8NoTlasVsBitSurfel\": "; writeNullableDouble(j, rStarVsFo8NoT); j << ",\n";
+    j << "        \"dxrFixedOpen8NoTlasStatus\": \"" << stFo8NoT << "\",\n";
+    j << "        \"dxrFixedOpen8WithTlasVsBitSurfel\": "; writeNullableDouble(j, rStarVsFo8WT); j << ",\n";
+    j << "        \"dxrFixedOpen8WithTlasStatus\": \"" << stFo8WT << "\",\n";
+    j << "        \"dxrFixedOpen8NoTlasVsBitSurfelK8\": "; writeNullableDouble(j, rStarVsFo8NoTK8); j << ",\n";
+    j << "        \"dxrFixedOpen8NoTlasK8Status\": \"" << stFo8NoTK8 << "\",\n";
+    j << "        \"dxrFixedOpen8WithTlasVsBitSurfelK8\": "; writeNullableDouble(j, rStarVsFo8WTK8); j << ",\n";
+    j << "        \"dxrFixedOpen8WithTlasK8Status\": \"" << stFo8WTK8 << "\"\n";
     j << "      },\n";
     j << "      \"points\": [\n";
     for (size_t ri = 0; ri < raySweep.size(); ri++) {
@@ -2913,6 +4129,8 @@ int main(int argc, char** argv) {
         j << "          \"dispatch2D\": [" << rp.dispatchX << "," << rp.dispatchY << "],\n";
         j << "          \"traceMs\": {\n";
         j << "            \"dxr_static\": "; writeStatsJson(j, rp.dxrStaticTrace); j << ",\n";
+        j << "            \"dxr_fixed_bldg_per_hit_openings_1\": "; writeStatsJson(j, rp.dxrFixedOpen1Trace); j << ",\n";
+        j << "            \"dxr_fixed_bldg_per_hit_openings_8\": "; writeStatsJson(j, rp.dxrFixedOpen8Trace); j << ",\n";
         j << "            \"dxr_chunk1_rebuild\": "; writeStatsJson(j, rp.dxrChunk1RebTrace); j << ",\n";
         j << "            \"dxr_chunk1_refit\": "; writeStatsJson(j, rp.dxrChunk1RefTrace); j << ",\n";
         j << "            \"dxr_mono_rebuild\": "; writeStatsJson(j, rp.dxrMonoRebTrace); j << ",\n";
@@ -2920,15 +4138,120 @@ int main(int argc, char** argv) {
         j << "          },\n";
         j << "          \"dynamicTotalMs\": {\n";
         j << "            \"dxr_static\": " << rp.dxrStaticTotal << ",\n";
+        j << "            \"dxr_fixed_bldg_per_hit_openings_1_noTlas\": " << rp.dxrFixedOpen1NoTlasTotal << ",\n";
+        j << "            \"dxr_fixed_bldg_per_hit_openings_1_withTlas\": " << rp.dxrFixedOpen1WithTlasTotal << ",\n";
+        j << "            \"dxr_fixed_bldg_per_hit_openings_8_noTlas\": " << rp.dxrFixedOpen8NoTlasTotal << ",\n";
+        j << "            \"dxr_fixed_bldg_per_hit_openings_8_withTlas\": " << rp.dxrFixedOpen8WithTlasTotal << ",\n";
         j << "            \"dxr_chunk1_rebuild\": " << rp.dxrChunk1RebTotal << ",\n";
         j << "            \"dxr_chunk1_refit\": " << rp.dxrChunk1RefTotal << ",\n";
         j << "            \"dxr_mono_rebuild\": " << rp.dxrMonoRebTotal << ",\n";
-        j << "            \"bit_surfel_u32\": " << rp.bitSurfelTotal << "\n";
+        j << "            \"bit_surfel_u32\": " << rp.bitSurfelTotal << ",\n";
+        j << "            \"bit_surfel_u32_k8\": " << rp.bitSurfelK8Total << "\n";
         j << "          }\n";
         j << "        }" << (ri + 1 < raySweep.size() ? "," : "") << "\n";
     }
     j << "      ]\n";
     j << "    }\n";
+    j << "  },\n";
+
+    // Test 1.5 JSON (Bent & Shattered Non-Analytic Geometry)
+    j << "  \"test1_bent_shattered\": {\n";
+    j << "    \"notes\": \"Real GPU non-rigid bend wave (topology-preserving, refit valid) and exploding/tumbling 4-tri shards (wild AABB inflation degrading refit / forcing FAST_BUILD rebuild), vs real GPU conservative dominant-axis triangle re-voxelization into the 96 KB 128x64x96 bitfield + dynamic voxel radiance cache (zero analytic shortcuts, zero shadow-map re-renders).\",\n";
+    j << "    \"probeBakeMs\": " << probeBakeS.median << ",\n";
+    j << "    \"rows\": [\n";
+    for (size_t ri = 0; ri < t15Rows.size(); ri++) {
+        const auto& r = t15Rows[ri];
+        j << "      {\n";
+        j << "        \"mode\": \"" << r.mode << "\",\n";
+        j << "        \"k\": " << r.k << ",\n";
+        j << "        \"touchedTriangles\": " << r.touchedTris << ",\n";
+        j << "        \"chunkIds\": [";
+        for (size_t ci = 0; ci < r.chunkIds.size(); ci++) {
+            j << r.chunkIds[ci] << (ci + 1 < r.chunkIds.size() ? "," : "");
+        }
+        j << "],\n";
+        j << "        \"activeDynBricks\": " << r.activeDynBricks << ",\n";
+        j << "        \"largeTiles\": " << r.largeTiles << ",\n";
+        j << "        \"maxLargeTiles\": " << MAX_LARGE_TILES << ",\n";
+        j << "        \"untouchedEvalSurfels\": " << r.untouchedEvalSurfels << ",\n";
+        j << "        \"scoredEvalSurfels\": " << r.scoredEvalSurfels << ",\n";
+        j << "        \"scoredShadowedSurfels\": " << r.scoredShadowedSurfels << ",\n";
+        j << "        \"gtShiftVsStaticRms\": " << r.gtShiftVsStaticRms << ",\n";
+        j << "        \"gtMeanLum\": " << r.gtMeanLum << ",\n";
+        j << "        \"timingsMs\": {\n";
+        j << "          \"deform\": "; writeStatsJson(j, r.deform); j << ",\n";
+        j << "          \"dxrRebuildAs\": "; writeStatsJson(j, r.dxrRebAs); j << ",\n";
+        j << "          \"dxrRebuildTrace8\": "; writeStatsJson(j, r.dxrRebTrace8); j << ",\n";
+        j << "          \"dxrRebuildTrace32\": "; writeStatsJson(j, r.dxrRebTrace32); j << ",\n";
+        j << "          \"dxrRefitAs\": "; writeStatsJson(j, r.dxrRefAs); j << ",\n";
+        j << "          \"dxrRefitTrace8\": "; writeStatsJson(j, r.dxrRefTrace8); j << ",\n";
+        j << "          \"dxrRefitTrace32\": "; writeStatsJson(j, r.dxrRefTrace32); j << ",\n";
+        j << "          \"bitVoxelize\": "; writeStatsJson(j, r.bitVoxelize); j << ",\n";
+        j << "          \"bitRelight\": "; writeStatsJson(j, r.bitRelight); j << ",\n";
+        j << "          \"bitTrace8\": "; writeStatsJson(j, r.bitTrace8); j << ",\n";
+        j << "          \"bitTrace32\": "; writeStatsJson(j, r.bitTrace32); j << "\n";
+        j << "        },\n";
+        j << "        \"totalPerFrameMs\": {\n";
+        j << "          \"dxrRebuild8\": " << r.dxrRebTotal8 << ", \"dxrRebuild32\": " << r.dxrRebTotal32 << ",\n";
+        j << "          \"dxrRefit8\": "   << r.dxrRefTotal8 << ", \"dxrRefit32\": "   << r.dxrRefTotal32 << ",\n";
+        j << "          \"bitSurfelVox8\": " << r.bitTotal8  << ", \"bitSurfelVox32\": " << r.bitTotal32 << "\n";
+        j << "        },\n";
+        j << "        \"accuracyVsBentShatteredPtGt512\": {\n";
+        j << "          \"dxrRebuild8\":  {\"rmseAll\":" << r.qDxrReb8.rmseAll   << ",\"relAllPct\":" << r.qDxrReb8.relAllPct   << ",\"rmseShad\":" << r.qDxrReb8.rmseShad   << ",\"relShadPct\":" << r.qDxrReb8.relShadPct   << "},\n";
+        j << "          \"dxrRebuild32\": {\"rmseAll\":" << r.qDxrReb32.rmseAll  << ",\"relAllPct\":" << r.qDxrReb32.relAllPct  << ",\"rmseShad\":" << r.qDxrReb32.rmseShad  << ",\"relShadPct\":" << r.qDxrReb32.relShadPct  << "},\n";
+        j << "          \"dxrRefit8\":    {\"rmseAll\":" << r.qDxrRef8.rmseAll   << ",\"relAllPct\":" << r.qDxrRef8.relAllPct   << ",\"rmseShad\":" << r.qDxrRef8.rmseShad   << ",\"relShadPct\":" << r.qDxrRef8.relShadPct   << "},\n";
+        j << "          \"dxrRefit32\":   {\"rmseAll\":" << r.qDxrRef32.rmseAll  << ",\"relAllPct\":" << r.qDxrRef32.relAllPct  << ",\"rmseShad\":" << r.qDxrRef32.rmseShad  << ",\"relShadPct\":" << r.qDxrRef32.relShadPct  << "},\n";
+        j << "          \"bitSurfelVox8\":  {\"rmseAll\":" << r.qBitVox8.rmseAll   << ",\"relAllPct\":" << r.qBitVox8.relAllPct   << ",\"rmseShad\":" << r.qBitVox8.rmseShad   << ",\"relShadPct\":" << r.qBitVox8.relShadPct   << "},\n";
+        j << "          \"bitSurfelVox32\": {\"rmseAll\":" << r.qBitVox32.rmseAll  << ",\"relAllPct\":" << r.qBitVox32.relAllPct  << ",\"rmseShad\":" << r.qBitVox32.rmseShad  << ",\"relShadPct\":" << r.qBitVox32.relShadPct  << "},\n";
+        j << "          \"bitSurfelStaticStale8\":  {\"rmseAll\":" << r.qBitStale8.rmseAll  << ",\"relAllPct\":" << r.qBitStale8.relAllPct  << ",\"rmseShad\":" << r.qBitStale8.rmseShad  << ",\"relShadPct\":" << r.qBitStale8.relShadPct  << "},\n";
+        j << "          \"bitSurfelStaticStale32\": {\"rmseAll\":" << r.qBitStale32.rmseAll << ",\"relAllPct\":" << r.qBitStale32.relAllPct << ",\"rmseShad\":" << r.qBitStale32.rmseShad << ",\"relShadPct\":" << r.qBitStale32.relShadPct << "}\n";
+        j << "        }\n";
+        j << "      }" << (ri + 1 < t15Rows.size() ? "," : "") << "\n";
+    }
+    j << "    ],\n";
+    j << "    \"rayBudgetSweeps\": [\n";
+    for (size_t si = 0; si < t15Sweeps.size(); si++) {
+        const auto& sw = t15Sweeps[si];
+        j << "      {\n";
+        j << "        \"mode\": \"" << sw.mode << "\",\n";
+        j << "        \"k\": " << sw.k << ",\n";
+        j << "        \"touchedTriangles\": " << sw.touchedTris << ",\n";
+        j << "        \"fixedFloorMs\": {\n";
+        j << "          \"deform\": " << sw.deformMs << ",\n";
+        j << "          \"dxrRebuildAs\": " << sw.dxrRebAsMs << ",\n";
+        j << "          \"dxrRefitAs\": " << sw.dxrRefAsMs << ",\n";
+        j << "          \"bitVoxelizePlusRelight\": " << sw.bitVoxPlusRelightMs << ",\n";
+        j << "          \"probeBake\": " << sw.probeBakeMs << "\n";
+        j << "        },\n";
+        j << "        \"breakEvenRayCountRStar\": {\n";
+        j << "          \"dxrRefitVsBitVox\": "; writeNullableDouble(j, sw.rStarVsRefit); j << ",\n";
+        j << "          \"dxrRefitStatus\": \"" << sw.statusVsRefit << "\",\n";
+        j << "          \"dxrRebuildVsBitVox\": "; writeNullableDouble(j, sw.rStarVsRebuild); j << ",\n";
+        j << "          \"dxrRebuildStatus\": \"" << sw.statusVsRebuild << "\"\n";
+        j << "        },\n";
+        j << "        \"points\": [\n";
+        for (size_t pi = 0; pi < sw.points.size(); pi++) {
+            const auto& sp = sw.points[pi];
+            j << "          {\n";
+            j << "            \"raysPerSurfel\": " << sp.raysPerSurfel << ",\n";
+            j << "            \"totalRays\": " << sp.totalRays << ",\n";
+            j << "            \"dispatch2D\": [" << sp.dispatchX << "," << sp.dispatchY << "],\n";
+            j << "            \"traceMs\": {\n";
+            j << "              \"dxr_chunk_rebuild\": "; writeStatsJson(j, sp.dxrRebTrace); j << ",\n";
+            j << "              \"dxr_chunk_refit\": "; writeStatsJson(j, sp.dxrRefTrace); j << ",\n";
+            j << "              \"bit_surfel_vox_update\": "; writeStatsJson(j, sp.bitVoxTrace); j << "\n";
+            j << "            },\n";
+            j << "            \"dynamicTotalMs\": {\n";
+            j << "              \"dxr_chunk_rebuild\": " << sp.dxrRebTotalMs << ",\n";
+            j << "              \"dxr_chunk_refit\": " << sp.dxrRefTotalMs << ",\n";
+            j << "              \"bit_surfel_vox_update\": " << sp.bitVoxTotalMs << "\n";
+            j << "            }\n";
+            j << "          }" << (pi + 1 < sw.points.size() ? "," : "") << "\n";
+        }
+        j << "        ]\n";
+        j << "      }" << (si + 1 < t15Sweeps.size() ? "," : "") << "\n";
+    }
+    j << "    ]\n";
     j << "  },\n";
 
     // Test 2 JSON

@@ -901,13 +901,29 @@ struct BitSurfelGrid {
     std::vector<uint32_t> brickBase;     // 12,288 u32 (48 KB)
     std::vector<uint32_t> occCellRange;  // occCells u32
     std::vector<uint32_t> bitSurfGeom;   // nSurfels * 2 u32 (8 B/surfel)
-    std::vector<uint32_t> bitSurfCell;   // nSurfels u32 (4 B/surfel)
+    std::vector<uint32_t> bitSurfCell;   // nSurfels u32 (4 B/surfel; bits [26:31] = chunkId 0..59)
+    std::vector<uint64_t> brickChunkMask64; // 12,288 u64 (96 KB): bit c set if chunk c has any static surfel in brick
 };
 
-inline BitSurfelGrid buildBitSurfelGrid(const SponzaScene& sc, const float gMin[3], const float gMax[3]) {
+inline BitSurfelGrid buildBitSurfelGrid(const SponzaScene& sc, const float gMin[3], const float gMax[3], const ChunkedSponza* chunkedPtr = nullptr) {
     const uint32_t FX = BitSurfelGrid::FX, FY = BitSurfelGrid::FY, FZ = BitSurfelGrid::FZ;
     const uint32_t CX = BitSurfelGrid::CX, CY = BitSurfelGrid::CY, CZ = BitSurfelGrid::CZ;
     const uint32_t F_CELLS = BitSurfelGrid::F_CELLS, C_CELLS = BitSurfelGrid::C_CELLS;
+
+    // Optional spatial cell -> chunk index lookup (exact same 8x2x4 partition as buildChunkedSponza)
+    int8_t cellToChunk[64];
+    std::fill(std::begin(cellToChunk), std::end(cellToChunk), static_cast<int8_t>(0));
+    if (chunkedPtr) {
+        for (uint32_t ci = 0; ci < static_cast<uint32_t>(chunkedPtr->chunks.size()); ci++) {
+            uint32_t cellId = chunkedPtr->chunks[ci].cellId;
+            if (cellId < 64u) cellToChunk[cellId] = static_cast<int8_t>(ci);
+        }
+    }
+    float scSpan[3] = {
+        std::max(sc.bMax[0] - sc.bMin[0], 1e-4f),
+        std::max(sc.bMax[1] - sc.bMin[1], 1e-4f),
+        std::max(sc.bMax[2] - sc.bMin[2], 1e-4f)
+    };
 
     float spanX = std::max(gMax[0] - gMin[0], 1e-4f);
     float spanY = std::max(gMax[1] - gMin[1], 1e-4f);
@@ -930,6 +946,9 @@ inline BitSurfelGrid buildBitSurfelGrid(const SponzaScene& sc, const float gMin[
         float sumR, sumG, sumB;
         float minX, minY, minZ;
         float maxX, maxY, maxZ;
+        float bestChunkW;
+        uint64_t chunkMask;
+        uint8_t bestChunkId;
         uint8_t fullCov;
     };
     std::vector<Bucket> buckets;
@@ -939,7 +958,7 @@ inline BitSurfelGrid buildBitSurfelGrid(const SponzaScene& sc, const float gMin[
                          float px, float py, float pz,
                          float nx, float ny, float nz,
                          float cr, float cg, float cb,
-                         float w, bool isDs, bool isFull) {
+                         float w, bool isDs, bool isFull, uint8_t triChunkId) {
         int32_t key = static_cast<int32_t>(cid * 24u + face * 4u + slab);
         uint32_t h = (static_cast<uint32_t>(key) * 2654435761u) & HMASK;
         for (int32_t id = head[h]; id >= 0; id = buckets[id].next) {
@@ -953,6 +972,8 @@ inline BitSurfelGrid buildBitSurfelGrid(const SponzaScene& sc, const float gMin[
                 b.sumR += cr * w; b.sumG += cg * w; b.sumB += cb * w;
                 b.minX = std::min(b.minX, px); b.minY = std::min(b.minY, py); b.minZ = std::min(b.minZ, pz);
                 b.maxX = std::max(b.maxX, px); b.maxY = std::max(b.maxY, py); b.maxZ = std::max(b.maxZ, pz);
+                b.chunkMask |= (1ull << (triChunkId & 63u));
+                if (w > b.bestChunkW) { b.bestChunkW = w; b.bestChunkId = triChunkId; }
                 return;
             }
         }
@@ -964,6 +985,7 @@ inline BitSurfelGrid buildBitSurfelGrid(const SponzaScene& sc, const float gMin[
         b.sumNx = nx * w; b.sumNy = ny * w; b.sumNz = nz * w;
         b.sumR = cr * w; b.sumG = cg * w; b.sumB = cb * w;
         b.minX = b.maxX = px; b.minY = b.maxY = py; b.minZ = b.maxZ = pz;
+        b.bestChunkW = w; b.bestChunkId = triChunkId; b.chunkMask = (1ull << (triChunkId & 63u));
         buckets.push_back(b);
     };
 
@@ -983,6 +1005,14 @@ inline BitSurfelGrid buildBitSurfelGrid(const SponzaScene& sc, const float gMin[
         float ax = sc.pos[po], ay = sc.pos[po + 1], az = sc.pos[po + 2];
         float bx = sc.pos[po + 3], by = sc.pos[po + 4], bz = sc.pos[po + 5];
         float cx = sc.pos[po + 6], cy = sc.pos[po + 7], cz = sc.pos[po + 8];
+        uint8_t triChunkId = 0;
+        if (chunkedPtr) {
+            float mx = (ax + bx + cx) / 3.0f, my = (ay + by + cy) / 3.0f, mz = (az + bz + cz) / 3.0f;
+            uint32_t cgx = static_cast<uint32_t>(std::max(0, std::min(7, static_cast<int>(std::floor((mx - sc.bMin[0]) / scSpan[0] * 8.0f)))));
+            uint32_t cgy = static_cast<uint32_t>(std::max(0, std::min(1, static_cast<int>(std::floor((my - sc.bMin[1]) / scSpan[1] * 2.0f)))));
+            uint32_t cgz = static_cast<uint32_t>(std::max(0, std::min(3, static_cast<int>(std::floor((mz - sc.bMin[2]) / scSpan[2] * 4.0f)))));
+            triChunkId = static_cast<uint8_t>(cellToChunk[(cgz * 2u + cgy) * 8u + cgx]);
+        }
         float e1x = bx - ax, e1y = by - ay, e1z = bz - az;
         float e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
         float nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
@@ -1021,9 +1051,9 @@ inline BitSurfelGrid buildBitSurfelGrid(const SponzaScene& sc, const float gMin[
             int axis = face >> 1;
             float frac = (axis == 0) ? ((px - gMin[0]) * fInvX - ix) : ((axis == 1) ? ((py - gMin[1]) * fInvY - iy) : ((pz - gMin[2]) * fInvZ - iz));
             int slab = std::max(0, std::min(3, static_cast<int>(std::floor(frac * 4.0f))));
-            addSample(cid, face, slab, px, py, pz, unx, uny, unz, cr, cg, cb, wArea, isDs, isFull);
+            addSample(cid, face, slab, px, py, pz, unx, uny, unz, cr, cg, cb, wArea, isDs, isFull, triChunkId);
             if (isDs) {
-                addSample(cid, face ^ 1, slab, px, py, pz, -unx, -uny, -unz, cr, cg, cb, wArea, true, isFull);
+                addSample(cid, face ^ 1, slab, px, py, pz, -unx, -uny, -unz, cr, cg, cb, wArea, true, isFull, triChunkId);
             }
         };
 
@@ -1087,6 +1117,7 @@ inline BitSurfelGrid buildBitSurfelGrid(const SponzaScene& sc, const float gMin[
     g.fineMaskU64.assign(C_CELLS, 0ull);
     g.coarseMask32.assign(384u, 0u);
     g.brickBase.assign(C_CELLS, 0u);
+    g.brickChunkMask64.assign(C_CELLS, 0ull);
     std::vector<uint32_t> fineToSurfelStart(F_CELLS, 0u);
 
     uint32_t occCells = 0;
@@ -1163,7 +1194,9 @@ inline BitSurfelGrid buildBitSurfelGrid(const SponzaScene& sc, const float gMin[
         g.bitSurfGeom[slot * 2u] = w0;
         g.bitSurfGeom[slot * 2u + 1u] = w1;
         uint32_t bit = ((fz & 3u) << 4u) | ((fy & 3u) << 2u) | (fx & 3u);
-        g.bitSurfCell[slot] = fx | (fy << 7u) | (fz << 13u) | (bit << 20u);
+        uint32_t bId = ((fz >> 2u) * CY + (fy >> 2u)) * CX + (fx >> 2u);
+        g.brickChunkMask64[bId] |= b.chunkMask;
+        g.bitSurfCell[slot] = fx | (fy << 7u) | (fz << 13u) | (bit << 20u) | (static_cast<uint32_t>(b.bestChunkId & 63u) << 26u);
     }
     return g;
 }

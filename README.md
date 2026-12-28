@@ -417,8 +417,8 @@ One run each on one machine unless the notes say otherwise; details and settings
   and re-run by the orchestrator; RTX 5080, DirectX 12, Sponza): on a still scene hardware rays trace bounced
   light 2.4 to 3.8 times faster than our surfel grid at 58,000 to 233,000 rays a frame, and 4.2 to 4.6 times
   faster at 1.9 million, with 3 to 5 times lower error. The grid uses 4.3 MB against 36.5 MB and updates in
-  0.0035 ms against 0.12 ms (refit) or 0.52 ms (rebuild), which makes its whole step cheaper only at small ray
-  budgets (below roughly 0.2 to 1 million rays a frame). In the same program, packets drawn as nearest hard
+  0.0035 ms against 0.12 ms (refit) or 0.52 ms (rebuild), but that rarely makes its whole step cheaper once
+  the hardware is used well (see the changing geometry test below). In the same program, packets drawn as nearest hard
   discs (no blending) cost 1.2 to 2.0 times native triangle rasterisation, with 5% of pixels more than 10 cm
   off in depth. The real wave-blended packets, which match the browser's picture to 1 cm on 99.999% of pixels,
   cost 5.7 to 6.2 times native triangles with direct light and a sun shadow on both sides
@@ -434,11 +434,12 @@ One run each on one machine unless the notes say otherwise; details and settings
   one) and against a Beer-powder march fitted to the very picture it is scored on (1.5 to 1.8 times). Level with the Beer-powder row at 1080p; the froxel grid stays 1.5 to 1.7
   times faster. Scored at 320 by 200 on one volume.
 - **Native test, changing geometry** ([`native/dxr_crossover/`](native/dxr_crossover/), second agent, rebuilt
-  and re-run by the orchestrator): hardware ray tracing pays at least 0.13 ms (refit) or 0.29 ms (rebuild) for
-  any change, however small, so the surfel grid's whole step is cheaper from the first changed chunk at 58,000
-  rays a frame (0.14 against 0.19 or 0.35 ms) and cheaper than a rebuild but not a refit at 233,000, at about
-  5 times the error. With one part changed the grid is cheaper below about 0.15 million rays a frame (refit)
-  or 0.5 million (rebuild). Hardware rays for the first bounce with the grid for the rest cost 0.11 to 0.14 ms at
+  and re-run by the orchestrator): when geometry changes, ray-tracing hardware is cheaper than our surfel grid or
+  level with it in all but one of the cases tried, with 2.5 to 10 times lower error. Holes: testing them per ray
+  costs 0.06 to 0.10 ms against 0.14 at 58,000 rays a frame. Bent geometry: 0.16 to 0.30 ms against 0.20 to 0.45.
+  Shattered geometry: 0.18 to 0.62 against 0.23 to 0.66. The exception is one dense part of 26,000 triangles
+  shattering, where the grid costs 0.28 against 0.39 ms at 6 times the error, and is level by 233,000 rays. What
+  the grid keeps is its small memory and that it needs no ray-tracing hardware. Hardware rays for the first bounce with the grid for the rest cost 0.11 to 0.14 ms at
   3.3% to 2.8% error. Hardware rays throughout, with the moving boxes as instances, cost 0.11 to 0.18 ms at 2.7%
   to 1.8%, so the mix has no advantage there; it is about 1.9 times cheaper only when the moving parts cannot be
   instanced. Discs written with an atomic minimum overtake hardware triangles only above 2.2 million primitives at

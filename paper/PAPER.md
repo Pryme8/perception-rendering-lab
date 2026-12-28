@@ -56,8 +56,8 @@ packets and support maps cost about the same as triangles ray traced in software
 tracing); the fastest stack we measured in the browser draws triangles and takes bounced light from a small
 grid of surface elements, at a lighting accuracy between two triangle-traced lights (Section 3.1). In a native
 test against ray-tracing hardware on the same building that grid is 2.4 to 4.6 times slower and 3 to 5 times
-less accurate on a still scene, 3.6 times smaller, and cheaper per frame only when geometry changes and few
-rays are traced (Section 3.2). Each method makes something else cheap or free that triangles need separate systems for. We state what is proved, what is measured, what is only seen, and what
+less accurate on a still scene and 3.6 times smaller; when geometry changes the hardware stays cheaper or level in
+all but one of the cases tried (Section 3.2). Each method makes something else cheap or free that triangles need separate systems for. We state what is proved, what is measured, what is only seen, and what
 is not new.
 
 ## 1. Aim and scope
@@ -765,10 +765,29 @@ timestamps on an RTX 5080, which are fine-grained, unlike the browser's.
 | Whole step, one chunk changed, 233,000 rays | 0.25 ms | 0.22 ms (refit), 0.39 ms (rebuild) |
 | Whole step, 1.87 million rays, whole scene rebuilt | 1.25 to 1.56 ms | 0.85 to 0.91 ms |
 
-So on a still scene the hardware is faster and more accurate at every ray count tried. The grid is smaller, and
-its whole step is cheaper only when geometry changes and the ray budget is small: from the first changed chunk
-at 58,000 rays, and against a rebuild but not a refit at 233,000, at about five times the error (0.0187 against
-0.0035).
+So on a still scene the hardware is faster and more accurate at every ray count tried. The grid is smaller. The rows
+with a changed chunk are for holes cut into the building, where the hardware rebuilds or refits its tree. It does not
+have to: with the building left fixed and the holes tested per ray, it costs 0.057 ms (0.096 with the top level
+rebuilt) against the grid's 0.142 at one hole and 58,000 rays, and stays cheaper for up to 60 holes and up to 1.87
+million rays, at about a fifth of the error.
+
+Bending and shattering cannot be tested per ray, so both sides must rebuild: the hardware its tree, the grid its cells
+from the moved triangles (`test1_bent_shattered`; the main session added other parts of the building and pieces that fly
+three times as far). Best hardware mode against the grid, whole step:
+
+| Geometry | Parts changed of 60 (triangles) | 58,000 rays | 233,000 rays | Error at 233,000 |
+|---|---|---:|---:|---:|
+| Bent | 1 (346 to 26,051) | 0.16 to 0.21 against 0.20 to 0.27 ms | 0.19 to 0.24 against 0.35 to 0.42 | 0.0035 against 0.017 to 0.021 |
+| Bent | 8 (3,967 to 61,460) | 0.19 to 0.22 against 0.32 to 0.34 | 0.22 to 0.26 against 0.46 to 0.49 | 0.004 to 0.008 against 0.019 to 0.037 |
+| Bent | all (262,267) | 0.30 against 0.43 to 0.45 | 0.33 against 0.53 to 0.55 | 0.010 against 0.057 |
+| Shattered | 1 (346 or 4,371) | 0.18 to 0.28 against 0.23 to 0.34 | 0.22 to 0.34 against 0.38 to 0.49 | 0.0035 against 0.016 to 0.019 |
+| Shattered | 1 (26,051) | 0.39 against **0.28** | 0.42 against 0.43 | 0.005 against 0.053 |
+| Shattered | 8 (3,967 to 61,460) | 0.22 to 0.42 against 0.34 to 0.46 | 0.27 to 0.47 against 0.48 to 0.61 | 0.004 to 0.006 against 0.024 to 0.053 |
+| Shattered | all (262,267) | 0.62 against 0.62 to 0.66 | 0.72 to 0.75 against 0.71 to 0.75 | 0.010 against 0.085 to 0.105 |
+
+The hardware is cheaper or level everywhere except when one dense part shatters and few rays are traced, where the grid
+costs 1.4 times less at 6 times the error. Refitting a shattered tree made tracing up to 38 times slower than rebuilding it, so
+large shattered parts have to be rebuilt. With one or eight parts changed, only light arriving at untouched places away from the change is scored.
 
 A hybrid uses hardware rays for the first bounce and the grid for the rest (24 moving boxes, 8 wall openings):
 0.109 / 0.137 ms at 3.3% / 2.8% error. The handed-off comparison had the hardware row rebuild 30 carved chunks
@@ -779,7 +798,8 @@ instanced. With the boxes as instances, hardware rays throughout cost 0.114 / 0.
 the suite later and re-run by the main session), so hardware at 8 rays has both a lower time and a lower error
 than the hybrid at 32, and the hybrid has no advantage on this scene.
 
-A sweep of the ray count with one of 60 chunks changed puts the break-even at 0.15 million rays a frame against a
+For holes, against a hardware side that rebuilds or refits (the slower way to do it), a sweep of the ray count with one of
+60 chunks changed puts the break-even at 0.15 million rays a frame against a
 refit, 0.52 million against rebuilding that chunk and 0.97 million against rebuilding everything. The grid is
 cheaper below those counts, at about five times the error.
 
@@ -1672,7 +1692,7 @@ cost against a baseline doing the same job.
 | Resonant surfaces | 0.55–1.10 ms static single shapes, 1.25–2.11 ms dynamic (shadows+GI), **3.49 ms** dynamic moving showcase at 1080p (many times triangle time); 166–174 MB of screen buffers (`f16` depth) | Level of detail by truncation, existence confidence, ripples, dissolve and smoke, distance query, light cache |
 | Support maps | 2.5 to 9 times triangle time without shadows (0.25–0.48 ms on Hill Valley, 0.17 / 0.34 / 0.47 ms on `car` and 0.16 / 0.27 / 0.39 ms on 100 shapes for off / hard / soft shadows at 1280×800); convex parts only | Collider identical to the picture; two-sided soft penumbrae (`r >= 0.9995` vs 64-ray area light) without extra shadow rays; sums, blends and hulls as image arithmetic |
 | One thread | Not a renderer; ~2× Hilbert sort time via KD-tree | Smaller packet/point/splat files (beating Morton and 3D Hilbert), progressive loading |
-| Grid of surface elements (Sections 3.1 to 3.3; not one of the three methods) | 0.2 ms a frame for bounced light on Sponza in the browser, 4.3 MB; slower and less accurate than hardware rays on a still scene | Bounced light that follows moving parts and opened walls without ray-tracing hardware; cheaper than hardware rays only when geometry changes and few rays are traced |
+| Grid of surface elements (Sections 3.1 to 3.3; not one of the three methods) | 0.2 ms a frame for bounced light on Sponza in the browser, 4.3 MB; slower and less accurate than hardware rays on a still scene | Bounced light that follows moving parts and opened walls without ray-tracing hardware, in little memory |
 
 Uses that follow from these properties and that we have not tested: displaying sensor data that is already
 amplitude and phase (ultrasound, optical coherence tomography, sonar) with the coherence value as a

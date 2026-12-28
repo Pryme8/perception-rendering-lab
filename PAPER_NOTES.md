@@ -2511,3 +2511,27 @@ What failed on the way, all caught by the checks:
 - Spreading particles evenly everywhere gave 12% pressure error in still water; it now acts only where water moves.
 - Surface tension by pulls between neighbours froze drops into crystals; as a pressure step it cancelled itself; as a stress along the surface it shed specks. By curvature, averaged over neighbours, drops keep their period.
 - Density diffusion across the surface made drops swing wider and wider; it now stops short of the surface. A little energy is still fed in (see the limits).
+
+## Audit of hand-off 82, bent and shattered geometry, 2026-12-28 (second agent; rebuilt from source, run twice by the orchestrator, plus three temporary variants)
+
+`native/dxr_crossover/`, test `test1_bent_shattered`, RTX 5080. Building in 60 parts; both sides pay for moving the triangles, the hardware then rebuilds or refits its trees, the grid refills its cells from the moved triangles and relights. All error figures are identical to the hand-off; the handed-off times reproduce, median difference 0.5%. The shaders were read: the hardware traces its own shadow rays on the moved geometry inside its timing, and both sides share the probe step.
+
+Whole step in ms at 58,000 / 233,000 rays a frame; error is RMSE at 233,000 rays.
+
+| Case | Hardware, rebuild | Hardware, refit | Grid | Error, hardware / grid |
+|---|---:|---:|---:|---:|
+| Bent, 1 part (4,371 triangles) | 0.357 / 0.393 | 0.194 / 0.228 | 0.272 / 0.417 | 0.0035 / 0.0172 |
+| Bent, 1 part (26,051), variant | 0.404 / 0.437 | 0.211 / 0.244 | 0.238 / 0.383 | 0.0035 / 0.0206 |
+| Bent, 1 part (346), variant | 0.270 / 0.304 | 0.160 / 0.193 | 0.204 / 0.349 | 0.0035 / 0.0188 |
+| Bent, 8 parts | 0.422 / 0.457 | 0.223 / 0.257 | 0.324 / 0.467 | 0.0075 / 0.0189 |
+| Bent, all | 0.582 / 0.618 | 0.299 / 0.335 | 0.427 / 0.529 | 0.0102 / 0.0566 |
+| Shattered, 1 part (4,371) | 0.347 / 0.385 | 0.245 / 0.283 | 0.343 / 0.489 | 0.0034 / 0.0163 |
+| Shattered, 1 part (26,051), variant | 0.388 / 0.424 | 0.413 / 0.479 | **0.282** / 0.428 | 0.0051 / 0.0530 |
+| Shattered, 1 part (346), variant | 0.278 / 0.317 | 0.181 / 0.219 | 0.230 / 0.376 | 0.0035 / 0.0189 |
+| Shattered, 8 parts (61,460) | 0.420 / 0.466 | 0.527 / 0.666 | 0.442 / 0.584 | 0.0040 / 0.0266 |
+| Shattered, 8 parts (38,585), variant | 0.404 / 0.449 | 0.429 / 0.502 | 0.401 / 0.541 | 0.0059 / 0.0525 |
+| Shattered, 8 parts, pieces 3 times farther, variant | 0.418 / 0.470 | 1.306 / 2.162 | 0.457 / 0.605 | 0.0046 / 0.0235 |
+| Shattered, all | 0.622 / 0.730 | 0.738 / 1.095 | 0.620 / 0.712 | 0.0103 / 0.1053 |
+| Shattered, all, pieces 3 times farther, variant | 0.624 / 0.749 | 3.187 / 8.464 | 0.658 / 0.753 | 0.0100 / 0.0853 |
+
+Reading: "hardware wins or ties everywhere" holds for bending; for shattering there is one exception, a single dense part at few rays (break-even against a rebuild at 228,000 rays, at 6 to 10 times the error). On small changes (bent, 1 part) refilling the grid does not lower its error at all: 0.0172 against 0.0170 left alone. Limits: one frame of damage per case, no motion; light arriving near the changed parts is not scored except in the "all" rows, where the scored points no longer lie on surfaces; the grid relights everything each frame, and spreading that over frames was not tried (it would favour the grid by at most 0.02 to 0.29 ms); the variants are one run each.
