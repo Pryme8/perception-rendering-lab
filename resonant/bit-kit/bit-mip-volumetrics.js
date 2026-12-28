@@ -1318,7 +1318,10 @@ export class BitMipVolumetrics {
     this.volDim = [128, 64, 128];
     this.mipDim = [64, 32, 64];
     this.hgG = Math.max(-0.85, Math.min(0.88, options.hgG ?? 0.65));
-    this.bounces = Math.max(1, Math.min(12, (options.bounces ?? 8) | 0));
+    // Rounds of scattering per frame. Each frame carries on from the light of the last one, so light goes on
+    // bouncing however few rounds there are. That needs an odd number: the light then ends where it began.
+    this.bounces = Math.max(1, Math.min(13, (options.bounces ?? 3) | 0)) | 1;
+    this._warm = false;
     this._presetName = 'torch_smoke_plume';
     this._presetId = PRESET_MAP[this._presetName];
     this._voronoi14 = computeVoronoi14Weights(this.hgG);
@@ -1621,6 +1624,7 @@ export class BitMipVolumetrics {
    */
   setPreset(name) {
     if (Object.prototype.hasOwnProperty.call(PRESET_MAP, name)) {
+      if (name !== this._presetName) this._warm = false;
       this._presetName = name;
       this._presetId = PRESET_MAP[name];
     } else {
@@ -1844,8 +1848,8 @@ export class BitMipVolumetrics {
 
     let msSet = 0;
     if (multiBounceOn) {
-      // Pass 2b: Direct Mip0 -> set 0
-      {
+      // Pass 2b: Direct Mip0 -> set 0, only when there is no earlier light to carry on from
+      if (!this._warm) {
         const pass = commandEncoder.beginComputePass();
         pass.setPipeline(this._pipeDirectMip0);
         for (let fg = 0; fg < 2; fg++) {
@@ -1853,8 +1857,9 @@ export class BitMipVolumetrics {
           pass.dispatchWorkgroups(16, 8, 16);
         }
         pass.end();
+        buildMips(0);
       }
-      buildMips(0);
+      this._warm = opts.carryLight !== false;
 
       // Pass 4: N x 14-cone Voronoi HG multi-bounce iterations
       let curSet = 0;
@@ -1872,6 +1877,8 @@ export class BitMipVolumetrics {
         if (!isFinal) buildMips(curSet);
       }
       msSet = curSet;
+    } else {
+      this._warm = false;
     }
     this._msSet = msSet;
 

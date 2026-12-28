@@ -37,9 +37,10 @@ function packOct8(nx, ny, nz) {
   return [qx, qy];
 }
 
-function packBitSurfel(lx4, ly4, lz4, nx, ny, nz, ds, rad, radStep, ar, ag, ab) {
+// 8 bytes: place in the cell (3 x 4 bits), normal (2 x 8), two-sided flag, main axis of the normal (3 bits);
+// then colour (5 + 6 + 5 bits, square roots) and the part of the cell the surface covers (4 x 4 bits).
+function packBitSurfel(lx4, ly4, lz4, nx, ny, nz, ds, axis, ext, ar, ag, ab) {
   const [qx, qy] = packOct8(nx, ny, nz);
-  const radIdx = Math.max(0, Math.min(7, Math.round((rad / Math.max(radStep, 1e-4)) - 1)));
   const w0 = (
     (lx4 & 15) |
     ((ly4 & 15) << 4) |
@@ -47,10 +48,53 @@ function packBitSurfel(lx4, ly4, lz4, nx, ny, nz, ds, rad, radStep, ar, ag, ab) 
     ((qx & 255) << 12) |
     ((qy & 255) << 20) |
     ((ds ? 1 : 0) << 28) |
-    ((radIdx & 7) << 29)
+    ((axis & 7) << 29)
   ) >>> 0;
-  const w1 = packRGB9E5(ar, ag, ab);
+  const c = (v, m) => Math.round(Math.sqrt(Math.max(0, Math.min(1, v))) * m);
+  const w1 = (c(ar, 31) | (c(ag, 63) << 5) | (c(ab, 31) << 11) |
+    (ext[0] << 16) | (ext[1] << 20) | (ext[2] << 24) | (ext[3] << 28)) >>> 0;
   return [w0, w1];
+}
+
+// The part of a triangle inside one grid cell, in grid units: [area seen along "flat", centre xyz, lowest xyz, highest xyz].
+const clipA = new Float64Array(48), clipB = new Float64Array(48);
+function clipToCell(tri, fx, fy, fz, flat, out) {
+  let src = clipA, dst = clipB, n = 3;
+  for (let i = 0; i < 9; i++) src[i] = tri[i];
+  const lo = [fx, fy, fz];
+  for (let a = 0; a < 3; a++) for (let side = 0; side < 2; side++) {
+    const lim = lo[a] + side, sg = side ? -1 : 1;
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const di = (src[i * 3 + a] - lim) * sg, dj = (src[j * 3 + a] - lim) * sg;
+      if (di >= 0) { for (let k = 0; k < 3; k++) dst[m * 3 + k] = src[i * 3 + k]; m++; }
+      if ((di > 0 && dj < 0) || (di < 0 && dj > 0)) {
+        const f = di / (di - dj);
+        for (let k = 0; k < 3; k++) dst[m * 3 + k] = k === a ? lim : src[i * 3 + k] + (src[j * 3 + k] - src[i * 3 + k]) * f;
+        m++;
+      }
+    }
+    if (m === 0) return false;
+    n = m;
+    const t = src; src = dst; dst = t;
+  }
+  const u = (flat + 1) % 3, v = (flat + 2) % 3;
+  let area = 0;
+  for (let k = 0; k < 3; k++) { out[1 + k] = 0; out[4 + k] = Infinity; out[7 + k] = -Infinity; }
+  let mid = [0, 0, 0];
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) {
+    const x = src[i * 3 + k];
+    mid[k] += x / n; out[4 + k] = Math.min(out[4 + k], x); out[7 + k] = Math.max(out[7 + k], x);
+  }
+  for (let i = 1; i + 1 < n; i++) {
+    const w = Math.abs((src[i * 3 + u] - src[u]) * (src[i * 3 + 3 + v] - src[v]) - (src[i * 3 + v] - src[v]) * (src[i * 3 + 3 + u] - src[u])) * 0.5;
+    area += w;
+    for (let k = 0; k < 3; k++) out[1 + k] += w * (src[k] + src[i * 3 + k] + src[i * 3 + 3 + k]) / 3;
+  }
+  out[0] = area;
+  for (let k = 0; k < 3; k++) out[1 + k] = area > 1e-12 ? out[1 + k] / area : mid[k];
+  return true;
 }
 
 function eulerBasis(yaw, pitch, roll) {
@@ -67,6 +111,75 @@ function eulerBasis(yaw, pitch, roll) {
 function normalize3(v, fallback = [0, 1, 0]) {
   const l = Math.hypot(v[0], v[1], v[2]);
   return l > 1e-6 ? [v[0] / l, v[1] / l, v[2] / l] : fallback.slice();
+}
+
+// Finds samples that lie inside a solid, such as the floor under a wall or the end of a column in its base:
+// most rays leaving such a point meet the back of a triangle first. Those points are black, and mixing them
+// with their visible neighbours used to take away up to 40% of the light in enclosed places.
+function makeBuriedTest(pos, idx, nTris, lo, span, dim) {
+  const [X, Y, Z] = dim, sz = span.map((s, a) => s / dim[a]);
+  const cell = (v, a) => Math.max(0, Math.min(dim[a] - 1, Math.floor((v - lo[a]) / sz[a])));
+  const vi = (t, k) => (idx ? idx[t * 3 + k] : t * 3 + k) * 3;
+  const range = t => [0, 1, 2].map(a => {
+    const p = pos[vi(t, 0) + a], q = pos[vi(t, 1) + a], r = pos[vi(t, 2) + a];
+    return [cell(Math.min(p, q, r) - 1e-4, a), cell(Math.max(p, q, r) + 1e-4, a)];
+  });
+  const start = new Uint32Array(X * Y * Z + 1);
+  const each = fn => {
+    for (let t = 0; t < nTris; t++) {
+      const [x, y, z] = range(t);
+      for (let k = z[0]; k <= z[1]; k++) for (let j = y[0]; j <= y[1]; j++) for (let i = x[0]; i <= x[1]; i++) fn((k * Y + j) * X + i, t);
+    }
+  };
+  each(c => { start[c + 1]++; });
+  for (let c = 0; c < X * Y * Z; c++) start[c + 1] += start[c];
+  const at = start.slice(), list = new Uint32Array(start[X * Y * Z]);
+  each((c, t) => { list[at[c]++] = t; });
+
+  const seesBack = (o, d) => {
+    const c = [0, 1, 2].map(a => cell(o[a], a));
+    const step = d.map(v => (v >= 0 ? 1 : -1));
+    const inv = d.map(v => 1 / (Math.abs(v) < 1e-9 ? 1e-9 : v));
+    const tn = [0, 1, 2].map(a => (lo[a] + (c[a] + (d[a] >= 0 ? 1 : 0)) * sz[a] - o[a]) * (d[a] >= 0 ? Math.abs(inv[a]) : -Math.abs(inv[a])));
+    const td = [0, 1, 2].map(a => Math.abs(inv[a] * sz[a]));
+    let best = Infinity, back = false;
+    for (;;) {
+      const id = (c[2] * Y + c[1]) * X + c[0];
+      for (let q = start[id]; q < start[id + 1]; q++) {
+        const A = vi(list[q], 0), B = vi(list[q], 1), C = vi(list[q], 2);
+        const e1x = pos[B] - pos[A], e1y = pos[B + 1] - pos[A + 1], e1z = pos[B + 2] - pos[A + 2];
+        const e2x = pos[C] - pos[A], e2y = pos[C + 1] - pos[A + 1], e2z = pos[C + 2] - pos[A + 2];
+        const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x;
+        const det = e1x * px + e1y * py + e1z * pz;
+        if (Math.abs(det) < 1e-12) continue;
+        const sx = o[0] - pos[A], sy = o[1] - pos[A + 1], sz2 = o[2] - pos[A + 2];
+        const u = (sx * px + sy * py + sz2 * pz) / det;
+        if (u < 0 || u > 1) continue;
+        const qx = sy * e1z - sz2 * e1y, qy = sz2 * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+        const v = (d[0] * qx + d[1] * qy + d[2] * qz) / det;
+        if (v < 0 || u + v > 1) continue;
+        const t = (e2x * qx + e2y * qy + e2z * qz) / det;
+        if (t > 1e-5 && t < best) { best = t; back = det < 0; } // det < 0: travelling with the triangle's normal
+      }
+      const a = tn[0] <= tn[1] && tn[0] <= tn[2] ? 0 : (tn[1] <= tn[2] ? 1 : 2);
+      if (best <= tn[a]) return back;
+      c[a] += step[a];
+      if (c[a] < 0 || c[a] >= dim[a]) return best < Infinity && back;
+      tn[a] += td[a];
+    }
+  };
+  return (px, py, pz, n) => {
+    const e = 0.002, o = [px + n[0] * e, py + n[1] * e, pz + n[2] * e];
+    const up = Math.abs(n[0]) > 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const x = normalize3([n[1] * up[2] - n[2] * up[1], n[2] * up[0] - n[0] * up[2], n[0] * up[1] - n[1] * up[0]]);
+    const y = [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]];
+    let backs = seesBack(o, n) ? 1 : 0;
+    for (let k = 0; k < 4; k++) {
+      const f = k * Math.PI / 2 + 0.4, u = 0.8 * Math.cos(f), v = 0.8 * Math.sin(f);
+      if (seesBack(o, [0, 1, 2].map(a => n[a] * 0.6 + x[a] * u + y[a] * v))) backs++;
+    }
+    return backs >= 3;
+  };
 }
 
 function halton(index, base) {
@@ -129,25 +242,28 @@ struct UnpackedBitSurf {
   localFrac: vec3f,
   nor: vec3f,
   alb: vec3f,
-  rad: f32,
+  lo: vec3f, // the part of the cell the surface covers, 0..1 with a small margin
+  hi: vec3f,
   ds: f32,
 };
 
-fn unpackBitSurf(g: vec2u, radStep: f32) -> UnpackedBitSurf {
+fn unpackBitSurf(g: vec2u) -> UnpackedBitSurf {
   let w0 = g.x;
-  let lx4 = f32(w0 & 15u);
-  let ly4 = f32((w0 >> 4u) & 15u);
-  let lz4 = f32((w0 >> 8u) & 15u);
-  let qx = (w0 >> 12u) & 255u;
-  let qy = (w0 >> 20u) & 255u;
-  let ds = select(0.0, 1.0, (((w0 >> 28u) & 1u) != 0u));
-  let radIdx = (w0 >> 29u) & 7u;
+  let w1 = g.y;
   var r: UnpackedBitSurf;
-  r.localFrac = (vec3f(lx4, ly4, lz4) + vec3f(0.5)) * 0.0625;
-  r.nor = unpackOct8(qx, qy);
-  r.alb = unpackRGB9E5(g.y);
-  r.rad = f32(radIdx + 1u) * radStep;
-  r.ds = ds;
+  r.localFrac = (vec3f(vec3u(w0, w0 >> 4u, w0 >> 8u) & vec3u(15u)) + vec3f(0.5)) * 0.0625;
+  r.nor = unpackOct8((w0 >> 12u) & 255u, (w0 >> 20u) & 255u);
+  r.ds = f32((w0 >> 28u) & 1u);
+  let c = vec3f(f32(w1 & 31u), f32((w1 >> 5u) & 63u), f32((w1 >> 11u) & 31u)) / vec3f(31.0, 63.0, 31.0);
+  r.alb = c * c;
+  let e = vec4f((vec4u(w1) >> vec4u(16u, 20u, 24u, 28u)) & vec4u(15u));
+  let a = vec2f(e.x, e.z) * 0.0625 - vec2f(0.02);
+  let b = (vec2f(e.y, e.w) + vec2f(1.0)) * 0.0625 + vec2f(0.02);
+  switch (w0 >> 29u) {
+    case 0u: { r.lo = vec3f(-0.15, a.x, a.y); r.hi = vec3f(1.15, b.x, b.y); }
+    case 1u: { r.lo = vec3f(a.y, -0.15, a.x); r.hi = vec3f(b.y, 1.15, b.x); }
+    default: { r.lo = vec3f(a.x, a.y, -0.15); r.hi = vec3f(b.x, b.y, 1.15); }
+  }
   return r;
 }
 
@@ -275,6 +391,28 @@ fn isPointBreached(p: vec3f) -> bool {
     if (dot(d, d) < b.w * b.w) { return true; }
   }
   return false;
+}
+`;
+
+const WGSL_AIR = /* wgsl */`
+// Light arriving at a point in open air on a surface facing n, over pi. Each of the 6 stored directions covers
+// the 60% of its hemisphere's light nearest its axis; the rest comes from the four directions around it.
+fn openAirLight(uvw: vec3f, n: vec3f, tex: texture_3d<f32>, smp: sampler) -> vec3f {
+  let h = 0.5 / 32.0;
+  let zc = clamp(uvw.z, h, 1.0 - h);
+  var f: array<vec3f, 6>;
+  var total = vec3f(0.0);
+  for (var i = 0u; i < 6u; i++) {
+    f[i] = textureSampleLevel(tex, smp, vec3f(uvw.xy, (f32(i) + zc) / 6.0), 0.0).rgb;
+    total += f[i];
+  }
+  let w = n * n;
+  var e = vec3f(0.0);
+  for (var a = 0u; a < 3u; a++) {
+    let front = select(f[a * 2u + 1u], f[a * 2u], n[a] >= 0.0);
+    e += w[a] * (0.6 * front + 0.1 * (total - f[a * 2u] - f[a * 2u + 1u]));
+  }
+  return e;
 }
 `;
 
@@ -570,8 +708,7 @@ fn traceBitSunVis(
   let cCellSz = cellSz * 4.0;
   let gMax = gMin + vec3f(fDim) * cellSz;
 
-  let stepBias = max(cellSz.x, max(cellSz.y, cellSz.z));
-  let ro = p + n * (stepBias * 1.15) + sunDir * (stepBias * 0.65);
+  let ro = p + n * (max(cellSz.x, max(cellSz.y, cellSz.z)) * 0.12);
 
   let safeRd = vec3f(
     select(sunDir.x, select(-1e-6, 1e-6, (sunDir.x >= 0.0)), (abs(sunDir.x) < 1e-6)),
@@ -600,6 +737,8 @@ fn traceBitSunVis(
   let offCoarse = du.metaOff0.x;
   let offDynBrick = du.metaOff0.z;
   let offFineLive = du.metaOff0.w;
+  let offFineStatic = du.metaOff1.x;
+  let offBrickBase = du.metaOff0.y;
   let CX = cDim.x;
   let CY = cDim.y;
   let maxCoarse = cDim.x + cDim.y + cDim.z + 2;
@@ -625,6 +764,7 @@ fn traceBitSunVis(
 
       let lLo = (*bitGridMeta)[offFineLive + bId * 2u];
       let lHi = (*bitGridMeta)[offFineLive + bId * 2u + 1u];
+      let boxed = (dRaw & 0x80000000u) != 0u; // a moving box covers some cells of this brick
       if ((lLo | lHi) != 0u) {
         let pF = ro + sunDir * (tCur + 1e-4);
         let fBase = cCell * 4;
@@ -634,7 +774,25 @@ fn traceBitSunVis(
           let bit = u32((lCell.z << 4) | (lCell.y << 2) | lCell.x);
           let mWord = select(lHi, lLo, (bit < 32u));
           if (((mWord >> (bit & 31u)) & 1u) != 0u) {
-            return 0.0;
+            // Blocked only by the part of the cell the surface really covers
+            let sLo = select(lLo, (*bitGridMeta)[offFineStatic + bId * 2u], boxed);
+            let sHi = select(lHi, (*bitGridMeta)[offFineStatic + bId * 2u + 1u], boxed);
+            let isWall = ((select(sHi, sLo, bit < 32u) >> (bit & 31u)) & 1u) != 0u;
+            if (isWall) {
+              let voxelMin = gMin + vec3f(fBase + lCell) * cellSz;
+              let range = occCellRange[(*bitGridMeta)[offBrickBase + bId] + bitRank64(sLo, sHi, bit)];
+              let end = (range >> 4u) + (range & 15u);
+              for (var q = range >> 4u; q < end; q++) {
+                let us = unpackBitSurf(bitSurfGeom[q]);
+                let dn = dot(sunDir, us.nor);
+                if (abs(dn) < 1e-4) { continue; }
+                let t = dot(voxelMin + us.localFrac * cellSz - ro, us.nor) / dn;
+                if (t <= 0.02) { continue; }
+                let hp = ro + sunDir * t;
+                let at = (hp - voxelMin) * fInv;
+                if (all(at >= us.lo) && all(at <= us.hi) && !isPointBreached(hp)) { return 0.0; }
+              }
+            }
           }
           let tFNext = min(fTNext.x, min(fTNext.y, fTNext.z));
           if (tFNext >= tCellExit) { break; }
@@ -676,10 +834,12 @@ const SHADER_BIT_RELIGHT = WGSL_GI_COMMON + WGSL_BREACH_HELPER + WGSL_BIT_SHADOW
 @group(0) @binding(6) var<storage, read_write> dirtyBrickMask: array<atomic<u32>>;
 @group(0) @binding(7) var probeTexIn: texture_3d<f32>;
 @group(0) @binding(8) var probeSamp: sampler;
+@group(0) @binding(13) var<storage, read> occCellRange: array<u32>;
 ${wgslMedium(0, 9, 10, 11, 12)}
 @compute @workgroup_size(64)
 fn csBitRelight(@builtin(global_invocation_id) id: vec3u) {
-  let q = id.x;
+  let turns = u32(gu.sunCol_pad.w + 0.5); // every piece once in this many frames
+  let q = id.x * turns + u32(gu.counts.w + 0.5) % turns;
   if (q >= u32(gu.counts.y + 0.5)) { return; }
 
   let coord = bitSurfCell[q];
@@ -699,7 +859,7 @@ fn csBitRelight(@builtin(global_invocation_id) id: vec3u) {
   }
 
   let cellSz = 1.0 / gu.fineInv.xyz;
-  let us = unpackBitSurf(bitSurfGeom[q], gu.gridMin.w);
+  let us = unpackBitSurf(bitSurfGeom[q]);
   let p = gu.gridMin.xyz + (vec3f(f32(fx), f32(fy), f32(fz)) + us.localFrac) * cellSz;
   if (isPointBreached(p)) {
     bitSurfRad[q] = 0u;
@@ -738,11 +898,11 @@ fn csBitRelight(@builtin(global_invocation_id) id: vec3u) {
 `;
 
 // Pass 2b: Dynamic OBB Micro-Surfel Relight (1,152 micro-surfels = 4.5 KB RGB9E5, bitfield-shadowed!)
-const SHADER_BIT_RELIGHT_DYN = WGSL_GI_COMMON + /* wgsl */`
+const SHADER_BIT_RELIGHT_DYN = WGSL_GI_COMMON + WGSL_AIR + /* wgsl */`
 @group(0) @binding(0) var<uniform> gu: GiU;
 @group(0) @binding(1) var<uniform> du: DynU;
 @group(0) @binding(2) var<storage, read_write> bitGridMeta: array<u32>;
-@group(0) @binding(3) var probeTexIn: texture_3d<f32>;
+@group(0) @binding(3) var airTex: texture_3d<f32>;
 @group(0) @binding(4) var probeSamp: sampler;
 ${wgslMedium(0, 9, 10, 11, 12)}
 // Sun shadow visibility for dynamic box micro-surfels: tests carved static occupancy + other dynamic OBBs
@@ -894,7 +1054,8 @@ fn csBitRelightDyn(@builtin(global_invocation_id) id: vec3u) {
   dirIrr += sampleFireLight(p, n);
   var indIrr = vec3f(0.0);
   if (gu.cfg.z > 0.01) {
-    indIrr = sampleProbeTexInternal(p, n, gu, probeTexIn, probeSamp) * gu.cfg.z;
+    let q = (p + n * 0.35 - gu.gridMin.xyz) * gu.gridSpanInv.xyz;
+    indIrr = openAirLight(q, n, airTex, probeSamp) * (3.14159265 * gu.cfg.z);
   }
   let rad = alb * dirIrr + min(alb, vec3f(0.92)) * indIrr + bx.emit_pad.rgb;
   bitGridMeta[offDynRad + gid] = packRGB9E5(rad);
@@ -973,6 +1134,12 @@ struct BitTraceRes {
   t: f32, // distance to the surface hit, negative when the ray leaves the grid
 };
 
+var<private> leaveBoxes = false; // set where a point may lie inside a moving box that should not darken it
+fn insideBox(p: vec3f, b: DynBox) -> bool {
+  let r = p - b.center_hx.xyz;
+  return abs(dot(r, b.ax_hy.xyz)) < b.center_hx.w && abs(dot(r, b.ay_hz.xyz)) < b.ax_hy.w && abs(dot(r, b.az_idx.xyz)) < b.ay_hz.w;
+}
+
 fn traceBitSurfelCache(kp: vec3f, kn: vec3f, rd: vec3f, tMax: f32) -> BitTraceRes {
   let gMin = gu.gridMin.xyz;
   let fInv = gu.fineInv.xyz;
@@ -1045,6 +1212,7 @@ fn traceBitSurfelCache(kp: vec3f, kn: vec3f, rd: vec3f, tMax: f32) -> BitTraceRe
         let k = countTrailingZeros(dm);
         dm &= dm - 1u;
         testedDyn |= (1u << k);
+        if (leaveBoxes && insideBox(ro, du.boxes[k])) { continue; }
         let oh = intersectDynObb(ro, rd, 0.02, bestT, du.boxes[k]);
         if (oh.hit && oh.t < bestT) {
           bestT = oh.t;
@@ -1085,16 +1253,13 @@ fn traceBitSurfelCache(kp: vec3f, kn: vec3f, rd: vec3f, tMax: f32) -> BitTraceRe
           if (((mWord >> (bit & 31u)) & 1u) != 0u) {
             let fCell = fBase + lCell;
             let voxelMin = gMin + vec3f(fCell) * cellSz;
-            let pad = cellSz * 0.15;
-            let cellMin = voxelMin - pad;
-            let cellMax = voxelMin + cellSz + pad;
             let occIdx = bBase + bitRank64(sLo, sHi, bit);
             let packed = occCellRange[occIdx];
             let start = packed >> 4u;
             let cnt = packed & 15u;
             let end = start + cnt;
             for (var q = start; q < end; q++) {
-              let us = unpackBitSurf(bitSurfGeom[q], gu.gridMin.w);
+              let us = unpackBitSurf(bitSurfGeom[q]);
               let sn = us.nor;
               let dn = dot(rd, sn);
               if (abs(dn) < 1e-4) { continue; }
@@ -1104,9 +1269,8 @@ fn traceBitSurfelCache(kp: vec3f, kn: vec3f, rd: vec3f, tMax: f32) -> BitTraceRe
               if (t <= 0.02 || t >= bestT) { continue; }
               if (dn > 0.0 && dot(sp - kp, kn) < minCell * 0.85 && dot(sn, kn) > 0.45) { continue; }
               let hp = ro + rd * t;
-              if (any(hp < cellMin) || any(hp > cellMax)) { continue; }
-              let dv = hp - sp;
-              if (dot(dv, dv) <= us.rad * us.rad) {
+              let at = (hp - voxelMin) * fInv;
+              if (all(at >= us.lo) && all(at <= us.hi)) {
                 if (isPointBreached(hp)) { continue; }
                 bestT = t;
                 hasHit = true;
@@ -1443,6 +1607,7 @@ const makeAirShader = () => {
 fn csAirTrace(@builtin(global_invocation_id) gid: vec3u) {
   let dim = vec3u(32u, 16u, 32u);
   if (any(gid >= dim)) { return; }
+  leaveBoxes = true;
   let frame = u32(gu.counts.w + 0.5);
   let turn = (gid.x & 1u) + 2u * ((gid.y + gid.z) & 1u);
   let mine = gu.cfg.y >= 0.24 || turn == (frame & 3u);
@@ -1587,6 +1752,23 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
   let cz = textureSampleLevel(bitGiProbeTex, bitGiProbeSamp, vec3f(uvw.x, uvw.y, (fz + zc) / 6.0), 0.0).rgb;
   let n2 = n * n;
   return (cx * n2.x + cy * n2.y + cz * n2.z) * bitGiParams.boundsMin.w;
+}
+`;
+  }
+
+  /**
+   * WGSL for moving objects: sampleBitSurfelAir(worldPos, normal) returns the irradiance from the light in open
+   * air. sampleBitSurfelGI() knows the static surfaces only and gives a moving object the light of the nearest one.
+   * Needs WGSL_SAMPLE_SNIPPET in the same shader; bind with getAirBindGroupEntries().
+   */
+  static wgslAirSnippet(group = 1, baseBinding = 7) {
+    return WGSL_AIR + /* wgsl */`
+@group(${group}) @binding(${baseBinding}) var bitGiAirTex: texture_3d<f32>;
+fn sampleBitSurfelAir(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
+  let n = normalize(worldNormal);
+  let cell = 1.0 / (bitGiParams.boundsInvSize.xyz * vec3f(32.0, 16.0, 32.0));
+  let uvw = (worldPos + n * 0.45 * length(n * cell) - bitGiParams.boundsMin.xyz) * bitGiParams.boundsInvSize.xyz;
+  return openAirLight(uvw, n, bitGiAirTex, bitGiProbeSamp) * (3.14159265 * bitGiParams.boundsMin.w);
 }
 `;
   }
@@ -1844,6 +2026,11 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     this._rebuildBindGroups();
   }
 
+  /** One entry matching wgslAirSnippet(). */
+  getAirBindGroupEntries(baseBinding = 7) {
+    return [{ binding: baseBinding, resource: this.airView }];
+  }
+
   /** Four entries matching wgslMediumSnippet(). */
   getMediumBindGroupEntries(baseBinding = 3) {
     return [
@@ -1905,6 +2092,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
         { binding: 7, resource: this.probeView },
         { binding: 8, resource: this.probeSampler },
         ...this.getMediumBindGroupEntries(9),
+        { binding: 13, resource: { buffer: this._occCellRangeBuf } },
       ],
     });
     this._bgRelightDyn = d.createBindGroup({
@@ -1913,7 +2101,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
         { binding: 0, resource: { buffer: this._giUBuf } },
         { binding: 1, resource: { buffer: this._dynUBuf } },
         { binding: 2, resource: { buffer: this._bitGridMetaBuf } },
-        { binding: 3, resource: this.probeView },
+        { binding: 3, resource: this.airView },
         { binding: 4, resource: this.probeSampler },
         ...this.getMediumBindGroupEntries(9),
       ],
@@ -2013,6 +2201,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     let sumW = new Float32Array(cap);
     let sumPx = new Float32Array(cap), sumPy = new Float32Array(cap), sumPz = new Float32Array(cap);
     let sumNx = new Float32Array(cap), sumNy = new Float32Array(cap), sumNz = new Float32Array(cap);
+    let minU = new Float32Array(cap), maxU = new Float32Array(cap), minV = new Float32Array(cap), maxV = new Float32Array(cap);
     let sumR = new Float32Array(cap), sumG = new Float32Array(cap), sumB = new Float32Array(cap);
     let nBuckets = 0;
 
@@ -2023,11 +2212,12 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       keys = gI(keys); next = gI(next); sumW = gF(sumW);
       sumPx = gF(sumPx); sumPy = gF(sumPy); sumPz = gF(sumPz);
       sumNx = gF(sumNx); sumNy = gF(sumNy); sumNz = gF(sumNz);
+      minU = gF(minU); maxU = gF(maxU); minV = gF(minV); maxV = gF(maxV);
       sumR = gF(sumR); sumG = gF(sumG); sumB = gF(sumB);
       cap = nc;
     };
 
-    const addVoxelSample = (fx, fy, fz, face, px, py, pz, nx, ny, nz, cr, cg, cb, w) => {
+    const addVoxelSample = (fx, fy, fz, face, px, py, pz, nx, ny, nz, cr, cg, cb, w, u0, u1, v0, v1) => {
       const cid = (fz * FY + fy) * FX + fx;
       const key = cid * 6 + face;
       const h = (Math.imul(key, 2654435761) >>> 0) & HMASK;
@@ -2036,6 +2226,8 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
           sumW[id] += w;
           sumPx[id] += px * w; sumPy[id] += py * w; sumPz[id] += pz * w;
           sumNx[id] += nx * w; sumNy[id] += ny * w; sumNz[id] += nz * w;
+          minU[id] = Math.min(minU[id], u0); maxU[id] = Math.max(maxU[id], u1);
+          minV[id] = Math.min(minV[id], v0); maxV[id] = Math.max(maxV[id], v1);
           sumR[id] += cr * w; sumG[id] += cg * w; sumB[id] += cb * w;
           return;
         }
@@ -2047,6 +2239,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       sumW[id] = w;
       sumPx[id] = px * w; sumPy[id] = py * w; sumPz[id] = pz * w;
       sumNx[id] = nx * w; sumNy[id] = ny * w; sumNz[id] = nz * w;
+      minU[id] = u0; maxU[id] = u1; minV[id] = v0; maxV[id] = v1;
       sumR[id] = cr * w; sumG[id] = cg * w; sumB[id] = cb * w;
     };
 
@@ -2055,7 +2248,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     const triNor = new Float32Array(nTris * 3);
     const triAlb = new Float32Array(nTris * 3);
     let totalArea = 0;
-    const tmpP = [0, 0, 0], tmpN = [0, 1, 0];
+    const tmpP = [0, 0, 0], tmpN = [0, 1, 0], part = new Float64Array(10);
 
     for (let t = 0; t < nTris; t++) {
       const i0 = hasIdx ? indicesUint32[t * 3] : t * 3;
@@ -2136,15 +2329,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       }
 
       const area2D = (uB - uA) * (vC - vA) - (vB - vA) * (uC - uA);
-      if (Math.abs(area2D) < 1e-9 || Math.abs(nw) < 1e-9) {
-        // Degenerate projection fallback: sample triangle centroid directly
-        const px = (ax + bx + cx) / 3, py = (ay + by + cy) / 3, pz = (az + bz + cz) / 3;
-        const fx = Math.max(0, Math.min(FX - 1, Math.floor((px - gMinX) * fInvX)));
-        const fy = Math.max(0, Math.min(FY - 1, Math.floor((py - gMinY) * fInvY)));
-        const fz = Math.max(0, Math.min(FZ - 1, Math.floor((pz - gMinZ) * fInvZ)));
-        addVoxelSample(fx, fy, fz, face, px, py, pz, unx, uny, unz, cr, cg, cb, area);
-        continue;
-      }
+      if (Math.abs(area2D) < 1e-9 || Math.abs(nw) < 1e-9) continue;
 
       // 2D inward edge normals for conservative triangle-cell overlap test
       const sgn = area2D > 0 ? 1 : -1;
@@ -2155,8 +2340,9 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       const wSlopeU = nu * invNw;
       const wSlopeV = nv * invNw;
       const wHalfSpan = 0.5 * (Math.abs(wSlopeU) + Math.abs(wSlopeV));
-      const cellCountEst = Math.max(1, (u1 - u0 + 1) * (v1 - v0 + 1));
-      const wSample = area / cellCountEst;
+      const tri = [vax, vay, vaz, vbx, vby, vbz, vcx, vcy, vcz];
+      const flat = face >> 1, fu = (flat + 1) % 3, fv = (flat + 2) % 3;
+      const flat2 = Math.abs([vnx, vny, vnz][flat]) * 0.5; // area seen along that axis, in grid units
 
       for (let iv = v0; iv <= v1; iv++) {
         const cv = iv + 0.5;
@@ -2171,19 +2357,13 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
           const iwLo = Math.max(w0, Math.floor(wMid - wHalfSpan));
           const iwHi = Math.min(w1, Math.floor(wMid + wHalfSpan));
           for (let iw = iwLo; iw <= iwHi; iw++) {
-            const cw = Math.max(iw + 0.05, Math.min(iw + 0.95, wMid));
-            let fx, fy, fz, px, py, pz;
-            if (dom === 0) {
-              fx = iw; fy = iu; fz = iv;
-              px = gMinX + cw * this.cellSz[0]; py = gMinY + cu * this.cellSz[1]; pz = gMinZ + cv * this.cellSz[2];
-            } else if (dom === 1) {
-              fx = iu; fy = iw; fz = iv;
-              px = gMinX + cu * this.cellSz[0]; py = gMinY + cw * this.cellSz[1]; pz = gMinZ + cv * this.cellSz[2];
-            } else {
-              fx = iu; fy = iv; fz = iw;
-              px = gMinX + cu * this.cellSz[0]; py = gMinY + cv * this.cellSz[1]; pz = gMinZ + cw * this.cellSz[2];
-            }
-            addVoxelSample(fx, fy, fz, face, px, py, pz, unx, uny, unz, cr, cg, cb, wSample);
+            const fx = dom === 0 ? iw : iu, fy = dom === 1 ? iw : (dom === 0 ? iu : iv), fz = dom === 2 ? iw : iv;
+            if (!clipToCell(tri, fx, fy, fz, flat, part)) continue;
+            const at = [fx, fy, fz];
+            addVoxelSample(fx, fy, fz, face,
+              gMinX + part[1] * this.cellSz[0], gMinY + part[2] * this.cellSz[1], gMinZ + part[3] * this.cellSz[2],
+              unx, uny, unz, cr, cg, cb, area * part[0] / Math.max(flat2, 1e-12) + 1e-9,
+              part[4 + fu] - at[fu], part[7 + fu] - at[fu], part[4 + fv] - at[fv], part[7 + fv] - at[fv]);
           }
         }
       }
@@ -2232,7 +2412,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
 
         for (let k = 0; k < count; k++) {
           const bid = lst[idx + k].id;
-          const invW = 1 / Math.max(sumW[bid], 1e-8);
+          const invW = 1 / sumW[bid];
           const px = sumPx[bid] * invW;
           const py = sumPy[bid] * invW;
           const pz = sumPz[bid] * invW;
@@ -2244,8 +2424,10 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
           const lx4 = Math.max(0, Math.min(15, Math.floor(((px - gMinX) * fInvX - fx) * 16)));
           const ly4 = Math.max(0, Math.min(15, Math.floor(((py - gMinY) * fInvY - fy) * 16)));
           const lz4 = Math.max(0, Math.min(15, Math.floor(((pz - gMinZ) * fInvZ - fz) * 16)));
-          const rad = Math.max(this.cellSz[0], this.cellSz[1], this.cellSz[2]) * 0.92;
-          const [w0, w1] = packBitSurfel(lx4, ly4, lz4, nx, ny, nz, false, rad, this.radStep, cr, cg, cb);
+          const low = v => Math.max(0, Math.min(15, Math.floor(v * 16 + 1e-3)));
+          const high = v => Math.max(0, Math.min(15, Math.ceil(v * 16 - 1e-3) - 1));
+          const ext = [low(minU[bid]), high(maxU[bid]), low(minV[bid]), high(maxV[bid])];
+          const [w0, w1] = packBitSurfel(lx4, ly4, lz4, nx, ny, nz, false, (keys[bid] % 6) >> 1, ext, cr, cg, cb);
           surfGeomArr.push(w0, w1);
           surfCellArr.push((fx | (fy << 8) | (fz << 16) | (bit << 24)) >>> 0);
         }
@@ -2263,37 +2445,44 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     }
 
     // 3. Deterministic area-weighted eval surfel scatter (<= maxSurfels) + coarse spatial grid for csProbeBake
-    const nEval = totalArea > 1e-6 ? Math.min(this.maxSurfels, Math.max(64, this.maxSurfels)) : 0;
-    const evalData = new Float32Array(Math.max(1, nEval) * 12);
+    let nEval = totalArea > 1e-6 ? Math.min(this.maxSurfels, Math.max(64, this.maxSurfels)) : 0;
+    let evalData = new Float32Array(Math.max(1, nEval) * 12);
     const cellCounts = new Uint32Array(this.numBricks);
     const evalCellOf = new Uint32Array(Math.max(1, nEval));
     const cInvX = CX / this.span[0], cInvY = CY / this.span[1], cInvZ = CZ / this.span[2];
 
-    for (let i = 0; i < nEval; i++) {
-      // Deterministic stratified area pick
-      const uArea = ((i + 0.5) / nEval) * totalArea;
+    // Candidates spread evenly over the area; buried ones are dropped and their places given to the rest.
+    const isBuried = makeBuriedTest(pos, hasIdx ? indicesUint32 : null, nTris, this.boundsMin, this.span, this.brickDim);
+    const pick = (i, n, out) => {
+      const uArea = ((i + 0.5) / n) * totalArea;
       let lo = 0, hi = nTris - 1;
       while (lo < hi) {
         const mid = (lo + hi) >>> 1;
         if (triCdf[mid] < uArea) lo = mid + 1;
         else hi = mid;
       }
-      const t = lo;
-      const i0 = hasIdx ? indicesUint32[t * 3] : t * 3;
-      const i1 = hasIdx ? indicesUint32[t * 3 + 1] : t * 3 + 1;
-      const i2 = hasIdx ? indicesUint32[t * 3 + 2] : t * 3 + 2;
-
       // Low-discrepancy Halton barycentric coordinates
       let r1 = halton(i + 1, 2);
       let r2 = halton(i + 1, 3);
       if (r1 + r2 > 1.0) { r1 = 1.0 - r1; r2 = 1.0 - r2; }
       const r0 = 1.0 - r1 - r2;
-
-      const px = pos[i0 * 3] * r0 + pos[i1 * 3] * r1 + pos[i2 * 3] * r2;
-      const py = pos[i0 * 3 + 1] * r0 + pos[i1 * 3 + 1] * r1 + pos[i2 * 3 + 1] * r2;
-      const pz = pos[i0 * 3 + 2] * r0 + pos[i1 * 3 + 2] * r1 + pos[i2 * 3 + 2] * r2;
-
-      const o = i * 12;
+      const i0 = (hasIdx ? indicesUint32[lo * 3] : lo * 3) * 3;
+      const i1 = (hasIdx ? indicesUint32[lo * 3 + 1] : lo * 3 + 1) * 3;
+      const i2 = (hasIdx ? indicesUint32[lo * 3 + 2] : lo * 3 + 2) * 3;
+      for (let a = 0; a < 3; a++) out[a] = pos[i0 + a] * r0 + pos[i1 + a] * r1 + pos[i2 + a] * r2;
+      out[3] = lo;
+      return !isBuried(out[0], out[1], out[2], [triNor[lo * 3], triNor[lo * 3 + 1], triNor[lo * 3 + 2]]);
+    };
+    const cand = [0, 0, 0, 0];
+    let seen = 0;
+    const nProbe = Math.min(1024, nEval);
+    for (let i = 0; i < nProbe; i++) if (pick(i, nProbe, cand)) seen++;
+    const nCand = nEval > 0 ? Math.min(nEval * 8, Math.ceil(nEval * nProbe / Math.max(seen, 1))) : 0;
+    let nKept = 0;
+    for (let i = 0; i < nCand && nKept < nEval; i++) {
+      if (!pick(i, nCand, cand)) continue;
+      const [px, py, pz, t] = cand;
+      const o = nKept * 12;
       evalData[o + 0] = px; evalData[o + 1] = py; evalData[o + 2] = pz; evalData[o + 3] = minCell;
       evalData[o + 4] = triNor[t * 3]; evalData[o + 5] = triNor[t * 3 + 1]; evalData[o + 6] = triNor[t * 3 + 2]; evalData[o + 7] = 0;
       evalData[o + 8] = triAlb[t * 3]; evalData[o + 9] = triAlb[t * 3 + 1]; evalData[o + 10] = triAlb[t * 3 + 2]; evalData[o + 11] = 0;
@@ -2302,9 +2491,11 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       const cy = Math.max(0, Math.min(CY - 1, Math.floor((py - gMinY) * cInvY)));
       const cz = Math.max(0, Math.min(CZ - 1, Math.floor((pz - gMinZ) * cInvZ)));
       const cid = (cz * CY + cy) * CX + cx;
-      evalCellOf[i] = cid;
+      evalCellOf[nKept++] = cid;
       cellCounts[cid]++;
     }
+    nEval = nKept;
+    evalData = evalData.subarray(0, Math.max(1, nEval) * 12);
 
     const giCellsArr = new Uint32Array(this.numBricks * 2);
     const cellCursor = new Uint32Array(this.numBricks);
@@ -2342,7 +2533,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       const buf = this._createBuf({
         label,
         size: byteLen,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
       }, this._staticBuffers);
       if (typedArr.byteLength > 0) q.writeBuffer(buf, 0, typedArr);
       return buf;
@@ -2373,12 +2564,12 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     this._giIrradA = this._createBuf({
       label: 'BitSurfelGI.giIrradA',
       size: irradBytes,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
     }, this._staticBuffers);
     this._giIrradB = this._createBuf({
       label: 'BitSurfelGI.giIrradB',
       size: irradBytes,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
     }, this._staticBuffers);
 
     // Track exact VRAM bytes: 12 B/surfel core cache = geom (8 B) + rad (4 B)
@@ -2480,10 +2671,10 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     const skyColor = opts.skyColor || [0.42, 0.64, 1.05];
     const skyBottom = opts.skyBottom || [0.24, 0.20, 0.16];
     const bounceGain = opts.bounceGain ?? 1.0;
-    const raysPerSurfel = Math.max(4, Math.min(16, (opts.raysPerSurfel ?? this.raysPerSurfel) | 0));
+    let raysPerSurfel = Math.max(4, Math.min(16, (opts.raysPerSurfel ?? this.raysPerSurfel) | 0));
     const frameIndex = (opts.frameIndex ?? this._frameCounter++) | 0;
     // Light is blended over about 1 / emaAlpha frames, which hides the noise of 8 rays a sample. When a wall
-    // opens the old light is dropped at once; when the sun, sky or bounce strength or the number of boxes changes, or
+    // opens most of the old light is dropped in the first few frames; when the sun, sky or bounce strength or the number of boxes changes, or
     // another kind of smoke is chosen (mediumId), it is blended out
     // quickly, so dragging a slider does not show raw noise. Both taper back over the following frames.
     // Moving boxes do not restart it.
@@ -2491,7 +2682,9 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     const wallChanged = this._breaches.some((b, i) => b.some((v, k) => Math.abs(v - this._prevBreaches[i][k]) > 1e-4));
     const lightChanged = !!this._litBy && litBy.some((v, i) => Math.abs(v - this._litBy[i]) > 1e-4);
     this._litBy = litBy;
-    this._blendSpan = wallChanged ? 1 : lightChanged ? Math.min(this._blendSpan, 4) : this._blendSpan + 0.3;
+    const turns = this._topoReset || wallChanged ? 1 : Math.max(1, opts.relightTurns ?? 4);
+    this._blendSpan = wallChanged ? Math.min(this._blendSpan, opts.wallSpan ?? 1.6) : lightChanged ? Math.min(this._blendSpan, 4) : this._blendSpan + 0.3;
+    if (this._blendSpan < 6) raysPerSurfel = 16; // twice the rays while the light is changing
     const emaAlpha = Math.max(opts.emaAlpha ?? 0.02, 1 / this._blendSpan);
     const multiBounceFeedback = opts.multiBounceFeedback ?? 1.0;
     const tsSet = opts.timestampQuerySet || null;
@@ -2549,7 +2742,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     gf[go++] = this._nEvalSurfels; gf[go++] = this._nCacheSurfels; gf[go++] = raysPerSurfel; gf[go++] = frameIndex;
     gf[go++] = bounceGain; gf[go++] = emaAlpha; gf[go++] = multiBounceFeedback; gf[go++] = maxTraceDist;
     gf[go++] = sunDir[0]; gf[go++] = sunDir[1]; gf[go++] = sunDir[2]; gf[go++] = 1.0;
-    gf[go++] = sunColor[0]; gf[go++] = sunColor[1]; gf[go++] = sunColor[2]; gf[go++] = 0;
+    gf[go++] = sunColor[0]; gf[go++] = sunColor[1]; gf[go++] = sunColor[2]; gf[go++] = turns;
     gf[go++] = skyColor[0]; gf[go++] = skyColor[1]; gf[go++] = skyColor[2]; gf[go++] = 0;
     gf[go++] = skyBottom[0]; gf[go++] = skyBottom[1]; gf[go++] = skyBottom[2]; gf[go++] = 0;
     gf[go++] = this.boundsMin[0]; gf[go++] = this.boundsMin[1]; gf[go++] = this.boundsMin[2]; gf[go++] = this.radStep;
@@ -2598,7 +2791,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       if (this._nCacheSurfels > 0) {
         pass.setPipeline(this._pipeRelight);
         pass.setBindGroup(0, this._bgRelight);
-        pass.dispatchWorkgroups(Math.ceil(this._nCacheSurfels / 64));
+        pass.dispatchWorkgroups(Math.ceil(this._nCacheSurfels / turns / 64));
       }
       if (this._nBoxes > 0) {
         pass.setPipeline(this._pipeRelightDyn);
@@ -2618,8 +2811,8 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       pass.end();
     }
 
-    // Light from surfaces and sky in open air, for next frame's smoke
-    if (this._hasMedium) {
+    // Light from surfaces and sky in open air, for next frame's smoke and moving objects
+    if (this._hasMedium || this._nBoxes > 0) {
       const pass = commandEncoder.beginComputePass();
       pass.setPipeline(this._pipeAir);
       pass.setBindGroup(0, this._bgAir);
