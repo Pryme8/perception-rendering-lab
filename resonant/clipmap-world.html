@@ -60,6 +60,11 @@
     <option value="split_4c_coarse">Split: 4-Cascade | Single Coarse</option>
     <option value="gt_256">256-spp GT</option>
   </select></label>
+  <label>Light traced<select id="lowMode">
+    <option value="full">At every pixel</option>
+    <option value="half8t">Once per 2×2 block</option>
+    <option value="quarter8t" selected>Once per 4×4 block</option>
+  </select></label>
   <label>Camera<select id="preset">
     <option value="courtyard_near" selected>Courtyard Interior (L0 Detail)</option>
     <option value="valley_overview">Aqueduct &amp; Valley (L0–L3)</option>
@@ -106,6 +111,7 @@ import {
   SHADER_DDGI_UPDATE,
   SHADER_DDGI_SAMPLE,
 } from './clipmap-world-shaders.js';
+import { makeLowTrace, makeLowFilter, makeLowUpsample, makeLowTemporal } from './clipmap-gi-lowres.js';
 
 const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; console.error(m); };
@@ -163,6 +169,7 @@ function setFlightPose(distMeters) {
 
 if (qs.get('preset')) applyPreset(qs.get('preset'));
 if (qs.get('view')) $('viewMode').value = qs.get('view');
+if (qs.get('light') && [...$('lowMode').options].some(o => o.value === qs.get('light'))) $('lowMode').value = qs.get('light');
 if (qs.get('breach') === '1') $('breachOpen').checked = true;
 if (qs.get('fly') === '1') $('autoFly').checked = true;
 if (qs.get('pause') === '1') $('playClouds').checked = false;
@@ -724,6 +731,94 @@ async function start() {
       bgPrimary, bgGiTrace, bgAtrous0, bgAtrous1, bgCompL, bgCompR, bgDdgiSample,
     };
     return screenRes;
+  }
+
+  // ============================================================ Bounced light traced at one point per block (clipmap-gi-lowres.js)
+  // Named settings: block size, rays per traced point, rays for pixels that match no traced point
+  const LOW_MODES = {
+    half8:      { scale: 2, rays: 8,  fill: 4 },
+    half8nofill:{ scale: 2, rays: 8,  fill: 0 },
+    half8t:     { scale: 2, rays: 8,  fill: 4, blend: true }, // t: blended over up to 16 frames
+    quarter8t:  { scale: 4, rays: 8,  fill: 4, blend: true },
+    third8:     { scale: 3, rays: 8,  fill: 4 },
+    quarter8:   { scale: 4, rays: 8,  fill: 4 },
+    quarter16:  { scale: 4, rays: 16, fill: 4 },
+    grid128:    { scale: 1, rays: 128, fill: 0, plain: true }, // the grid's own answer without noise or filtering: study only
+    quarter16nofill: { scale: 4, rays: 16, fill: 0 },
+  };
+  const lowPipes = {}, lowPipesPending = new Set();
+  async function getLowPipes(name) {
+    if (lowPipes[name]) return lowPipes[name];
+    const m = LOW_MODES[name];
+    const ro = { type: 'read-only-storage' }, u = { type: 'uniform', hasDynamicOffset: true };
+    const tf = { sampleType: 'float', viewDimension: '2d' }, tu = { sampleType: 'unfilterable-float', viewDimension: '2d' };
+    const st = { access: 'write-only', format: 'rgba16float', viewDimension: '2d' };
+    const e = (binding, o) => ({ binding, visibility: C_STAGE, ...o });
+    const [trace, filter, up, blend] = await Promise.all([
+      mkComp(makeLowTrace(m.scale, m.rays), `lowTrace_${name}`, mkBgl([e(0, { buffer: u }), e(1, { buffer: ro }), e(2, { buffer: ro }), e(3, { texture: tu }), e(4, { storageTexture: st })])),
+      mkComp(makeLowFilter(m.scale), `lowFilter_${name}`, mkBgl([e(0, { buffer: u }), e(1, { texture: tf }), e(2, { texture: tu }), e(3, { storageTexture: st })])),
+      mkComp(makeLowUpsample(m.scale, m.fill), `lowUpsample_${name}`, mkBgl([e(0, { buffer: u }), e(1, { buffer: ro }), e(2, { buffer: ro }), e(3, { texture: tu }), e(4, { texture: tf }), e(5, { storageTexture: st })])),
+      m.blend ? mkComp(makeLowTemporal(m.scale), `lowTemporal_${name}`, mkBgl([e(0, { buffer: u }), e(1, { buffer: { type: 'uniform' } }), e(2, { texture: tf }), e(3, { texture: tu }), e(4, { texture: tf }), e(5, { texture: tu }), e(6, { storageTexture: st }), e(7, { storageTexture: { ...st, format: 'rgba32float' } })])) : null,
+    ]);
+    return (lowPipes[name] = { ...m, trace, filter, up, blend });
+  }
+  function ensureLow(sc, name) {
+    sc.lows ??= {};
+    if (sc.lows[name]) return sc.lows[name];
+    const P = lowPipes[name];
+    const lw = Math.ceil(sc.w / P.scale), lh = Math.ceil(sc.h / P.scale);
+    const views = (P.blend ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 2]).map(i => {
+      const t = device.createTexture({ label: `giLow${i}`, size: [lw, lh], format: i > 4 ? 'rgba32float' : 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+      sc.textures.push(t);
+      return t.createView();
+    });
+    const bg = (p, list) => device.createBindGroup({ layout: p.bgl, entries: [uEntry, ...list.map((resource, i) => ({ binding: i + 1, resource }))] });
+    const occ = { buffer: occBricksBuf }, rad = { buffer: radCacheBuf };
+    // views 3, 4: light history; 5, 6: where each point was; the two swap every frame
+    let blend = null, prevBuf = null, f0b = null;
+    if (P.blend) {
+      prevBuf = device.createBuffer({ label: 'lowPrevCam', size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      blend = [0, 1].map(i => bg(P.blend, [{ buffer: prevBuf }, views[0], sc.vNormDepth, views[3 + (1 - i)], views[5 + (1 - i)], views[3 + i], views[5 + i]]));
+      f0b = [0, 1].map(i => bg(P.filter, [views[3 + i], sc.vNormDepth, views[1]]));
+    }
+    return (sc.lows[name] = {
+      name, lw, lh, P, blend, prevBuf, f0b, flip: 0, prevCam: null, reset: true,
+      trace: bg(P.trace, [occ, rad, sc.vNormDepth, views[0]]),
+      f0: bg(P.filter, [views[0], sc.vNormDepth, views[1]]),
+      f1: bg(P.filter, [views[1], sc.vNormDepth, views[2]]),
+      up: bg(P.up, [occ, rad, sc.vNormDepth, P.plain ? views[0] : views[2], sc.vGiB]),
+    });
+  }
+  // Same place in the frame as encodeGiAndComposite; timestamps: trace, filter + upsample, composite
+  function encodeLowGiAndComposite(enc, sc, cfg, name, compModeFlag, slot, tsGi = null, tsDen = null, tsComp = null) {
+    const L = ensureLow(sc, name);
+    const pass = (pipe, bg, gw, gh, c, a, b) => {
+      writeParamSlot(slot, c);
+      const cp = enc.beginComputePass(a !== null || b !== null ? tsPassDesc(a, b) : undefined);
+      cp.setPipeline(pipe);
+      cp.setBindGroup(0, bg, [slot * SLOT_STRIDE]);
+      cp.dispatchWorkgroups(Math.ceil(gw / 8), Math.ceil(gh / 8));
+      cp.end();
+      slot++;
+    };
+    const c = { ...cfg, minCascade: 0, maxCascade: 3 };
+    pass(L.P.trace.pipe, L.trace, L.lw, L.lh, c, tsGi ? tsGi[0] : null, tsGi ? tsGi[1] : null);
+    let f0 = L.f0;
+    if (L.blend) {
+      const q = L.reset ? null : L.prevCam;
+      const cc = q || cfg;
+      device.queue.writeBuffer(L.prevBuf, 0, new Float32Array([...cc.camPos, q ? 1 : 0, ...cc.fwd, 0, ...cc.right, 0, ...cc.up, 0]));
+      L.flip ^= 1;
+      pass(L.P.blend.pipe, L.blend[L.flip], L.lw, L.lh, c, tsDen ? tsDen[0] : null, null);
+      f0 = L.f0b[L.flip];
+      L.prevCam = { camPos: [...cfg.camPos], fwd: cfg.fwd, right: cfg.right, up: cfg.up };
+      L.reset = false;
+    }
+    pass(L.P.filter.pipe, f0, L.lw, L.lh, { ...c, atrousStep: 1 }, tsDen && !L.blend ? tsDen[0] : null, null);
+    pass(L.P.filter.pipe, L.f1, L.lw, L.lh, { ...c, atrousStep: 2 }, null, null);
+    pass(L.P.up.pipe, L.up, sc.w, sc.h, c, null, tsDen ? tsDen[1] : null);
+    pass(pComposite.pipe, sc.bgCompL, sc.w, sc.h, { ...cfg, viewModeId: compModeFlag }, tsComp ? tsComp[0] : null, tsComp ? tsComp[1] : null);
+    return slot;
   }
 
   function computeVramReport(w, h) {
@@ -1754,6 +1849,174 @@ async function start() {
   }
 
   // ============================================================ Interactive Render Loop
+  // ============================================================ Study: light traced at fewer points (console: __CLIPMAP_APP__.lowStudy())
+  const STUDY_VIEWS = [
+    // the two views the grid was tuned on, then ten it was not
+    ['courtyard_near', [-1.6, 14.8, -2.2], 0.28, -0.02], ['valley_overview', [-7.4, 20.5, -8.4], 0.27, -0.13],
+    ['court_back', [2.2, 13.6, 2.6], 3.5, 0.05], ['court_up', [0.4, 13.2, -0.5], 1.9, 0.45], ['court_out', [-0.5, 15.6, 5.8], 0.1, -0.2],
+    ['bridge', [6.0, 26.0, 38.0], -0.35, 0.05], ['river', [-6.0, 9.0, 30.0], 0.3, 0.12], ['tower_e', [18.0, 21.0, 10.0], 0.75, -0.08],
+    ['valley_far', [-30.0, 40.0, 60.0], 0.5, -0.2], ['citadel', [20.0, 48.0, 150.0], 0.1, -0.05], ['high', [-112.0, 128.0, -142.0], 0.44, -0.35],
+    ['cliff', [40.0, 34.0, 40.0], -0.6, -0.15],
+  ];
+  function encodeStudyFrame(enc, sc, cfg, mode, slot, ts) {
+    slot = encodePrimary(enc, sc, cfg, slot, ts ? [2, 3] : null);
+    const a = ts ? [4, 5] : null, b = ts ? [6, 7] : null, c = ts ? [8, 9] : null;
+    if (mode === 'full') return encodeGiAndComposite(enc, sc, cfg, 0, 3, 0, false, slot, a, b, c);
+    if (mode === 'none') return encodeGiAndComposite(enc, sc, { ...cfg, giStrength: 0 }, 0, 3, 0, false, slot, a, b, c);
+    if (mode === 'probes') {
+      slot = encodeDdgiUpdate(enc, cfg, 0, slot, a, 64);
+      return encodeDdgiSampleAndComposite(enc, sc, cfg, slot, b, c);
+    }
+    return encodeLowGiAndComposite(enc, sc, cfg, mode, 0, slot, a, b, c);
+  }
+  async function submitPlain(enc, slot) {
+    device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, slot * SLOT_STRIDE);
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+  }
+  // 256-path reference at any size
+  async function referenceAt(w, h, origins, passes = GT_TOTAL_PASSES) {
+    const acc = device.createBuffer({ size: w * h * 16, usage: GPUBufferUsage.STORAGE });
+    const tex = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    const view = tex.createView();
+    const bg = device.createBindGroup({ layout: pGtPt.bgl, entries: [uEntry, { binding: 1, resource: { buffer: acc } }, { binding: 2, resource: view }] });
+    const cfg = buildBaseCfg(w, h, origins);
+    for (let p = 0; p < passes; p++) {
+      writeParamSlot(0, { ...cfg, gtPassIdx: p, gtSppPerPass: GT_SPP_PER_PASS, gtTotalPasses: passes });
+      const enc = device.createCommandEncoder();
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pGtPt.pipe); cp.setBindGroup(0, bg, [0]);
+      cp.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); cp.end();
+      await submitPlain(enc, 1);
+    }
+    const img = await readTextureRGBA(view, w, h);
+    acc.destroy(); tex.destroy();
+    return img;
+  }
+  async function lowStudy({ modes = ['full', 'probes', 'half8', 'third8', 'quarter8', 'quarter16'], views = STUDY_VIEWS.map(v => v[0]), size = [1280, 800], timing = true, accuracy = true, flicker = true } = {}) {
+    while (benchRunning || tsPending) await new Promise(r => setTimeout(r, 20));
+    benchRunning = true;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    const keep = { pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch, cloudTime, frameIdx };
+    const out = { size, error: {}, againstGrid: {}, traced: {}, ms: {}, flicker: {}, stillChange: {} };
+    const expo = +$('expo').value;
+    try {
+      for (const m of [...modes, 'grid128']) if (LOW_MODES[m]) await getLowPipes(m);
+      cloudTime = 4.2;
+      const place = v => { cam.pos = [...v[1]]; cam.yaw = v[2]; cam.pitch = v[3]; };
+      const [w, h] = size;
+      if (accuracy) for (const v of STUDY_VIEWS.filter(x => views.includes(x[0]))) {
+        setStatus(`Study: ${v[0]}`);
+        place(v);
+        const origins = await buildFullConvergedClipmap(w, h);
+        const ref = await referenceAt(w, h, origins);
+        const sc = ensureScreenSize(w, h);
+        out.error[v[0]] = {}; out.traced[v[0]] = {}; out.againstGrid[v[0]] = {};
+        const encG = device.createCommandEncoder();
+        await submitPlain(encG, encodeStudyFrame(encG, sc, buildBaseCfg(w, h, origins), 'grid128', 0, false));
+        const own = await readTextureRGBA(sc.vFinalL, w, h);
+        out.error[v[0]].grid128 = compareImages(own, ref, expo).rgbRmse;
+        for (const m of modes) {
+          const cfg = buildBaseCfg(w, h, origins);
+          if (m === 'probes') for (let p = 0; p < 5; p++) { const e = device.createCommandEncoder(); await submitPlain(e, encodeDdgiUpdate(e, cfg, p, 0, null, 32)); }
+          if (LOW_MODES[m]?.blend) { // let it settle on the still view, as a viewer would see it
+            ensureLow(sc, m).reset = true;
+            for (let k = 0; k < 16; k++) { frameIdx++; const e = device.createCommandEncoder(); await submitPlain(e, encodeStudyFrame(e, sc, buildBaseCfg(w, h, origins), m, 0, false)); }
+          }
+          const enc = device.createCommandEncoder();
+          let slot;
+          if (m === 'probes') slot = encodeDdgiSampleAndComposite(enc, sc, cfg, encodePrimary(enc, sc, cfg, 0));
+          else slot = encodeStudyFrame(enc, sc, cfg, m, 0, false);
+          await submitPlain(enc, slot);
+          const img = await readTextureRGBA(sc.vFinalL, w, h);
+          out.error[v[0]][m] = compareImages(img, ref, expo).rgbRmse;
+          if (m !== 'probes') out.againstGrid[v[0]][m] = compareImages(img, own, expo).rgbRmse;
+          if (LOW_MODES[m]) { const g = await readTextureRGBA(sc.vGiB, w, h); let n = 0; for (let i = 3; i < g.length; i += 4) if (g[i] > 1.5) n++; out.traced[v[0]][m] = +(100 * n / (w * h)).toFixed(3); }
+        }
+      }
+      if (timing) for (const [tw, th] of [[1280, 800], [1920, 1080]]) for (const vn of ['courtyard_near', 'valley_overview']) {
+        setStatus(`Study: timing ${tw}x${th} ${vn}`);
+        place(STUDY_VIEWS.find(x => x[0] === vn));
+        const origins = await buildFullConvergedClipmap(tw, th);
+        const sc = ensureScreenSize(tw, th);
+        const acc = Object.fromEntries(modes.map(m => [m, []]));
+        for (let r = 0; r < 24; r++) for (const m of modes) {
+          frameIdx++;
+          const enc = device.createCommandEncoder();
+          const slot = encodeStudyFrame(enc, sc, buildBaseCfg(tw, th, origins), m, 0, true);
+          const t = await submitAndReadTs(enc, slot, [[2, 3], [4, 5], [6, 7], [8, 9]]);
+          if (r >= 4) acc[m].push(t.times);
+        }
+        const mean = (a, i) => { const s = a.map(x => x[i]).sort((x, y) => x - y).slice(3, -3); return s.reduce((x, y) => x + y, 0) / s.length; };
+        out.ms[`${vn} ${tw}x${th}`] = Object.fromEntries(modes.map(m => {
+          const [pr, tr, fi, co] = [0, 1, 2, 3].map(i => mean(acc[m], i));
+          return [m, { trace: +tr.toFixed(3), fill: +fi.toFixed(3), rest: +(pr + co).toFixed(3), frame: +(pr + tr + fi + co).toFixed(3) }];
+        }));
+      }
+      if (flicker) {
+        // change of the error picture between frames of the 60 m/s flight, new random rays each frame
+        const prev = {}, sums = Object.fromEntries(modes.map(m => [m, []]));
+        const [fw, fh] = [1280, 800];
+        // still camera: how much the picture itself changes from frame to frame
+        place(STUDY_VIEWS[0]);
+        {
+          const origins = await buildFullConvergedClipmap(fw, fh);
+          const sc = ensureScreenSize(fw, fh);
+          for (const m of modes) {
+            if (m === 'probes' || m === 'none') continue;
+            if (LOW_MODES[m]?.blend) ensureLow(sc, m).reset = true;
+            let last = null; const d = [];
+            for (let k = 0; k < 24; k++) {
+              frameIdx++;
+              const enc = device.createCommandEncoder();
+              await submitPlain(enc, encodeStudyFrame(enc, sc, buildBaseCfg(fw, fh, origins), m, 0, false));
+              if (k < 20) continue;
+              const img = await readTextureRGBA(sc.vFinalL, fw, fh);
+              if (last) d.push(compareImages(img, last, expo).rgbRmse);
+              last = img;
+            }
+            out.stillChange[m] = +(d.reduce((a, b) => a + b, 0) / d.length).toFixed(5);
+          }
+          for (const m of modes) if (LOW_MODES[m]?.blend) ensureLow(sc, m).reset = true;
+          for (let f = -10; f < 0; f++) { // approach along the flight so history is what it would be in motion
+            setFlightPose(22 + f);
+            const o2 = await buildFullConvergedClipmap(fw, fh);
+            for (const m of modes) if (LOW_MODES[m]?.blend) { frameIdx++; const e = device.createCommandEncoder(); await submitPlain(e, encodeStudyFrame(e, sc, buildBaseCfg(fw, fh, o2), m, 0, false)); }
+          }
+        }
+        out.flightError = Object.fromEntries(modes.map(m => [m, 0]));
+        for (let f = 0; f < 5; f++) {
+          setStatus(`Study: flight frame ${f + 1}/5`);
+          setFlightPose(22 + f);
+          const origins = await buildFullConvergedClipmap(fw, fh);
+          const ref = await referenceAt(fw, fh, origins);
+          const sc = ensureScreenSize(fw, fh);
+          frameIdx = 100 + f;
+          for (const m of modes) {
+            const fc = buildBaseCfg(fw, fh, origins);
+            if (m === 'probes') for (let p = 0; p < 5; p++) { const e = device.createCommandEncoder(); await submitPlain(e, encodeDdgiUpdate(e, fc, p, 0, null, 32)); }
+            const enc = device.createCommandEncoder();
+            await submitPlain(enc, m === 'probes' ? encodeDdgiSampleAndComposite(enc, sc, fc, encodePrimary(enc, sc, fc, 0)) : encodeStudyFrame(enc, sc, fc, m, 0, false));
+            const img = await readTextureRGBA(sc.vFinalL, fw, fh);
+            { let bad = 0, at = -1; for (let i = 0; i < img.length; i++) if (!Number.isFinite(img[i])) { bad++; at = i >> 2; }
+              if (bad) { const g = await readTextureRGBA(sc.vGiB, fw, fh), nd = await readTextureRGBA(sc.vNormDepth, fw, fh); (out.bad ??= []).push([m, f, bad, at % fw, (at / fw) | 0, [...g.slice(at * 4, at * 4 + 4)].map(String), [...nd.slice(at * 4, at * 4 + 4)].map(String)]); } }
+            out.flightError[m] += compareImages(img, ref, expo).rgbRmse / 5;
+            const err = new Float32Array(fw * fh * 3);
+            for (let i = 0, k = 0; i < img.length; i += 4) for (let c = 0; c < 3; c++) err[k++] = hdrToSrgb(img[i + c], expo) - hdrToSrgb(ref[i + c], expo);
+            if (prev[m]) { let q = 0; for (let i = 0; i < err.length; i++) q += (err[i] - prev[m][i]) ** 2; sums[m].push(Math.sqrt(q / err.length)); }
+            prev[m] = err;
+          }
+        }
+        for (const m of modes) out.flicker[m] = +(sums[m].reduce((a, b) => a + b, 0) / sums[m].length).toFixed(5);
+      }
+    } finally {
+      cam.pos = keep.pos; cam.yaw = keep.yaw; cam.pitch = keep.pitch; cloudTime = keep.cloudTime; frameIdx = keep.frameIdx;
+      pendingFullRebuild = true; gtDirty = true; statusDirty = true; benchRunning = false;
+      rafId = requestAnimationFrame(renderFrame);
+    }
+    return out;
+  }
+
   function updateOverlays(mode) {
     const isSplit = mode.startsWith('split_');
     $('splitLabels').style.display = isSplit ? 'flex' : 'none';
@@ -1821,6 +2084,9 @@ async function start() {
     let slot = 0;
     let didScroll = false;
     let didBreachTs = false;
+
+    // a wall opening or a new sun: do not blend with the old light
+    if (pendingFullRebuild || pendingBreachUpdate || pendingExtraBreachDirtyBox) for (const L of Object.values(sc.lows || {})) L.reset = true;
 
     // 1. Toroidal Clipmap Update:
     // Full init OR (Incremental Slab Scroll AND/OR Breach Dirty Box) OR Rolling Cloud Refresh!
@@ -1917,7 +2183,12 @@ async function start() {
     } else {
       slot = encodePrimary(enc, sc, cfg, slot, recordTs ? [2, 3] : null);
 
-      if (mode === 'clipmap_4cascade') {
+      const low = $('lowMode').value;
+      const lowFlag = { clipmap_4cascade: 0, cascade_overlay: 1, gi_bounce_only: 2 }[mode];
+      if (low !== 'full' && !lowPipes[low] && !lowPipesPending.has(low)) { lowPipesPending.add(low); getLowPipes(low).catch(e => fail(String(e))); }
+      if (low !== 'full' && lowPipes[low] && lowFlag !== undefined) {
+        slot = encodeLowGiAndComposite(enc, sc, cfg, low, lowFlag, slot, recordTs ? [4, 5] : null, recordTs ? [6, 7] : null, recordTs ? [8, 9] : null);
+      } else if (mode === 'clipmap_4cascade') {
         slot = encodeGiAndComposite(enc, sc, cfg, 0, 3, 0, false, slot, recordTs ? [4, 5] : null, recordTs ? [6, 7] : null, recordTs ? [8, 9] : null);
       } else if (mode === 'cascades_0_to_2') {
         slot = encodeGiAndComposite(enc, sc, cfg, 0, 2, 0, false, slot, recordTs ? [4, 5] : null, recordTs ? [6, 7] : null, recordTs ? [8, 9] : null);
@@ -2072,6 +2343,7 @@ async function start() {
     gtDirty = true;
     statusDirty = true;
   });
+  $('lowMode').addEventListener('change', () => { statusDirty = true; });
   $('viewMode').addEventListener('change', () => { statusDirty = true; });
   $('sunElev').addEventListener('input', e => { $('sunElevV').textContent = e.target.value + '°'; gtDirty = true; });
   $('sunAzim').addEventListener('input', e => { $('sunAzimV').textContent = e.target.value + '°'; gtDirty = true; });
@@ -2135,6 +2407,8 @@ async function start() {
   // Minimal automation handle for headless verification
   window.__CLIPMAP_APP__ = {
     runFullBenchmark,
+    lowStudy,
+    setLight: v => { $('lowMode').value = v; statusDirty = true; },
     setMode: m => { $('viewMode').value = m; statusDirty = true; },
     setPreset: p => { $('autoFly').checked = false; applyPreset(p); pendingFullRebuild = true; gtDirty = true; statusDirty = true; },
     setCamera: (pos, yaw, pitch) => { $('autoFly').checked = false; cam.pos = [...pos]; cam.yaw = yaw; cam.pitch = pitch; gtDirty = true; statusDirty = true; },

@@ -48,7 +48,7 @@ export const CASCADE_VOXEL_SIZES = [
   [8.000, 256.0 / 48.0, 8.000],
 ];
 
-const COMMON_WGSL = /* wgsl */ `
+export const COMMON_WGSL = /* wgsl */ `
 const PI: f32 = 3.14159265359;
 const INV_PI: f32 = 0.31830988618;
 const NUM_CASCADES: u32 = 4u;
@@ -450,7 +450,18 @@ fn sdCitadel(p: vec3f) -> SceneHit {
 }
 
 // Full 1 km × 1 km Scene SDF with CONSERVATIVE AABB bounds (zero raymarch over-stepping!)
+fn nearer(a: SceneHit, b: SceneHit, bound: ptr<function, bool>) -> SceneHit {
+  if (b.dist < a.dist) { *bound = false; return b; }
+  return a;
+}
+
+// bound is set when the distance returned is only to a bounding box, not to anything in the scene
 fn sceneSdf(p: vec3f, breachOpen: f32) -> SceneHit {
+  var bound = false;
+  return sceneSdfBound(p, breachOpen, &bound);
+}
+
+fn sceneSdfBound(p: vec3f, breachOpen: f32, bound: ptr<function, bool>) -> SceneHit {
   let th = evalTerrainH(p.x, p.z);
   var best = SceneHit((p.y - th) * 0.50, MAT_TERRAIN);
 
@@ -464,9 +475,9 @@ fn sceneSdf(p: vec3f, breachOpen: f32) -> SceneHit {
   let dCourtBox = sdBox(p - vec3f(0.0, 14.4, 0.0), vec3f(9.0, 4.6, 8.6));
   if (dCourtBox < best.dist) {
     if (dCourtBox < 1.2) {
-      best = minHit(best, sdCourtyard(p, breachOpen));
+      best = nearer(best, sdCourtyard(p, breachOpen), bound);
     } else {
-      best.dist = min(best.dist, dCourtBox);
+      best.dist = dCourtBox; *bound = true;
     }
   }
 
@@ -474,9 +485,9 @@ fn sceneSdf(p: vec3f, breachOpen: f32) -> SceneHit {
   let dAqBox = sdBox(p - vec3f(0.0, 16.5, 52.0), vec3f(124.0, 18.0, 3.6));
   if (dAqBox < best.dist) {
     if (dAqBox < 1.5) {
-      best = minHit(best, sdAqueduct(p));
+      best = nearer(best, sdAqueduct(p), bound);
     } else {
-      best.dist = min(best.dist, dAqBox);
+      best.dist = dAqBox; *bound = true;
     }
   }
 
@@ -484,15 +495,15 @@ fn sceneSdf(p: vec3f, breachOpen: f32) -> SceneHit {
   let dVilBox = sdBox(p - vec3f(0.0, 22.0, 30.0), vec3f(62.0, 26.0, 68.0));
   if (dVilBox < best.dist) {
     if (dVilBox < 2.0) {
-      best = minHit(best, sdWatchtower(p, vec3f( 28.0, 12.5,  22.0), 4.2, 13.5));
-      best = minHit(best, sdWatchtower(p, vec3f(-34.0,  9.0,  16.0), 4.8, 16.0));
-      best = minHit(best, sdWatchtower(p, vec3f( 46.0, 15.0,  76.0), 5.6, 14.0));
-      best = minHit(best, sdWatchtower(p, vec3f(-48.0, 14.0,  84.0), 5.0, 18.0));
-      best = minHit(best, sdWatchtower(p, vec3f( 36.0, 13.5, -28.0), 4.0, 12.0));
+      best = nearer(best, sdWatchtower(p, vec3f( 28.0, 12.5,  22.0), 4.2, 13.5), bound);
+      best = nearer(best, sdWatchtower(p, vec3f(-34.0,  9.0,  16.0), 4.8, 16.0), bound);
+      best = nearer(best, sdWatchtower(p, vec3f( 46.0, 15.0,  76.0), 5.6, 14.0), bound);
+      best = nearer(best, sdWatchtower(p, vec3f(-48.0, 14.0,  84.0), 5.0, 18.0), bound);
+      best = nearer(best, sdWatchtower(p, vec3f( 36.0, 13.5, -28.0), 4.0, 12.0), bound);
       let dMono = sdBox(p - vec3f(-6.0, 11.0, 28.0), vec3f(1.3, 9.5, 1.3));
-      best = minHit(best, SceneHit(dMono, MAT_STONE));
+      best = nearer(best, SceneHit(dMono, MAT_STONE), bound);
     } else {
-      best.dist = min(best.dist, dVilBox);
+      best.dist = dVilBox; *bound = true;
     }
   }
 
@@ -500,9 +511,9 @@ fn sceneSdf(p: vec3f, breachOpen: f32) -> SceneHit {
   let dCitBox = sdBox(p - vec3f(42.0, 99.0, 310.0), vec3f(33.0, 35.0, 33.0));
   if (dCitBox < best.dist) {
     if (dCitBox < 2.5) {
-      best = minHit(best, sdCitadel(p));
+      best = nearer(best, sdCitadel(p), bound);
     } else {
-      best.dist = min(best.dist, dCitBox);
+      best.dist = dCitBox; *bound = true;
     }
   }
 
@@ -517,12 +528,14 @@ fn sceneSdf(p: vec3f, breachOpen: f32) -> SceneHit {
 
 fn calcSceneNormal(p: vec3f, eps: f32, breachOpen: f32) -> vec3f {
   let e = vec2f(eps, -eps);
-  return normalize(
+  let g = (
     e.xyy * sceneSdf(p + e.xyy, breachOpen).dist +
     e.yyx * sceneSdf(p + e.yyx, breachOpen).dist +
     e.yxy * sceneSdf(p + e.yxy, breachOpen).dist +
     e.xxx * sceneSdf(p + e.xxx, breachOpen).dist
   );
+  let l2 = dot(g, g);
+  return select(vec3f(0.0, 1.0, 0.0), g * inverseSqrt(max(l2, 1e-24)), l2 > 1e-20); // where faces cancel out
 }
 
 fn evalMaterialAlbedo(p: vec3f, n: vec3f, mat: u32) -> vec3f {
@@ -651,6 +664,25 @@ fn marchSceneAnalytic(ro: vec3f, rd: vec3f, tMin: f32, tMax: f32, breachOpen: f3
   return RayResult(false, tMax, MAT_SKY);
 }
 
+// What a camera ray sees (used by the picture and the reference alike). The march stops anywhere inside
+// its tolerance, which put terraces into the sun shadow and let rays that only graze an edge count as hits.
+// So: step onto the surface itself, and if there is none, carry on past the edge.
+fn seeScene(ro: vec3f, rd: vec3f, breachOpen: f32) -> RayResult {
+  var t0 = 0.05;
+  var res = RayResult(false, 1100.0, MAT_SKY);
+  for (var k = 0; k < 3; k++) {
+    res = marchSceneAnalytic(ro, rd, t0, 1100.0, breachOpen, 145);
+    if (!res.hit) { return res; }
+    let tol = max(0.004, res.t * 0.00085);
+    var t = res.t;
+    var d = 0.0;
+    for (var i = 0; i < 4; i++) { d = sceneSdf(ro + rd * t, breachOpen).dist; t += d; }
+    if (d < tol * 0.1) { res.t = t; return res; }
+    t0 = t + tol * 2.0;
+  }
+  return res;
+}
+
 // Analytic Hard/Soft Sun Shadow Ray (used identically by Primary & GT!)
 fn marchSunShadowAnalytic(ro: vec3f, sunDir: vec3f, breachOpen: f32, cloudTime: f32) -> f32 {
   var t = 0.05;
@@ -658,9 +690,10 @@ fn marchSunShadowAnalytic(ro: vec3f, sunDir: vec3f, breachOpen: f32, cloudTime: 
   for (var i = 0; i < 48; i++) {
     let p = ro + sunDir * t;
     if (p.y > 205.0) { break; }
-    let h = sceneSdf(p, breachOpen).dist;
+    var bound = false;
+    let h = sceneSdfBound(p, breachOpen, &bound).dist;
     if (h < 0.004) { return 0.0; }
-    vis = min(vis, clamp(8.0 * h / t, 0.0, 1.0));
+    if (!bound) { vis = min(vis, clamp(8.0 * h / t, 0.0, 1.0)); } // a bounding box casts no shadow
     t += clamp(h, 0.025, 16.0);
     if (t > 460.0) { break; }
   }
@@ -853,7 +886,7 @@ fn main(
 `;
 
 // ============================================================ Shared 4-Cascade Bit-DDA Tracer
-const BIT_DDA_WGSL = /* wgsl */ `
+export const BIT_DDA_WGSL = /* wgsl */ `
 fn readOccBrick(casc: u32, bx: i32, by: i32, bz: i32) -> vec2u {
   return occBricks[brickLinearIdx(casc, bx, by, bz)];
 }
@@ -1256,7 +1289,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let breachOpen = params.sunDirBreach.w;
   let cloudTime = params.camPosTime.w;
 
-  let res = marchSceneAnalytic(ro, rd, 0.05, 1100.0, breachOpen, 145);
+  let res = seeScene(ro, rd, breachOpen);
   if (!res.hit) {
     let sky = evalSkyRadiance(rd, sunDir, true);
     let cl = marchSkyClouds(ro, rd, 1300.0, sunDir, cloudTime);
@@ -1268,7 +1301,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   let hitPos = ro + rd * res.t;
-  let eps = max(0.006, res.t * 0.0012);
+  let eps = max(0.002, res.t * 0.0004); // well under a pixel, so corners keep their faces
   var n = calcSceneNormal(hitPos, eps, breachOpen);
   if (res.mat == MAT_WATER) {
     let rip = sin(hitPos.x * 1.4 + cloudTime * 2.2) * cos(hitPos.z * 1.6 - cloudTime * 1.8) * 0.025;
@@ -1563,7 +1596,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     params.camUpExpo.xyz * (ndc.y * tanFov)
   );
 
-  let res0 = marchSceneAnalytic(ro, primaryRd, 0.05, 1100.0, breachOpen, 145);
+  let res0 = seeScene(ro, primaryRd, breachOpen);
   if (!res0.hit) {
     let sky = evalSkyRadiance(primaryRd, sunDir, true);
     let cl = marchSkyClouds(ro, primaryRd, 1300.0, sunDir, cloudTime);
@@ -1576,7 +1609,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   let hitPos0 = ro + primaryRd * res0.t;
-  let eps0 = max(0.006, res0.t * 0.0012);
+  let eps0 = max(0.002, res0.t * 0.0004);
   var n0 = calcSceneNormal(hitPos0, eps0, breachOpen);
   if (res0.mat == MAT_WATER) {
     let rip = sin(hitPos0.x * 1.4 + cloudTime * 2.2) * cos(hitPos0.z * 1.6 - cloudTime * 1.8) * 0.025;
