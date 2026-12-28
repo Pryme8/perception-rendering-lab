@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tesla valve: pouring water</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#c9d2d8;color:#e6e9ee;font:14px/1.4 system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100vw;height:100vh;display:block;touch-action:none}
+.panel{position:fixed;left:14px;top:14px;width:272px;max-height:calc(100vh - 28px);overflow:auto;background:#11161ee6;border:1px solid #2a3442;border-radius:8px;padding:12px 14px}
+h1{font-size:16px;margin:0 0 4px}.panel p{margin:0 0 10px;color:#aab4c2;font-size:12.5px}a{color:#8cc4ff}
+label{display:flex;justify-content:space-between;margin-top:9px;font-size:12.5px;color:#c4ccd8}label output{color:#fff;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#4aa8ff}select,button{font:inherit;font-size:12.5px;background:#1c2430;color:#e6e9ee;border:1px solid #35425a;border-radius:5px;padding:5px 8px;cursor:pointer}
+.row{display:flex;gap:6px;margin-top:9px}.row>*{flex:1;min-width:0}button:hover,select:hover{border-color:#5d7aa8}:focus-visible{outline:2px solid #4aa8ff;outline-offset:2px}#again{background:#1d5a94;border-color:#3b82c4}
+.tag{border-top:1px solid #2a3442;padding:9px 0 0;margin-top:11px}
+.tag b{display:block;font-size:14px}.bar{height:8px;background:#222c39;border-radius:4px;margin:7px 0 4px;overflow:hidden}.bar i{display:block;height:100%;background:#4aa8ff;width:0}#tb .bar i{background:#ff7a4a}
+.num{font-variant-numeric:tabular-nums;color:#aab4c2;font-size:12.5px}
+#err{position:fixed;left:50%;top:40%;transform:translateX(-50%);background:#2a1414;border:1px solid #803030;padding:14px;border-radius:8px;display:none;max-width:560px}
+.hideui .panel{display:none}
+@media (max-width:700px){.panel{top:auto;bottom:8px;left:8px;right:8px;width:auto;max-height:40vh}.panel p.intro{display:none}}
+</style></head><body>
+<canvas id="c"></canvas>
+<div class="panel"><h1>Pouring through a Tesla valve</h1><p class="intro">Two of the same valve, equal tanks. On the left the easy way is down; on the right the water has to go the hard way. <a href="index.html">Full pipe, water and smoke</a></p>
+<div class="row"><button id="again">Pour again</button><button id="pause">Pause</button></div>
+<div class="row"><select id="mode" aria-label="What happens to the water"><option value="once">Pour once</option><option value="round">Keep it running</option></select><select id="show" aria-label="View"><option value="look">Look</option><option value="speed">Speed</option><option value="dots">Particles</option></select></div>
+<div class="row"><select id="liquid" aria-label="Liquid"><option value="300">Thin liquid</option><option value="60">Thick liquid</option></select><select id="tint" aria-label="Colour"><option value="blue">Tinted blue</option><option value="clear">Clear</option></select></div>
+<label for="rate"><span>Playback</span><output id="rateo"></output></label><input id="rate" type="range" min="0.2" max="3" step="0.1">
+<div class="tag" id="ta"><b>Easy way down</b><div class="bar"><i></i></div><div class="num"></div></div>
+<div class="tag" id="tb"><b>Hard way down</b><div class="bar"><i></i></div><div class="num"></div></div>
+<p id="info" class="tag"></p></div>
+<div id="err" role="alert"></div>
+<script type="module">
+import { makePour, sceneDistance } from './pour-scene.js';
+import { PourFlow } from './pour-flow.js';
+const $ = (i) => document.getElementById(i), qs = new URLSearchParams(location.search);
+const fail = (t) => { $('err').style.display = 'block'; $('err').textContent = t; };
+if (qs.get('hideui') === '1') document.body.classList.add('hideui');
+if (!navigator.gpu) { fail('This page needs WebGPU. Try a current Chrome or Edge.'); throw new Error('no WebGPU'); }
+const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+if (!adapter) { fail('No graphics card was offered to this page.'); throw new Error('no adapter'); }
+const timed = adapter.features.has('timestamp-query');
+const device = await adapter.requestDevice({ requiredFeatures: timed ? ['timestamp-query'] : [] });
+device.onuncapturederror = (e) => { console.error(e.error.message); fail('Graphics error: ' + e.error.message.slice(0, 300)); };
+
+const perWidth = +(qs.get('res') || 28), round = qs.get('mode') === 'round';
+const state = { rate: +(qs.get('rate') || 1.6), show: qs.get('show') || 'look', liquid: qs.get('liquid') || '300', tint: qs.get('tint') || 'blue', paused: false, yaw: 0, tilt: 0, dist: 1, wait: 0.6 };
+const scene = makePour(round ? { slot: 1.5, water: 2.6 } : {}), [bx0, by0, bx1, by1] = scene.bounds;
+const flow = await PourFlow.create(device, { scene, perWidth, Re: +state.liquid, lowestRe: 60 }), total = flow.count / 2 / perWidth ** 2;
+
+// ---- the walls, once, as a distance picture
+const PX = 40, x0 = bx0 - 1, y0 = by0 - 1, spanX = bx1 - bx0 + 2, spanY = by1 - by0 + 2, DW = Math.round(spanX * PX), DH = Math.round(spanY * PX);
+const f16 = new Float32Array(1), i32 = new Int32Array(f16.buffer), half = (v) => { f16[0] = v; const i = i32[0], s = (i >> 16) & 0x8000, e = ((i >> 23) & 255) - 112; return e <= 0 ? s : s | (e << 10) | ((i >> 13) & 1023); };
+const row = Math.ceil(DW * 2 / 256) * 128, dist = new Uint16Array(row * DH);
+for (let j = 0; j < DH; j++) for (let i = 0; i < DW; i++) dist[j * row + i] = half(sceneDistance(scene, x0 + (i + 0.5) / PX, y0 + (j + 0.5) / PX));
+const wallTex = device.createTexture({ size: [DW, DH], format: 'r16float', usage: 6 }); device.queue.writeTexture({ texture: wallTex }, dist, { bytesPerRow: row * 2 }, [DW, DH]);
+const S = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+const canvas = $('c'), ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format });
+const F = (n) => { const t = String(+n.toFixed(6)); return /[.e]/.test(t) ? t : t + '.0'; };
+// The water as a picture in the plane of the valves, whatever the camera does: each particle leaves its weight and its
+// weighted place; the surface is where the mean place of what is near lies a set distance away (Zhu and Bridson 2005)
+const FX = 72, FW = Math.round(spanX * FX), FH = Math.round(spanY * FX), dx = 1 / perWidth, reach = 2.6 * dx;
+const PLANE = `const LOW = vec2f(${F(x0)}, ${F(y0)}); const SPAN = vec2f(${F(spanX)}, ${F(spanY)}); const DX = ${F(dx)};\n`;
+const dots = device.createShaderModule({ code: PLANE + /* wgsl */`
+@group(0) @binding(0) var<storage, read> P: array<vec4f>; @group(0) @binding(1) var<storage, read> V: array<vec4f>;
+struct O { @builtin(position) at: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) speed: f32 };
+@vertex fn vs(@builtin(vertex_index) k: u32, @builtin(instance_index) i: u32) -> O {
+  let c = array(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, 1))[k]; let u = (P[i].xy + c * ${F(reach)} - LOW) / SPAN * 2.0 - 1.0;
+  var o: O; o.at = vec4f(u, 0.0, 1.0); o.q = c; o.speed = length(V[i].xy); return o;
+}
+@fragment fn fs(i: O) -> @location(0) vec4f { let w = max(1.0 - dot(i.q, i.q), 0.0); let k = w * w * w; return vec4f(k, i.q * k, i.speed * k); }
+` });
+const add = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } };
+const dotPipe = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: dots }, fragment: { module: dots, targets: [{ format: 'rgba16float', blend: add }] }, primitive: { topology: 'triangle-strip' } });
+const FULL = `@vertex fn vs(@builtin(vertex_index) k: u32) -> @builtin(position) vec4f { return vec4f(f32(k & 1u) * 4.0 - 1.0, f32(k >> 1u) * 4.0 - 1.0, 0.0, 1.0); }\n`;
+// Weights into a distance to the surface (below zero in water), and the speed. Beside a wall the water is let run up to it
+const skin = device.createShaderModule({ code: PLANE + FULL + /* wgsl */`
+@group(0) @binding(0) var A: texture_2d<f32>; @group(0) @binding(1) var walls: texture_2d<f32>; @group(0) @binding(2) var S: sampler;
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let a = textureLoad(A, vec2i(at.xy), 0); let uv = at.xy / vec2f(${FW}.0, ${FH}.0);
+  let wall = textureSampleLevel(walls, S, vec2f(uv.x, 1.0 - uv.y), 0.0).r;
+  let near = 0.55 * DX * smoothstep(-1.1 * DX, 0.0, wall);
+  let mean = length(a.yz) / max(a.x, 1e-4) * ${F(reach)};
+  let d = select(mean, ${F(reach)}, a.x < 1e-3) - 0.62 * DX - near;
+  return vec4f(d, a.w / max(a.x, 1e-3), clamp(0.5 - d * ${F(72)} * 0.7, 0.0, 1.0), 1.0);
+}` });
+const skinPipe = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: skin }, fragment: { module: skin, targets: [{ format: 'rgba16float' }] } });
+// A light blur along each axis takes out the grain of single particles but leaves the edge where it is. The third
+// number, water or not, is blurred wider: its slope is the shape of the surface, without the grain inside
+const blurPipe = await Promise.all([0, 1].map((k) => { const m = device.createShaderModule({ code: FULL + /* wgsl */`
+@group(0) @binding(0) var A: texture_2d<f32>;
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f { var s = vec4f(0.0); var n = vec4f(0.0); let c = vec2i(at.xy); let top = vec2i(textureDimensions(A)) - 1;
+  for (var i = -9; i <= 9; i++) { let x = f32(i * i); let w = exp(vec4f(-x / 4.0, -x / 12.0, -x / 26.0, -x / 4.0)); s += w * textureLoad(A, clamp(c + ${k ? 'vec2i(0, i)' : 'vec2i(i, 0)'}, vec2i(0), top), 0); n += w; } return s / n; }` });
+  return device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: m }, fragment: { module: m, targets: [{ format: 'rgba16float' }] } }); }));
+const plane = [0, 1, 2].map(() => device.createTexture({ size: [FW, FH], format: 'rgba16float', usage: 20 })), pv = plane.map((t) => t.createView());
+const dotBind = [0, 1].map((t) => device.createBindGroup({ layout: dotPipe.getBindGroupLayout(0), entries: [flow.P[t], flow.V[t]].map((buffer, binding) => ({ binding, resource: { buffer } })) }));
+const skinBind = device.createBindGroup({ layout: skinPipe.getBindGroupLayout(0), entries: [pv[0], wallTex.createView(), S].map((resource, binding) => ({ binding, resource })) });
+const blurBind = blurPipe.map((p, k) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: pv[k ? 2 : 1] }] }));
+
+// ---- glass, water and room
+const T = 0.5, top = scene.top, bottom = scene.bottom, gates = scene.gates;
+const glass = device.createShaderModule({ code: PLANE + FULL + /* wgsl */`
+struct View { right: vec4f, up: vec4f, ahead: vec4f, eye: vec4f, size: vec4f, mode: vec4f, gate: vec4f };
+@group(0) @binding(0) var<uniform> view: View; @group(0) @binding(1) var water: texture_2d<f32>; @group(0) @binding(2) var walls: texture_2d<f32>; @group(0) @binding(3) var S: sampler;
+const T = ${F(T)}; // half the depth of the channel
+const BLOCK = vec3f(${F(scene.half + 0.22)}, ${F((by1 - by0) / 2 + 0.22)}, ${F(T + 0.2)}); const MIDY = ${F((by0 + by1) / 2)};
+fn at2(p: vec2f) -> vec2f { return (p - LOW) / SPAN; }
+fn wall(p: vec2f) -> f32 { return textureSampleLevel(walls, S, at2(p), 0.0).r; }
+fn wet(p: vec2f) -> vec3f { let u = at2(p); return textureSampleLevel(water, S, vec2f(u.x, 1.0 - u.y), 0.0).xyz; }
+fn wallN(p: vec2f) -> vec2f { let e = 0.03; let g = vec2f(wall(p + vec2f(e, 0)) - wall(p - vec2f(e, 0)), wall(p + vec2f(0, e)) - wall(p - vec2f(0, e))); return g / max(length(g), 1e-4); }
+fn wetN(p: vec2f) -> vec2f { let e = 0.022; let g = -vec2f(wet(p + vec2f(e, 0)).z - wet(p - vec2f(e, 0)).z, wet(p + vec2f(0, e)).z - wet(p - vec2f(0, e)).z); return g / max(length(g), 1e-4); }
+fn box(ro: vec3f, rd: vec3f, b: vec3f) -> vec2f { let a = (-b - ro) / rd; let c = (b - ro) / rd; let lo = min(a, c); let hi = max(a, c); return vec2f(max(lo.x, max(lo.y, lo.z)), min(hi.x, min(hi.y, hi.z))); }
+fn heat(x: f32) -> vec3f { let t = clamp(x, 0.0, 1.0); return clamp(vec3f(1.6 * t - 0.25, 1.5 * t * (1.25 - 0.55 * t), 0.55 + 0.9 * t - 1.7 * t * t), vec3f(0.02), vec3f(1.0)); }
+// A lit wall behind, with fine ruled lines: what the water bends
+fn room(p: vec2f, px: f32) -> vec3f {
+  let far = length(p * vec2f(0.045, 0.05) - vec2f(-0.08, 0.12)); var c = mix(vec3f(0.95, 0.965, 0.97), vec3f(0.62, 0.69, 0.74), smoothstep(0.0, 0.85, far));
+  let w = max(px * 1.2, 0.022); let g = abs(fract(p / 0.7 + 0.5) - 0.5) * 0.7; let l = max(1.0 - smoothstep(w * 0.4, w * 1.4, g.x), 1.0 - smoothstep(w * 0.4, w * 1.4, g.y));
+  return c * (1.0 - 0.085 * l * min(0.022 / w * 1.3, 1.0));
+}
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let uv = at.xy / view.size.xy; let s = vec2f((uv.x * 2.0 - 1.0 - view.mode.z) * view.size.z, 1.0 - uv.y * 2.0 - view.mode.w) / view.eye.w;
+  let rd = normalize(view.ahead.xyz + s.x * view.right.xyz + s.y * view.up.xyz); let ro = view.eye.xyz;
+  let px = 1.2 / (view.eye.w * view.size.y * 0.5) * length(ro); let show = view.mode.x; let wide = -4.5; // how far behind the wall is
+  let hitB = ro + rd * ((wide - ro.z) / rd.z); var bent = vec2f(0.0); var tint = vec3f(1.0); var shine = vec3f(0.0); var solid = vec4f(0.0);
+  // soft shadow of the blocks on the wall
+  var shade = 0.0; for (var k = 0; k < 2; k++) { let c = vec2f(select(-0.5, 0.5, k == 1) * ${F(scene.apart)} + 0.7, MIDY - 0.9); let q = abs(hitB.xy - c) - BLOCK.xy; shade = max(shade, 1.0 - smoothstep(-1.2, 1.6, length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0))); }
+  for (var k = 0; k < 2; k++) {
+    let cx = select(-0.5, 0.5, k == 1) * ${F(scene.apart)}; let o = ro - vec3f(cx, MIDY, 0.0); let b = box(o, rd, BLOCK); if (b.x > b.y || b.y < 0.0) { continue; }
+    let front = o + rd * b.x; let rg = normalize(vec3f(rd.xy / 1.49, rd.z));
+    // the outer faces of the block
+    let e = vec2f(BLOCK.x - abs(front.x), BLOCK.y - abs(front.y)); let rim = 1.0 - smoothstep(0.0, 0.07, min(e.x, e.y));
+    if (abs(front.z) < BLOCK.z - 0.001) { tint *= vec3f(0.80, 0.90, 0.88); }
+    tint *= mix(vec3f(0.965, 0.988, 0.980), vec3f(0.62, 0.76, 0.74), rim * 0.7);
+    if (front.z < T && abs(front.z) < BLOCK.z - 0.001 && b.y - b.x < 0.02) { continue; }
+    let start = front + rg * max((T - front.z) / rg.z, 0.0); let steps = 24.0; let dl = 2.0 * T / steps / abs(rg.z); let lean = length(rg.xy) * dl;
+    let softW = max(px, 1.2 * lean); let softA = max(px, 1.2 * lean);
+    var air = 0.0; var liquid = 0.0; var edge = 0.0; var line = 0.0; var nW = vec2f(0.0); var nA = vec2f(0.0); var fast = 0.0; var gate = 0.0;
+    for (var i = 0.0; i < steps; i += 1.0) {
+      let q = start + rg * (dl * (i + 0.5)); if (abs(q.x) > BLOCK.x || abs(q.y) > BLOCK.y) { continue; }
+      let p = q.xy + vec2f(cx, MIDY); let d = wall(p); let open = clamp(0.5 - d / softW, 0.0, 1.0); let h = wet(p); // the flow is flat, but a drop or a thin stream does not reach from pane to pane: the thinner, the less deep
+      let deepAs = T * max(smoothstep(0.12, 0.62, h.z), 0.10); let f = clamp(0.5 - h.x / softA, 0.0, 1.0) * open * clamp(0.5 - (abs(q.z) - deepAs) * steps / (2.0 * T), 0.0, 1.0);
+      air += open / steps; liquid += f / steps; fast += f * h.y / steps;
+      let a = exp(-d * d * 900.0) / steps; edge += a; if (a > 0.002) { nA += a * wallN(p); }
+      let m = clamp((0.97 - h.z) * 2.0, 0.0, 1.0) * f / steps * smoothstep(0.0, 0.07, -d); line += m; if (m > 0.0005) { nW += m * wetN(p); }
+      let gx = p - vec2f(0.0, ${F(top - 0.11)}); let g = select(vec4f(${gates.length ? [gates[0].cx, gates[0].hx, 0, 0].map(F).join(', ') : '0.0, 0.0, 0.0, 0.0'}), vec4f(${gates.length ? [gates[1].cx, gates[1].hx, 0, 0].map(F).join(', ') : '0.0, 0.0, 0.0, 0.0'}), k == 1);
+      let inG = max(abs(gx.x - g.x - view.gate.x * 2.1) - g.y - 0.10, abs(gx.y) - 0.10); gate += clamp(0.5 - inG / softW, 0.0, 1.0) / steps;
+    }
+    let L = normalize(vec2f(-0.45, 0.9)); let n = nW / max(line, 1e-3); let w = nA / max(edge, 1e-3);
+    // water: a little colour with depth; its bent edge throws the wall behind far aside, so it reads as a dark and a bright line
+    let deep = 2.0 * T / abs(rg.z); tint *= mix(vec3f(1.0), exp(-deep * select(vec3f(0.16, 0.05, 0.03), vec3f(0.92, 0.27, 0.10), view.mode.y > 0.5)), liquid);
+    bent += liquid * vec2f(-0.05, 0.035) + n * line * 1.5; let ln = clamp(line * 1.3, 0.0, 1.0);
+    let lit = dot(n, L); tint *= 1.0 - ln * (0.40 - 0.30 * lit); shine += vec3f(0.95, 0.98, 1.0) * ln * pow(max(lit, 0.0), 4.0) * 0.55 + vec3f(0.5, 0.7, 0.85) * ln * pow(max(-lit, 0.0), 3.0) * 0.16;
+    // cut faces of the glass; under water they nearly vanish
+    let c = clamp(edge * 1.25, 0.0, 1.0) * (1.0 - 0.55 * clamp(liquid * 2.0, 0.0, 1.0)); let g = dot(-w, L);
+    tint *= 1.0 - c * (0.42 - 0.24 * g); shine += vec3f(0.95, 0.98, 1.0) * c * pow(max(g, 0.0), 3.0) * 0.30; bent += w * c * 0.35;
+    if (show > 0.5 && show < 1.5) { solid = mix(solid, vec4f(heat(fast / max(liquid, 1e-3) / 5.5), 1.0), liquid); }
+    // the gate: a steel slide
+    let gy = (front.y + MIDY - ${F(top - 0.11)}) / 0.1; solid = mix(solid, vec4f(vec3f(0.36, 0.38, 0.41) + 0.25 * exp(-pow((gy - 0.4) * 2.5, 2.0)), 1.0), clamp(gate, 0.0, 1.0));
+    let r = reflect(rd, vec3f(0.0, 0.0, 1.0)); shine += vec3f(1.0) * 0.07 * exp(-pow((r.y - 0.34 - 0.2 * r.x) * 9.0, 2.0)) + vec3f(1.0) * rim * 0.05;
+  }
+  var col = room(hitB.xy + bent * 1.6, px) * mix(1.0, 0.80, shade) * tint; col = mix(col, solid.rgb, solid.a) + shine;
+  let grain = fract(sin(dot(at.xy, vec2f(12.99, 78.23))) * 43758.5) - 0.5; return vec4f(max(col, vec3f(0.0)) + grain / 255.0, 1.0);
+}` });
+const glassPipe = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: glass }, fragment: { module: glass, targets: [{ format }] } });
+const viewBuf = device.createBuffer({ size: 112, usage: 72 });
+const glassBind = device.createBindGroup({ layout: glassPipe.getBindGroupLayout(0), entries: [{ buffer: viewBuf }, pv[1], wallTex.createView(), S].map((resource, binding) => ({ binding, resource })) });
+// Particles view: small round points, coloured by speed
+const ptsM = device.createShaderModule({ code: /* wgsl */`
+struct View { right: vec4f, up: vec4f, ahead: vec4f, eye: vec4f, size: vec4f, mode: vec4f, gate: vec4f };
+@group(0) @binding(0) var<uniform> view: View; @group(1) @binding(0) var<storage, read> P: array<vec4f>; @group(1) @binding(1) var<storage, read> V: array<vec4f>;
+struct O { @builtin(position) at: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) c: vec3f };
+@vertex fn vs(@builtin(vertex_index) k: u32, @builtin(instance_index) i: u32) -> O {
+  let c = array(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, 1))[k]; let w = vec3f(P[i].xy + c * ${F(0.5 * dx)}, 0.0) - view.eye.xyz; let v = vec3f(dot(w, view.right.xyz), dot(w, view.up.xyz), dot(w, view.ahead.xyz));
+  var o: O; o.at = vec4f(v.x * view.eye.w / view.size.z + view.mode.z * v.z, v.y * view.eye.w + view.mode.w * v.z, 0.0, v.z); o.q = c; let t = clamp(length(V[i].xy) / 5.5, 0.0, 1.0); o.c = mix(vec3f(0.05, 0.25, 0.60), vec3f(0.95, 0.45, 0.10), t); return o;
+}
+@fragment fn fs(i: O) -> @location(0) vec4f { let a = 1.0 - smoothstep(0.7, 1.0, length(i.q)); return vec4f(i.c * a, a); }` });
+const ptsPipe = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: ptsM }, fragment: { module: ptsM, targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] }, primitive: { topology: 'triangle-strip' } });
+const ptsView = device.createBindGroup({ layout: ptsPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: viewBuf } }] }), ptsBind = [0, 1].map((t) => device.createBindGroup({ layout: ptsPipe.getBindGroupLayout(1), entries: [flow.P[t], flow.V[t]].map((buffer, binding) => ({ binding, resource: { buffer } })) }));
+let W = 0, H = 0;
+function resize() { const w = Math.max(2, Math.min(Math.round(innerWidth * devicePixelRatio), 2560)), h = Math.max(2, Math.min(Math.round(innerHeight * devicePixelRatio), 1600)); if (w !== W || h !== H) { W = canvas.width = w; H = canvas.height = h; } }
+function draw(enc, target, ts) {
+  const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw), ct = Math.cos(state.tilt), st = Math.sin(state.tilt), zoom = 3.6, aspect = W / H, plain = document.body.classList.contains('hideui'), low = innerWidth <= 700;
+  const side = plain || low ? 0 : 300 / innerWidth, foot = plain || !low ? 0 : 0.4; // the part of the window under the controls
+  const need = Math.max(((by1 - by0) / 2 + 0.55) / (1 - foot), ((bx1 - bx0) / 2 + 0.6) / (aspect * (1 - side))), D = zoom * need * state.dist + 1, mid = (by0 + by1) / 2;
+  const ahead = [-sy * ct, -st, -cy * ct], right = [cy, 0, -sy], up = [-sy * st, ct, -cy * st];
+  device.queue.writeBuffer(viewBuf, 0, new Float32Array([...right, 0, ...up, 0, ...ahead, 0, -ahead[0] * D, mid - ahead[1] * D, -ahead[2] * D, zoom, W, H, aspect, 1 / aspect, { look: 0, speed: 1, dots: 2 }[state.show], state.tint === 'blue' ? 1 : 0, side, foot, slide, 0, 0, 0]));
+  const pass = (view, pipe, bind, n, first, k) => { const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }], timestampWrites: first && ts ? { querySet: ts, beginningOfPassWriteIndex: 2 } : undefined }); p.setPipeline(pipe); p.setBindGroup(0, bind); p.draw(k || 3, n || 1); p.end(); };
+  pass(pv[0], dotPipe, dotBind[flow.turn], flow.count, true, 4); pass(pv[1], skinPipe, skinBind); pass(pv[2], blurPipe[0], blurBind[0]); pass(pv[1], blurPipe[1], blurBind[1]);
+  const g = enc.beginRenderPass({ colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store' }], timestampWrites: ts ? { querySet: ts, endOfPassWriteIndex: 3 } : undefined });
+  g.setPipeline(glassPipe); g.setBindGroup(0, glassBind); g.draw(3); if (state.show === 'dots') { g.setPipeline(ptsPipe); g.setBindGroup(0, ptsView); g.setBindGroup(1, ptsBind[flow.turn]); g.draw(4, flow.count); } g.end();
+}
+const Qs = timed && device.createQuerySet({ type: 'timestamp', count: 4 }), qb = timed && device.createBuffer({ size: 32, usage: 516 }), qr = timed && device.createBuffer({ size: 32, usage: 9 });
+let busy = false, reading = false, owed = 0, last = 0, frame = 0, opened = null, slide = 0, turnNo = 0; const ms = { flow: 0, picture: 0, steps: 0 }, past = [];
+// ---- readouts: water through each valve, counted where it leaves the valve
+let half2 = [null, null];
+async function gauges() {
+  if (reading) return; reading = true; const no = turnNo;
+  try { const g = await flow.gauge(); if (no !== turnNo || opened === null) { if (opened === null) show(null); return; }
+    const t = g.time - opened; past.push([t, ...g.through]); while (past.length > 400) past.shift();
+    for (let i = 0; i < 2; i++) if (half2[i] === null && g.through[i] >= total / 2) { const a = past[past.length - 2] || [0, 0, 0], b = past[past.length - 1]; half2[i] = a[0] + (b[0] - a[0]) * (total / 2 - a[i + 1]) / Math.max(b[i + 1] - a[i + 1], 1e-6); }
+    show(g); } finally { reading = false; }
+}
+const SEC = Math.sqrt(0.008 / 9.81); // one unit of time for a channel 8 mm wide
+const ML = 0.008 ** 3 / SEC * 1e6; // one unit of flow, for a channel also 8 mm deep
+function show(g) {
+  const now = past[past.length - 1], from = past.find((p) => now && p[0] > now[0] - (round ? 25 : 2)) || [0, 0, 0];
+  ['ta', 'tb'].forEach((id, i) => { const e = $(id), y = g ? g.through[i] : 0, q = now && now[0] > from[0] ? (now[i + 1] - from[i + 1]) / (now[0] - from[0]) : 0;
+    e.querySelector('i').style.width = Math.min(100, round ? 100 * Math.max(q, 0) / 2.5 : 100 * Math.max(y, 0) / total) + '%';
+    e.querySelector('.num').textContent = !g ? 'gate shut' : round ? `${(q * ML).toFixed(1)} ml a second, lately` : `${Math.round(100 * Math.max(y, 0) / total)}% through` + (half2[i] ? `, half after ${(half2[i] * SEC).toFixed(2)} s` : ''); });
+  $('info').textContent = `Times are for an 8 mm channel, shown ${Math.round(1 / (state.rate * SEC))} times slower. ${flow.count.toLocaleString('en')} particles, ${ms.steps} steps a frame, ${(ms.flow + ms.picture).toFixed(1)} ms. The liquid is ${state.liquid === '300' ? 'about 7 times' : 'about 37 times'} as thick as water: real water at this size moves in finer detail than the particles can follow. No air, and the flow is the same at every depth.`;
+}
+function advance(dt, enc, ts) {
+  owed = Math.min(owed + dt * state.rate, 0.15); let n = Math.floor(owed / flow.dt); const most = ms.flow ? Math.max(8, Math.floor(12 / (ms.flow / Math.max(ms.steps, 1)))) : 30; if (n > most) { n = most; owed = 0; } else owed -= n * flow.dt;
+  if (n > 0) flow.encode(enc, n, ts ? { querySet: Qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } : undefined); return n;
+}
+function openWhenReady() { if (opened === null && flow.time >= state.wait) { flow.set({ gate: 1 }); opened = flow.time; past.length = 0; past.push([0, 0, 0]); } slide = opened === null ? 0 : Math.min(1, (flow.time - opened) / 0.5); }
+function tick(now) {
+  requestAnimationFrame(tick); resize(); const dt = Math.min((now - last) / 1000, 0.05); last = now;
+  const enc = device.createCommandEncoder(), ts = timed && !busy && !state.paused, n = state.paused ? 0 : advance(dt, enc, ts), time = ts && n > 0; openWhenReady();
+  draw(enc, ctx.getCurrentTexture().createView(), time ? Qs : undefined);
+  if (time) { enc.resolveQuerySet(Qs, 0, 4, qb, 0); enc.copyBufferToBuffer(qb, 0, qr, 0, 32); busy = true; }
+  device.queue.submit([enc.finish()]);
+  if (time) qr.mapAsync(1).then(() => { const t = new BigInt64Array(qr.getMappedRange()), a = Number(t[1] - t[0]) / 1e6, b = Number(t[3] - t[2]) / 1e6; qr.unmap(); busy = false; if (a > 0 && a < 200) { ms.flow = ms.flow ? ms.flow * 0.9 + a * 0.1 : a; ms.steps = n; } if (b > 0 && b < 200) ms.picture = ms.picture ? ms.picture * 0.9 + b * 0.1 : b; }, () => {});
+  if (frame++ % 12 === 0) gauges();
+}
+// ---- controls
+function again() { turnNo++; flow.reset(); opened = null; slide = 0; owed = 0; half2 = [null, null]; past.length = 0; show(null); }
+$('again').onclick = again; $('pause').onclick = () => { state.paused = !state.paused; $('pause').textContent = state.paused ? 'Go on' : 'Pause'; };
+$('mode').value = round ? 'round' : 'once'; $('mode').onchange = (e) => { const u = new URL(location.href); u.searchParams.set('mode', e.target.value); for (const k of ['show', 'liquid', 'tint', 'rate']) u.searchParams.set(k, state[k]); location.href = u.href; };
+for (const k of ['show', 'tint']) { $(k).value = state[k]; $(k).onchange = (e) => { state[k] = e.target.value; }; }
+$('liquid').value = state.liquid; $('liquid').onchange = (e) => { state.liquid = e.target.value; flow.set({ Re: +state.liquid }); again(); };
+$('rate').value = state.rate; const rateText = () => { $('rateo').textContent = `${Math.round(1 / (state.rate * SEC))} times slower`; }; $('rate').oninput = (e) => { state.rate = +e.target.value; rateText(); }; rateText();
+let drag = null; canvas.onpointerdown = (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); }; canvas.onpointerup = canvas.onpointercancel = () => { drag = null; };
+canvas.onpointermove = (e) => { if (!drag) return; state.yaw = Math.max(-0.9, Math.min(0.9, state.yaw - (e.clientX - drag[0]) * 0.004)); state.tilt = Math.max(-0.7, Math.min(0.7, state.tilt + (e.clientY - drag[1]) * 0.004)); drag = [e.clientX, e.clientY]; };
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); state.dist = Math.max(0.2, Math.min(1.6, state.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+show(null); requestAnimationFrame(tick);
+window.pour = { flow, scene, state, ms, device, total, again, gauges, get half() { return half2; }, get opened() { return opened; }, past, skip: async (t) => { state.paused = true; const end = flow.time + t; while (flow.time < end) { await flow.run(Math.min(0.25, end - flow.time)); openWhenReady(); if (opened !== null) await gauges(); } state.paused = false; } };
+</script></body></html>

@@ -1,0 +1,80 @@
+<!doctype html><meta charset="utf-8"><title>Pouring water: checks</title>
+<style>body{margin:0;background:#111;color:#ddd;font:13px system-ui}pre{margin:8px;white-space:pre-wrap}</style><canvas id="c" width="1280" height="740"></canvas><pre id="o"></pre>
+<script type="module">
+const v = '?v=' + (new URLSearchParams(location.search).get('v') || 0);
+const { makePour, makeBox, sceneDistance } = await import('./pour-scene.js');
+const { PourFlow } = await import('./pour-flow.js' + v);
+const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+const device = await ad.requestDevice();
+window.errors = []; device.onuncapturederror = (e) => { errors.push(e.error.message.slice(0, 600)); };
+const basin = (w, h, more = {}) => ({ opens: [makeBox(0, 0, w, h)], solids: [], gates: [], bounds: [0, 0, w, h], fill: () => false, ...more });
+const fit = (xs, ys) => { const n = xs.length, mx = xs.reduce((a, b) => a + b) / n, my = ys.reduce((a, b) => a + b) / n; let a = 0, b = 0; xs.forEach((x, i) => { a += (x - mx) * (ys[i] - my); b += (x - mx) ** 2; }); return a / b; };
+function draw(P, V, s, what = 'speed', n = 24) {
+  const g = document.getElementById('c').getContext('2d'), [x0, y0, x1, y1] = s.bounds, k = Math.min(1280 / (x1 - x0 + 0.4), 740 / (y1 - y0 + 0.4)); g.fillStyle = '#333'; g.fillRect(0, 0, 1280, 740);
+  g.fillStyle = '#000'; const st = 2; for (let j = 0; j < 740; j += st) for (let i = 0; i < 1280; i += st) if (sceneDistance(s, x0 - 0.2 + i / k, y1 + 0.2 - j / k) < 0) g.fillRect(i, j, st, st);
+  const z = Math.max(1.2, 0.85 * k / n);
+  for (let i = 0; i < P.length / 4; i++) { const q = what === 'speed' ? Math.hypot(V[4 * i], V[4 * i + 1]) / 5 : what === 'pressure' ? Math.max(V[4 * i + 3], 0) / 6 : (2 - V[4 * i + 2]);
+    g.fillStyle = `hsl(${220 - 220 * Math.min(Math.max(q, 0), 1)} 90% 58%)`; g.fillRect((P[4 * i] - x0 + 0.2) * k, (y1 + 0.2 - P[4 * i + 1]) * k, z, z); }
+}
+// Still water: pressure must be depth, and nothing may move
+async function still({ perWidth = 24, depth = 2, time = 20, ...o } = {}) {
+  const s = basin(3, 3, { fill: (x, y) => y < depth }), f = await PourFlow.create(device, { scene: s, perWidth, ...o }); await f.run(time);
+  const [P, V] = await f.state(); let e = 0, k = 0, top = 0, h = 0, m = 0;
+  for (let i = 0; i < f.count; i++) { const d = depth - P[4 * i + 1]; e += (V[4 * i + 3] - d) ** 2; k += V[4 * i] ** 2 + V[4 * i + 1] ** 2; top = Math.max(top, P[4 * i + 1]); h += P[4 * i + 1]; m = Math.max(m, Math.hypot(V[4 * i], V[4 * i + 1])); }
+  const r = { check: 'still water', perWidth, count: f.count, dt: f.dt, pressureError: Math.sqrt(e / f.count) / depth, meanSpeed: Math.sqrt(k / f.count), fastest: m, level: 2 * h / f.count, top, profile: [0.1, 0.5, 1, 1.5, 1.9].map((y) => { let a = 0, n = 0; for (let i = 0; i < f.count; i++) if (Math.abs(P[4 * i + 1] - y) < 0.05) { a += V[4 * i + 3] - (depth - P[4 * i + 1]); n++; } return +(a / n).toFixed(4); }), stat: await f.gauge() }; draw(P, V, s, 'pressure', perWidth); f.destroy(); return r;
+}
+// Standing wave of one half wave across the box: period 2 pi / sqrt((k + tension k^3) tanh(k d)) for small waves in thin liquid
+async function wave({ perWidth = 24, width = 3, depth = 1.5, height = 0.06, Re = 1000, periods = 3, sigma = 0.1, ...o } = {}) {
+  const k = Math.PI / width, exact = 2 * Math.PI / Math.sqrt((k + sigma * k ** 3) * Math.tanh(k * depth)), s = basin(width, depth + 1, { fill: (x, y) => y < depth });
+  // started from still water by giving it the speeds of the wave at its flat moment
+  const u = height * 2 * Math.PI / exact, sh = Math.sinh(k * depth), f = await PourFlow.create(device, { scene: s, perWidth, Re, sigma, ...o });
+  await f.run(6); const P0 = await f.read(f.pos), V0 = await f.read(f.vel);
+  for (let i = 0; i < f.count; i++) { const x = P0[4 * i], y = P0[4 * i + 1]; V0[4 * i] += u * Math.cosh(k * y) / sh * Math.sin(k * x); V0[4 * i + 1] -= u * Math.sinh(k * y) / sh * Math.cos(k * x); }
+  device.queue.writeBuffer(f.vel, 0, V0);
+  const ts = [], xs = []; const t0 = f.time; for (let j = 0; j < periods * 40; j++) { await f.run(exact / 40); const P = await f.read(f.pos); let m = 0; for (let i = 0; i < f.count; i++) m += P[4 * i]; ts.push(f.time - t0); xs.push(m / f.count - width / 2); }
+  const z = [], peaks = []; for (let j = 1; j < xs.length; j++) if (xs[j - 1] * xs[j] < 0) z.push(ts[j - 1] + (ts[j] - ts[j - 1]) * xs[j - 1] / (xs[j - 1] - xs[j]));
+  for (let j = 1; j < xs.length - 1; j++) if (Math.abs(xs[j]) > Math.abs(xs[j - 1]) && Math.abs(xs[j]) >= Math.abs(xs[j + 1])) peaks.push(+Math.abs(xs[j]).toFixed(5));
+  const got = z.length > 2 ? 2 * (z[z.length - 1] - z[0]) / (z.length - 1) : NaN, r = { check: 'standing wave', perWidth, exact, period: got, ratio: got / exact, trace: xs.filter((_, j) => j % 5 === 4).map((x) => +(1000 * x).toFixed(1)), peaks, stat: await f.gauge() }; f.destroy(); return r;
+}
+// A jet through a slot in the floor of a tank: thin-liquid theory without gravity in the jet gives (pi / (pi + 2)) *
+// slot * sqrt(2 * depth). Gravity below the slot draws a little more, less so the deeper the tank
+async function jet({ perWidth = 24, slot = 1, depth = 3, wide = 8, Re = 300, settle = 2, time = 1.5, ...o } = {}) {
+  const s = { opens: [makeBox(-wide / 2, 0, wide / 2, depth + 1), makeBox(-slot / 2 - 3, -8, slot / 2 + 3, -0.12), makeBox(-slot / 2, -0.2, slot / 2, 0.05)], solids: [], gates: [], bounds: [-wide / 2, -8, wide / 2, depth + 1], meter: -0.3, fill: (x, y) => y > 0 && y < depth };
+  const f = await PourFlow.create(device, { scene: s, perWidth, Re, ...o }); await f.run(settle); const a = await f.gauge();
+  const level = async () => { const P = await f.read(f.pos); let n = 0; for (let i = 0; i < f.count; i++) if (P[4 * i + 1] > 0) n++; return n / perWidth ** 2 / wide; };
+  const h0 = await level(); await f.run(time); const b = await f.gauge(), h1 = await level(), q = (b.through[0] + b.through[1] - a.through[0] - a.through[1]) / (b.time - a.time), hm = (h0 + h1) / 2;
+  const r = { check: 'jet', perWidth, Re, flow: q, depth: hm, factor: q / (slot * Math.sqrt(2 * hm)), theory: Math.PI / (Math.PI + 2), stat: b }; draw(...(await f.state()), s, 'speed', perWidth); f.destroy(); return r;
+}
+// A square of water dropped onto a floor: nothing may be lost or get through
+async function splash({ perWidth = 24, ...o } = {}) {
+  const s = basin(4, 7, { fill: (x, y) => x > 1.5 && x < 2.5 && y > 4 && y < 5 }), f = await PourFlow.create(device, { scene: s, perWidth, ...o });
+  await f.run(1.5); const P1 = await f.read(f.pos); let m = 0; for (let i = 0; i < f.count; i++) m += P1[4 * i + 1]; const fall = 4.5 - m / f.count;
+  await f.run(25); const [P, V] = await f.state(); let h = 0, out = 0; for (let i = 0; i < f.count; i++) { h += P[4 * i + 1]; if (!(sceneDistance(s, P[4 * i], P[4 * i + 1]) < 0)) out++; }
+  const r = { check: 'splash', perWidth, fall, exactFall: 0.5 * 1.5 ** 2, level: 2 * h / f.count, exactLevel: 1 / 4, out, stat: await f.gauge() }; draw(P, V, s, 'speed', perWidth); f.destroy(); return r;
+}
+// A drop without gravity, started as an ellipse, swings between wide and tall: period 2 pi / sqrt(6 tension / radius^3)
+async function drop({ perWidth = 24, radius = 0.6, stretch = 1.12, sigma = 0.1, Re = 1000, periods = 1.6, ...o } = {}) {
+  const s = basin(4, 4, { fill: (x, y) => Math.hypot((x - 2) / stretch, (y - 2) * stretch) < radius }), f = await PourFlow.create(device, { scene: s, perWidth, Re, sigma, gravity: 0, ...o }), exact = 2 * Math.PI / Math.sqrt(6 * sigma / radius ** 3);
+  const ts = [], xs = []; let P, V, p = 0, sp = 0;
+  for (let j = 0; j <= periods * 30; j++) { P = await f.read(f.pos); let xx = 0, yy = 0, cx = 0, cy = 0; for (let i = 0; i < f.count; i++) { cx += P[4 * i] / f.count; cy += P[4 * i + 1] / f.count; } for (let i = 0; i < f.count; i++) { xx += (P[4 * i] - cx) ** 2; yy += (P[4 * i + 1] - cy) ** 2; } ts.push(f.time); xs.push(Math.log(xx / yy)); await f.run(exact / 30); }
+  [P, V] = await f.state(); let n = 0; for (let i = 0; i < f.count; i++) { if (V[4 * i + 2] > 1.95) { p += V[4 * i + 3]; n++; } sp = Math.max(sp, Math.hypot(V[4 * i], V[4 * i + 1])); }
+  const z = []; for (let j = 1; j < xs.length; j++) if (xs[j - 1] * xs[j] < 0) z.push(ts[j - 1] + (ts[j] - ts[j - 1]) * xs[j - 1] / (xs[j - 1] - xs[j]));
+  const got = z.length > 1 ? 2 * (z[z.length - 1] - z[0]) / (z.length - 1) : NaN, r = { check: 'drop', perWidth, sigma, exact, period: got, ratio: got / exact, swing: xs.filter((_, j) => j % 5 === 0).map((x) => +x.toFixed(3)), pressure: p / n, wantedPressure: sigma / radius, fastest: sp, stat: await f.gauge() }; draw(P, V, s, 'pressure', perWidth); f.destroy(); return r;
+}
+// Both valves from equal tanks: water through against time
+async function race({ perWidth = 24, every = 1, time = 30, wait = 1, scene = {}, view = 'speed', ...o } = {}) {
+  window.live?.destroy(); const s = window.scene = makePour(scene), f = window.live = await PourFlow.create(device, { scene: s, perWidth, ...o }); await f.run(wait); f.set({ gate: 1 }); const t0 = f.time, log = window.log = [];
+  const all = f.count / 2 / perWidth ** 2, ms0 = performance.now();
+  while (f.time - t0 < time) { await f.run(every); const g = await f.gauge(); log.push([+(f.time - t0).toFixed(2), +(g.through[0] / all).toFixed(4), +(g.through[1] / all).toFixed(4), g.fast]); }
+  const at = (side, share) => { for (let i = 0; i < log.length; i++) if (log[i][side + 1] >= share) { const [t1, y1] = [log[i][0], log[i][side + 1]], [ta, ya] = i ? [log[i - 1][0], log[i - 1][side + 1]] : [0, 0]; return +(ta + (t1 - ta) * (share - ya) / (y1 - ya)).toFixed(2); } return null; };
+  const [P, V] = await f.state(); let out = 0, side = [0, 0]; for (let i = 0; i < f.count; i++) { if (!(sceneDistance(s, P[4 * i], P[4 * i + 1]) < 0)) out++; side[P[4 * i] > 0 ? 1 : 0]++; }
+  draw(P, V, s, view, perWidth); return { check: 'race', perWidth, count: f.count, walls: f.wallCount, area: all, half: [at(0, 0.5), at(1, 0.5)], ninety: [at(0, 0.9), at(1, 0.9)], end: log[log.length - 1], out, side, stat: await f.gauge(), msPerStep: (performance.now() - ms0) / (time / f.dt) };
+}
+// Loose specks above the water in the tanks, eight units after the gates open, and energy of the ripples
+async function boil(o = {}) { const s = makePour(), f = await PourFlow.create(device, { scene: s, ...o }); await f.run(1); f.set({ gate: 1 }); let n = 0, m = 0; await f.run(5);
+  for (let k = 0; k < 4; k++) { await f.run(0.5); const [P, V] = await f.state(); for (let i = 0; i < f.count; i++) if (P[4 * i + 1] > s.top + 0.3) { m++; if (V[4 * i + 2] < 0.6) n++; } }
+  const g = await f.gauge(); f.destroy(); return [JSON.stringify(o), n, m, +(100 * n / m).toFixed(2), g.through.map((x) => +x.toFixed(2))]; }
+async function picture(view = 'speed') { const f = window.live; draw(...(await f.state()), window.scene, view, f.perWidth); return f.time; }
+Object.assign(window, { still, wave, jet, drop, splash, race, boil, picture, makePour, PourFlow, device, draw, sceneDistance, start: (p) => { window.res = null; p.then((r) => { window.res = r; document.getElementById('o').textContent = JSON.stringify(r); }, (e) => { window.res = 'ERR ' + e.stack; }); return 'started'; }, get: async (n = 50) => { for (let i = 0; i < n && !window.res; i++) await new Promise((r) => setTimeout(r, 500)); return JSON.stringify([window.res, errors.slice(0, 3), errors.length]); } });
+document.getElementById('o').textContent = 'ready';
+</script>

@@ -2493,3 +2493,21 @@ With smoke, final code, 1,536 paths:
 - Flat flow gives 3.9 at Re 300, about twice the deep value. That is not the sound speed (3.94 with it doubled); at Re 500 the flat value is not settled (4.73, 4.54, 5.58 with 24, 32, 48 across).
 - First plan of the channel, with loops open on both sides, gave 1.07 at Re 500: the loops must open downstream. The shape matters more than anything else here.
 - Finer check at full depth: 2.23 at Re 300 with 18 across, against 2.12 with 14.
+
+## Pouring water through a Tesla valve, 2026-12-28 (orchestrator, at the owner's request)
+
+`flow/pour.html`, `flow/pour-check.html`, `flow/pour-flow.js`, `flow/pour-scene.js`; tables and limits in `flow/POUR.md`. RTX 5080, one run each.
+
+| Half of the water through, time units | 16 a width | 24 | 28 | 32 |
+|---|---:|---:|---:|---:|
+| Easy way / hard way | 11.65 / 18.26 | 11.91 / 18.70 | 12.03 / 20.90 | 12.02 / 20.00 |
+| Ratio | 1.57 | 1.57 | 1.74 | 1.66 |
+
+At 24 a width: thick liquid (Re 100) did not get half through the hard way in 22 units; without surface tension the ratio is 1.51.
+
+What failed on the way, all caught by the checks:
+
+- Resetting the density of loose water made a splash settle at three times its volume. Density now follows the motion and leans slowly on the counted value.
+- Spreading particles evenly everywhere gave 12% pressure error in still water; it now acts only where water moves.
+- Surface tension by pulls between neighbours froze drops into crystals; as a pressure step it cancelled itself; as a stress along the surface it shed specks. By curvature, averaged over neighbours, drops keep their period.
+- Density diffusion across the surface made drops swing wider and wider; it now stops short of the surface. A little energy is still fed in (see the limits).

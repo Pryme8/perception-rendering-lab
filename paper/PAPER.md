@@ -961,6 +961,17 @@ Nguyen, Abouezzi and Ristroph (2021) measured close to 1 up to about 100, a swit
 ends, so this is agreement in trend and size, not a reproduction. With 18 particles across instead of 14 the ratio at 300 is 2.23. The flat flow overstates the effect about twice.
 Neither the particle method nor the valve is new.
 
+### 3.7 Pouring water (added 2026-12-28)
+
+`flow/pour.html` empties equal tanks through two upright valves, one with the easy way down. The water has a free surface
+and surface tension; the method is established weakly compressible particle hydrodynamics, with walls from support
+functions and no grid. Against known answers at 24 particles across the channel: pressure in still water within 3.7% of the
+depth, standing waves within 1.5% in period, drops of two sizes within 4% (one of them sets the strength of the tension).
+Half of the water is through after 11.7 to 12.0 time units the easy way and 18.3 to 20.9 the hard way, a ratio of 1.57 to
+1.74 over four resolutions, one run each. No experiment was found or searched for to compare this with. The flow is flat,
+there is no air, and the liquid stands for one about 7 times as thick as water in an 8 mm channel. Tables and limits are in
+`flow/POUR.md`.
+
 ## 4. Support maps
 
 ### 4.1 Definition and standard facts

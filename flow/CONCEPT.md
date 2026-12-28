@@ -76,6 +76,6 @@ in the deep one. The page runs both flat valves, 70,096 particles, at 4.5 ms a f
   of one width, and settle over some seconds.
 - At Re 500 and up in the flat valve single particles reach speeds that are not physical, near the sharp island tips, and
   with 48 across up to 3 of 50,000 sat inside a wall at the end of the run.
-- No free surface: the channel is always full. No heat, no buoyancy, no smoke settling.
+- The channel here is always full; pouring water with a free surface is a separate page ([POUR.md](POUR.md)). No heat, no buoyancy, no smoke settling.
 - The neighbour search has no box, but the channel does repeat along x.
 - Particle methods of this kind are common in engineering; no search was made on driving their walls by support functions.

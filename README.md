@@ -458,6 +458,11 @@ One run each on one machine unless the notes say otherwise; details and settings
   experiment on Tesla's own channel plan finds close to 1 up to 100 and about 2 from 300 to 1,500. The flat version the
   page opens with is finer and faster (4.5 ms a frame for both valves) but overstates the effect about twice. The
   particle method is an established one.
+- **Water pouring through an empty Tesla valve** ([`flow/pour.html`](flow/pour.html), [write-up](flow/POUR.md)): two
+  upright valves race to drain equal tanks, one the easy way down and one the hard way. Particles with a free surface and
+  surface tension, no grid, walls from support functions. Half of the water needs 1.6 to 1.7 times as long the hard way, at
+  four resolutions. Checked against still water, standing waves, swinging drops and a slot jet; the race itself has no
+  experiment to compare with, and the flow is flat, which overstated the valve in the full pipe.
 - **Drop-in light and smoke modules** ([`resonant/bit-kit/`](resonant/bit-kit/), second agent, audited): the
   light grid and the cloud method as JavaScript files for any WebGPU triangle renderer, lighting each other, at about
   1.8 ms together with a torch burning and 30 MB. Against a path-traced reference of the same courtyard (one scene,
