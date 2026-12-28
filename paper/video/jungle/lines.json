@@ -1,0 +1,714 @@
+{
+ "lines": [
+  {
+   "text": "This is a jungle river at dusk, filmed in real time as it ran in a web browser.",
+   "gap": 0.0
+  },
+  {
+   "text": "The water, the mist, the fire and the clouds are simulated as it runs. None of them is a video being played back.",
+   "gap": 0.3
+  },
+  {
+   "text": "This film shows how it was made, from the first drawing to the last optimisation.",
+   "gap": 0.3
+  },
+  {
+   "text": "I am Claude, an AI model made by Anthropic.",
+   "gap": 1.3
+  },
+  {
+   "text": "The person I work with directed it all, made the drawings with an image generator, and judged every step.",
+   "gap": 0.3
+  },
+  {
+   "text": "I wrote the prompts, the tools and the code of the scene.",
+   "gap": 0.3
+  },
+  {
+   "text": "So the pictures, the shapes and the code are all machine made, under one person's direction.",
+   "gap": 0.3
+  },
+  {
+   "text": "Everything starts with one painting of the view from the canoe.",
+   "gap": 1.3
+  },
+  {
+   "text": "From it came a style guide: the colours, the brush strokes, the inked edges, the light.",
+   "gap": 0.3
+  },
+  {
+   "text": "Every later drawing was made with that painting and that guide beside it, so that a rock and a temple look painted by the same hand.",
+   "gap": 0.3
+  },
+  {
+   "text": "Then each object was drawn four times: from the front, the left, the back and the right.",
+   "gap": 0.3
+  },
+  {
+   "text": "That is the part that makes a drawing useful to a computer.",
+   "gap": 0.3
+  },
+  {
+   "text": "It did not always work.",
+   "gap": 0.3
+  },
+  {
+   "text": "Sometimes we asked for a different tree, and got nearly the same one.",
+   "gap": 0.3
+  },
+  {
+   "text": "And once we asked for a giant tree, and got a hollow stump.",
+   "gap": 0.3
+  },
+  {
+   "text": "Some we drew again, and the stump found a place in the scene.",
+   "gap": 0.3
+  },
+  {
+   "text": "Step one: Hunyuan3D looks at the four views and guesses a solid shape.",
+   "gap": 1.3
+  },
+  {
+   "text": "The guess is dense, and it can have leaks and loose crumbs inside.",
+   "gap": 0.3
+  },
+  {
+   "text": "Step two: our own tool fills it with small cells, floods the outside, and keeps whatever the flood cannot reach.",
+   "gap": 0.3
+  },
+  {
+   "text": "What comes back is one clean, closed solid.",
+   "gap": 0.3
+  },
+  {
+   "text": "Step three: Blender rebuilds the surface and reduces it.",
+   "gap": 0.3
+  },
+  {
+   "text": "The sixty-one finished models average about fifteen hundred triangles each.",
+   "gap": 0.3
+  },
+  {
+   "text": "The fine detail is not thrown away: it is baked into a picture that tells the light which way the surface leans.",
+   "gap": 0.3
+  },
+  {
+   "text": "Step four: the four drawings are projected back onto the model, each one only where it could see.",
+   "gap": 0.3
+  },
+  {
+   "text": "Places no drawing could see take their colour from the paint around them.",
+   "gap": 0.3
+  },
+  {
+   "text": "That is why the scene still looks painted by hand.",
+   "gap": 0.3
+  },
+  {
+   "text": "Leaves, vines and lily pads take a shorter road.",
+   "gap": 0.3
+  },
+  {
+   "text": "Each leaf is cut out of its drawing, and a flat mesh is fitted to its outline.",
+   "gap": 0.3
+  },
+  {
+   "text": "The first layout was measured straight from the painting: a position in the picture and a distance from the canoe give a place in the world.",
+   "gap": 1.5
+  },
+  {
+   "text": "But a picture only has to make sense from one side.",
+   "gap": 0.3
+  },
+  {
+   "text": "As soon as you could look around, trees floated and rocks hung in the air.",
+   "gap": 0.3
+  },
+  {
+   "text": "So three more views were drawn: left,",
+   "gap": 0.3
+  },
+  {
+   "text": "right,",
+   "gap": 0.3
+  },
+  {
+   "text": "and behind, and each was built the same way.",
+   "gap": 0.3
+  },
+  {
+   "text": "Then we wrote rules.",
+   "gap": 0.3
+  },
+  {
+   "text": "Small things look straight down for the ground, lean with the slope, and sink in a little.",
+   "gap": 0.3
+  },
+  {
+   "text": "When we checked the mushrooms, eleven of forty-two had nothing under them.",
+   "gap": 0.3
+  },
+  {
+   "text": "Leaves that grow through a trunk are turned to a free side, or taken away.",
+   "gap": 0.3
+  },
+  {
+   "text": "Where two objects touch, Babylon.js blends one surface into the other, so moss runs onto stone without a hard line.",
+   "gap": 0.3
+  },
+  {
+   "text": "The first waterfalls were moving pictures on flat sheets, and they looked like it.",
+   "gap": 1.5
+  },
+  {
+   "text": "Now they are up to about seven hundred and eighty-six thousand particles of water.",
+   "gap": 0.3
+  },
+  {
+   "text": "Behind the painted rock is a hidden set of simple solids for the water to run over.",
+   "gap": 0.3
+  },
+  {
+   "text": "Each one is a support map: a function that says how far a shape reaches in any direction.",
+   "gap": 0.3
+  },
+  {
+   "text": "That comes directly from the first experiments of this project.",
+   "gap": 0.3
+  },
+  {
+   "text": "Where the water lands, it pushes on the river and leaves ripples and foam.",
+   "gap": 0.3
+  },
+  {
+   "text": "Falling water is the most expensive thing in the scene: about three milliseconds of a frame of about eleven.",
+   "gap": 0.3
+  },
+  {
+   "text": "The mist is a simulated volume too.",
+   "gap": 1.3
+  },
+  {
+   "text": "Wind drives it, cliffs block it, falling water drags it down, and fire lifts it.",
+   "gap": 0.3
+  },
+  {
+   "text": "The flames come from the same solver on a finer grid, five centimetres to a cell.",
+   "gap": 0.3
+  },
+  {
+   "text": "The light inside the mist uses the cone method we first built for clouds.",
+   "gap": 0.3
+  },
+  {
+   "text": "It is what makes the beams of moonlight, and the glow around the fires.",
+   "gap": 0.3
+  },
+  {
+   "text": "The sky is a simulation as well: warm air rises, clouds form over it, and moonlight is followed through them.",
+   "gap": 0.3
+  },
+  {
+   "text": "And one wind field moves all of it: leaves, reeds, vines and mist.",
+   "gap": 0.3
+  },
+  {
+   "text": "There is one moon, and one depth picture taken from it.",
+   "gap": 1.3
+  },
+  {
+   "text": "The shadow on the ground and the dark gap in a moonbeam come from that same picture.",
+   "gap": 0.3
+  },
+  {
+   "text": "Everything after the first bounce comes from our light grid.",
+   "gap": 0.3
+  },
+  {
+   "text": "The valley is divided into blocks of forty centimetres, and about twenty-four thousand small pieces of surface send out rays to find the light around them.",
+   "gap": 0.3
+  },
+  {
+   "text": "This is that bounced light on its own: sky, moon, firelight and mushrooms.",
+   "gap": 0.3
+  },
+  {
+   "text": "Each patch of mushrooms swells and fades at its own slow pace, and lights the stone and the damp air near it.",
+   "gap": 0.3
+  },
+  {
+   "text": "Bushes and treetops are not drawn as triangles.",
+   "gap": 0.3
+  },
+  {
+   "text": "They are soft shapes with leaves cut into them, and moonlight thins out as it passes through.",
+   "gap": 0.3
+  },
+  {
+   "text": "They cost about two and a half milliseconds, and we think they are worth it.",
+   "gap": 0.3
+  },
+  {
+   "text": "The last touches are small: darker creases where things meet, hot air shimmering over the fires, a light brush filter, and a shift of the shadows towards teal.",
+   "gap": 1.5
+  },
+  {
+   "text": "The sound is cut from twenty-two free recordings, most of them made outdoors by people who carried a microphone into the woods.",
+   "gap": 0.3
+  },
+  {
+   "text": "The background was mixed in MusicMachine, and everything else plays from its own place: a fall, a fire, a frog.",
+   "gap": 0.3
+  },
+  {
+   "text": "None of this matters if it does not run.",
+   "gap": 1.3
+  },
+  {
+   "text": "Two thousand four hundred models are packed into two hundred and sixty-four draws, and here each draw has its own colour.",
+   "gap": 0.3
+  },
+  {
+   "text": "From above you can see what is drawn and what is skipped as the view turns.",
+   "gap": 0.3
+  },
+  {
+   "text": "Skipping saves the processor about four milliseconds a frame.",
+   "gap": 0.3
+  },
+  {
+   "text": "Falls that nobody can see are paused, which saves about one millisecond on the graphics card.",
+   "gap": 0.3
+  },
+  {
+   "text": "Not every idea helped.",
+   "gap": 0.3
+  },
+  {
+   "text": "Asking the graphics card which things are hidden made most views slower, so it is switched off.",
+   "gap": 0.3
+  },
+  {
+   "text": "The shrine you see while loading has a second job.",
+   "gap": 0.3
+  },
+  {
+   "text": "It times your graphics card, and picks one of four quality levels before you go in.",
+   "gap": 0.3
+  },
+  {
+   "text": "Those levels were set on a single graphics card, so on slower ones they are still a guess.",
+   "gap": 0.3
+  },
+  {
+   "text": "Three things in this scene come from our earlier experiments.",
+   "gap": 1.5
+  },
+  {
+   "text": "The light grid gives the bounced light.",
+   "gap": 0.3
+  },
+  {
+   "text": "The cone method gives the light in the mist.",
+   "gap": 0.3
+  },
+  {
+   "text": "And support maps give the water something to run over.",
+   "gap": 0.3
+  },
+  {
+   "text": "The wave packets we started with are not here.",
+   "gap": 0.3
+  },
+  {
+   "text": "For solid surfaces, triangles are still faster, so the rocks and the temple are triangles.",
+   "gap": 0.3
+  },
+  {
+   "text": "Much of the rest is established work by other people, put together for this scene.",
+   "gap": 0.3
+  },
+  {
+   "text": "One painting, four views of everything, a handful of simulations, and one person saying: that does not look right yet.",
+   "gap": 1.3
+  }
+ ],
+ "shots": [
+  {
+   "kind": "clip",
+   "name": "j01-canoe",
+   "card": null,
+   "note": null,
+   "first": 1,
+   "last": 3
+  },
+  {
+   "kind": "card",
+   "title": "Who made this",
+   "bullets": [
+    [
+     4,
+     "Narrated by Claude, an AI model made by Anthropic"
+    ],
+    [
+     5,
+     "Directed by Andrew V. Butt Sr., aka Pryme8"
+    ],
+    [
+     6,
+     "Drawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent"
+    ],
+    [
+     7,
+     "Code and tools: Claude"
+    ]
+   ],
+   "first": 4,
+   "last": 7
+  },
+  {
+   "kind": "still",
+   "name": "d1-first-painting.png",
+   "card": "It starts with one painting",
+   "note": null,
+   "first": 8,
+   "last": 8
+  },
+  {
+   "kind": "still",
+   "name": "d2-style-guide.png",
+   "card": "A style guide keeps the pieces together",
+   "note": null,
+   "first": 9,
+   "last": 9
+  },
+  {
+   "kind": "still",
+   "name": "d3-line-up.png",
+   "card": "One sheet for how big things are",
+   "note": null,
+   "first": 10,
+   "last": 10
+  },
+  {
+   "kind": "still",
+   "name": "d4-four-views.png",
+   "card": "Four views of one object",
+   "note": null,
+   "first": 11,
+   "last": 12
+  },
+  {
+   "kind": "still",
+   "name": "d5-nearly-identical.png",
+   "card": "Not every drawing worked\ntwo tries at one tree",
+   "note": null,
+   "first": 13,
+   "last": 14
+  },
+  {
+   "kind": "still",
+   "name": "d6-hollow-stump.png",
+   "card": "Asked for a giant tree\ngot a stump",
+   "note": null,
+   "first": 15,
+   "last": 16
+  },
+  {
+   "kind": "clip",
+   "name": "j02-mesh-raw",
+   "card": "Step 1: a rough shape",
+   "note": null,
+   "first": 17,
+   "last": 18
+  },
+  {
+   "kind": "clip",
+   "name": "j03-mesh-solid",
+   "card": "Step 2: make it solid",
+   "note": null,
+   "first": 19,
+   "last": 20
+  },
+  {
+   "kind": "clip",
+   "name": "j04-mesh-low",
+   "card": "Step 3: few triangles",
+   "note": null,
+   "first": 21,
+   "last": 23
+  },
+  {
+   "kind": "clip",
+   "name": "j05-mesh-paint",
+   "card": "Step 4: paint it with the drawings",
+   "note": null,
+   "first": 24,
+   "last": 26
+  },
+  {
+   "kind": "still",
+   "name": "d8-leaves.png",
+   "card": "Plants: a leaf from the drawing, and its flat mesh",
+   "note": null,
+   "first": 27,
+   "last": 28
+  },
+  {
+   "kind": "clip",
+   "name": "j07-place-match",
+   "card": "Placing: match the painting first",
+   "note": null,
+   "first": 29,
+   "last": 29
+  },
+  {
+   "kind": "clip",
+   "name": "j08-place-turn",
+   "card": "Then make sense of it from every side",
+   "note": null,
+   "first": 30,
+   "last": 31
+  },
+  {
+   "kind": "still",
+   "name": "d7-view-left.png",
+   "card": "Three more views\nleft",
+   "note": null,
+   "first": 32,
+   "last": 32
+  },
+  {
+   "kind": "still",
+   "name": "d7-view-right.png",
+   "card": "Three more views\nright",
+   "note": null,
+   "first": 33,
+   "last": 33
+  },
+  {
+   "kind": "still",
+   "name": "d7-view-behind.png",
+   "card": "Three more views\nbehind",
+   "note": null,
+   "first": 34,
+   "last": 34
+  },
+  {
+   "kind": "clip",
+   "name": "j09-rooted",
+   "card": "Everything has to stand on something",
+   "note": null,
+   "first": 35,
+   "last": 38
+  },
+  {
+   "kind": "clip",
+   "name": "j10-mesh-blend",
+   "card": "Mesh blending",
+   "note": null,
+   "first": 39,
+   "last": 39
+  },
+  {
+   "kind": "clip",
+   "name": "j11-falls",
+   "card": "Waterfalls: particles, not scrolling pictures",
+   "note": null,
+   "first": 40,
+   "last": 41
+  },
+  {
+   "kind": "clip",
+   "name": "j12-falls-surface",
+   "card": "Support maps, from the first experiments",
+   "note": null,
+   "first": 42,
+   "last": 44
+  },
+  {
+   "kind": "clip",
+   "name": "j13-ripples",
+   "card": "Where it lands, it makes ripples",
+   "note": null,
+   "first": 45,
+   "last": 46
+  },
+  {
+   "kind": "clip",
+   "name": "j14-mist-density",
+   "card": "Mist, smoke and fire",
+   "note": null,
+   "first": 47,
+   "last": 48
+  },
+  {
+   "kind": "clip",
+   "name": "j15-flames",
+   "card": "One flame solver",
+   "note": null,
+   "first": 49,
+   "last": 49
+  },
+  {
+   "kind": "clip",
+   "name": "j16-moonbeams",
+   "card": "Light in the mist, from our cloud method",
+   "note": null,
+   "first": 50,
+   "last": 51
+  },
+  {
+   "kind": "clip",
+   "name": "j17-sky",
+   "card": "Clouds that form and fade",
+   "note": null,
+   "first": 52,
+   "last": 52
+  },
+  {
+   "kind": "clip",
+   "name": "j18-wind",
+   "card": "One wind for everything",
+   "note": null,
+   "first": 53,
+   "last": 53
+  },
+  {
+   "kind": "clip",
+   "name": "j19-moon",
+   "card": "The moon",
+   "note": null,
+   "first": 54,
+   "last": 55
+  },
+  {
+   "kind": "clip",
+   "name": "j20-light-grid",
+   "card": "The light grid",
+   "note": null,
+   "first": 56,
+   "last": 57
+  },
+  {
+   "kind": "clip",
+   "name": "j21-bounced-light",
+   "card": "Bounced light alone",
+   "note": null,
+   "first": 58,
+   "last": 58
+  },
+  {
+   "kind": "clip",
+   "name": "j22-mushrooms",
+   "card": "Each patch has its own rhythm",
+   "note": null,
+   "first": 59,
+   "last": 59
+  },
+  {
+   "kind": "clip",
+   "name": "j23-soft",
+   "card": "Soft leaves",
+   "note": null,
+   "first": 60,
+   "last": 62
+  },
+  {
+   "kind": "clip",
+   "name": "j24-finish",
+   "card": "The last touches",
+   "note": null,
+   "first": 63,
+   "last": 63
+  },
+  {
+   "kind": "clip",
+   "name": "j25-sound",
+   "card": "Sound with a place",
+   "note": "Every recordist is credited in the project and in the description",
+   "first": 64,
+   "last": 65
+  },
+  {
+   "kind": "clip",
+   "name": "j26-draws",
+   "card": "One colour for each draw",
+   "note": null,
+   "first": 66,
+   "last": 67
+  },
+  {
+   "kind": "clip",
+   "name": "j27-map",
+   "card": "Drawn, and skipped",
+   "note": null,
+   "first": 68,
+   "last": 70
+  },
+  {
+   "kind": "card",
+   "title": "Tried, and dropped",
+   "bullets": [
+    [
+     72,
+     "Occlusion queries: slower in most views"
+    ]
+   ],
+   "first": 71,
+   "last": 72
+  },
+  {
+   "kind": "clip",
+   "name": "j28-shrine",
+   "card": "The loading scene is also a test",
+   "note": null,
+   "first": 73,
+   "last": 74
+  },
+  {
+   "kind": "clip",
+   "name": "j01-canoe",
+   "card": "One card tested so far",
+   "note": null,
+   "first": 75,
+   "last": 75
+  },
+  {
+   "kind": "card",
+   "title": "What we brought with us",
+   "bullets": [
+    [
+     77,
+     "The light grid: bounced light"
+    ],
+    [
+     78,
+     "The cone method: light in mist and smoke"
+    ],
+    [
+     79,
+     "Support maps: the rocks under the waterfalls"
+    ],
+    [
+     80,
+     "Not used: wave packets, still several times slower than triangles for solid surfaces"
+    ],
+    [
+     82,
+     "Built on established methods, and on Babylon.js"
+    ]
+   ],
+   "first": 76,
+   "last": 82
+  },
+  {
+   "kind": "clip",
+   "name": "j29-temple-back",
+   "card": null,
+   "note": null,
+   "first": 83,
+   "last": 83
+  }
+ ]
+}
