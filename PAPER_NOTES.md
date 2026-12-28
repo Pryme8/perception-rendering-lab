@@ -2204,3 +2204,54 @@ the floor change shape too), and blending the water volume over time along its o
 Reading. About 70% to 80% of the added lag is gone at no measurable cost, and the page stays as calm after five minutes as at the start. Jitter at the start is no lower than before (0.030 -> 0.031), because less real motion is
 blurred away; most of the water error that remains is there without any smoothing. Not done: viewers, the triangle renderer with the fixed walk. The walk fix is not behind a switch, so it changes the pictures of `?triParity=1`,
 `?swapStudy=1` and `?bench=1` slightly for both sides; hand-offs 72 and 74 were measured with the old walk near the start of the clock.
+
+## Audit of hand-offs 73 to 76, 2026-12-27 (second agent; every harness re-run once by the orchestrator, plus temporary variants)
+
+RTX 5080, app browser pane, one run each. The timer steps by about 0.066 ms. The first flicker table below shared the GPU with another page while its pictures were traced; its timings were taken before that.
+
+**73, light grid history (`resonant/bit-radiance.html?flicker=1`, `?settle=1`). Reproduces to every printed digit, times within one step.** The grid no longer throws history away near changed bricks.
+Twelve moving slabs, still lights, 320 by 200, 384-path reference:
+
+| Row | Rays | Error | Flicker per pixel | Flicker 8x8 | 800p / 1080p ms |
+|---|---:|---:|---:|---:|---:|
+| Grid, new default | 8 | 0.0274 | 0.0028 | 0.0020 | 0.79 / 0.98 |
+| Grid, as before | 8 | 0.0324 | 0.0185 | 0.0161 | 0.79 / 0.98 |
+| Triangle tree, proxy | 8 | 0.0290 | 0.0031 | 0.0022 | 1.05 / 1.25 |
+| Triangle tree, full | 8 | 0.0280 | 0.0029 | 0.0021 | 1.18 / 1.38 |
+| Triangle tree, full | 32 | 0.0273 | 0.0020 | 0.0012 | 1.57 / 1.84 |
+
+So 9.4 times more flicker than the 32-ray tree becomes 1.4 times, and level with it at equal rays. The price is slower settling. When a wall opens the grid needs 13 frames to settle by 90%, triangle rays 5; after a lantern jump 16 against 16.
+The hand-off's moving-lantern test looks bad for the new default (error 0.058 against 0.027 for the softer rule), but it moves the lantern 0.25 m a frame, about five times the page's fastest. At 0.048 m a frame (orchestrator's variant)
+the two are 0.0186 and 0.0179, triangles 0.0174 to 0.0177. The new default is sound.
+
+**74, which of our parts help a triangle renderer (`resonant/living-world.html?swapStudy=1`, `?triParity=1`). Figures reproduce; the reading changes.** Error is RGB RMSE over five views against 72 paths a pixel (noise floor 0.037).
+
+| | 800p / 1080p ms | Error, as handed off | Unseen views | Water read as the mesh reads it | Same, and caustics from the real water surface |
+|---|---:|---:|---:|---:|---:|
+| Triangles, all jobs | 1.05 / 1.51 | 0.0995 | 0.0941 | 0.0966 | 0.0941 |
+| + our caustics | 1.05 / 1.51 | 0.0968 | 0.0921 | 0.0928 | 0.0949 |
+| + our water | 1.12 / 1.64 | 0.0939 | 0.0918 | 0.0982 | 0.0955 |
+| + split reflections | 1.12 / 1.64 | 0.0962 | 0.0877 | 0.0934 | 0.0910 |
+| + our bounced light | 1.25 / 1.77 | 0.1070 | 0.1056 | 0.1050 | 0.1035 |
+| + our translucent packets | 1.31 / 1.90 | 0.0988 | 0.0963 | 0.0961 | 0.0936 |
+| Best mix (caustics, water, split reflections) | 1.12 / 1.64 | 0.0876 | 0.0828 | not picked | not picked |
+| Ours, all five | 1.90 / 2.82 | 0.0942 | 0.0951 | 0.0991 | 0.1019 |
+
+The last three columns are the orchestrator's temporary variants (accuracy only). Choosing and scoring on the same views is not the problem: the mix keeps its lead on five views it was not chosen on. The reference is.
+It reads the water through our own cubic interpolation, and its caustics are our own photon equations with 16 times the photons, including two invented brightness factors (1.45, 1.55), a flat water plane and waves flattened by a quarter.
+Read the water linearly between grid points, as the mesh does, and our water is worse than marching cubes; find the real water surface and drop the factors, and our caustics are no better either. Those variants lean towards the mesh, so the truth lies between:
+**the gains from our water and caustics are not shown.** The split reflections (screen space where it works, our cones elsewhere) help under every reference, by 3% to 7%, for 0.07 to 0.13 ms. Our bounced light and translucent packets do not earn their time here.
+The mix flickers less (0.0071 against 0.0085 on 8 by 8 blocks), scored against the same reference.
+In the `?triParity=1` run, at another moment of the simulation, triangles score 0.1034 and ours 0.1061 at 0.98 / 1.38 against 1.90 / 2.75 ms, so which side has the lower error depends on the moment; the earlier "3% to 5% more error" for triangles does not hold.
+The isolated reflection test is repaired (ours 0.065, triangles 0.078, 0.39 against 0.13 ms) and the summary prints.
+
+**75, flicker rows and exporter. Reproduces to every printed digit.** Cones flicker 1.31 (4,096 bodies) and 1.50 times (16,384) less per pixel than one ray blended over frames, clamped and denoised, while bodies move, at about half the cost; 1.35 to 1.38 times
+on the wide crowd view with the same shapes on both sides at 0.65 of the cost. Close up the unclamped blended ray is level on flicker with half the reflection error, at 1.8 times the cost. When only the camera turns, the undenoised blended ray has the lower error at 4,096 bodies.
+`export_browser_ref.mjs` ran once: 31 s, exit 0, 347,305 packets.
+
+**76, the new overlap solver in the browser (`wild/unique-morph.html?narrowBench=1`). Reproduces.** The direction cache packs a 12-bit pair tag and a 20-bit direction into one word, so no 64-bit atomics are needed. Physics 0.52 -> 0.13, 1.18 -> 0.20 and 3.54 -> 0.66 ms at 4,096, 16,384 and
+65,536 bodies. All 9,010, 38,376 and 157,090 penetrating contacts of the old route are found, no fallbacks, no NaN. About 5% fewer near-contacts are reported, all pairs that do not overlap. An established kind of solver.
+Whole frames with it at 65,536 bodies, 1280 by 800 / 1080p, overview (`?bench=1`): support maps 3.60 / 4.19 ms; triangles by size 2.10 / 2.03, 320 a body 2.69 / 2.69, 1,280 a body 9.04 / 9.04. Physics is 0.66 ms on every row, so both sides gain the same and the
+ratio to the two cheaper triangle rows grows from 1.2 to 1.45 times to 1.3 to 2.1 times; against 1,280 a body support maps are 2.2 to 2.5 times faster (was 1.7 to 1.9). At 4,096 and 16,384 bodies triangles with 320 a body are 2.6 to 5.2 times faster.
+
+Not checked: the pictures of the swap rows by eye, the unseen views under the changed references, the f32 path, other graphics cards, how piles settle with the browser solver beyond the second agent's 1,000-step run.

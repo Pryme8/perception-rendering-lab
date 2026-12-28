@@ -3542,7 +3542,7 @@ fn shadeComposed(xy: vec2i) -> vec3f {
 }
 `;
 
-// ============================================================ 18. Motion-Reprojected Temporal Blend (for ?flicker=1 tri_mc1_taa_denoise)
+// ============================================================ 18. Motion-Reprojected Temporal Blend (for ?flicker=1 TAA rows, optional Salvi 2016 3x3 variance clamp)
 export const SHADER_TAA_BLEND_DUAL = /* wgsl */`
 struct BodyRender {
   pos_r: vec4f,
@@ -3551,10 +3551,10 @@ struct BodyRender {
   p2_col: vec4u,
 };
 struct TaaU {
-  prevPos: vec4f,   // xyz: prev cam pos
+  prevPos: vec4f,   // xyz: prev cam pos, w: unused
   prevRight: vec4f, // xyz: prev right, w: tanX
   prevUp: vec4f,    // xyz: prev up,    w: tanY
-  prevFwd: vec4f,   // xyz: prev fwd
+  prevFwd: vec4f,   // xyz: prev fwd,   w: clampGamma (0 = unclamped, >0 = Salvi 2016 3x3 variance clamp gamma)
   params: vec4f,    // x: w, y: h, z: alpha, w: resetFlag
 };
 @group(0) @binding(0) var<uniform> tu: TaaU;
@@ -3664,10 +3664,48 @@ struct TaaOut {
   if (wSum <= 1e-4) {
     return TaaOut(vec4f(curR, 1.0), curAG);
   }
+  var histR = hRefl / wSum;
+  var histAG = hAoGi / wSum;
+  let clampGamma = tu.prevFwd.w;
+  if (clampGamma > 0.0) {
+    var m1R = vec3f(0.0);
+    var m2R = vec3f(0.0);
+    var m1AG = vec4f(0.0);
+    var m2AG = vec4f(0.0);
+    var nCnt = 0.0;
+    for (var dy = -1; dy <= 1; dy++) {
+      let py = clamp(xy.y + dy, 0, maxY);
+      for (var dx = -1; dx <= 1; dx++) {
+        let px = clamp(xy.x + dx, 0, maxX);
+        let q = vec2i(px, py);
+        let qgp = textureLoad(gbPos, q, 0);
+        if (qgp.w < -1.5) { continue; }
+        let qgn = textureLoad(gbNorm, q, 0);
+        if (qgn.w < -0.5) { continue; }
+        let nr = textureLoad(curRefl, q, 0).rgb;
+        let nag = textureLoad(curAoGi, q, 0);
+        m1R += nr;
+        m2R += nr * nr;
+        m1AG += nag;
+        m2AG += nag * nag;
+        nCnt += 1.0;
+      }
+    }
+    let invN = 1.0 / max(nCnt, 1.0);
+    let muR = m1R * invN;
+    let sigR = sqrt(max(m2R * invN - muR * muR, vec3f(0.0)));
+    histR = clamp(histR, max(vec3f(0.0), muR - clampGamma * sigR), muR + clampGamma * sigR);
+
+    let muAG = m1AG * invN;
+    let sigAG = sqrt(max(m2AG * invN - muAG * muAG, vec4f(0.0)));
+    let loAG = vec4f(max(vec3f(0.0), muAG.rgb - clampGamma * sigAG.rgb), clamp(muAG.a - clampGamma * sigAG.a, 0.0, 1.0));
+    let hiAG = vec4f(muAG.rgb + clampGamma * sigAG.rgb, clamp(muAG.a + clampGamma * sigAG.a, 0.0, 1.0));
+    histAG = clamp(histAG, loAG, hiAG);
+  }
   let cnt = min(hCnt / wSum + 1.0, 64.0);
   let alpha = max(clamp(tu.params.z, 0.02, 1.0), 1.0 / cnt);
-  let outR = mix(hRefl / wSum, curR, alpha);
-  let outAG = mix(hAoGi / wSum, curAG, alpha);
+  let outR = mix(histR, curR, alpha);
+  let outAG = mix(histAG, curAG, alpha);
   return TaaOut(vec4f(outR, cnt), outAG);
 }
 `;

@@ -3275,27 +3275,41 @@ fn csVctInjectSurfels(@builtin(global_invocation_id) id: vec3u) {
   if (isPointBreached(sf.pos, su)) { return; }
   let st = surfelState[i];
   var rad = vec3f(0.0);
+  let sunD = normalize(su.sunDir.xyz);
+  let ndl = max(0.0, dot(sf.nor, sunD));
   if (su.flags0.z > 0.5) {
-    rad = decodeRGB9E5(st.x) + sf.alb * decodeRGB9E5(st.y) * su.params0.y;
+    // Radiometrically matched to csDeferredOpaque / PT reference:
+    // Strip breach-portal GI fill from st.x by capping direct sun at physical (alb * sunRad * ndl / PI)!
+    let giOn = su.params0.y > 0.001;
+    let maxSunRad = sf.alb * (su.sunCol.rgb * (su.sunDir.w * 2.1 * (1.0 / PI) * ndl));
+    let rawDir = decodeRGB9E5(st.x) * (1.0 / PI);
+    let dirCap = select(maxSunRad, maxSunRad + sf.alb * 0.55, (sf.pos.y < 1.55));
+    let dirRad = min(rawDir, dirCap);
+    let giRad = select(sf.alb * vec3f(0.045, 0.052, 0.062), sf.alb * decodeRGB9E5(st.y) * (su.params0.y * 0.62), giOn);
+    rad = dirRad + giRad;
   } else {
-    // Honest fallback when System 3 (Caustics + GI) is toggled OFF: zero stale GI/caustics in VCT pyramid!
-    let ndl = max(0.0, dot(sf.nor, normalize(su.sunDir.xyz)));
-    rad = sf.alb * (su.sunCol.rgb * (su.sunDir.w * 0.45 * ndl) + vec3f(0.045, 0.052, 0.062));
+    // Honest direct-only fallback when System 3 (Caustics + GI) is OFF: skylight-shadowed sun + ambient, zero stale GI!
+    let tRoof = (5.86 - sf.pos.y) / max(sunD.y, 0.1);
+    let pRoof = sf.pos + sunD * tRoof;
+    let inSky = (tRoof > 0.0 && abs(pRoof.x) < 2.78 && pRoof.z > -1.38 && pRoof.z < 2.38 && sf.pos.y < 5.6);
+    let sunLit = select(0.0, (su.sunDir.w * 2.1 * (1.0 / PI)) * ndl, inSky);
+    rad = sf.alb * (su.sunCol.rgb * sunLit + vec3f(0.045, 0.052, 0.062));
   }
-  injectPointToVct(sf.pos, rad, 0.045, sf.nor);
+  injectPointToVct(sf.pos, rad, 0.18, sf.nor);
 }
 
 @compute @workgroup_size(64)
 fn csVctInjectRigsCrystals(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (su.flags0.x < 0.5) { return; }
-  let sunD = normalize(su.sunDir.xyz);
   if (i < NUM_LIMBS) {
     let b = boneLimbs[i];
     let colM = unpack4x8unorm(b.p1.y);
     let rAcc = unpack4x8unorm(b.p1.z);
     let isVisor = rAcc.y > 0.5;
-    let lit = select(colM.rgb * (su.sunCol.rgb * 1.15 + vec3f(0.28, 0.34, 0.42)), colM.rgb * 3.8, isVisor);
+    let giOn = (su.flags0.z > 0.5 && su.params0.y > 0.001);
+    let amb = select(vec3f(0.08, 0.10, 0.12), vec3f(0.20, 0.24, 0.28), giOn);
+    let lit = select(colM.rgb * (su.sunCol.rgb * 0.42 + amb), colM.rgb * 2.6, isVisor);
     injectPointToVct(b.pos_r.xyz, lit, 0.14, vec3f(0.0));
   } else if (i < NUM_LIMBS + NUM_CRYSTALS && su.flags0.x < 1.5) {
     let c = su.crystals[i - NUM_LIMBS];
@@ -3430,7 +3444,21 @@ fn traceVctCone(ro: vec3f, rd: vec3f, rough: f32, sunDir: vec3f) -> vec3f {
     }
     t += stepLen;
   }
-  rad += T * skyRadiance(rd, sunDir) * 0.72;
+  // Prevent phantom sky leak through the solid sanctuary roof (still allows skylight + all 3 wall breaches!)
+  var envCol = skyRadiance(rd, sunDir) * 0.72;
+  if (rd.y > 0.08) {
+    let tRoof = (5.86 - ro.y) / rd.y;
+    if (tRoof > 0.0) {
+      let pR = ro + rd * tRoof;
+      let underRoof = abs(pR.x) < 6.2 && abs(pR.z) < 4.6;
+      let inSkylight = abs(pR.x) < 2.85 && pR.z > -1.45 && pR.z < 2.45;
+      if (underRoof && !inSkylight) {
+        let giActive = (su.flags0.z > 0.5 && su.params0.y > 0.001);
+        envCol = select(vec3f(0.025, 0.028, 0.032), vec3f(0.14, 0.12, 0.10) * su.params0.y, giActive);
+      }
+    }
+  }
+  rad += T * envCol;
   return rad;
 }
 `;
@@ -3645,7 +3673,9 @@ fn traceNearFieldRigsCrystals(ro: vec3f, rd: vec3f, rough: f32) -> vec4f {
                   bestT = t;
                   let colM = unpack4x8unorm(b.p1.y);
                   let rAcc = unpack4x8unorm(b.p1.z);
-                  let lit = select(colM.rgb * 1.45 + vec3f(0.12, 0.14, 0.18), colM.rgb * 3.4, (rAcc.y > 0.5));
+                  let giOn = (su.flags0.z > 0.5 && su.params0.y > 0.001);
+                  let amb = select(vec3f(0.08, 0.10, 0.12), vec3f(0.20, 0.24, 0.28), giOn);
+                  let lit = select(colM.rgb * (su.sunCol.rgb * 0.45 + amb), colM.rgb * 2.6, (rAcc.y > 0.5));
                   hitCol = lit;
                   hitCov = cov * 0.92;
                 }
@@ -3706,7 +3736,7 @@ fn csWetFloorRefl(@builtin(global_invocation_id) id: vec3u) {
   let ndv = max(0.04, dot(n, -rd));
 
   let sunD = normalize(su.sunDir.xyz);
-  let vctCol = traceVctCone(wp + n * 0.06, reflD, rough, sunD);
+  let vctCol = traceVctCone(wp + n * 0.16, reflD, rough, sunD);
   var reflCol = vctCol;
 
   if (isWetFloor) {

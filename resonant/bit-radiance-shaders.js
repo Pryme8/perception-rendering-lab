@@ -124,7 +124,7 @@ export function computeDynamicSceneState(t, opts = {}) {
   const breachScale = opts.breachScale ?? (breachesOn ? 1.0 : 0.0);
 
   // 4 spherical breach volumes carving openings in Sponza's upper arches & courtyard walls
-  const baseBreaches = [
+  const baseBreaches = opts.customBreaches || [
     [-1.8, 4.65,  3.35, 2.05], // Breach 0: Colonnade vault & upper arch (floods sun into south colonnade)
     [ 2.6, 5.20,  4.25, 2.20], // Breach 1: South upper arcade wall
     [-0.5, 4.80, -3.45, 1.95], // Breach 2: North upper arcade wall
@@ -2422,7 +2422,10 @@ fn csBitBounce1F(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id
 }
 
 // bit_surfel_ta: 8 rotating stratified rays/surfel (4 surfels per 32-thread workgroup -> <= 0.09 ms!)
-// + world-space EMA (alpha = 0.14) with INSTANT dirty-brick snap (alpha = 1.0) on local/remote dirty bricks!
+// + world-space EMA (alpha = 0.14). Default dirtyMode=0 (always-blend: no dirty-brick history discard,
+// matching Audit 69). dirtyMode=1 (?dirtyMode=hard): legacy alpha=1.0 snap on dirty brick.
+// dirtyMode=2 (?dirtyMode=soft): raise alpha to 0.35 decaying over 4 frames without discarding history (8r).
+// dirtyMode=3 (?dirtyMode=soft2x): 2x rays (16r) ONLY on dirty/boosted surfels + alpha=0.32 decaying over 4 frames.
 @compute @workgroup_size(32)
 fn csBitBounceTA(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id) lid: vec3u) {
   let sub = lid.x >> 3u;  // 0..3 (4 surfels per 32-thread workgroup!)
@@ -2432,23 +2435,29 @@ fn csBitBounceTA(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id
   var contrib = vec3f(0.0);
   var dirtyRay = 0u;
   var breached = false;
+  var sp = vec3f(0.0);
+  var sn = vec3f(0.0, 1.0, 0.0);
+  var j0 = 0.0;
+  var j1 = 0.0;
+  let gx = r & 3u;
+  let gy = r >> 2u; // 0..1
+  let frame = u32(gu.info.w);
 
   if (isAlive) {
     let s = surfels[i];
-    breached = isPointBreached(s.p_r.xyz);
+    sp = s.p_r.xyz;
+    sn = s.n_ds.xyz;
+    breached = isPointBreached(sp);
     if (!breached) {
-      let frame = u32(gu.info.w);
       // Full-hemisphere 2x4 stratified grid every frame + R2 low-discrepancy temporal rotation
-      let gx = r & 3u;
-      let gy = r >> 2u; // 0..1
       let h0 = hashU32(i * 1973u + r * 26699u + 17u);
       let h1 = hashU32(i * 7919u + r * 104729u + 31u);
-      let j0 = fract(h0 + f32(frame) * 0.754877666);
-      let j1 = fract(h1 + f32(frame) * 0.569840291);
+      j0 = fract(h0 + f32(frame) * 0.754877666);
+      j1 = fract(h1 + f32(frame) * 0.569840291);
       let u1 = clamp((f32(gy) + j0) * 0.5, 0.001, 0.999);
       let phi = 6.2831853 * fract((f32(gx) + j1) * 0.25 + f32(frame) * 0.61803399);
-      let dir = sampleHemi(s.n_ds.xyz, u1, phi);
-      let tr = traceBitSurfelCache(s.p_r.xyz, s.n_ds.xyz, dir, 26.0, 0.04, &bitGridMeta, &dirtyBrickMask, &occCellRange, &bitSurfGeom, &bitSurfRad);
+      let dir = sampleHemi(sn, u1, phi);
+      let tr = traceBitSurfelCache(sp, sn, dir, 26.0, 0.04, &bitGridMeta, &dirtyBrickMask, &occCellRange, &bitSurfGeom, &bitSurfRad);
       contrib = tr.rad;
       dirtyRay = tr.touchedDirty;
     }
@@ -2468,28 +2477,106 @@ fn csBitBounceTA(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id
   }
   workgroupBarrier();
 
+  let dirtyMode = i32(gu.camPos.w + 0.5); // uniform: 0=always (default), 1=hard, 2=soft, 3=soft2x
+  var sum8 = vec3f(0.0);
+  var rayDirtyFlag = false;
+  var prevVal = vec4f(0.0);
+  var prevValid = false;
+  var prevCnt = 0.0;
+  var prevBoost = 0.0;
+  var topoReset = false;
+  var locDirtyCached = false;
+
+  if (r == 0u && isAlive && !breached) {
+    sum8 = shSumBit[lid.x] + shSumBit[lid.x + 1u];
+    rayDirtyFlag = (shDirtyBit[lid.x] | shDirtyBit[lid.x + 1u]) != 0u;
+    prevVal = giIrradPrev[i];
+    prevValid = prevVal.w > 0.5;
+    let packedW = select(0u, u32(max(prevVal.w, 0.0) + 0.5), prevValid);
+    prevCnt = f32(packedW & 31u);
+    prevBoost = f32(packedW >> 5u);
+    topoReset = du.cfg.z > 0.5 || gu.cfg.z >= 0.99 || !prevValid;
+  }
+
+  var sampleIrrad = sum8 * (1.0 / 8.0);
+  if (dirtyMode == 3) {
+    if (r == 0u) {
+      var needExtra = 0u;
+      if (isAlive && !breached && !topoReset) {
+        locDirtyCached = isLocalBrickDirty(sp);
+        if (locDirtyCached || rayDirtyFlag || prevBoost > 1.5) {
+          needExtra = 1u;
+        }
+      }
+      shDirtyBit[sub * 8u] = needExtra;
+    }
+    workgroupBarrier();
+    let doExtra = shDirtyBit[sub * 8u] != 0u;
+    var extraContrib = vec3f(0.0);
+    if (doExtra && isAlive && !breached) {
+      // Complementary half-cell shifted 2x4 stratified rays -> 16 stratified rays on dirty/boosted surfels only
+      let j0b = fract(j0 + 0.5);
+      let j1b = fract(j1 + 0.5);
+      let u1b = clamp((f32(gy) + j0b) * 0.5, 0.001, 0.999);
+      let phib = 6.2831853 * fract((f32(gx) + j1b) * 0.25 + f32(frame) * 0.61803399);
+      let dirb = sampleHemi(sn, u1b, phib);
+      let trb = traceBitSurfelCache(sp, sn, dirb, 26.0, 0.04, &bitGridMeta, &dirtyBrickMask, &occCellRange, &bitSurfGeom, &bitSurfRad);
+      extraContrib = trb.rad;
+    }
+    shSumBit[lid.x] = extraContrib;
+    workgroupBarrier();
+    if (r < 4u) { shSumBit[lid.x] += shSumBit[lid.x + 4u]; }
+    workgroupBarrier();
+    if (r < 2u) { shSumBit[lid.x] += shSumBit[lid.x + 2u]; }
+    workgroupBarrier();
+    if (r == 0u && doExtra) {
+      sampleIrrad = (sum8 + shSumBit[lid.x] + shSumBit[lid.x + 1u]) * (1.0 / 16.0);
+    }
+  }
+
   if (r == 0u && isAlive) {
     if (breached) {
       giIrradOut[i] = vec4f(0.0, 0.0, 0.0, -1.0);
     } else {
-      let sampleIrrad = (shSumBit[lid.x] + shSumBit[lid.x + 1u]) * (1.0 / 8.0);
-      let rayDirty = (shDirtyBit[lid.x] | shDirtyBit[lid.x + 1u]) != 0u;
-      let prev = giIrradPrev[i];
-      let prevValid = prev.w > 0.5;
-      let locDirty = isLocalBrickDirty(surfels[i].p_r.xyz);
-      let topoReset = du.cfg.z > 0.5 || gu.cfg.z >= 0.99 || !prevValid;
-
-      var cnt = select(1.0, min(prev.w + 1.0, 16.0), prevValid);
+      var cnt = select(1.0, min(prevCnt + 1.0, 16.0), prevValid);
+      var boost = max(prevBoost - 1.0, 0.0);
       var alpha = max(gu.cfg.z, 1.0 / cnt);
 
-      if (topoReset || locDirty || rayDirty) {
-        // Instant snap alpha = 1.0 on dirty brick (geometry OR direct-lighting jump) -> zero ghosting!
+      if (topoReset) {
         cnt = 1.0;
+        boost = 0.0;
         alpha = 1.0;
+      } else if (dirtyMode == 1) {
+        // Legacy hard-reset rule (?dirtyMode=hard): full history discard on local/remote dirty brick
+        let locDirty = isLocalBrickDirty(sp);
+        if (locDirty || rayDirtyFlag) {
+          cnt = 1.0;
+          boost = 0.0;
+          alpha = 1.0;
+        }
+      } else if (dirtyMode == 2) {
+        // Soft reactivity (?dirtyMode=soft): raise alpha moderately (0.35 decaying over 4 frames), keep history (8r)
+        let locDirty = isLocalBrickDirty(sp);
+        if (locDirty || rayDirtyFlag) {
+          boost = 4.0;
+        }
+        if (boost > 0.5) {
+          let softA = mix(gu.cfg.z, 0.35, boost * 0.25);
+          alpha = max(alpha, softA);
+        }
+      } else if (dirtyMode == 3) {
+        // Soft reactivity 2x rays (?dirtyMode=soft2x): 16 rays on dirty/boosted surfels + alpha 0.32 decaying over 4 frames
+        if (locDirtyCached || rayDirtyFlag) {
+          boost = 4.0;
+        }
+        if (boost > 0.5) {
+          let softA = mix(gu.cfg.z, 0.32, boost * 0.25);
+          alpha = max(alpha, softA);
+        }
       }
 
-      let irrad = mix(prev.rgb, sampleIrrad, alpha);
-      giIrradOut[i] = vec4f(irrad, cnt);
+      let irrad = mix(prevVal.rgb, sampleIrrad, alpha);
+      giIrradOut[i] = vec4f(irrad, f32(u32(cnt + 0.5) | (u32(boost + 0.5) << 5u)));
     }
   }
 }
@@ -2767,6 +2854,80 @@ fn csGiBvh2Dp(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id) l
       let prev = giIrradPrev[i];
       let a = select(gu.cfg.z, 1.0, prev.w < 0.5 || du.cfg.z > 0.5);
       giIrradOut[i] = vec4f(mix(prev.rgb, sampleIrrad, a), 1.0);
+    }
+  }
+}
+
+// Equal-ray (8 rays/surfel, 4 surfels per 32-thread WG, identical 2x4 R2 stratified rotation & EMA to csBitBounceTA)
+@compute @workgroup_size(32)
+fn csGiBvh2Dp8(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+  let sub = lid.x >> 3u;  // 0..3 (4 surfels per 32-thread workgroup)
+  let r = lid.x & 7u;     // 0..7 (8 stratified rays per surfel)
+  let i = wid.x * 4u + sub;
+  let isAlive = i < u32(gu.info.x);
+  var contrib = vec3f(0.0);
+  var breached = false;
+  if (isAlive) {
+    let s = surfels[i];
+    breached = isPointBreached(s.p_r.xyz);
+    if (!breached) {
+      let kp = s.p_r.xyz;
+      let kn = s.n_ds.xyz;
+      let frame = u32(gu.info.w);
+      let gx = r & 3u;
+      let gy = r >> 2u;
+      let h0 = hashU32(i * 1973u + r * 26699u + 17u);
+      let h1 = hashU32(i * 7919u + r * 104729u + 31u);
+      let j0 = fract(h0 + f32(frame) * 0.754877666);
+      let j1 = fract(h1 + f32(frame) * 0.569840291);
+      let u1 = clamp((f32(gy) + j0) * 0.5, 0.001, 0.999);
+      let phi = 6.2831853 * fract((f32(gx) + j1) * 0.25 + f32(frame) * 0.61803399);
+      let dir = sampleHemi(kn, u1, phi);
+
+      let hit = trace2LevelBvh(kp + kn * 0.04, dir, 0.015, 26.0, &bvhNodes, &bvhTris, &dynTris);
+      if (hit.triIdx == -1i) {
+        contrib = evalSky(dir) * gu.cfg.x;
+      } else if (hit.back == 0u) {
+        var tr: BvhTri;
+        if (hit.triIdx >= 0) { tr = bvhTris[u32(hit.triIdx)]; }
+        else { tr = dynTris[u32(-2i - hit.triIdx)]; }
+        let hp = kp + kn * 0.04 + dir * hit.t;
+        var hn = vec3f(tr.v0_nx.w, tr.e1_ny.w, tr.e2_nz.w);
+        if (dot(hn, dir) > 0.0) { hn = -hn; }
+        let alb = tr.col_fl.rgb;
+
+        let sunLit = max(dot(hn, gu.sunDir_int.xyz), 0.0) * b2SunShD(hp, hn);
+        var dirIrr = gu.sunCol_bias.rgb * (gu.sunDir_int.w * sunLit);
+        dirIrr += b2LanternDp(hp, hn, gu.lan0Pos, gu.lan0Col, 0);
+        dirIrr += b2LanternDp(hp, hn, gu.lan1Pos, gu.lan1Col, 1);
+        dirIrr += b2LanternDp(hp, hn, gu.lan2Pos, gu.lan2Col, 2);
+
+        var prevInd = vec3f(0.0);
+        if (gu.cfg.y > 0.5) {
+          prevInd = sampleProbeGridV2(hp, hn, gu.gridMin.xyz, gu.probeInv.xyz, vec3i(gu.probeDim.xyz), &probeGridV2);
+        }
+        contrib = alb * dirIrr + min(alb, vec3f(0.94)) * prevInd;
+      }
+    }
+  }
+  shSumB2D[lid.x] = contrib;
+  workgroupBarrier();
+  if (r < 4u) { shSumB2D[lid.x] += shSumB2D[lid.x + 4u]; }
+  workgroupBarrier();
+  if (r < 2u) { shSumB2D[lid.x] += shSumB2D[lid.x + 2u]; }
+  workgroupBarrier();
+  if (r == 0u && isAlive) {
+    if (breached) {
+      giIrradOut[i] = vec4f(0.0, 0.0, 0.0, -1.0);
+    } else {
+      let sampleIrrad = (shSumB2D[lid.x] + shSumB2D[lid.x + 1u]) * (1.0 / 8.0);
+      let prev = giIrradPrev[i];
+      let prevValid = prev.w > 0.5;
+      let topoReset = du.cfg.z > 0.5 || gu.cfg.z >= 0.99 || !prevValid;
+      var cnt = select(1.0, min(prev.w + 1.0, 16.0), prevValid);
+      var a = max(gu.cfg.z, 1.0 / cnt);
+      if (topoReset) { cnt = 1.0; a = 1.0; }
+      giIrradOut[i] = vec4f(mix(prev.rgb, sampleIrrad, a), cnt);
     }
   }
 }

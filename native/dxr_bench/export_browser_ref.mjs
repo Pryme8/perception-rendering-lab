@@ -102,8 +102,9 @@ const chromeArgs = [
   '--remote-debugging-port=0',
   '--no-first-run',
   '--no-default-browser-check',
-  `${baseUrl}/resonant/sponza.html?hideui=1`,
+  'about:blank',
 ];
+const targetUrl = `${baseUrl}/resonant/sponza.html?hideui=1`;
 
 console.log(`[export] Launching Chrome (${chromePath})...`);
 const chrome = spawn(chromePath, chromeArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -142,10 +143,17 @@ class CdpClient {
     this.ws = new WebSocket(url);
     this.nextId = 1;
     this.pending = new Map();
+    this.listeners = new Map();
     this.ready = new Promise((resolve, reject) => {
       this.ws.addEventListener('open', resolve);
       this.ws.addEventListener('error', reject);
     });
+    const failPending = reason => {
+      for (const { reject } of this.pending.values()) reject(new Error(reason));
+      this.pending.clear();
+    };
+    this.ws.addEventListener('close', () => failPending('CDP WebSocket closed unexpectedly'));
+    this.ws.addEventListener('error', () => failPending('CDP WebSocket error'));
     this.ws.addEventListener('message', ev => {
       const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : ev.data.toString());
       if (msg.id && this.pending.has(msg.id)) {
@@ -153,8 +161,16 @@ class CdpClient {
         this.pending.delete(msg.id);
         if (msg.error) reject(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
         else resolve(msg.result);
+      } else if (msg.method && this.listeners.has(msg.method)) {
+        for (const fn of this.listeners.get(msg.method)) {
+          try { fn(msg.params); } catch {}
+        }
       }
     });
+  }
+  on(method, fn) {
+    if (!this.listeners.has(method)) this.listeners.set(method, []);
+    this.listeners.get(method).push(fn);
   }
   send(method, params = {}) {
     const id = this.nextId++;
@@ -179,6 +195,8 @@ class CdpClient {
   close() { try { this.ws.close(); } catch {} }
 }
 
+const isTransientNavError = err => /Execution context was destroyed|Cannot find (?:default execution )?context|Inspected target navigated|Promise was collected/i.test(String(err?.message || err));
+
 try {
   const browserWs = await waitForWs;
   const httpBase = browserWs.replace(/^ws:\/\//, 'http://').replace(/\/devtools\/browser\/.*$/, '');
@@ -186,31 +204,66 @@ try {
   let pageWs = null;
   for (let i = 0; i < 40; i++) {
     const targets = await (await fetch(`${httpBase}/json/list`)).json();
-    const pg = targets.find(t => t.type === 'page' && t.url.includes('sponza.html'));
+    const pg = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
     if (pg?.webSocketDebuggerUrl) { pageWs = pg.webSocketDebuggerUrl; break; }
     await new Promise(r => setTimeout(r, 250));
   }
-  if (!pageWs) throw new Error('Could not find sponza.html page target');
+  if (!pageWs) throw new Error('Could not find Chrome page target');
 
   const cdp = new CdpClient(pageWs);
   await cdp.ready;
+  let navigating = false;
+  let loadEventFired = false;
+  let resolveLoad = null;
+  const loadPromise = new Promise(r => { resolveLoad = r; });
+  cdp.on('Page.frameStartedLoading', () => { if (navigating) loadEventFired = false; });
+  cdp.on('Page.loadEventFired', () => { if (navigating) { loadEventFired = true; if (resolveLoad) resolveLoad(); } });
+  await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
 
-  console.log('[export] Waiting for window.sponza.ready...');
-  const readyInfo = await cdp.evalAsync(`(async () => {
-    for (let i = 0; i < 600; i++) {
-      const errEl = document.getElementById('error');
-      if (errEl && errEl.style.display && errEl.style.display !== 'none' && errEl.textContent) {
-        throw new Error('Page error: ' + errEl.textContent);
+  console.log(`[export] Navigating to ${targetUrl}...`);
+  navigating = true;
+  await cdp.send('Page.navigate', { url: targetUrl });
+  await Promise.race([loadPromise, new Promise(r => setTimeout(r, 30000))]);
+
+  console.log('[export] Waiting for page load + window.sponza.ready...');
+  let readyInfo = null;
+  let navRetries = 0;
+  const deadline = Date.now() + 90000;
+  while (Date.now() < deadline) {
+    try {
+      const st = await cdp.evalAsync(`(() => {
+        const errEl = document.getElementById('error');
+        const errText = (errEl && errEl.style.display && errEl.style.display !== 'none' && errEl.textContent)
+          ? errEl.textContent : null;
+        return {
+          url: String(location.href || ''),
+          readyState: String(document.readyState || ''),
+          errText,
+          ready: Boolean(window.sponza && window.sponza.ready),
+          nPkts: window.sponza?.nPkts ?? null,
+          nTris: window.sponza?.nTris ?? null,
+          buildMs: window.sponza?.buildMs ?? null,
+        };
+      })()`);
+      if (st?.errText) {
+        throw new Error('Page error: ' + st.errText);
       }
-      if (window.sponza && window.sponza.ready) {
-        return { nPkts: window.sponza.nPkts, nTris: window.sponza.nTris, buildMs: window.sponza.buildMs };
+      if (st?.url?.includes('sponza.html') && (loadEventFired || st.readyState === 'complete') && st.ready) {
+        readyInfo = { nPkts: st.nPkts, nTris: st.nTris, buildMs: st.buildMs };
+        break;
       }
-      await new Promise(r => setTimeout(r, 100));
+    } catch (err) {
+      if (isTransientNavError(err)) {
+        navRetries++;
+      } else {
+        throw err;
+      }
     }
-    throw new Error('Timed out waiting for window.sponza.ready');
-  })()`);
-  console.log('[export] Page ready:', readyInfo);
+    await new Promise(r => setTimeout(r, 100));
+  }
+  if (!readyInfo) throw new Error('Timed out waiting for page load + window.sponza.ready');
+  console.log('[export] Page ready:', readyInfo, navRetries ? `(recovered from ${navRetries} transient nav context reset(s))` : '');
 
   // 1. Export exact default packet binary via HTTP POST to our ephemeral server
   console.log('[export] Exporting default 347,305 packets -> sponza_default_packets.bin...');

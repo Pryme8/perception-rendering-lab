@@ -31,7 +31,7 @@
   <strong>Breakthrough A · Bit-Level Dynamic Surfel GI</strong>
   <div style="color:var(--dim);font-size:11px">98 KB 64-Bit Occupancy + 1.5 KB L1 Coarse Mask · 8 B/Surfel + 4 B RGB9E5 Radiance · Popcnt Index · Dynamic Breaches &amp; Moving Slabs · Rough Glossy Floor</div>
   <label>Stack<select id="viewMode">
-    <option value="bit_surfel_ta" selected>Bit-Surfel GI (Temporal, 8r + Dirty Snap)</option>
+    <option value="bit_surfel_ta" selected>Bit-Surfel GI (Temporal, 8r Always-Blend)</option>
     <option value="bit_surfel_1f">Bit-Surfel GI (1-Frame, 16r Memoryless)</option>
     <option value="bit_surfel_glossy">Bit-Surfel GI + Glossy Floor</option>
     <option value="bvh_2level_dp">2-Level BVH 262k (DP)</option>
@@ -40,6 +40,12 @@
     <option value="split_bit_bvh">Split: Bit-Surfel TA | 2-Level BVH DP</option>
     <option value="pt_gt_breached">512-spp PT GT (Breached)</option>
     <option value="err_heat_5x">Error Heatmap (×5)</option>
+  </select></label>
+  <label>Dirty Mode<select id="dirtyMode">
+    <option value="always" selected>Always-Blend (0.14, default)</option>
+    <option value="soft">Soft Reactivity (8r, 0.35×4f)</option>
+    <option value="soft2x">Soft 2× Rays (16r dirty, 0.32×4f)</option>
+    <option value="hard">Hard Reset (legacy snap)</option>
   </select></label>
   <label>Camera<select id="preset">
     <option value="courtyard" selected>Courtyard</option>
@@ -126,6 +132,18 @@ function applyPreset(name) {
 }
 if (qs.get('preset')) applyPreset(qs.get('preset'));
 if (qs.get('view')) $('viewMode').value = qs.get('view');
+const normalizeDirtyMode = name => {
+  const dm = String(name || '').toLowerCase();
+  if (dm === 'hard') return 'hard';
+  if (dm === 'soft') return 'soft';
+  if (dm === 'soft2x') return 'soft2x';
+  return 'always'; // default ('always' / 'none')
+};
+$('dirtyMode').value = normalizeDirtyMode(qs.get('dirtyMode'));
+const dirtyModeCode = name => {
+  const dm = normalizeDirtyMode(name);
+  return dm === 'hard' ? 1 : (dm === 'soft' ? 2 : (dm === 'soft2x' ? 3 : 0));
+};
 if (qs.get('breaches') === '0') $('breaches').checked = false;
 if (qs.get('animBreach') === '1') $('animBreach').checked = true;
 if (qs.get('dynSlabs') === '0') $('dynSlabs').checked = false;
@@ -657,7 +675,7 @@ async function start() {
   const [
     pUpdDyn, pBuildDyn, pTriSh, pDpSh, pGbuf,
     pRelight, pRelightDyn, pBounce1F, pBounceTA, pProbe,
-    pGlossy, pBvh2Dp, pBvh2Ray, pPtRef, pPxPt,
+    pGlossy, pBvh2Dp, pBvh2Dp8, pBvh2Ray, pPtRef, pPxPt,
     pTriMainSwap, pTriMainRgba, pCompGlossySwap, pCompGlossyRgba, pPresent,
   ] = await Promise.all([
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: mUpdDyn, entryPoint: 'csUpdateDynBits' } }),
@@ -687,6 +705,7 @@ async function start() {
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: mProbe, entryPoint: 'csBitProbeBake' } }),
     device.createComputePipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [bglGlossy] }), compute: { module: mGlossy, entryPoint: 'csBitGlossyRefl' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: mBvh2Dp, entryPoint: 'csGiBvh2Dp' } }),
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module: mBvh2Dp, entryPoint: 'csGiBvh2Dp8' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: mBvh2Ray, entryPoint: 'csGiBvh2Ray' } }),
     device.createComputePipelineAsync({ layout: 'auto', compute: { module: mPtRef, entryPoint: 'csGiPtRef' } }),
     device.createComputePipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [bglPxPt] }), compute: { module: mPxPt, entryPoint: 'csPixelPtRef' } }),
@@ -805,8 +824,8 @@ async function start() {
   const bgProbeSplitB = mkBgProbe(splitIrradB);
   const bgProbePt = mkBgProbe(ptSurfelAccumBuf);
 
-  const mkBgBvh2Dp = (nodes, tris, prev, out) => device.createBindGroup({
-    layout: pBvh2Dp.getBindGroupLayout(0),
+  const mkBgBvh2Dp = (pipe, nodes, tris, prev, out) => device.createBindGroup({
+    layout: pipe.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: giUbo } }, { binding: 1, resource: { buffer: dynUbo } },
       { binding: 2, resource: { buffer: surfelBuf } }, { binding: 3, resource: { buffer: nodes } },
@@ -816,12 +835,16 @@ async function start() {
       { binding: 10, resource: { buffer: prev } }, { binding: 11, resource: { buffer: out } },
     ],
   });
-  const bgFull2DpAB = mkBgBvh2Dp(bvhNodesBuf, bvhTrisBuf, giIrradA, giIrradB);
-  const bgFull2DpBA = mkBgBvh2Dp(bvhNodesBuf, bvhTrisBuf, giIrradB, giIrradA);
-  const bgSplit2DpAB = mkBgBvh2Dp(bvhNodesBuf, bvhTrisBuf, splitIrradA, splitIrradB);
-  const bgSplit2DpBA = mkBgBvh2Dp(bvhNodesBuf, bvhTrisBuf, splitIrradB, splitIrradA);
-  const bgProxy2DpAB = mkBgBvh2Dp(proxyNodesBuf, proxyTrisBuf, giIrradA, giIrradB);
-  const bgProxy2DpBA = mkBgBvh2Dp(proxyNodesBuf, proxyTrisBuf, giIrradB, giIrradA);
+  const bgFull2DpAB = mkBgBvh2Dp(pBvh2Dp, bvhNodesBuf, bvhTrisBuf, giIrradA, giIrradB);
+  const bgFull2DpBA = mkBgBvh2Dp(pBvh2Dp, bvhNodesBuf, bvhTrisBuf, giIrradB, giIrradA);
+  const bgSplit2DpAB = mkBgBvh2Dp(pBvh2Dp, bvhNodesBuf, bvhTrisBuf, splitIrradA, splitIrradB);
+  const bgSplit2DpBA = mkBgBvh2Dp(pBvh2Dp, bvhNodesBuf, bvhTrisBuf, splitIrradB, splitIrradA);
+  const bgProxy2DpAB = mkBgBvh2Dp(pBvh2Dp, proxyNodesBuf, proxyTrisBuf, giIrradA, giIrradB);
+  const bgProxy2DpBA = mkBgBvh2Dp(pBvh2Dp, proxyNodesBuf, proxyTrisBuf, giIrradB, giIrradA);
+  const bgFull2Dp8AB = mkBgBvh2Dp(pBvh2Dp8, bvhNodesBuf, bvhTrisBuf, giIrradA, giIrradB);
+  const bgFull2Dp8BA = mkBgBvh2Dp(pBvh2Dp8, bvhNodesBuf, bvhTrisBuf, giIrradB, giIrradA);
+  const bgProxy2Dp8AB = mkBgBvh2Dp(pBvh2Dp8, proxyNodesBuf, proxyTrisBuf, giIrradA, giIrradB);
+  const bgProxy2Dp8BA = mkBgBvh2Dp(pBvh2Dp8, proxyNodesBuf, proxyTrisBuf, giIrradB, giIrradA);
 
   const mkBgBvh2Ray = (nodes, tris, prev, out) => device.createBindGroup({
     layout: pBvh2Ray.getBindGroupLayout(0),
@@ -947,9 +970,9 @@ async function start() {
   let cachedPtCamKey = '', cachedPtReady = false, ptBuilding = false;
   let prevDynState = computeDynamicSceneState(1.3, { breachesOn: $('breaches').checked, animBreach: false, dynSlabsOn: $('dynSlabs').checked });
 
-  function computeLighting(t) {
-    const elevDeg = +$('sunElev').value;
-    const azimDeg = +$('sunAzim').value;
+  function computeLighting(t, opts = {}) {
+    const elevDeg = opts.sunElev ?? +$('sunElev').value;
+    const azimDeg = opts.sunAzim ?? +$('sunAzim').value;
     const el = elevDeg * Math.PI / 180, az = azimDeg * Math.PI / 180;
     const sunDir = [Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)];
     const shFwd = [-sunDir[0], -sunDir[1], -sunDir[2]];
@@ -959,17 +982,23 @@ async function start() {
     const shRight = [rx/rl, ry/rl, rz/rl];
     const shUp = [shFwd[1]*shRight[2]-shFwd[2]*shRight[1], shFwd[2]*shRight[0]-shFwd[0]*shRight[2], shFwd[0]*shRight[1]-shFwd[1]*shRight[0]];
 
-    const lanOn = $('lanterns').checked;
+    const lanOn = opts.lanternsOn ?? $('lanterns').checked;
     const lt = $('animLan').checked ? t : 1.3;
     const rOrb = lanOn ? 0.16 : 0.0;
-    const lan0Pos = [Math.sin(lt * 0.55) * 5.2, 2.05 + 0.25 * Math.sin(lt * 1.4),  3.25, rOrb];
-    const lan0Col = [22.0, 11.5, 3.2, 0.28];
-    const lan1Pos = [Math.cos(lt * 0.48) * 5.2, 2.05 + 0.25 * Math.cos(lt * 1.2), -3.75, rOrb];
-    const lan1Col = [3.2, 16.5, 22.0, 0.28];
-    const lan2Pos = [Math.sin(lt * 0.38) * 4.5, 5.55 + 0.25 * Math.sin(lt * 1.1), -3.45, rOrb];
-    const lan2Col = [22.0, 4.5, 8.5, 0.30];
+    let lan0Pos = [Math.sin(lt * 0.55) * 5.2, 2.05 + 0.25 * Math.sin(lt * 1.4),  3.25, rOrb];
+    let lan0Col = [22.0, 11.5, 3.2, 0.28];
+    let lan1Pos = [Math.cos(lt * 0.48) * 5.2, 2.05 + 0.25 * Math.cos(lt * 1.2), -3.75, rOrb];
+    let lan1Col = [3.2, 16.5, 22.0, 0.28];
+    let lan2Pos = [Math.sin(lt * 0.38) * 4.5, 5.55 + 0.25 * Math.sin(lt * 1.1), -3.45, rOrb];
+    let lan2Col = [22.0, 4.5, 8.5, 0.30];
+    if (opts.customLan0) {
+      lan0Pos = [...opts.customLan0.pos];
+      lan0Col = [...opts.customLan0.col];
+      lan1Pos = [0, -50, 0, 0.0];
+      lan2Pos = [0, -50, 0, 0.0];
+    }
 
-    return { sunDir, shFwd, shRight, shUp, lan0Pos, lan0Col, lan1Pos, lan1Col, lan2Pos, lan2Col, key: `${elevDeg},${azimDeg},${lanOn},${lt.toFixed(2)}` };
+    return { sunDir, shFwd, shRight, shUp, lan0Pos, lan0Col, lan1Pos, lan1Col, lan2Pos, lan2Col, key: `${elevDeg},${azimDeg},${lanOn},${lt.toFixed(2)},${opts.customLan0 ? lan0Pos.join(',') : ''}` };
   }
 
   function writeUniforms(w, h, L, dynCur, dynPrev, opts = {}) {
@@ -980,7 +1009,7 @@ async function start() {
     const giStr = opts.giStr ?? +$('giStr').value;
     const expo = opts.expo ?? +$('expo').value;
     const floorRough = opts.floorRough ?? +$('floorRough').value;
-    const sunInt = 4.2, sunCol = [1.0, 0.91, 0.76], shBias = 0.0022;
+    const sunInt = opts.sunInt ?? 4.2, sunCol = [1.0, 0.91, 0.76], shBias = 0.0022;
     const blendAlpha = opts.blendAlpha ?? (opts.resetGi ? 1.0 : ($('animLan').checked ? 0.26 : 0.14));
     const modeFlag = opts.modeFlag ?? 1;
     const fIdx = opts.frameOverride ?? frameIdx;
@@ -988,6 +1017,7 @@ async function start() {
     const gDimW = opts.gridDimW ?? 0;
     const gInvW = opts.gridInvW ?? W320;
     const topoDirtyFlag = opts.topoDirtyFlag ?? false;
+    const dmCode = dirtyModeCode(opts.dirtyMode ?? $('dirtyMode').value);
 
     const giArr = new Float32Array([
       NK, bitGrid.nSurfels, infoZ, fIdx,
@@ -1007,7 +1037,7 @@ async function start() {
       pInv[0], pInv[1], pInv[2], floorRough,
       PX, PY, PZ, giStr,
       fInv[0], fInv[1], fInv[2], expo,
-      basis.pos[0], basis.pos[1], basis.pos[2], bitGrid.occCells,
+      basis.pos[0], basis.pos[1], basis.pos[2], dmCode,
     ]);
     device.queue.writeBuffer(giUbo, 0, giArr);
 
@@ -1051,10 +1081,10 @@ async function start() {
     giPing = 0; splitPing = 0;
   }
 
-  // Encode one complete frame for any of the 6 core stacks
+  // Encode one complete frame for any of the stacks
   function encodeStackFrame(enc, stackId, targetView, targetDepthView, isSwapchain, timed = false, hasDynSlabs = true) {
     const ts = i => timed && hasTs ? { querySet: tsSet, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } : undefined;
-    const isBit = stackId === 'bit_surfel_ta' || stackId === 'bit_surfel_1f' || stackId === 'bit_surfel_glossy';
+    const isBit = stackId === 'bit_surfel_ta' || stackId === 'bit_surfel_always' || stackId === 'bit_surfel_soft' || stackId === 'bit_surfel_soft_2x' || stackId === 'bit_surfel_hard' || stackId === 'bit_surfel_1f' || stackId === 'bit_surfel_glossy';
     const isGlossy = stackId === 'bit_surfel_glossy';
 
     // Pass 0 (ts 0): Live GPU Dynamic-Topology Update (Bitfield Update + 480-tri Dynamic Mesh Update)
@@ -1124,15 +1154,16 @@ async function start() {
         giCp.dispatchWorkgroups(Math.ceil(P_CELLS / 64));
         giPing = 1 - giPing;
       } else {
-        // Non-strawman 2-Level BVH stacks: bvh_2level_dp, bvh_2level_ray, bvh_proxy_2level_dp
+        // Non-strawman 2-Level BVH stacks: bvh_2level_dp (32r), bvh_2level_dp8 (8r), bvh_2level_ray (32r), bvh_proxy_2level_dp (32r), bvh_proxy_2level_dp8 (8r)
         const isRay = stackId === 'bvh_2level_ray';
-        const isProxy = stackId === 'bvh_proxy_2level_dp';
-        const pipe = isRay ? pBvh2Ray : pBvh2Dp;
-        const bgAB = isRay ? bgFull2RayAB : (isProxy ? bgProxy2DpAB : bgFull2DpAB);
-        const bgBA = isRay ? bgFull2RayBA : (isProxy ? bgProxy2DpBA : bgFull2DpBA);
+        const isDp8 = stackId === 'bvh_2level_dp8' || stackId === 'bvh_proxy_2level_dp8';
+        const isProxy = stackId === 'bvh_proxy_2level_dp' || stackId === 'bvh_proxy_2level_dp8';
+        const pipe = isRay ? pBvh2Ray : (isDp8 ? pBvh2Dp8 : pBvh2Dp);
+        const bgAB = isRay ? bgFull2RayAB : (isDp8 ? (isProxy ? bgProxy2Dp8AB : bgFull2Dp8AB) : (isProxy ? bgProxy2DpAB : bgFull2DpAB));
+        const bgBA = isRay ? bgFull2RayBA : (isDp8 ? (isProxy ? bgProxy2Dp8BA : bgFull2Dp8BA) : (isProxy ? bgProxy2DpBA : bgFull2DpBA));
         giCp.setPipeline(pipe);
         giCp.setBindGroup(0, giPing === 0 ? bgAB : bgBA);
-        giCp.dispatchWorkgroups(NK);
+        giCp.dispatchWorkgroups(isDp8 ? Math.ceil(NK / 4) : NK);
         giCp.setPipeline(pProbe);
         giCp.setBindGroup(0, giPing === 0 ? bgProbeB : bgProbeA);
         giCp.dispatchWorkgroups(Math.ceil(P_CELLS / 64));
@@ -1301,23 +1332,30 @@ async function start() {
     return { u8: u8Full, u8A, u8B, validMask, spp: passes * 16, splitHalfNoiseRms, buildMs: Math.round(performance.now() - t0) };
   }
 
-  // Batched GPU timing for one stack at (w, h) over nFrames
-  async function timeStack(stackId, w, h, L, dynCur, nFrames = 30) {
+  // Batched GPU timing for one stack at (w, h) over nFrames (optional extraOpts.dynStates cycles live moving slabs)
+  async function timeStack(stackId, w, h, L, dynCur, nFrames = 30, extraOpts = {}) {
     ensureScreen(w, h);
     clearGiState();
+    const dm = extraOpts.dirtyMode ?? (stackId === 'bit_surfel_hard' ? 'hard' : (stackId === 'bit_surfel_soft_2x' ? 'soft2x' : (stackId === 'bit_surfel_soft' ? 'soft' : (stackId === 'bit_surfel_always' ? 'always' : $('dirtyMode').value))));
+    const seq = extraOpts.dynStates && extraOpts.dynStates.length ? extraOpts.dynStates : null;
+    const stateAt = idx => (seq ? seq[idx % seq.length] : dynCur);
     for (let i = 0; i < 6; i++) {
-      writeUniforms(w, h, L, dynCur, dynCur, { resetGi: i === 0, blendAlpha: i === 0 ? 1.0 : 0.14, topoDirtyFlag: i === 0 });
+      const curD = stateAt(i);
+      const prvD = i === 0 ? curD : stateAt(i - 1);
+      writeUniforms(w, h, L, curD, prvD, { resetGi: i === 0, blendAlpha: i === 0 ? 1.0 : 0.14, topoDirtyFlag: i === 0, dirtyMode: dm });
       const enc = device.createCommandEncoder();
-      encodeStackFrame(enc, stackId, offTexA.createView(), depthTex.createView(), false, false, dynCur.nSlabs > 0);
+      encodeStackFrame(enc, stackId, offTexA.createView(), depthTex.createView(), false, false, curD.nSlabs > 0);
       device.queue.submit([enc.finish()]);
     }
     await device.queue.onSubmittedWorkDone();
 
     const updArr = [], sunArr = [], dpArr = [], giArr = [], glArr = [], priArr = [], compArr = [], totArr = [];
     for (let i = 0; i < nFrames; i++) {
-      writeUniforms(w, h, L, dynCur, dynCur, { resetGi: false, blendAlpha: 0.14, topoDirtyFlag: false });
+      const curD = stateAt(6 + i);
+      const prvD = stateAt(5 + i);
+      writeUniforms(w, h, L, curD, prvD, { resetGi: false, blendAlpha: 0.14, topoDirtyFlag: false, dirtyMode: dm });
       const enc = device.createCommandEncoder();
-      encodeStackFrame(enc, stackId, offTexA.createView(), depthTex.createView(), false, true, dynCur.nSlabs > 0);
+      encodeStackFrame(enc, stackId, offTexA.createView(), depthTex.createView(), false, true, curD.nSlabs > 0);
       device.queue.submit([enc.finish()]);
       if (hasTs) {
         await tsRead.mapAsync(GPUMapMode.READ);
@@ -1340,7 +1378,7 @@ async function start() {
   async function runFullBench() {
     const prevPaused = pausedLoop; pausedLoop = true;
     const saved = {
-      view: $('viewMode').value, breaches: $('breaches').checked, animBreach: $('animBreach').checked,
+      view: $('viewMode').value, dirtyMode: $('dirtyMode').value, breaches: $('breaches').checked, animBreach: $('animBreach').checked,
       dynSlabs: $('dynSlabs').checked, animDyn: $('animDyn').checked, animLan: $('animLan').checked,
       lanterns: $('lanterns').checked, shadows: $('shadows').checked,
       sunElev: $('sunElev').value, sunAzim: $('sunAzim').value,
@@ -1617,44 +1655,52 @@ async function start() {
 
       // 5. Dynamic-Response Lag Test (Breaches Closed -> Open, Measure Convergence at Frames 1, 4, 8, 16)
       $('benchOut').textContent = 'Running Dynamic-Response Lag Test (Breaches Closed -> Open, frames 1, 4, 8, 16)…';
-      const lagTest = { bit_surfel_1f: {}, bit_surfel_ta: {} };
-      for (const stackId of ['bit_surfel_1f', 'bit_surfel_ta']) {
+      const lagRows = [
+        { key: 'bit_surfel_1f',      stackId: 'bit_surfel_1f', dirtyMode: 'always' },
+        { key: 'bit_surfel_ta',      stackId: 'bit_surfel_ta', dirtyMode: 'always' },
+        { key: 'bit_surfel_soft',    stackId: 'bit_surfel_ta', dirtyMode: 'soft' },
+        { key: 'bit_surfel_soft_2x', stackId: 'bit_surfel_ta', dirtyMode: 'soft2x' },
+        { key: 'bit_surfel_hard',    stackId: 'bit_surfel_ta', dirtyMode: 'hard' },
+      ];
+      const lagTest = {};
+      for (const lr of lagRows) {
+        lagTest[lr.key] = {};
         clearGiState();
         // Converge 24 frames with breaches CLOSED
         for (let step = 0; step < 24; step++) {
           writeUniforms(W320, H200, L, dynClosed, dynClosed, {
-            resetGi: step === 0, blendAlpha: step === 0 ? 1.0 : 0.14, topoDirtyFlag: step === 0, giStr: 1.0, expo: 1.15,
+            resetGi: step === 0, blendAlpha: step === 0 ? 1.0 : 0.14, topoDirtyFlag: step === 0, giStr: 1.0, expo: 1.15, dirtyMode: lr.dirtyMode,
           });
           const enc = device.createCommandEncoder();
-          encodeStackFrame(enc, stackId, off320.createView(), off320Depth.createView(), false, false, true);
+          encodeStackFrame(enc, lr.stackId, off320.createView(), off320Depth.createView(), false, false, true);
           device.queue.submit([enc.finish()]);
         }
         await device.queue.onSubmittedWorkDone();
 
         // Snapshot frame 0 (closed) vs breached PT GT to quantify the true jump magnitude
         const closedArr = await readSurfels(giPing === 0 ? giIrradA : giIrradB);
-        lagTest[stackId]['f0_closed'] = {
+        lagTest[lr.key]['f0_closed'] = {
           all: scoreSurfels(gtSurfelFull, closedArr, activeMask).surfelRms,
           nearBreach: scoreSurfels(gtSurfelFull, closedArr, nearBreachMask).surfelRms,
           nearBreachRatio: scoreSurfels(gtSurfelFull, closedArr, nearBreachMask).meanRatio,
         };
 
-        // Open breaches at frame 1 WITHOUT global topoDirtyFlag — relying purely on dirtyBrickMask + rayTouchedDirty + reactive jump!
+        // Open breaches at frame 1 WITHOUT global topoDirtyFlag
         let dPrev = dynClosed;
         for (let f = 1; f <= 16; f++) {
           writeUniforms(W320, H200, L, dynOpen, dPrev, {
-            resetGi: false, blendAlpha: 0.14, topoDirtyFlag: false, giStr: 1.0, expo: 1.15,
+            resetGi: false, blendAlpha: 0.14, topoDirtyFlag: false, giStr: 1.0, expo: 1.15, dirtyMode: lr.dirtyMode,
           });
           dPrev = dynOpen;
           const enc = device.createCommandEncoder();
-          encodeStackFrame(enc, stackId, off320.createView(), off320Depth.createView(), false, false, true);
+          encodeStackFrame(enc, lr.stackId, off320.createView(), off320Depth.createView(), false, false, true);
           device.queue.submit([enc.finish()]);
           if (f === 1 || f === 4 || f === 8 || f === 16) {
             await device.queue.onSubmittedWorkDone();
             const curArr = await readSurfels(giPing === 0 ? giIrradA : giIrradB);
             const sAll = scoreSurfels(gtSurfelFull, curArr, activeMask);
             const sNear = scoreSurfels(gtSurfelFull, curArr, nearBreachMask);
-            lagTest[stackId][`f${f}`] = {
+            lagTest[lr.key][`f${f}`] = {
               allRms: sAll.surfelRms,
               allRatio: sAll.meanRatio,
               nearBreachRms: sNear.surfelRms,
@@ -1733,7 +1779,7 @@ async function start() {
       };
     } finally {
       off320.destroy(); off320Depth.destroy(); off320Read.destroy(); surfelRead.destroy();
-      $('viewMode').value = saved.view; $('breaches').checked = saved.breaches; $('animBreach').checked = saved.animBreach;
+      $('viewMode').value = saved.view; $('dirtyMode').value = saved.dirtyMode; $('breaches').checked = saved.breaches; $('animBreach').checked = saved.animBreach;
       $('dynSlabs').checked = saved.dynSlabs; $('animDyn').checked = saved.animDyn; $('animLan').checked = saved.animLan;
       $('lanterns').checked = saved.lanterns; $('shadows').checked = saved.shadows;
       $('sunElev').value = saved.sunElev; $('sunAzim').value = saved.sunAzim;
@@ -1773,6 +1819,7 @@ async function start() {
   $('floorRough').addEventListener('input', e => { $('floorRoughV').textContent = (+e.target.value).toFixed(2); });
   $('splitPos').addEventListener('input', e => { $('splitPosV').textContent = Math.round(+e.target.value * 100) + '%'; });
   $('viewMode').addEventListener('change', () => { giResetCount = 2; });
+  $('dirtyMode').addEventListener('change', () => { giResetCount = 2; });
   $('lanterns').addEventListener('change', () => { giResetCount = 2; });
   $('breaches').addEventListener('change', () => { cachedPtReady = false; });
   $('dynSlabs').addEventListener('change', () => { cachedPtReady = false; });
@@ -1866,7 +1913,7 @@ async function start() {
   async function runFlickerSuite(opts = {}) {
     const prevPaused = pausedLoop; pausedLoop = true;
     const saved = {
-      view: $('viewMode').value, breaches: $('breaches').checked, animBreach: $('animBreach').checked,
+      view: $('viewMode').value, dirtyMode: $('dirtyMode').value, breaches: $('breaches').checked, animBreach: $('animBreach').checked,
       dynSlabs: $('dynSlabs').checked, animDyn: $('animDyn').checked, animLan: $('animLan').checked,
       lanterns: $('lanterns').checked, shadows: $('shadows').checked,
       sunElev: $('sunElev').value, sunAzim: $('sunAzim').value,
@@ -1881,9 +1928,14 @@ async function start() {
     const dtStep = opts.dtStep ?? (1 / 60);
     const stepRad = 0.2 * Math.PI / 180;
     const rowMap = [
-      { key: 'bit_surfel', stackId: 'bit_surfel_ta' },
-      { key: 'tri_bvh_proxy', stackId: 'bvh_proxy_2level_dp' },
-      { key: 'tri_bvh_full', stackId: 'bvh_2level_dp' },
+      { key: 'bit_surfel_always',  stackId: 'bit_surfel_ta',        dirtyMode: 'always', raysPerSurfel: 8 },
+      { key: 'bit_surfel_soft',    stackId: 'bit_surfel_ta',        dirtyMode: 'soft',   raysPerSurfel: 8 },
+      { key: 'bit_surfel_soft_2x', stackId: 'bit_surfel_ta',        dirtyMode: 'soft2x', raysPerSurfel: '8/16' },
+      { key: 'bit_surfel_hard',    stackId: 'bit_surfel_ta',        dirtyMode: 'hard',   raysPerSurfel: 8 },
+      { key: 'tri_bvh_proxy_8r',   stackId: 'bvh_proxy_2level_dp8', dirtyMode: 'always', raysPerSurfel: 8 },
+      { key: 'tri_bvh_full_8r',    stackId: 'bvh_2level_dp8',       dirtyMode: 'always', raysPerSurfel: 8 },
+      { key: 'tri_bvh_proxy',      stackId: 'bvh_proxy_2level_dp',  dirtyMode: 'always', raysPerSurfel: 32 },
+      { key: 'tri_bvh_full',       stackId: 'bvh_2level_dp',        dirtyMode: 'always', raysPerSurfel: 32 },
     ];
 
     const off320 = device.createTexture({ size: [W320, H200], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
@@ -1910,7 +1962,7 @@ async function start() {
       const basePos = [...cam.pos], baseYaw = cam.yaw, basePitch = cam.pitch;
       const L = computeLighting(1.3);
 
-      // Save the exact 32 moving-slab states (shared identically by PT reference & all 3 stacks)
+      // Save the exact 32 moving-slab states (shared identically by PT reference & all stacks)
       const savedDynStates = [];
       for (let t = 0; t < nFrames; t++) {
         savedDynStates.push(computeDynamicSceneState(1.3 + t * dtStep, {
@@ -1918,20 +1970,20 @@ async function start() {
         }));
       }
 
-      // GPU Timings at 1280x800 and 1920x1080 (warmup + 3 interleaved rounds x 20 frames, median)
+      // GPU Timings at 1280x800 and 1920x1080 with LIVE moving slabs (warmup + 3 interleaved rounds x 20 frames, median)
       const timings = { '1280x800': {}, '1920x1080': {} };
       const r800 = Object.fromEntries(rowMap.map(r => [r.key, []]));
       const r1080 = Object.fromEntries(rowMap.map(r => [r.key, []]));
       for (const r of rowMap) {
         cam.pos = [...basePos]; cam.yaw = baseYaw; cam.pitch = basePitch;
-        await timeStack(r.stackId, 1280, 800, L, savedDynStates[0], 4);
+        await timeStack(r.stackId, 1280, 800, L, savedDynStates[0], 4, { dirtyMode: r.dirtyMode, dynStates: savedDynStates });
       }
       for (let rd = 0; rd < 3; rd++) {
         for (const r of rowMap) {
-          $('benchOut').textContent = `[bit-radiance flicker] Timing ${r.key} round ${rd+1}/3 (800p & 1080p)…`;
+          $('benchOut').textContent = `[bit-radiance flicker] Timing ${r.key} round ${rd+1}/3 (800p & 1080p, live moving slabs)…`;
           cam.pos = [...basePos]; cam.yaw = baseYaw; cam.pitch = basePitch;
-          r800[r.key].push(await timeStack(r.stackId, 1280, 800, L, savedDynStates[0], 20));
-          r1080[r.key].push(await timeStack(r.stackId, 1920, 1080, L, savedDynStates[0], 20));
+          r800[r.key].push(await timeStack(r.stackId, 1280, 800, L, savedDynStates[0], 20, { dirtyMode: r.dirtyMode, dynStates: savedDynStates }));
+          r1080[r.key].push(await timeStack(r.stackId, 1920, 1080, L, savedDynStates[0], 20, { dirtyMode: r.dirtyMode, dynStates: savedDynStates }));
         }
       }
       const medVal = arr => { const s = [...arr].sort((a, b) => a - b); return s[s.length >> 1]; };
@@ -1974,7 +2026,7 @@ async function start() {
           const d0 = savedDynStates[stateForFrame(0)];
           for (let wf = 0; wf < 16; wf++) {
             writeUniforms(W320, H200, L, d0, d0, {
-              resetGi: wf === 0, blendAlpha: wf === 0 ? 1.0 : 0.14, topoDirtyFlag: wf === 0, giStr: 1.0, expo: 1.15,
+              resetGi: wf === 0, blendAlpha: wf === 0 ? 1.0 : 0.14, topoDirtyFlag: wf === 0, giStr: 1.0, expo: 1.15, dirtyMode: r.dirtyMode, frameOverride: wf,
             });
             const enc = device.createCommandEncoder();
             encodeStackFrame(enc, r.stackId, off320.createView(), off320Depth.createView(), false, false, true);
@@ -1988,7 +2040,7 @@ async function start() {
             const curDyn = savedDynStates[stateForFrame(t)];
             cam.pos = [...basePos]; cam.yaw = yawForFrame(t); cam.pitch = basePitch;
             writeUniforms(W320, H200, L, curDyn, prevDyn, {
-              resetGi: false, blendAlpha: 0.14, topoDirtyFlag: false, giStr: 1.0, expo: 1.15,
+              resetGi: false, blendAlpha: 0.14, topoDirtyFlag: false, giStr: 1.0, expo: 1.15, dirtyMode: r.dirtyMode, frameOverride: 16 + t,
             });
             prevDyn = curDyn;
             const enc = device.createCommandEncoder();
@@ -1997,6 +2049,8 @@ async function start() {
             framesM.push(await readOff320());
           }
           rows[r.key] = {
+            raysPerSurfel: r.raysPerSurfel,
+            dirtyMode: r.dirtyMode,
             steadyState: scoreFlickerSequenceRgb(framesM, refFull, refMasks, W320, H200, wSkip),
             fullSequence: scoreFlickerSequenceRgb(framesM, refFull, refMasks, W320, H200, 0),
           };
@@ -2014,33 +2068,40 @@ async function start() {
       const cameraTurning = await runMotion('camera_turning', nFrames, () => 0, t => baseYaw + t * stepRad, false);
       const frozenSanity = await runMotion('frozen_sanity', 16, () => 0, () => baseYaw, true);
 
-      const bs = bodiesMoving.rows.bit_surfel.steadyState;
+      const ba = bodiesMoving.rows.bit_surfel_always.steadyState;
+      const bso = bodiesMoving.rows.bit_surfel_soft.steadyState;
+      const bso2 = bodiesMoving.rows.bit_surfel_soft_2x.steadyState;
+      const bh = bodiesMoving.rows.bit_surfel_hard.steadyState;
       const bf = bodiesMoving.rows.tri_bvh_full.steadyState;
-      const bp = bodiesMoving.rows.tri_bvh_proxy.steadyState;
-      const bsMs = timings['1280x800'].bit_surfel.totalMs;
+      const bf8 = bodiesMoving.rows.tri_bvh_full_8r.steadyState;
+      const bp8 = bodiesMoving.rows.tri_bvh_proxy_8r.steadyState;
+      const baMs = timings['1280x800'].bit_surfel_always.totalMs;
+      const bso2Ms = timings['1280x800'].bit_surfel_soft_2x.totalMs;
       const bfMs = timings['1280x800'].tri_bvh_full.totalMs;
-      const bpMs = timings['1280x800'].tri_bvh_proxy.totalMs;
-      const mkV = (label, a, b, aMs, bMs) => {
+      const bf8Ms = timings['1280x800'].tri_bvh_full_8r.totalMs;
+      const bp8Ms = timings['1280x800'].tri_bvh_proxy_8r.totalMs;
+      const mkV = (subj, label, a, b, aMs, bMs) => {
         const cr = +(aMs / Math.max(bMs, 1e-4)).toFixed(2);
-        if (a <= b) return `At 12 moving slabs (${label}), bit_surfel flickers ${(b / Math.max(a, 1e-9)).toFixed(2)} times less than ${label.includes('proxy') ? 'tri_bvh_proxy' : 'tri_bvh_full'}, at ${cr} times the cost (${aMs} ms vs ${bMs} ms at 1280x800).`;
-        return `At 12 moving slabs (${label}), bit_surfel flickers ${(a / Math.max(b, 1e-9)).toFixed(2)} times more than ${label.includes('proxy') ? 'tri_bvh_proxy' : 'tri_bvh_full'}, at ${cr} times the cost (${aMs} ms vs ${bMs} ms at 1280x800).`;
+        if (a <= b) return `At 12 moving slabs (${label}), ${subj} flickers ${(b / Math.max(a, 1e-9)).toFixed(2)}x less than ${label}, at ${cr}x cost (${aMs} ms vs ${bMs} ms at 1280x800).`;
+        return `At 12 moving slabs (${label}), ${subj} flickers ${(a / Math.max(b, 1e-9)).toFixed(2)}x more than ${label}, at ${cr}x cost (${aMs} ms vs ${bMs} ms at 1280x800).`;
       };
       const verdicts = {
-        vsFullPerPixel: mkV('vs full BVH per-pixel', bs.flickerPerPixel, bf.flickerPerPixel, bsMs, bfMs),
-        vsFullPooled8x8: mkV('vs full BVH 8x8 pooled', bs.flickerPooled8x8, bf.flickerPooled8x8, bsMs, bfMs),
-        vsProxyPerPixel: mkV('vs proxy BVH per-pixel', bs.flickerPerPixel, bp.flickerPerPixel, bsMs, bpMs),
-        vsProxyPooled8x8: mkV('vs proxy BVH 8x8 pooled', bs.flickerPooled8x8, bp.flickerPooled8x8, bsMs, bpMs),
+        alwaysVsFull32rPerPx: mkV('bit_surfel_always (8r)', 'tri_bvh_full (32r)', ba.flickerPerPixel, bf.flickerPerPixel, baMs, bfMs),
+        alwaysVsFull8rPerPx: mkV('bit_surfel_always (8r)', 'tri_bvh_full_8r (8r)', ba.flickerPerPixel, bf8.flickerPerPixel, baMs, bf8Ms),
+        alwaysVsProxy8rPerPx: mkV('bit_surfel_always (8r)', 'tri_bvh_proxy_8r (8r)', ba.flickerPerPixel, bp8.flickerPerPixel, baMs, bp8Ms),
+        alwaysVsHardReduction: `bit_surfel_always cuts moving-slab per-pixel flicker from ${bh.flickerPerPixel.toFixed(4)} (hard) to ${ba.flickerPerPixel.toFixed(4)} (${(bh.flickerPerPixel / Math.max(ba.flickerPerPixel, 1e-9)).toFixed(2)}x lower) and MeanAbsErr ${bh.meanAbsErr.toFixed(4)} -> ${ba.meanAbsErr.toFixed(4)}; bit_surfel_soft (8r) is ${bso.flickerPerPixel.toFixed(4)} flicker; bit_surfel_soft_2x (8/16r) is ${bso2.flickerPerPixel.toFixed(4)} flicker at ${bso2Ms} ms (moving 800p).`,
       };
 
       return {
-        suite: 'FLICKER_BRIEF Part 3 — Flicker Measured While 12 Slabs Move (resonant/bit-radiance.html)',
+        suite: 'FLICKER_BRIEF Part 3 — Flicker Measured While 12 Slabs Move (resonant/bit-radiance.html, Audit 69 Fix)',
         preset: presetName,
         denseResolution: `${W320}x${H200}`,
         frames: nFrames,
         steadyStateRange: `${warmSkip}..${nFrames - 1}`,
         gtSamplesPerFrame: ptPasses * 16,
         blendAlpha: 0.14,
-        raysPerSurfel: 8,
+        defaultDirtyMode: 'always',
+        rowMeta: Object.fromEntries(rowMap.map(r => [r.key, { raysPerSurfel: r.raysPerSurfel, dirtyMode: r.dirtyMode }])),
         cameraTurnDegPerFrame: 0.2,
         timings,
         motions: { bodies_moving: bodiesMoving, camera_turning: cameraTurning, frozen_sanity: frozenSanity },
@@ -2048,7 +2109,7 @@ async function start() {
       };
     } finally {
       off320.destroy(); off320Depth.destroy(); off320Read.destroy();
-      $('viewMode').value = saved.view; $('breaches').checked = saved.breaches; $('animBreach').checked = saved.animBreach;
+      $('viewMode').value = saved.view; $('dirtyMode').value = saved.dirtyMode; $('breaches').checked = saved.breaches; $('animBreach').checked = saved.animBreach;
       $('dynSlabs').checked = saved.dynSlabs; $('animDyn').checked = saved.animDyn; $('animLan').checked = saved.animLan;
       $('lanterns').checked = saved.lanterns; $('shadows').checked = saved.shadows;
       $('sunElev').value = saved.sunElev; $('sunAzim').value = saved.sunAzim;
@@ -2060,17 +2121,533 @@ async function start() {
   }
 
   function formatFlickerTable(res) {
-    const lines = [res.suite, `Preset: ${res.preset}, Dense: ${res.denseResolution}, ${res.frames} frames (steady-state ${res.steadyStateRange}), GT=${res.gtSamplesPerFrame} spp, 8 rays @ alpha=${res.blendAlpha}`, ''];
+    const lines = [res.suite, `Preset: ${res.preset}, Dense: ${res.denseResolution}, ${res.frames} frames (steady-state ${res.steadyStateRange}), GT=${res.gtSamplesPerFrame} spp, alpha=${res.blendAlpha}, default dirtyMode=${res.defaultDirtyMode}`, ''];
     for (const [vk, vv] of Object.entries(res.verdicts)) lines.push(`  ${vk}: ${vv}`);
     for (const [mName, m] of Object.entries(res.motions)) {
       lines.push(`\n  Motion: ${mName} (steady-state ${m.steadyStateRange})`);
-      lines.push('  Row           | MeanAbsErr | RmsErr   | FlkPerPx | Flk8x8   | ChgRatio | 800p ms | 1080p ms');
-      const fmt = (name, st, t800, t1080) =>
-        `  ${name.padEnd(13)} | ${st.meanAbsErr.toFixed(6)}   | ${st.rmsErr.toFixed(6)} | ${st.flickerPerPixel.toFixed(6)} | ${st.flickerPooled8x8.toFixed(6)} | ${String(st.changeRatio ?? '-').padStart(8)} | ${t800.padStart(7)} | ${t1080.padStart(8)}`;
-      lines.push(fmt('refHalfFloor', m.refHalfFloor.steadyState, '-', '-'));
+      lines.push('  Row                | Rays | MeanAbsErr | RmsErr   | FlkPerPx | Flk8x8   | ChgRatio | 800p ms | 1080p ms');
+      const fmt = (name, rays, st, t800, t1080) =>
+        `  ${name.padEnd(18)} | ${String(rays).padStart(4)} | ${st.meanAbsErr.toFixed(6)}   | ${st.rmsErr.toFixed(6)} | ${st.flickerPerPixel.toFixed(6)} | ${st.flickerPooled8x8.toFixed(6)} | ${String(st.changeRatio ?? '-').padStart(8)} | ${t800.padStart(7)} | ${t1080.padStart(8)}`;
+      lines.push(fmt('refHalfFloor', '-', m.refHalfFloor.steadyState, '-', '-'));
       for (const [rk, rv] of Object.entries(m.rows)) {
-        lines.push(fmt(rk, rv.steadyState, res.timings['1280x800'][rk].totalMs.toFixed(3), res.timings['1920x1080'][rk].totalMs.toFixed(3)));
+        lines.push(fmt(rk, rv.raysPerSurfel ?? '-', rv.steadyState, res.timings['1280x800'][rk].totalMs.toFixed(3), res.timings['1920x1080'][rk].totalMs.toFixed(3)));
       }
+    }
+    return lines.join('\n');
+  }
+
+  // ---- ?settle=1 Settling-Frames Benchmark (Audit 69 Priority 1: Sudden Wall Opening + Moving Lantern, equal 8 rays/surfel @ alpha=0.14) ----
+  function maskedRmsRgb(a, b, mask, w, h) {
+    const nPix = w * h, inv255 = 1 / 255;
+    let sq = 0, n = 0;
+    for (let i = 0; i < nPix; i++) {
+      if (mask && !mask[i]) continue;
+      const k = i * 4;
+      const d0 = (a[k] - b[k]) * inv255, d1 = (a[k+1] - b[k+1]) * inv255, d2 = (a[k+2] - b[k+2]) * inv255;
+      sq += (d0 * d0 + d1 * d1 + d2 * d2) / 3;
+      n++;
+    }
+    return n ? +Math.sqrt(sq / n).toFixed(6) : 0;
+  }
+
+  function analyzeSettlingCurve(errByFrame, preJumpErr, selfErrByFrame = null, selfPreErr = 0) {
+    const T = errByFrame.length;
+    const r6 = v => +v.toFixed(6);
+    const initialErr = errByFrame[0];
+    const tailN = Math.min(6, T);
+    let steadySum = 0;
+    for (let t = T - tailN; t < T; t++) steadySum += errByFrame[t];
+    const finalSteadyErr = steadySum / tailN;
+
+    const transN = Math.min(16, T);
+    let transSum = 0;
+    for (let t = 0; t < transN; t++) transSum += errByFrame[t];
+    const meanTransientErr = transSum / transN;
+
+    const span0 = Math.max(0, initialErr - finalSteadyErr);
+    const thresh90 = finalSteadyErr + 0.10 * span0;
+    const thresh95 = finalSteadyErr + 0.05 * span0;
+    let f90 = T, f95 = T;
+    for (let t = 0; t < T; t++) {
+      if (f90 === T && errByFrame[t] <= thresh90 + 1e-9) f90 = t;
+      if (f95 === T && errByFrame[t] <= thresh95 + 1e-9) f95 = t;
+    }
+
+    const spanPre = Math.max(0, preJumpErr - finalSteadyErr);
+    const thresh90Pre = finalSteadyErr + 0.10 * spanPre;
+    const thresh95Pre = finalSteadyErr + 0.05 * spanPre;
+    let f90Pre = T, f95Pre = T;
+    for (let t = 0; t < T; t++) {
+      if (f90Pre === T && errByFrame[t] <= thresh90Pre + 1e-9) f90Pre = t;
+      if (f95Pre === T && errByFrame[t] <= thresh95Pre + 1e-9) f95Pre = t;
+    }
+
+    let selfSettle90 = null, selfSettle90FromPre = null;
+    if (selfErrByFrame && selfErrByFrame.length === T) {
+      let sTail = 0;
+      for (let t = T - tailN; t < T; t++) sTail += selfErrByFrame[t];
+      const sSteady = sTail / tailN;
+      const sThresh0 = sSteady + 0.10 * Math.max(0, selfErrByFrame[0] - sSteady);
+      const sThreshPre = sSteady + 0.10 * Math.max(0, selfPreErr - sSteady);
+      selfSettle90 = T; selfSettle90FromPre = T;
+      for (let t = 0; t < T; t++) {
+        if (selfSettle90 === T && selfErrByFrame[t] <= sThresh0 + 1e-9) selfSettle90 = t;
+        if (selfSettle90FromPre === T && selfErrByFrame[t] <= sThreshPre + 1e-9) selfSettle90FromPre = t;
+      }
+    }
+
+    return {
+      preJumpErr: r6(preJumpErr),
+      initialErr: r6(initialErr),
+      finalSteadyErr: r6(finalSteadyErr),
+      meanTransientErr: r6(meanTransientErr),
+      framesToSettle90: f90,
+      framesToSettle95: f95,
+      framesToSettle90FromPre: f90Pre,
+      framesToSettle95FromPre: f95Pre,
+      selfSettle90,
+      selfSettle90FromPre,
+      errByFrame: errByFrame.map(r6),
+    };
+  }
+
+  function estimateTrackingLag(framesM, framesR, framesMask, directFrames, w, h, startFrame = 8, maxLag = 8) {
+    const T = framesM.length, nPix = w * h, inv255 = 1 / 255;
+    const f0 = Math.max(maxLag, Math.min(startFrame, T - 1));
+    const fullLagRms = [], shadLagRms = [];
+
+    for (let lag = 0; lag <= maxLag; lag++) {
+      let sqFull = 0, nFull = 0, sqShad = 0, nShad = 0;
+      for (let t = f0; t < T; t++) {
+        const m = framesM[t], r = framesR[t - lag], mask = framesMask[t], rMask = framesMask[t - lag];
+        const dm = directFrames ? directFrames[t] : null;
+        for (let i = 0; i < nPix; i++) {
+          if (!mask[i] || !rMask[i]) continue;
+          const k = i * 4;
+          const e0 = (m[k] - r[k]) * inv255, e1 = (m[k+1] - r[k+1]) * inv255, e2 = (m[k+2] - r[k+2]) * inv255;
+          const sq = (e0 * e0 + e1 * e1 + e2 * e2) / 3;
+          sqFull += sq; nFull++;
+          if (dm) {
+            const dLuma = (0.299 * dm[k] + 0.587 * dm[k+1] + 0.114 * dm[k+2]) * inv255;
+            if (dLuma < 0.15) { sqShad += sq; nShad++; }
+          }
+        }
+      }
+      fullLagRms.push(nFull ? +Math.sqrt(sqFull / nFull).toFixed(6) : 0);
+      shadLagRms.push(nShad ? +Math.sqrt(sqShad / nShad).toFixed(6) : 0);
+    }
+
+    const bestSubframe = arr => {
+      let bi = 0;
+      for (let k = 1; k < arr.length; k++) if (arr[k] < arr[bi]) bi = k;
+      if (bi > 0 && bi < arr.length - 1) {
+        const y0 = arr[bi - 1], y1 = arr[bi], y2 = arr[bi + 1];
+        const denom = (y0 - 2 * y1 + y2);
+        if (Math.abs(denom) > 1e-12) {
+          const delta = Math.max(-0.5, Math.min(0.5, 0.5 * (y0 - y2) / denom));
+          return +(bi + delta).toFixed(3);
+        }
+      }
+      return bi;
+    };
+
+    return {
+      fullFrameLagFrames: bestSubframe(fullLagRms),
+      shadowedGiLagFrames: directFrames ? bestSubframe(shadLagRms) : null,
+      fullLagRmsByOffset: fullLagRms,
+      shadowedLagRmsByOffset: directFrames ? shadLagRms : null,
+    };
+  }
+
+  async function runSettleSuite(opts = {}) {
+    const prevPaused = pausedLoop; pausedLoop = true;
+    const saved = {
+      view: $('viewMode').value, dirtyMode: $('dirtyMode').value, breaches: $('breaches').checked, animBreach: $('animBreach').checked,
+      dynSlabs: $('dynSlabs').checked, animDyn: $('animDyn').checked, animLan: $('animLan').checked,
+      lanterns: $('lanterns').checked, shadows: $('shadows').checked,
+      sunElev: $('sunElev').value, sunAzim: $('sunAzim').value,
+      giStr: $('giStr').value, expo: $('expo').value, floorRough: $('floorRough').value,
+      pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch,
+    };
+
+    const nWarmup = opts.nWarmup ?? 24;
+    const nFrames = opts.nFrames ?? 32;
+    const nSteadyExtra = opts.nSteadyExtra ?? 16; // out-of-sample frames t=32..47 for unbiased ownSteady (SelfS90)
+    const ptPasses = opts.ptPasses ?? 24; // 24 * 16 = 384 spp (192+192 halves)
+    // Core 5 rows strictly at equal 8 rays/surfel @ base 0.14 EMA, plus bit_surfel_soft_2x (16r on dirty surfels x 4f, reported with exact moving-scene GPU ms)
+    const rowMap = [
+      { key: 'bit_surfel_always',  stackId: 'bit_surfel_ta',        dirtyMode: 'always', raysPerSurfel: 8 },
+      { key: 'bit_surfel_soft',    stackId: 'bit_surfel_ta',        dirtyMode: 'soft',   raysPerSurfel: 8 },
+      { key: 'bit_surfel_soft_2x', stackId: 'bit_surfel_ta',        dirtyMode: 'soft2x', raysPerSurfel: '8/16' },
+      { key: 'bit_surfel_hard',    stackId: 'bit_surfel_ta',        dirtyMode: 'hard',   raysPerSurfel: 8 },
+      { key: 'tri_bvh_proxy',      stackId: 'bvh_proxy_2level_dp8', dirtyMode: 'always', raysPerSurfel: 8 },
+      { key: 'tri_bvh_full',       stackId: 'bvh_2level_dp8',       dirtyMode: 'always', raysPerSurfel: 8 },
+    ];
+
+    const off320 = device.createTexture({ size: [W320, H200], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const off320Depth = device.createTexture({ size: [W320, H200], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const off320Read = mkBuf(W320 * H200 * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+
+    const readOff320 = async () => {
+      const enc = device.createCommandEncoder();
+      enc.copyTextureToBuffer({ texture: off320 }, { buffer: off320Read, bytesPerRow: W320 * 4 }, [W320, H200]);
+      device.queue.submit([enc.finish()]);
+      await off320Read.mapAsync(GPUMapMode.READ);
+      const px = new Uint8Array(off320Read.getMappedRange().slice(0));
+      off320Read.unmap();
+      return px;
+    };
+
+    const renderDirectOnly320 = async (L, dynState) => {
+      clearGiState();
+      writeUniforms(W320, H200, L, dynState, dynState, { resetGi: true, blendAlpha: 1.0, topoDirtyFlag: true, giStr: 0.0, expo: 1.15 });
+      const enc = device.createCommandEncoder();
+      encodeStackFrame(enc, 'bit_surfel_ta', off320.createView(), off320Depth.createView(), false, false, dynState.nSlabs > 0);
+      device.queue.submit([enc.finish()]);
+      return readOff320();
+    };
+
+    try {
+      // 0. GPU Timings at 1280x800 and 1920x1080 on canonical courtyard scene (both static and live moving slabs!)
+      $('breaches').checked = true; $('animBreach').checked = false;
+      $('dynSlabs').checked = true; $('animDyn').checked = false;
+      $('animLan').checked = false; $('lanterns').checked = true; $('shadows').checked = true;
+      $('sunElev').value = '62'; $('sunAzim').value = '28';
+      $('giStr').value = '1.00'; $('expo').value = '1.15'; $('floorRough').value = '0.16';
+      applyPreset('courtyard');
+      const LTime = computeLighting(1.3);
+      const dynTime0 = computeDynamicSceneState(1.3, { breachesOn: true, animBreach: false, dynSlabsOn: true, breachScale: 1.0 });
+      const dynTimeSeq = [];
+      for (let ti = 0; ti < 32; ti++) {
+        dynTimeSeq.push(computeDynamicSceneState(1.3 + ti / 60, { breachesOn: true, animBreach: false, dynSlabsOn: true, breachScale: 1.0 }));
+      }
+
+      const timings = { '1280x800': {}, '1920x1080': {}, '1280x800_moving': {}, '1920x1080_moving': {} };
+      const r800 = Object.fromEntries(rowMap.map(r => [r.key, []]));
+      const r1080 = Object.fromEntries(rowMap.map(r => [r.key, []]));
+      const r800m = Object.fromEntries(rowMap.map(r => [r.key, []]));
+      const r1080m = Object.fromEntries(rowMap.map(r => [r.key, []]));
+      for (const r of rowMap) await timeStack(r.stackId, 1280, 800, LTime, dynTime0, 4, { dirtyMode: r.dirtyMode });
+      for (let rd = 0; rd < 3; rd++) {
+        for (const r of rowMap) {
+          $('benchOut').textContent = `[settle] Timing ${r.key} round ${rd+1}/3 (800p & 1080p, static & moving)…`;
+          r800[r.key].push(await timeStack(r.stackId, 1280, 800, LTime, dynTime0, 20, { dirtyMode: r.dirtyMode }));
+          r1080[r.key].push(await timeStack(r.stackId, 1920, 1080, LTime, dynTime0, 20, { dirtyMode: r.dirtyMode }));
+          r800m[r.key].push(await timeStack(r.stackId, 1280, 800, LTime, dynTime0, 20, { dirtyMode: r.dirtyMode, dynStates: dynTimeSeq }));
+          r1080m[r.key].push(await timeStack(r.stackId, 1920, 1080, LTime, dynTime0, 20, { dirtyMode: r.dirtyMode, dynStates: dynTimeSeq }));
+        }
+      }
+      const medVal = arr => { const s = [...arr].sort((a, b) => a - b); return s[s.length >> 1]; };
+      for (const r of rowMap) {
+        const finT = a => ({
+          updateMs: medVal(a.map(x => x.updateMs)),
+          sunSh: medVal(a.map(x => x.sunSh)),
+          dpSh: medVal(a.map(x => x.dpSh)),
+          giMs: medVal(a.map(x => x.giMs)),
+          primaryMs: medVal(a.map(x => x.primaryMs)),
+          totalMs: medVal(a.map(x => x.totalMs)),
+        });
+        timings['1280x800'][r.key] = finT(r800[r.key]);
+        timings['1920x1080'][r.key] = finT(r1080[r.key]);
+        timings['1280x800_moving'][r.key] = finT(r800m[r.key]);
+        timings['1920x1080_moving'][r.key] = finT(r1080m[r.key]);
+      }
+
+      // Helper for step-response scenarios (Scenario A wall_open & Scenario B1 lantern_step)
+      const runStepScenario = async (name, cfg) => {
+        applyPreset(cfg.preset);
+        $('breaches').checked = cfg.postDyn.nBreaches > 0;
+        $('dynSlabs').checked = cfg.postDyn.nSlabs > 0;
+        $('lanterns').checked = cfg.lanternsOn;
+        $('shadows').checked = true;
+        $('sunElev').value = String(cfg.sunElev);
+        $('sunAzim').value = String(cfg.sunAzim);
+
+        $('benchOut').textContent = `[settle | ${name}] Tracing ${ptPasses*16}-spp PT reference (pre & post)…`;
+        const ptPre = await computePixelPtGt(null, cfg.preL, cfg.preDyn, ptPasses, 1.0, 1.15);
+        const ptPost = await computePixelPtGt(null, cfg.postL, cfg.postDyn, ptPasses, 1.0, 1.15);
+        const dirPre = await renderDirectOnly320(cfg.preL, cfg.preDyn);
+        const dirPost = await renderDirectOnly320(cfg.postL, cfg.postDyn);
+
+        // Objective masks from unbiased PT ref:
+        // - affectedMask: valid pixels where |ptPost - ptPre| > 0.025
+        // - indirectOnlyMask: valid pixels where direct light barely changed (<0.015) yet |ptPost - ptPre| > 0.015 (pure GI bounce!)
+        const nPix = W320 * H200, inv255 = 1 / 255;
+        const validMask = ptPost.validMask;
+        const affectedMask = new Uint8Array(nPix);
+        const indirectOnlyMask = new Uint8Array(nPix);
+        let nValid = 0, nAff = 0, nInd = 0;
+        for (let i = 0; i < nPix; i++) {
+          if (!validMask[i]) continue;
+          nValid++;
+          const k = i * 4;
+          const dPt = (Math.abs(ptPost.u8[k] - ptPre.u8[k]) + Math.abs(ptPost.u8[k+1] - ptPre.u8[k+1]) + Math.abs(ptPost.u8[k+2] - ptPre.u8[k+2])) * inv255 / 3;
+          const dDir = (Math.abs(dirPost[k] - dirPre[k]) + Math.abs(dirPost[k+1] - dirPre[k+1]) + Math.abs(dirPost[k+2] - dirPre[k+2])) * inv255 / 3;
+          if (dPt > 0.025) { affectedMask[i] = 1; nAff++; }
+          if (dDir < 0.015 && dPt > 0.015) { indirectOnlyMask[i] = 1; nInd++; }
+        }
+
+        const refHalfFloor = {
+          fullFrameRms: +(maskedRmsRgb(ptPost.u8A, ptPost.u8B, validMask, W320, H200) * 0.5).toFixed(6),
+          affectedRegionRms: nAff ? +(maskedRmsRgb(ptPost.u8A, ptPost.u8B, affectedMask, W320, H200) * 0.5).toFixed(6) : 0,
+          indirectOnlyRms: nInd ? +(maskedRmsRgb(ptPost.u8A, ptPost.u8B, indirectOnlyMask, W320, H200) * 0.5).toFixed(6) : 0,
+        };
+        const ptJumpMagnitude = {
+          fullFrameRms: maskedRmsRgb(ptPost.u8, ptPre.u8, validMask, W320, H200),
+          affectedRegionRms: nAff ? maskedRmsRgb(ptPost.u8, ptPre.u8, affectedMask, W320, H200) : 0,
+          indirectOnlyRms: nInd ? maskedRmsRgb(ptPost.u8, ptPre.u8, indirectOnlyMask, W320, H200) : 0,
+          affectedPixelCount: nAff,
+          affectedPixelPct: +(100 * nAff / Math.max(nValid, 1)).toFixed(2),
+          indirectOnlyPixelCount: nInd,
+          indirectOnlyPixelPct: +(100 * nInd / Math.max(nValid, 1)).toFixed(2),
+        };
+
+        const rows = {};
+        for (const r of rowMap) {
+          $('benchOut').textContent = `[settle | ${name}] Running ${r.key} (${nWarmup} warmup + ${nFrames} settle frames)…`;
+          clearGiState();
+          // 24-frame warm-up on pre state (common random numbers via frameOverride)
+          for (let wf = 0; wf < nWarmup; wf++) {
+            writeUniforms(W320, H200, cfg.preL, cfg.preDyn, cfg.preDyn, {
+              resetGi: wf === 0, blendAlpha: wf === 0 ? 1.0 : 0.14, topoDirtyFlag: wf === 0, giStr: 1.0, expo: 1.15, dirtyMode: r.dirtyMode, frameOverride: wf,
+            });
+            const enc = device.createCommandEncoder();
+            encodeStackFrame(enc, r.stackId, off320.createView(), off320Depth.createView(), false, false, cfg.preDyn.nSlabs > 0);
+            device.queue.submit([enc.finish()]);
+          }
+          await device.queue.onSubmittedWorkDone();
+          const preFrame = await readOff320();
+          const preErrFull = maskedRmsRgb(preFrame, ptPost.u8, validMask, W320, H200);
+          const preErrAff = nAff ? maskedRmsRgb(preFrame, ptPost.u8, affectedMask, W320, H200) : 0;
+          const preErrInd = nInd ? maskedRmsRgb(preFrame, ptPost.u8, indirectOnlyMask, W320, H200) : 0;
+
+          // Step instantaneously at t = 0 and hold fixed for t = 0..31 (no global topoDirtyFlag!)
+          const errFull = [], errAff = [], errInd = [], framesStep = [];
+          for (let t = 0; t < nFrames; t++) {
+            const prevDyn = (t === 0) ? cfg.preDyn : cfg.postDyn;
+            writeUniforms(W320, H200, cfg.postL, cfg.postDyn, prevDyn, {
+              resetGi: false, blendAlpha: 0.14, topoDirtyFlag: false, giStr: 1.0, expo: 1.15, dirtyMode: r.dirtyMode, frameOverride: nWarmup + t,
+            });
+            const enc = device.createCommandEncoder();
+            encodeStackFrame(enc, r.stackId, off320.createView(), off320Depth.createView(), false, false, cfg.postDyn.nSlabs > 0);
+            device.queue.submit([enc.finish()]);
+            const px = await readOff320();
+            framesStep.push(px);
+            errFull.push(maskedRmsRgb(px, ptPost.u8, validMask, W320, H200));
+            errAff.push(nAff ? maskedRmsRgb(px, ptPost.u8, affectedMask, W320, H200) : 0);
+            errInd.push(nInd ? maskedRmsRgb(px, ptPost.u8, indirectOnlyMask, W320, H200) : 0);
+          }
+
+          // Out-of-sample own steady-state reference (mean of 16 extra held frames t=32..47) to avoid in-sample noise bias in SelfS90!
+          const steadyAcc = new Float32Array(nPix * 4);
+          for (let et = 0; et < nSteadyExtra; et++) {
+            writeUniforms(W320, H200, cfg.postL, cfg.postDyn, cfg.postDyn, {
+              resetGi: false, blendAlpha: 0.14, topoDirtyFlag: false, giStr: 1.0, expo: 1.15, dirtyMode: r.dirtyMode, frameOverride: nWarmup + nFrames + et,
+            });
+            const enc = device.createCommandEncoder();
+            encodeStackFrame(enc, r.stackId, off320.createView(), off320Depth.createView(), false, false, cfg.postDyn.nSlabs > 0);
+            device.queue.submit([enc.finish()]);
+            const px = await readOff320();
+            for (let i = 0; i < nPix * 4; i++) steadyAcc[i] += px[i];
+          }
+          const ownSteady = new Uint8Array(nPix * 4);
+          for (let i = 0; i < nPix * 4; i++) ownSteady[i] = Math.round(steadyAcc[i] / nSteadyExtra);
+          const selfFull = framesStep.map(px => maskedRmsRgb(px, ownSteady, validMask, W320, H200));
+          const selfAff  = framesStep.map(px => nAff ? maskedRmsRgb(px, ownSteady, affectedMask, W320, H200) : 0);
+          const selfInd  = framesStep.map(px => nInd ? maskedRmsRgb(px, ownSteady, indirectOnlyMask, W320, H200) : 0);
+          const selfPreFull = maskedRmsRgb(preFrame, ownSteady, validMask, W320, H200);
+          const selfPreAff  = nAff ? maskedRmsRgb(preFrame, ownSteady, affectedMask, W320, H200) : 0;
+          const selfPreInd  = nInd ? maskedRmsRgb(preFrame, ownSteady, indirectOnlyMask, W320, H200) : 0;
+
+          rows[r.key] = {
+            raysPerSurfel: r.raysPerSurfel,
+            dirtyMode: r.dirtyMode,
+            fullFrame: analyzeSettlingCurve(errFull, preErrFull, selfFull, selfPreFull),
+            affectedRegion: analyzeSettlingCurve(errAff, preErrAff, selfAff, selfPreAff),
+            indirectOnlyRegion: analyzeSettlingCurve(errInd, preErrInd, selfInd, selfPreInd),
+          };
+        }
+
+        return {
+          preset: cfg.preset,
+          description: cfg.description,
+          warmupFrames: nWarmup,
+          settleFrames: nFrames,
+          refHalfFloor,
+          ptJumpMagnitude,
+          rows,
+        };
+      };
+
+      // ---- Scenario A: Sudden Wall Opening (wall_open) ----
+      // Carve a large sunlit opening (3+ m diameter breaches) into the shadowed south colonnade vault/arch so direct sun + warm bounce floods the colonnade!
+      const wallClosedDyn = computeDynamicSceneState(1.3, { breachesOn: false, animBreach: false, dynSlabsOn: false, breachScale: 0.0 });
+      const wallOpenDyn = computeDynamicSceneState(1.3, {
+        breachesOn: true, animBreach: false, dynSlabsOn: false, breachScale: 1.0,
+        customBreaches: [
+          [-2.6, 4.65, 3.25, 2.35], // 4.7 m opening directly over shadowed south colonnade vault
+          [ 1.8, 5.10, 3.85, 2.35], // 4.7 m opening in mid south colonnade arch
+          [-0.5, 4.80, -3.45, 1.95],
+          [ 6.1, 3.80, 0.15, 2.15],
+        ],
+      });
+      const LWall = computeLighting(1.3, { sunElev: 58, sunAzim: 162, lanternsOn: false });
+      const wallOpen = await runStepScenario('wall_open', {
+        preset: 'colonnade',
+        description: 'Instantaneous 4.7m vault/wall breach opening into shadowed south colonnade (sun Elev=58 deg, Azim=162 deg shining south into colonnade; lanterns off, no moving slabs).',
+        preL: LWall, postL: LWall, preDyn: wallClosedDyn, postDyn: wallOpenDyn,
+        lanternsOn: false, sunElev: 58, sunAzim: 162,
+      });
+
+      // ---- Scenario B1: Sudden 4.0m Moving Lantern Step (lantern_step) ----
+      // Closed roof keeps south colonnade in shadow; warm point-light lantern jumps +4.0m down colonnade at t=0
+      const lanCol = [28.0, 14.5, 4.2, 0.25];
+      const LLanPre = computeLighting(1.3, { sunElev: 62, sunAzim: 28, lanternsOn: true, customLan0: { pos: [-5.0, 2.10, 3.25, 0.16], col: lanCol } });
+      const LLanPost = computeLighting(1.3, { sunElev: 62, sunAzim: 28, lanternsOn: true, customLan0: { pos: [-1.0, 2.10, 3.25, 0.16], col: lanCol } });
+      const lanternStep = await runStepScenario('lantern_step', {
+        preset: 'colonnade',
+        description: 'Warm point-light lantern jumps +4.0m down the shadowed south colonnade (x=-5.0 -> -1.0, y=2.10, z=3.25) at t=0 and holds fixed for 32 frames (closed roof, no moving slabs).',
+        preL: LLanPre, postL: LLanPost, preDyn: wallClosedDyn, postDyn: wallClosedDyn,
+        lanternsOn: true, sunElev: 62, sunAzim: 28,
+      });
+
+      // ---- Scenario B2: Smooth Moving Lantern Sweep (lantern_sweep, 0.25 m/frame for 32 frames) ----
+      applyPreset('colonnade');
+      $('breaches').checked = false; $('dynSlabs').checked = false;
+      $('lanterns').checked = true; $('shadows').checked = true;
+      $('sunElev').value = '62'; $('sunAzim').value = '28';
+      const sweepLights = [];
+      for (let t = 0; t < nFrames; t++) {
+        sweepLights.push(computeLighting(1.3, {
+          sunElev: 62, sunAzim: 28, lanternsOn: true,
+          customLan0: { pos: [-6.0 + t * 0.25, 2.10, 3.25, 0.16], col: lanCol },
+        }));
+      }
+
+      const refFullSw = [], refASw = [], refBSw = [], refMaskSw = [], dirFramesSw = [];
+      for (let t = 0; t < nFrames; t++) {
+        $('benchOut').textContent = `[settle | lantern_sweep] Tracing ${ptPasses*16}-spp PT ref frame ${t+1}/${nFrames}…`;
+        const gt = await computePixelPtGt(null, sweepLights[t], wallClosedDyn, ptPasses, 1.0, 1.15);
+        refFullSw.push(gt.u8); refASw.push(gt.u8A); refBSw.push(gt.u8B); refMaskSw.push(gt.validMask);
+        dirFramesSw.push(await renderDirectOnly320(sweepLights[t], wallClosedDyn));
+      }
+      const swWarmSkip = 8;
+      const swRefHalf = {
+        steadyState: scoreFlickerSequenceRgb(refASw, refBSw, refMaskSw, W320, H200, swWarmSkip),
+        fullSequence: scoreFlickerSequenceRgb(refASw, refBSw, refMaskSw, W320, H200, 0),
+      };
+
+      const sweepRows = {};
+      for (const r of rowMap) {
+        $('benchOut').textContent = `[settle | lantern_sweep] Running ${r.key} (${nWarmup} warmup + ${nFrames} sweep frames)…`;
+        clearGiState();
+        for (let wf = 0; wf < nWarmup; wf++) {
+          writeUniforms(W320, H200, sweepLights[0], wallClosedDyn, wallClosedDyn, {
+            resetGi: wf === 0, blendAlpha: wf === 0 ? 1.0 : 0.14, topoDirtyFlag: wf === 0, giStr: 1.0, expo: 1.15, dirtyMode: r.dirtyMode, frameOverride: wf,
+          });
+          const enc = device.createCommandEncoder();
+          encodeStackFrame(enc, r.stackId, off320.createView(), off320Depth.createView(), false, false, false);
+          device.queue.submit([enc.finish()]);
+        }
+        await device.queue.onSubmittedWorkDone();
+
+        const framesM = [];
+        for (let t = 0; t < nFrames; t++) {
+          writeUniforms(W320, H200, sweepLights[t], wallClosedDyn, wallClosedDyn, {
+            resetGi: false, blendAlpha: 0.14, topoDirtyFlag: false, giStr: 1.0, expo: 1.15, dirtyMode: r.dirtyMode, frameOverride: nWarmup + t,
+          });
+          const enc = device.createCommandEncoder();
+          encodeStackFrame(enc, r.stackId, off320.createView(), off320Depth.createView(), false, false, false);
+          device.queue.submit([enc.finish()]);
+          framesM.push(await readOff320());
+        }
+        sweepRows[r.key] = {
+          raysPerSurfel: r.raysPerSurfel,
+          dirtyMode: r.dirtyMode,
+          steadyState: scoreFlickerSequenceRgb(framesM, refFullSw, refMaskSw, W320, H200, swWarmSkip),
+          fullSequence: scoreFlickerSequenceRgb(framesM, refFullSw, refMaskSw, W320, H200, 0),
+          trackingLag: estimateTrackingLag(framesM, refFullSw, refMaskSw, dirFramesSw, W320, H200, swWarmSkip, 8),
+        };
+      }
+
+      const lanternSweep = {
+        preset: 'colonnade',
+        description: 'Warm point-light lantern sweeps smoothly down the shadowed south colonnade at 0.25 m/frame (x=-6.0 -> +1.75 over 32 frames, closed roof, no moving slabs).',
+        warmupFrames: nWarmup,
+        frames: nFrames,
+        steadyStateRange: `${swWarmSkip}..${nFrames - 1}`,
+        speedMetersPerFrame: 0.25,
+        refHalfFloor: swRefHalf,
+        rows: sweepRows,
+      };
+
+      return {
+        suite: 'Audit 69 Priority 1 — Settling-Frames Benchmark (resonant/bit-radiance.html, core 5 rows @ 8r + soft_2x @ 8/16r, alpha=0.14)',
+        denseResolution: `${W320}x${H200}`,
+        gtSamplesPerFrame: ptPasses * 16,
+        warmupFrames: nWarmup,
+        measuredFrames: nFrames,
+        outOfSampleSteadyFrames: nSteadyExtra,
+        raysPerSurfel: 8,
+        rowRays: Object.fromEntries(rowMap.map(r => [r.key, r.raysPerSurfel])),
+        baseBlendAlpha: 0.14,
+        timings,
+        scenarios: {
+          wall_open: wallOpen,
+          lantern_step: lanternStep,
+          lantern_sweep: lanternSweep,
+        },
+      };
+    } finally {
+      off320.destroy(); off320Depth.destroy(); off320Read.destroy();
+      $('viewMode').value = saved.view; $('dirtyMode').value = saved.dirtyMode; $('breaches').checked = saved.breaches; $('animBreach').checked = saved.animBreach;
+      $('dynSlabs').checked = saved.dynSlabs; $('animDyn').checked = saved.animDyn; $('animLan').checked = saved.animLan;
+      $('lanterns').checked = saved.lanterns; $('shadows').checked = saved.shadows;
+      $('sunElev').value = saved.sunElev; $('sunAzim').value = saved.sunAzim;
+      $('giStr').value = saved.giStr; $('expo').value = saved.expo; $('floorRough').value = saved.floorRough;
+      cam.pos = saved.pos; cam.yaw = saved.yaw; cam.pitch = saved.pitch;
+      giResetCount = 2;
+      pausedLoop = prevPaused;
+    }
+  }
+
+  function formatSettleTable(res) {
+    const lines = [
+      res.suite,
+      `Dense: ${res.denseResolution}, GT=${res.gtSamplesPerFrame} spp, Warmup=${res.warmupFrames}f, Measured=${res.measuredFrames}f (+${res.outOfSampleSteadyFrames ?? 0}f out-of-sample SelfS90), Core 5 rows strictly ${res.raysPerSurfel}r @ base alpha=${res.baseBlendAlpha} (+ bit_surfel_soft_2x: 8/16r on dirty surfels x 4f)`,
+      '',
+      '  GPU Timings (canonical courtyard, static vs live moving slabs):',
+      '  Row                | Rays | 800p stat | 800p GI | 800p mov  | 1080p stat | 1080p mov',
+    ];
+    for (const rk of Object.keys(res.timings['1280x800'])) {
+      const t8 = res.timings['1280x800'][rk], t8m = res.timings['1280x800_moving'][rk];
+      const t10 = res.timings['1920x1080'][rk], t10m = res.timings['1920x1080_moving'][rk];
+      const rays = String(res.rowRays?.[rk] ?? res.raysPerSurfel);
+      lines.push(`  ${rk.padEnd(18)} | ${rays.padStart(4)} | ${t8.totalMs.toFixed(3).padStart(9)} | ${t8.giMs.toFixed(3).padStart(7)} | ${t8m.totalMs.toFixed(3).padStart(9)} | ${t10.totalMs.toFixed(3).padStart(10)} | ${t10m.totalMs.toFixed(3).padStart(9)}`);
+    }
+
+    const fmtStep = (name, sc) => {
+      lines.push(`\n  Scenario: ${name} (${sc.preset}) — PT jump RMS: full=${sc.ptJumpMagnitude.fullFrameRms}, affected=${sc.ptJumpMagnitude.affectedRegionRms} (${sc.ptJumpMagnitude.affectedPixelPct}% px), indirectOnly=${sc.ptJumpMagnitude.indirectOnlyRms} (${sc.ptJumpMagnitude.indirectOnlyPixelPct}% px) | refHalfFloor: full=${sc.refHalfFloor.fullFrameRms}, aff=${sc.refHalfFloor.affectedRegionRms}`);
+      for (const [regName, regKey] of [['Full Frame', 'fullFrame'], ['Affected Region', 'affectedRegion'], ['Indirect-Only Region', 'indirectOnlyRegion']]) {
+        lines.push(`    [${regName}]`);
+        lines.push('    Row                | preErr   | initErr  | steadyEr | transErr | S90(f0) | S95(f0) | S90(pre) | SelfS90');
+        for (const [rk, rv] of Object.entries(sc.rows)) {
+          const d = rv[regKey];
+          lines.push(`    ${rk.padEnd(18)} | ${d.preJumpErr.toFixed(6)} | ${d.initialErr.toFixed(6)} | ${d.finalSteadyErr.toFixed(6)} | ${d.meanTransientErr.toFixed(6)} | ${String(d.framesToSettle90).padStart(7)} | ${String(d.framesToSettle95).padStart(7)} | ${String(d.framesToSettle90FromPre).padStart(8)} | ${String(d.selfSettle90 ?? '-').padStart(7)}`);
+        }
+      }
+    };
+    fmtStep('wall_open', res.scenarios.wall_open);
+    fmtStep('lantern_step', res.scenarios.lantern_step);
+
+    const sw = res.scenarios.lantern_sweep;
+    lines.push(`\n  Scenario: lantern_sweep (${sw.preset}, ${sw.speedMetersPerFrame} m/f, steady-state ${sw.steadyStateRange})`);
+    lines.push('  Row                | MeanAbsErr | RmsErr   | FlkPerPx | Flk8x8   | FullLagF | ShadLag | 800p st | 800p mv | 1080p st');
+    const rf = sw.refHalfFloor.steadyState;
+    lines.push(`  ${'refHalfFloor'.padEnd(18)} | ${rf.meanAbsErr.toFixed(6)}   | ${rf.rmsErr.toFixed(6)} | ${rf.flickerPerPixel.toFixed(6)} | ${rf.flickerPooled8x8.toFixed(6)} | ${'-'.padStart(8)} | ${'-'.padStart(7)} | ${'-'.padStart(7)} | ${'-'.padStart(7)} | ${'-'.padStart(8)}`);
+    for (const [rk, rv] of Object.entries(sw.rows)) {
+      const st = rv.steadyState, tl = rv.trackingLag;
+      lines.push(`  ${rk.padEnd(18)} | ${st.meanAbsErr.toFixed(6)}   | ${st.rmsErr.toFixed(6)} | ${st.flickerPerPixel.toFixed(6)} | ${st.flickerPooled8x8.toFixed(6)} | ${String(tl.fullFrameLagFrames).padStart(8)} | ${String(tl.shadowedGiLagFrames ?? '-').padStart(7)} | ${res.timings['1280x800'][rk].totalMs.toFixed(3).padStart(7)} | ${res.timings['1280x800_moving'][rk].totalMs.toFixed(3).padStart(7)} | ${res.timings['1920x1080'][rk].totalMs.toFixed(3).padStart(8)}`);
     }
     return lines.join('\n');
   }
@@ -2079,9 +2656,10 @@ async function start() {
   const cacheMB = (bitGrid.bytes / (1024 * 1024)).toFixed(2);
   window.bitRadiance = {
     ready: true, buildMs, NK, bitSurfels: bitGrid.nSurfels, cacheMB: +cacheMB, nTris: soup.nT, proxyTris: proxySoup.nT,
-    runFullBench, runFlickerSuite, timeStack, computePixelPtGt,
+    runFullBench, runFlickerSuite, runSettleSuite, timeStack, computePixelPtGt,
     setView(v) { $('viewMode').value = v; giResetCount = 2; },
     setPreset(p) { applyPreset(p); },
+    setDirtyMode(m) { $('dirtyMode').value = normalizeDirtyMode(m); giResetCount = 2; },
   };
 
   let lastMs = performance.now(), fpsAcc = 0, fpsCnt = 0, fpsDisp = 0;
@@ -2191,6 +2769,21 @@ async function start() {
     if (frameIdx % 15 === 0) {
       setStatus(`Stack: ${vm} · ${fpsDisp} FPS (${w}×${h})\nBit-Cache: ${cacheMB} MB (vs Wall 4 11.98 MB) · ${bitGrid.nSurfels.toLocaleString()} surfels @ 8B+4B\nDynamic: ${dynCur.nBreaches} breaches · ${dynCur.nSlabs} slabs (${NUM_DYN_TRIS} tris) · Build: ${buildMs} ms`);
     }
+  }
+
+  if (qs.get('settle') === '1') {
+    $('benchOut').style.display = 'block';
+    $('benchOut').dataset.done = '0';
+    $('benchOut').textContent = 'Running ?settle=1 (Audit 69 Priority 1: wall_open + lantern_step + lantern_sweep, 5 rows @ 8 rays, alpha=0.14)…';
+    pausedLoop = true;
+    const ptPasses = qs.has('passes') ? Math.max(8, Math.round(+qs.get('passes'))) : 24;
+    const nFrames = qs.has('frames') ? Math.max(12, Math.round(+qs.get('frames'))) : 32;
+    const res = await runSettleSuite({ ptPasses, nFrames });
+    window.__SETTLE_RESULT__ = res;
+    $('benchOut').textContent = formatSettleTable(res) + '\n\n' + JSON.stringify(res, null, 2);
+    $('benchOut').dataset.done = '1';
+    console.log('BIT_RADIANCE_SETTLE:', JSON.stringify(res));
+    pausedLoop = false;
   }
 
   if (qs.get('flicker') === '1') {

@@ -738,11 +738,13 @@ Limits. The tree is traced in a shader; "triangle rays" here always means softwa
 geometry is four analytic holes and twelve slabs; the static elements are built once from the mesh, so
 arbitrary change is not shown. One scene. The triangle rows are our own.
 
-**Flicker while geometry moves (added 2026-12-27).** With twelve moving slabs the grid as shipped flickers 9.4
-times more than the full triangle tree (13.5 times on 8 by 8 block averages; `?flicker=1`). Most of it comes from a rule that
-discards the history of points near a changed brick, so that they show one frame of 8 rays. With history always
-blended, as in the triangle rows, the figure is 1.4 times (1.7) and the error falls from 0.032 to 0.027, level with
-the full tree. That variant is not in the page yet and has not been tested when a wall opens suddenly.
+**Flicker while geometry moves (added 2026-12-27).** With twelve moving slabs the grid first flickered 9.4
+times more than the full triangle tree (`?flicker=1`), because a rule discarded the history of points near a changed
+brick, so that they showed one frame of 8 rays. The page now always blends, as the triangle rows do: flicker is 1.4 times
+that of the tree at 32 rays (0.0028 against 0.0020) and level with it at 8 rays (0.0029), and the error falls from 0.032 to
+0.027, level with the full tree. The price is slower settling (`?settle=1`): 13 frames to 90% when a wall opens against 5 for
+triangle rays, and 16 against 16 after a lantern jump. With a lantern moving at the page's own speed the error is 0.0186
+against 0.0174 for the full tree.
 
 ### 3.2 The grid against ray-tracing hardware, in native code (added 2026-12-27)
 
@@ -856,11 +858,20 @@ caustics. A demonstration only.
 13,863 translucent packets at 1.90 / 2.75 ms. A triangle renderer for the same simulation (`?triParity=1`) uses rasterised first visibility,
 marching cubes, GPU-sorted blending, a probe grid, screen-space reflections and refraction and a rasterised
 caustic map. Against a path-traced reference over five views it takes 0.92 / 1.38 ms at RGB RMSE 0.104, ours has
-0.101, and the reference's own noise is 0.037. Triangles therefore draw this scene in about half the time at
-nearly the same error; ours changes less from frame to frame (0.0067 against 0.0086 on 8 by 8 blocks) and uses 82
+0.101, and the reference's own noise is 0.037. In a later run, at another moment of the simulation, the errors were 0.103 and
+0.106, so neither side is ahead on error. Triangles therefore draw this scene in about half the time at
+the same error; ours changes less from frame to frame (0.0067 against 0.0086 on 8 by 8 blocks) and uses 82
 against 95 MB. The reference uses our shape definitions, which favours our side. The page also scores single effects;
 its isolated reflection score is not used here, because both renderers read light caches that the reference
-does not have in that mode.
+does not have in that mode; this has since been repaired (ours 0.065, triangles 0.078).
+
+*Which of our parts help a triangle renderer.* `?swapStudy=1` replaces the triangle renderer's parts by ours one at a time. Our bounced light
+(+0.20 to 0.26 ms, higher error) and translucent packets (+0.26 to 0.39 ms, no gain) do not earn their time. Screen-space reflections backed by
+our cones where the screen has no answer lower the error by 3% to 7% for 0.07 to 0.13 ms under every reference tried. Adding our water and
+caustics as well gives 0.088 against 0.099 at 1.12 against 1.05 ms, and keeps its lead on five views it was not chosen on (0.083 against 0.094). But
+the reference reads the water through our own interpolation and computes caustics with our own simplified equations. When it reads the
+water as the mesh does, our water is worse than marching cubes (0.098 against 0.097); when its caustics come from the actual water surface, our
+caustics are no better either (0.095 against 0.094). Those references lean towards the mesh, so the gains of our water and caustics are not shown either way.
 
 *Noise between frames.* The page as measured above changed strongly from frame to frame. Four causes were found by switching parts off: the
 water simulation never came to rest (its pressure forces did not balance, and neighbours in crowded cells were dropped in random order);
@@ -1237,12 +1248,13 @@ eight-parameter convex shape that changes every frame, overview camera):
 
 | | Total, ms | Depth RMS | Normal error | RGB RMSE |
 |---|---:|---:|---:|---:|
-| Support maps | 6.29 / 6.95 | 0.57 mm | 0.25 deg | 0.020 |
-| Triangles, 80 to 1,280 a body by size | 4.78 / 4.78 | 30.1 mm | 7.7 deg | 0.042 |
-| Triangles, 320 a body | 5.37 / 5.37 | 10.8 mm | 3.1 deg | 0.028 |
-| Triangles, 1,280 a body | 11.73 / 11.73 | 4.3 mm | 0.94 deg | 0.023 |
+| Support maps | 3.60 / 4.19 | 0.57 mm | 0.25 deg | 0.020 |
+| Triangles, 80 to 1,280 a body by size | 2.10 / 2.03 | 30.1 mm | 7.7 deg | 0.042 |
+| Triangles, 320 a body | 2.69 / 2.69 | 10.8 mm | 3.1 deg | 0.028 |
+| Triangles, 1,280 a body | 9.04 / 9.04 | 4.3 mm | 0.94 deg | 0.023 |
 
-Support maps cost 1.2 to 1.45 times the two cheaper triangle rows, with 19 to 53 times lower depth error; the
+Physics is 0.66 ms of every row; it was 3.5 ms before the overlap solver of `native/dxr_support/` was ported to this page
+(all 157,090 penetrating contacts of the old route found). Support maps cost 1.3 to 2.1 times the two cheaper triangle rows, with 19 to 53 times lower depth error; the
 triangle side needs between 320 and 1,280 triangles a body to match the picture. Shape data is 4.2 MB against
 an 86 MB vertex arena as built.
 

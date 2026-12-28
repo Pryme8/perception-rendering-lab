@@ -291,8 +291,8 @@ struct PhysU {
   mu: f32,
   stirStrength: f32,
   morphRate: f32,
-  pad0: f32,
-  pad1: f32,
+  cacheMask: u32,
+  narrowFlags: u32, // 0u = pure GJK+EPA on pairs[], 1u = Newton fallback on slowPairs[] + cachePut
 };
 
 // Physics-only kinematics + static morph identity (shared identically by Support Maps and all Triangle baselines)
@@ -329,6 +329,62 @@ struct EpaJob {
 const MARGIN = 0.012;
 const SLOP = 0.004;
 const FP_SCALE = 32768.0;
+const NEWTON_TAU = 0.05;
+const NEWTON_EPS = 0.01;
+const NEWTON_MAXIT = 16;
+
+fn hashU32(xIn: u32) -> u32 {
+  var x = xIn;
+  x ^= x >> 16u;
+  x *= 0x7feb352du;
+  x ^= x >> 15u;
+  x *= 0x846ca68bu;
+  x ^= x >> 16u;
+  return x;
+}
+
+// Deterministic, collision-checked 32-bit pair cache key:
+// slot = h & cacheMask; tag12 in 1u..4095u (0u always means empty slot).
+fn pairKey(a: u32, b: u32, mask: u32) -> vec2u {
+  let h = hashU32((a * 0x9E3779B1u) ^ hashU32(b + 0x51ED270Bu));
+  let h2 = hashU32(h ^ (b * 0x85EBCA6Bu));
+  let tag12 = (h2 % 4095u) + 1u;
+  return vec2u(h & mask, tag12);
+}
+
+fn octPack20(vIn: vec3f) -> u32 {
+  let l1 = abs(vIn.x) + abs(vIn.y) + abs(vIn.z);
+  let v = vIn / max(l1, 1e-20);
+  var o = v.xy;
+  if (v.z < 0.0) {
+    o = vec2f(
+      (1.0 - abs(v.y)) * select(-1.0, 1.0, (v.x >= 0.0)),
+      (1.0 - abs(v.x)) * select(-1.0, 1.0, (v.y >= 0.0))
+    );
+  }
+  let u = vec2u(clamp(round((o * 0.5 + 0.5) * 1023.0), vec2f(0.0), vec2f(1023.0)));
+  return u.x | (u.y << 10u);
+}
+
+fn octUnpack20(u: u32) -> vec3f {
+  let o = vec2f(f32(u & 1023u), f32((u >> 10u) & 1023u)) * (2.0 / 1023.0) - 1.0;
+  var v = vec3f(o.x, o.y, 1.0 - abs(o.x) - abs(o.y));
+  if (v.z < 0.0) {
+    let ox = v.x;
+    let oy = v.y;
+    v.x = (1.0 - abs(oy)) * select(-1.0, 1.0, (ox >= 0.0));
+    v.y = (1.0 - abs(ox)) * select(-1.0, 1.0, (oy >= 0.0));
+  }
+  return normalize(v);
+}
+
+// Column-major local-to-world rotation matrix: Ra * vLocal = vWorld, transpose(Ra) * vWorld = vLocal
+fn qMat(q: vec4f) -> mat3x3<f32> {
+  let a = qRot(q, vec3f(1.0, 0.0, 0.0));
+  let b = qRot(q, vec3f(0.0, 1.0, 0.0));
+  let c = cross(a, b);
+  return mat3x3<f32>(a, b, c);
+}
 
 fn closestTri(a: vec3f, b: vec3f, c: vec3f) -> vec3f {
   let ab = b - a;
@@ -722,9 +778,153 @@ fn csPrepInd() {
   let p = min(cnts[0], cfg.maxPairs);
   let e = min(cnts[1], cfg.maxPairs);
   let c = min(cnts[2], cfg.maxContacts);
+  let s = min(cnts[5], cfg.maxPairs);
   ind[0] = (p + 63u) / 64u; ind[1] = 1u; ind[2] = 1u;
   ind[3] = (e + 63u) / 64u; ind[4] = 1u; ind[5] = 1u;
   ind[6] = (c + 63u) / 64u; ind[7] = 1u; ind[8] = 1u;
+  ind[9] = (s + 63u) / 64u; ind[10] = 1u; ind[11] = 1u;
+}
+`;
+
+// Cached-direction spherical Newton narrow phase (7 storage buffers <= 8 WebGPU core limit).
+// Minimizes h_{A-B}(n) on S^2 starting from last step's cached world direction (32-bit atomicMax tag12+oct20).
+// Unsettled pairs append to slowPairs[] for exact GJK + EPA fallback.
+export const SHADER_PHYS_NARROW = MORPH_CORE_WGSL + PHYS_STRUCTS_WGSL + /* wgsl */`
+@group(0) @binding(0) var<uniform> pu: PhysU;
+@group(0) @binding(1) var<storage, read> bodyRender: array<BodyRender>;
+@group(0) @binding(2) var<storage, read> pairs: array<vec2u>;
+@group(0) @binding(3) var<storage, read_write> contacts: array<Contact>;
+@group(0) @binding(4) var<storage, read_write> cnts: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read> cacheOld: array<u32>;
+@group(0) @binding(6) var<storage, read_write> cacheNew: array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read_write> slowPairs: array<vec2u>;
+
+var<private> nMpA: MorphParams;
+var<private> nMpB: MorphParams;
+var<private> nR: mat3x3<f32>;
+var<private> nRt: mat3x3<f32>;
+var<private> nC: vec3f;
+
+fn cachePut(a: u32, b: u32, d: vec3f) {
+  let k = pairKey(a, b, pu.cacheMask);
+  let word = (k.y << 20u) | octPack20(d);
+  atomicMax(&cacheNew[k.x], word);
+}
+
+fn cacheGet(a: u32, b: u32) -> vec4f {
+  let k = pairKey(a, b, pu.cacheMask);
+  let v = cacheOld[k.x];
+  if ((v >> 20u) == k.y) {
+    return vec4f(octUnpack20(v), 1.0);
+  }
+  return vec4f(0.0);
+}
+
+fn ev2(d: vec3f) -> SimplexV {
+  let a = supLocal(nMpA, d);
+  let p = a - (nR * supLocal(nMpB, nRt * (-d))) - nC;
+  return SimplexV(p, a);
+}
+
+@compute @workgroup_size(64)
+fn csPhysNarrow(@builtin(global_invocation_id) id: vec3u) {
+  let pid = id.x;
+  if (pid >= atomicLoad(&cnts[0]) || pid >= u32(pu.maxPairs)) { return; }
+  let pr = pairs[pid];
+  let ia = pr.x;
+  let ib = pr.y;
+  let bA = bodyRender[ia];
+  let bB = bodyRender[ib];
+  nMpA = unpackMorph(bA);
+  nMpB = unpackMorph(bB);
+
+  let Ra = qMat(bA.quat);
+  let RaT = transpose(Ra);
+  let Rb = qMat(bB.quat);
+  nR = RaT * Rb;
+  nRt = transpose(nR);
+  nC = RaT * (bB.pos_r.xyz - bA.pos_r.xyz);
+
+  let hit = cacheGet(ia, ib);
+  var nDir: vec3f;
+  if (hit.w > 0.5) {
+    nDir = normalize(RaT * hit.xyz);
+  } else {
+    let nc2 = dot(nC, nC);
+    nDir = select(vec3f(1.0, 0.0, 0.0), nC * inverseSqrt(nc2), (nc2 > 1e-12));
+  }
+
+  var nPrev = nDir;
+  var stepV = vec3f(0.0);
+  var fPrev = 1e9;
+  let E = NEWTON_EPS;
+  let invE = 1.0 / E;
+
+  for (var it = 0; it < NEWTON_MAXIT; it++) {
+    var s = ev2(nDir);
+    var f = dot(s.p, nDir);
+    if (f < -MARGIN) {
+      cachePut(ia, ib, Ra * nDir);
+      return;
+    }
+    if (f > fPrev + 1e-5) {
+      stepV *= 0.35;
+      nDir = normalize(nPrev + stepV);
+      continue;
+    }
+
+    let refAx = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), (abs(nDir.x) > 0.7));
+    let e1 = normalize(cross(nDir, refAx));
+    let e2 = cross(nDir, e1);
+
+    var s1 = ev2(nDir + e1 * E);
+    var s2 = ev2(nDir + e2 * E);
+    s1.p = (s1.p - s.p) * invE;
+    s1.a = (s1.a - s.a) * invE;
+    s2.p = (s2.p - s.p) * invE;
+    s2.a = (s2.a - s.a) * invE;
+
+    let g = vec2f(dot(s.p, e1), dot(s.p, e2));
+    var ha = dot(s1.p, e1) - f;
+    var hc = dot(s2.p, e2) - f;
+    let hb = 0.5 * (dot(s1.p, e2) + dot(s2.p, e1));
+    let mu = 0.5 * (ha + hc) - sqrt(0.25 * (ha - hc) * (ha - hc) + hb * hb);
+    let ok = mu > 0.02;
+    if (!ok) {
+      ha += 0.1 - mu;
+      hc += 0.1 - mu;
+    }
+    let det = max(ha * hc - hb * hb, 1e-12);
+    var x = -vec2f(hc * g.x - hb * g.y, ha * g.y - hb * g.x) / det;
+    let xl = length(x);
+
+    if (ok && xl < NEWTON_TAU) {
+      nDir = normalize(nDir + e1 * x.x + e2 * x.y);
+      s.p += s1.p * x.x + s2.p * x.y;
+      s.a += s1.a * x.x + s2.a * x.y;
+      f = dot(s.p, nDir);
+      let w = Ra * nDir;
+      cachePut(ia, ib, w);
+      if (f > -MARGIN) {
+        let slot = atomicAdd(&cnts[2], 1u);
+        if (slot < u32(pu.maxContacts)) {
+          contacts[slot] = Contact(i32(ia), i32(ib), f, 0.0, vec4f(w, 0.0), vec4f(bA.pos_r.xyz + Ra * (s.a - 0.5 * s.p), 0.0));
+        }
+      }
+      return;
+    }
+
+    if (xl > 0.6) { x *= 0.6 / xl; }
+    nPrev = nDir;
+    fPrev = f;
+    stepV = e1 * x.x + e2 * x.y;
+    nDir = normalize(nDir + stepV);
+  }
+
+  let k = atomicAdd(&cnts[5], 1u);
+  if (k < u32(pu.maxPairs)) {
+    slowPairs[k] = pr;
+  }
 }
 `;
 
@@ -735,10 +935,17 @@ export const SHADER_PHYS_GJK = MORPH_CORE_WGSL + PHYS_STRUCTS_WGSL + /* wgsl */`
 @group(0) @binding(3) var<storage, read_write> jobs: array<EpaJob>;
 @group(0) @binding(4) var<storage, read_write> contacts: array<Contact>;
 @group(0) @binding(5) var<storage, read_write> cnts: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> cacheNew: array<atomic<u32>>;
 
 var<private> gs: array<SimplexV, 4>;
 var<private> gl: vec4f;
 var<private> gn: i32;
+
+fn cachePut(a: u32, b: u32, d: vec3f) {
+  let k = pairKey(a, b, pu.cacheMask);
+  let word = (k.y << 20u) | octPack20(d);
+  atomicMax(&cacheNew[k.x], word);
+}
 
 fn mkPair(bA: BodyRender, bB: BodyRender, origin: vec3f, d: vec3f) -> SimplexV {
   let a = wsupBody(bA, origin, d);
@@ -808,7 +1015,9 @@ fn enqueueEpa(ia: u32, ib: u32) {
 @compute @workgroup_size(64)
 fn csPhysGjk(@builtin(global_invocation_id) id: vec3u) {
   let pid = id.x;
-  if (pid >= atomicLoad(&cnts[0]) || pid >= u32(pu.maxPairs)) { return; }
+  let useSlow = (pu.narrowFlags & 1u) != 0u;
+  let nIn = select(atomicLoad(&cnts[0]), atomicLoad(&cnts[5]), useSlow);
+  if (pid >= nIn || pid >= u32(pu.maxPairs)) { return; }
   let pr = pairs[pid];
   let ia = pr.x;
   let ib = pr.y;
@@ -845,10 +1054,12 @@ fn csPhysGjk(@builtin(global_invocation_id) id: vec3u) {
     if (sep < MARGIN) {
       let pa = combA() + origin;
       let pb = pa - v;
+      let wn = -v / sep;
       let slot = atomicAdd(&cnts[2], 1u);
       if (slot < u32(pu.maxContacts)) {
-        contacts[slot] = Contact(i32(ia), i32(ib), -sep, 0.0, vec4f(-v / sep, 0.0), vec4f(0.5 * (pa + pb), 0.0));
+        contacts[slot] = Contact(i32(ia), i32(ib), -sep, 0.0, vec4f(wn, 0.0), vec4f(0.5 * (pa + pb), 0.0));
       }
+      if (useSlow) { cachePut(ia, ib, wn); }
     }
     return;
   }
@@ -862,11 +1073,18 @@ export const SHADER_PHYS_EPA = MORPH_CORE_WGSL + PHYS_STRUCTS_WGSL + /* wgsl */`
 @group(0) @binding(2) var<storage, read> jobs: array<EpaJob>;
 @group(0) @binding(3) var<storage, read_write> contacts: array<Contact>;
 @group(0) @binding(4) var<storage, read_write> cnts: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read_write> cacheNew: array<atomic<u32>>;
 
 struct EpaFace { ijk: u32, d: f32, n: vec3f };
 var<private> ev: array<SimplexV, 24>;
 var<private> ef: array<EpaFace, 44>;
 var<private> ee: array<u32, 36>;
+
+fn cachePut(a: u32, b: u32, d: vec3f) {
+  let k = pairKey(a, b, pu.cacheMask);
+  let word = (k.y << 20u) | octPack20(d);
+  atomicMax(&cacheNew[k.x], word);
+}
 
 fn mkPair(bA: BodyRender, bB: BodyRender, origin: vec3f, d: vec3f) -> SimplexV {
   let a = wsupBody(bA, origin, d);
@@ -967,6 +1185,7 @@ fn csPhysEpa(@builtin(global_invocation_id) id: vec3u) {
   if (slot < u32(pu.maxContacts)) {
     contacts[slot] = Contact(i32(job.ia), i32(job.ib), max(best.d, 0.0), 0.0, vec4f(best.n, 0.0), vec4f(0.5 * (pa + pb), 0.0));
   }
+  if ((pu.narrowFlags & 1u) != 0u) { cachePut(job.ia, job.ib, best.n); }
 }
 `;
 

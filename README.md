@@ -362,8 +362,8 @@ One run each on one machine unless the notes say otherwise; details and settings
   sort time not included) are more accurate on every measure and about three times cheaper to draw.
 - **Unique morphing bodies** ([`wild/unique-morph.html`](wild/unique-morph.html), second agent, audited): 65,536
   colliding bodies, each with its own convex shape changing every frame, no spheres and no shared mesh. Support
-  maps cost 6.3 / 6.9 ms a frame, 3.3 ms of it physics; unique triangle meshes re-made every frame cost 4.8 ms
-  at 80 triangles for most bodies, 5.4 ms at 320 each and 11.7 ms at 1,280 each, with depth error 53, 19 and 8
+  maps cost 3.6 / 4.2 ms a frame, 0.66 ms of it physics; unique triangle meshes re-made every frame cost 2.1 ms
+  at 80 triangles for most bodies, 2.7 ms at 320 each and 9.0 ms at 1,280 each, with depth error 53, 19 and 8
   times higher. Shape memory is 4 MB against an 86 MB vertex arena. Below about 16,000 bodies the triangles are
   faster at every tier. The reference is the shapes' own mathematical definition.
 - **Unique morphing bodies in ray-tracing hardware** ([`native/dxr_support/`](native/dxr_support/)): the hardware
@@ -388,8 +388,8 @@ One run each on one machine unless the notes say otherwise; details and settings
     surface elements, with holes and moving slabs updated each frame. At equal ray counts the frame costs 1.25
     to 1.6 times less than with triangle-tree light (0.79 / 0.98 ms against 0.98 to 1.38 in the courtyard), at an error between
     the proxy tree and the full tree. The static grid is still built once from the mesh. While the slabs move it
-    flickers 9 times more than the triangle tree, because points near a change discard their history; without
-    that rule 1.4 times (tested, not yet in the page).
+    flickers as little as triangle rays at the same ray count (8 a point) and 1.4 times more than 32 triangle
+    rays; when a wall opens it takes 13 frames to settle against 5 for triangle rays.
   - [`wild/cone-gloss-v2.html`](wild/cone-gloss-v2.html): cone lighting, second version (support maps near, a
     voxel radiance pyramid far). About 1.9 times cheaper than one ray a pixel with a spatial denoiser at similar
     error on still frames (1.84 against 3.60 ms at 4,096 bodies). While bodies move, cones flicker 1.3 to 1.5
@@ -456,8 +456,10 @@ One run each on one machine unless the notes say otherwise; details and settings
   audited): jointed figures, fluid, caustics, bounced light, reflections and translucent packets together at
   1.9 / 2.8 ms, picture error 0.101 against a path-traced reference. A triangle renderer doing the same jobs
   (`?triParity=1`: screen-space reflections and refraction, a caustic map, marching cubes, sorted blending, a probe
-  grid) takes 0.9 / 1.4 ms at error 0.104. So triangles draw it in about half the time; ours flickers about a fifth
-  less. The page now also smooths over time (calmer water, longer light and caustic memory, temporal anti-aliasing): frame-to-frame
+  grid) takes 0.9 / 1.4 ms at error 0.104. So triangles draw it in about half the time at level error; ours flickers
+  about a fifth less. Swapping our parts into the triangle renderer one at a time (`?swapStudy=1`), one clearly pays:
+  screen-space reflections backed by our cones, 3% to 7% less error for 0.1 ms. Our bounced light and translucent
+  packets do not, and the gains from our water and caustics depend on a reference built from our own formulas. The page now also smooths over time (calmer water, longer light and caustic memory, temporal anti-aliasing): frame-to-frame
   jitter falls 2 to 2.4 times for 0.26 ms more, and it now follows the water and the glass, which
   removes 70% to 80% of the lag it first added; some noise and lag remain. `?smooth=0` shows the page as compared above.
 - **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and

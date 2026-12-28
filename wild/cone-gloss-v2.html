@@ -1349,13 +1349,13 @@ async function start() {
     }
   }
 
-  function encodeTaaBlend(enc, ping, w, h, prevCam, alpha = 0.14, resetFlag = false, q0 = -1, q1 = -1) {
+  function encodeTaaBlend(enc, ping, w, h, prevCam, alpha = 0.14, resetFlag = false, q0 = -1, q1 = -1, clampGamma = 0) {
     const outIdx = 1 - ping;
     device.queue.writeBuffer(taaUbo, 0, new Float32Array([
       ...prevCam.pos, 0,
       ...prevCam.right, prevCam.tan * prevCam.aspect,
       ...prevCam.up, prevCam.tan,
-      ...mul(prevCam.back, -1), 0,
+      ...mul(prevCam.back, -1), clampGamma,
       w, h, alpha, resetFlag ? 1 : 0,
     ]));
     const rp = enc.beginRenderPass({
@@ -2190,6 +2190,7 @@ async function start() {
     const warmSkip = opts.warmSkip ?? 8;
     const gtSpp = opts.gtSpp ?? 512;
     const taaAlpha = opts.taaAlpha ?? 0.14;
+    const taaClampGamma = Number.isFinite(opts.taaClampGamma) ? Math.max(0.1, Math.min(4.0, opts.taaClampGamma)) : 1.0;
     const renderW = opts.renderW ?? 1280, renderH = opts.renderH ?? 800;
     const denseW = opts.denseW ?? 320, denseH = opts.denseH ?? 200;
     const useCrop = (renderW !== denseW || renderH !== denseH);
@@ -2199,7 +2200,7 @@ async function start() {
       w: denseW,
       h: denseH,
     } : null;
-    const rows = ['cones_v2', 'mc1_denoise', 'mc1_taa', 'mc1_taa_denoise', 'mc16'];
+    const rows = ['cones_v2', 'mc1_denoise', 'mc1_taa', 'mc1_taa_clamp', 'mc1_taa_denoise', 'mc1_taa_clamp_denoise', 'mc16'];
     const baseYaw = 0.08, basePitch = 0.34, baseZoom = 0.76;
     const stepRad = 0.2 * Math.PI / 180;
 
@@ -2211,6 +2212,7 @@ async function start() {
       steadyStateRange: `${warmSkip}..${nFrames - 1}`,
       gtSamplesPerFrame: gtSpp,
       taaAlpha,
+      taaClampGamma,
       cameraTurnDegPerFrame: 0.2,
       devLimits,
       cases: [],
@@ -2258,13 +2260,15 @@ async function start() {
             const enc = device.createCommandEncoder();
             if (r === 'cones_v2') encodeConeV2(enc, reflAView, aoAView);
             else if (r === 'mc1_denoise') { prepareMcBatches(1, 3, wf); encodeMC(enc, 1, reflBView, aoBView); encodeAtrous3(enc); }
-            else if (r === 'mc1_taa') {
+            else if (r === 'mc1_taa' || r === 'mc1_taa_clamp') {
+              const g = r === 'mc1_taa_clamp' ? taaClampGamma : 0;
               prepareMcBatches(1, 2, wf); encodeMC(enc, 1, reflBView, aoBView);
-              ping = encodeTaaBlend(enc, ping, w, h, prevCam, taaAlpha, wf === 0);
+              ping = encodeTaaBlend(enc, ping, w, h, prevCam, taaAlpha, wf === 0, -1, -1, g);
               encodeCopyPrevHistory(enc, w, h);
-            } else if (r === 'mc1_taa_denoise') {
+            } else if (r === 'mc1_taa_denoise' || r === 'mc1_taa_clamp_denoise') {
+              const g = r === 'mc1_taa_clamp_denoise' ? taaClampGamma : 0;
               prepareMcBatches(1, 3, wf); encodeMC(enc, 1, reflBView, aoBView);
-              const outI = encodeTaaBlend(enc, ping, w, h, prevCam, taaAlpha, wf === 0);
+              const outI = encodeTaaBlend(enc, ping, w, h, prevCam, taaAlpha, wf === 0, -1, -1, g);
               encodeAtrous3FromTaa(enc, outI);
               ping = outI;
               encodeCopyPrevHistory(enc, w, h);
@@ -2284,16 +2288,18 @@ async function start() {
               encodeMC(enc, 1, reflBView, aoBView, 0, 1, 2, 3);
               encodeAtrous3(enc, 4, 5);
               qCnt = 6;
-            } else if (r === 'mc1_taa') {
+            } else if (r === 'mc1_taa' || r === 'mc1_taa_clamp') {
+              const g = r === 'mc1_taa_clamp' ? taaClampGamma : 0;
               prepareMcBatches(1, 2, f);
               encodeMC(enc, 1, reflBView, aoBView, 0, 1, 2, 3);
-              ping = encodeTaaBlend(enc, ping, w, h, prevCam, taaAlpha, false, 4, 5);
+              ping = encodeTaaBlend(enc, ping, w, h, prevCam, taaAlpha, false, 4, 5, g);
               encodeCopyPrevHistory(enc, w, h, 6, 7);
               qCnt = 8;
-            } else if (r === 'mc1_taa_denoise') {
+            } else if (r === 'mc1_taa_denoise' || r === 'mc1_taa_clamp_denoise') {
+              const g = r === 'mc1_taa_clamp_denoise' ? taaClampGamma : 0;
               prepareMcBatches(1, 3, f);
               encodeMC(enc, 1, reflBView, aoBView, 0, 1, 2, 3);
-              const outI = encodeTaaBlend(enc, ping, w, h, prevCam, taaAlpha, false, 4, 5);
+              const outI = encodeTaaBlend(enc, ping, w, h, prevCam, taaAlpha, false, 4, 5, g);
               encodeAtrous3FromTaa(enc, outI, 6, 7);
               ping = outI;
               encodeCopyPrevHistory(enc, w, h, 8, 9);
@@ -2316,10 +2322,10 @@ async function start() {
               } else if (r === 'mc1_denoise') {
                 const rf = ms(0), a = ms(1), dn = ms(2);
                 smp[r].refl.push(rf); smp[r].ao.push(a); smp[r].den.push(dn); smp[r].total.push(rf + a + dn);
-              } else if (r === 'mc1_taa') {
+              } else if (r === 'mc1_taa' || r === 'mc1_taa_clamp') {
                 const rf = ms(0), a = ms(1), ta = ms(2), cp = ms(3);
                 smp[r].refl.push(rf); smp[r].ao.push(a); smp[r].taa.push(ta); smp[r].copy.push(cp); smp[r].total.push(rf + a + ta + cp);
-              } else if (r === 'mc1_taa_denoise') {
+              } else if (r === 'mc1_taa_denoise' || r === 'mc1_taa_clamp_denoise') {
                 const rf = ms(0), a = ms(1), ta = ms(2), dn = ms(3), cp = ms(4);
                 smp[r].refl.push(rf); smp[r].ao.push(a); smp[r].taa.push(ta); smp[r].den.push(dn); smp[r].copy.push(cp); smp[r].total.push(rf + a + ta + dn + cp);
               } else {
@@ -2462,15 +2468,17 @@ async function start() {
               encodeMC(enc, 1, reflBView, aoBView);
               encodeAtrous3(enc);
               bgS = bgStrideDen; packedAO = 1;
-            } else if (r === 'mc1_taa') {
+            } else if (r === 'mc1_taa' || r === 'mc1_taa_clamp') {
+              const g = r === 'mc1_taa_clamp' ? taaClampGamma : 0;
               prepareMcBatches(1, 2, t);
               encodeMC(enc, 1, reflBView, aoBView);
-              nextPing = encodeTaaBlend(enc, ping, renderW, renderH, prevCam || curCam, taaAlpha, t === 0);
+              nextPing = encodeTaaBlend(enc, ping, renderW, renderH, prevCam || curCam, taaAlpha, t === 0, -1, -1, g);
               bgS = bgStrideTaa[nextPing]; packedAO = 0;
-            } else if (r === 'mc1_taa_denoise') {
+            } else if (r === 'mc1_taa_denoise' || r === 'mc1_taa_clamp_denoise') {
+              const g = r === 'mc1_taa_clamp_denoise' ? taaClampGamma : 0;
               prepareMcBatches(1, 3, t);
               encodeMC(enc, 1, reflBView, aoBView);
-              nextPing = encodeTaaBlend(enc, ping, renderW, renderH, prevCam || curCam, taaAlpha, t === 0);
+              nextPing = encodeTaaBlend(enc, ping, renderW, renderH, prevCam || curCam, taaAlpha, t === 0, -1, -1, g);
               encodeAtrous3FromTaa(enc, nextPing);
               bgS = bgStrideDen; packedAO = 1;
             } else {
@@ -2478,7 +2486,8 @@ async function start() {
               encodeMC(enc, 1, reflAView, aoAView);
               bgS = bgStrideA; packedAO = 0;
             }
-            if (r === 'mc1_taa' || r === 'mc1_taa_denoise') {
+            const isTaaRow = (r === 'mc1_taa' || r === 'mc1_taa_clamp' || r === 'mc1_taa_denoise' || r === 'mc1_taa_clamp_denoise');
+            if (isTaaRow) {
               encodeCopyPrevHistory(enc, renderW, renderH);
               ping = nextPing;
             }
@@ -2489,7 +2498,7 @@ async function start() {
             framesM.push(vals);
 
             // Sample reprojection acceptance percentage on mid-sequence steady frame
-            if ((r === 'mc1_taa' || r === 'mc1_taa_denoise') && t === Math.min(T - 1, Math.max(wSkip + 4, 2))) {
+            if (isTaaRow && t === Math.min(T - 1, Math.max(wSkip + 4, 2))) {
               const accRead = await readDenseOutput(bgStrideTaa[ping], 1);
               let lit = 0, acc = 0;
               for (let i = 0; i < denseW * denseH; i++) {
@@ -2521,23 +2530,29 @@ async function start() {
       const cameraTurning = await runMotion('camera_turning', nFrames, () => 0, t => baseYaw + t * stepRad, false);
       const frozenSanity = await runMotion('frozen_sanity', 16, () => 0, () => baseYaw, true);
 
-      // Headline verdicts comparing cones_v2 vs mc1_taa_denoise (bodies_moving steady-state)
+      // Headline verdicts comparing cones_v2 vs mc1_taa_denoise and mc1_taa_clamp_denoise (bodies_moving steady-state)
       const cM = bodiesMoving.rows.cones_v2.steadyState;
       const tM = bodiesMoving.rows.mc1_taa_denoise.steadyState;
+      const tcM = bodiesMoving.rows.mc1_taa_clamp_denoise.steadyState;
       const cCost = gpuTime800p.cones_v2.totalMs;
       const tCost = gpuTime800p.mc1_taa_denoise.totalMs;
-      const costRatio = +(cCost / Math.max(tCost, 1e-4)).toFixed(2);
-      const mkVerdict = (metricName, cVal, tVal) => {
+      const tcCost = gpuTime800p.mc1_taa_clamp_denoise.totalMs;
+      const mkVerdict = (metricName, cVal, tVal, refLabel, refCost) => {
+        const cr = +(cCost / Math.max(refCost, 1e-4)).toFixed(2);
         if (cVal <= tVal) {
-          return `At ${n.toLocaleString()} bodies (${metricName}, bodies moving), cones flicker ${(tVal / Math.max(cVal, 1e-9)).toFixed(2)} times less than one ray blended over frames (+denoise), at ${costRatio} times the cost (${cCost} ms vs ${tCost} ms at 1280x800).`;
+          return `At ${n.toLocaleString()} bodies (${metricName}, bodies moving), cones flicker ${(tVal / Math.max(cVal, 1e-9)).toFixed(2)} times less than ${refLabel}, at ${cr} times the cost (${cCost} ms vs ${refCost} ms at 1280x800).`;
         }
-        return `At ${n.toLocaleString()} bodies (${metricName}, bodies moving), cones flicker ${(cVal / Math.max(tVal, 1e-9)).toFixed(2)} times more than one ray blended over frames (+denoise), at ${costRatio} times the cost (${cCost} ms vs ${tCost} ms at 1280x800).`;
+        return `At ${n.toLocaleString()} bodies (${metricName}, bodies moving), cones flicker ${(cVal / Math.max(tVal, 1e-9)).toFixed(2)} times more than ${refLabel}, at ${cr} times the cost (${cCost} ms vs ${refCost} ms at 1280x800).`;
       };
       const caseVerdicts = {
-        reflPerPixel: mkVerdict('reflection per-pixel', cM.refl.flickerPerPixel, tM.refl.flickerPerPixel),
-        reflPooled8x8: mkVerdict('reflection 8x8 pooled', cM.refl.flickerPooled8x8, tM.refl.flickerPooled8x8),
-        aoPerPixel: mkVerdict('AO per-pixel', cM.ao.flickerPerPixel, tM.ao.flickerPerPixel),
-        aoPooled8x8: mkVerdict('AO 8x8 pooled', cM.ao.flickerPooled8x8, tM.ao.flickerPooled8x8),
+        reflPerPixel: mkVerdict('reflection per-pixel', cM.refl.flickerPerPixel, tM.refl.flickerPerPixel, 'one ray blended over frames (+denoise)', tCost),
+        reflPooled8x8: mkVerdict('reflection 8x8 pooled', cM.refl.flickerPooled8x8, tM.refl.flickerPooled8x8, 'one ray blended over frames (+denoise)', tCost),
+        reflPerPixelClamped: mkVerdict('reflection per-pixel', cM.refl.flickerPerPixel, tcM.refl.flickerPerPixel, `one ray blended + 3x3 variance clamp (g=${taaClampGamma}, +denoise)`, tcCost),
+        reflPooled8x8Clamped: mkVerdict('reflection 8x8 pooled', cM.refl.flickerPooled8x8, tcM.refl.flickerPooled8x8, `one ray blended + 3x3 variance clamp (g=${taaClampGamma}, +denoise)`, tcCost),
+        aoPerPixel: mkVerdict('AO per-pixel', cM.ao.flickerPerPixel, tM.ao.flickerPerPixel, 'one ray blended over frames (+denoise)', tCost),
+        aoPooled8x8: mkVerdict('AO 8x8 pooled', cM.ao.flickerPooled8x8, tM.ao.flickerPooled8x8, 'one ray blended over frames (+denoise)', tCost),
+        aoPerPixelClamped: mkVerdict('AO per-pixel', cM.ao.flickerPerPixel, tcM.ao.flickerPerPixel, `one ray blended + 3x3 variance clamp (g=${taaClampGamma}, +denoise)`, tcCost),
+        aoPooled8x8Clamped: mkVerdict('AO 8x8 pooled', cM.ao.flickerPooled8x8, tcM.ao.flickerPooled8x8, `one ray blended + 3x3 variance clamp (g=${taaClampGamma}, +denoise)`, tcCost),
       };
       out.verdicts.push({ nBodies: n, ...caseVerdicts });
 
@@ -2555,18 +2570,22 @@ async function start() {
   }
 
   function formatFlickerTable(res) {
-    const lines = [res.suite, `Dense: ${res.denseResolution}, ${res.frames} frames (steady-state ${res.steadyStateRange}), GT=${res.gtSamplesPerFrame} spp, TAA alpha=${res.taaAlpha}`, ''];
+    const lines = [res.suite, `Dense: ${res.denseResolution}, ${res.frames} frames (steady-state ${res.steadyStateRange}), GT=${res.gtSamplesPerFrame} spp, TAA alpha=${res.taaAlpha}, clampGamma=${res.taaClampGamma}`, ''];
     for (const c of res.cases) {
       lines.push(`=== ${c.nBodies.toLocaleString()} BODIES (grid ${c.gridG}^3) ===`);
-      lines.push(`Verdict (refl px):   ${c.verdicts.reflPerPixel}`);
-      lines.push(`Verdict (refl 8x8):  ${c.verdicts.reflPooled8x8}`);
-      lines.push(`Verdict (AO px):     ${c.verdicts.aoPerPixel}`);
-      lines.push(`Verdict (AO 8x8):    ${c.verdicts.aoPooled8x8}`);
+      lines.push(`Verdict (refl px):         ${c.verdicts.reflPerPixel}`);
+      lines.push(`Verdict (refl 8x8):        ${c.verdicts.reflPooled8x8}`);
+      lines.push(`Verdict (refl px clamp):   ${c.verdicts.reflPerPixelClamped}`);
+      lines.push(`Verdict (refl 8x8 clamp):  ${c.verdicts.reflPooled8x8Clamped}`);
+      lines.push(`Verdict (AO px):           ${c.verdicts.aoPerPixel}`);
+      lines.push(`Verdict (AO 8x8):          ${c.verdicts.aoPooled8x8}`);
+      lines.push(`Verdict (AO px clamp):     ${c.verdicts.aoPerPixelClamped}`);
+      lines.push(`Verdict (AO 8x8 clamp):    ${c.verdicts.aoPooled8x8Clamped}`);
       for (const [mName, m] of Object.entries(c.motions)) {
         lines.push(`\n  Motion: ${mName} (steady-state ${m.steadyStateRange})`);
-        lines.push('  Row               | ReflErr | ReflFlkPx | ReflFlk8x8 | ReflChgR | AOErr   | AOFlkPx  | AOFlk8x8 | AOChgR  | 800p ms | 1080p ms');
+        lines.push('  Row                    | ReflErr | ReflFlkPx | ReflFlk8x8 | ReflChgR | AOErr   | AOFlkPx  | AOFlk8x8 | AOChgR  | 800p ms | 1080p ms');
         const fmt = (name, st, t800, t1080) =>
-          `  ${name.padEnd(17)} | ${st.refl.meanAbsErr.toFixed(5)} | ${st.refl.flickerPerPixel.toFixed(6)}  | ${st.refl.flickerPooled8x8.toFixed(6)}   | ${String(st.refl.changeRatio ?? '-').padStart(8)} | ${st.ao.meanAbsErr.toFixed(5)} | ${st.ao.flickerPerPixel.toFixed(6)} | ${st.ao.flickerPooled8x8.toFixed(6)} | ${String(st.ao.changeRatio ?? '-').padStart(7)} | ${t800.padStart(7)} | ${t1080.padStart(8)}`;
+          `  ${name.padEnd(22)} | ${st.refl.meanAbsErr.toFixed(5)} | ${st.refl.flickerPerPixel.toFixed(6)}  | ${st.refl.flickerPooled8x8.toFixed(6)}   | ${String(st.refl.changeRatio ?? '-').padStart(8)} | ${st.ao.meanAbsErr.toFixed(5)} | ${st.ao.flickerPerPixel.toFixed(6)} | ${st.ao.flickerPooled8x8.toFixed(6)} | ${String(st.ao.changeRatio ?? '-').padStart(7)} | ${t800.padStart(7)} | ${t1080.padStart(8)}`;
         lines.push(fmt('refHalfFloor', m.refHalfFloor.steadyState, '-', '-'));
         for (const [rk, rv] of Object.entries(m.rows)) {
           lines.push(fmt(rk, rv.steadyState, c.timings['1280x800'][rk].totalMs.toFixed(3), c.timings['1920x1080'][rk].totalMs.toFixed(3)));
@@ -2614,7 +2633,7 @@ async function start() {
     const pre = document.createElement('pre');
     pre.id = 'benchOut';
     pre.style.cssText = 'position:fixed;right:12px;top:12px;max-width:74vw;max-height:92vh;overflow:auto;background:#111e;color:#9f9;padding:10px;font:11px/1.32 monospace;white-space:pre-wrap;z-index:99;border:1px solid #ffffff28;border-radius:6px';
-    pre.textContent = 'Running ?flicker=1 (32-frame moving-motion flicker suite: Cone V2 vs MC1+Denoise vs MC1+TAA vs MC1+TAA+Denoise vs MC16)…';
+    pre.textContent = 'Running ?flicker=1 (32-frame moving-motion flicker suite: Cone V2 vs MC1+Denoise vs MC1+TAA [unclamped & 3x3 clamp] vs MC1+TAA+Denoise [unclamped & 3x3 clamp] vs MC16)…';
     document.body.appendChild(pre);
     setTimeout(async () => {
       try {
@@ -2623,7 +2642,10 @@ async function start() {
         const gtSpp = q.has('spp') ? Math.max(128, Math.round(+q.get('spp'))) : 512;
         const nFrames = q.has('frames') ? Math.max(12, Math.round(+q.get('frames'))) : 32;
         const taaAlpha = q.has('alpha') ? Math.max(0.02, Math.min(1, +q.get('alpha'))) : 0.14;
-        const res = await window.coneGlossV2.runFlickerSuite({ counts: customCounts, gtSpp, nFrames, taaAlpha }, m => { pre.textContent = m; });
+        const gammaStr = q.get('gamma');
+        const gammaNum = (gammaStr !== null && gammaStr.trim() !== '') ? Number(gammaStr) : NaN;
+        const taaClampGamma = Number.isFinite(gammaNum) ? Math.max(0.1, Math.min(4.0, gammaNum)) : 1.0;
+        const res = await window.coneGlossV2.runFlickerSuite({ counts: customCounts, gtSpp, nFrames, taaAlpha, taaClampGamma }, m => { pre.textContent = m; });
         window.__FLICKER_RESULT__ = res;
         pre.textContent = formatFlickerTable(res) + '\n\n' + JSON.stringify(res, null, 2);
         pre.dataset.done = '1';
