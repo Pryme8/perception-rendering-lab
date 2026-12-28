@@ -488,6 +488,8 @@ One run each on one machine unless the notes say otherwise; details and settings
   packets do not, and the gains from our water and caustics depend on a reference built from our own formulas. The page now also smooths over time (calmer water, longer light and caustic memory, temporal anti-aliasing): frame-to-frame
   jitter falls 2 to 2.4 times for 0.26 ms more, and it now follows the water and the glass, which
   removes 70% to 80% of the lag it first added; some noise and lag remain. `?smooth=0` shows the page as compared above.
+  `?view=15` adds the kit's smoke to the triangle mix (1.9 / 2.5 ms with a fire plume, 3.1 / 4.9 ms with mist): a demonstration,
+  because the smoke does not yet shade the room and the fire does not yet light it.
 - **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and
   surface RMS error is 0.09% of model size, across five animation poses.
 - **Resonant surfaces, files:** the showcase scene is 41.7 KB as a compact `.rsi` file (14-bit positions,

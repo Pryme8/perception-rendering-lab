@@ -2640,3 +2640,36 @@ rises 18.6%. Still wrong: ceilings, inner corners and places far from an opening
 - Cause: the box cuts off part of a long plume (up to 18% of one plume's particles in the crossing case), and at each 32 cm jump a slab of smoke appears or disappears. With 24 cm cells, where the box is half as large again, the reversal is gone.
 - Fix tested in the copy, not yet in the page: the fade at the box's edge follows the unrounded position. Rounding is then 13% better, 2% worse and 7% better. Cost about 0.05 ms and up to 3% more error (crossing plumes 0.0333).
 - The gain over the fixed grid comes from cells three times finer placed only where there is smoke. Boxes that follow a plume are an established idea (from memory, not searched). Not compared: nested grids around the camera, sparse grids.
+
+## Audit of hand-off 83: kit smoke in the all-systems scene, 2026-12-28 (orchestrator)
+
+`resonant/living-world.html?view=15` (second agent): the best mix of triangles and our parts from hand-offs 74 and 78, with the drop-in kit's smoke and its shape pushing on top. `?hybridSmokeBench=1` re-run twice, the second time with the fix below; medians agree with the hand-off within 5%. Total ms, 1280 by 800 / 1080p (second run):
+
+| | Total | Smoke's share |
+|---|---:|---:|
+| Mix, no smoke | 1.19 / 1.64 | |
+| With fire and smoke plume | 1.92 / 2.51 | 0.7 / 0.9 |
+| With mist through the room | 3.13 / 4.93 | 1.9 / 3.3 |
+| Our own all-parts version, no smoke | 1.91 / 2.71 | |
+
+Loading the page without the smoke costs nothing extra (default benchmark level with the version before it, within its wide spread). The scene's shadow map is read with the right projection.
+
+**What the hand-off does not say: the smoke and the room do not light each other.** Checked in a temporary copy on the overview, one moment.
+
+- The fire lights no surface and is missing from the wet floor's reflections.
+- The smoke casts no shadow. The plume would block 72% of the direct sunlight that reaches the visible surfaces, the mist 12%.
+- The smoke's sun is set by hand, 2.5 (plume) to 4.6 (mist) times as bright as the sun on the walls, and it takes sky light as if there were no roof. In the mist about 70% of its light is that sun and a quarter that sky.
+- Opening the walls changes the mist's own picture by 0.0001 to 0.0015 RMS: not visible. "Live breach shafts" should not be claimed; the shafts seen come from the roof opening.
+- There is no reference picture with smoke for this scene, so nothing is known about its accuracy.
+- At more than 120 frames a second the pushing runs too fast (its step is never below 1/120 s). Read from the code, not measured.
+
+**A fault in our own kit, found here and fixed (`resonant/bit-kit/bit-mip-volumetrics.js`).** Shapes push the smoke by bending the space its formula is read in. Where the bend stretches, the same fire filled more room at the same density, so pushing made fire. Density is now scaled by the volume it came from (the determinant of the bend's gradient, held between 0 and 2). Total over the whole volume, pushed divided by not pushed, mean of ten moments over 8 s (largest in brackets):
+
+| | Fire before | Fire now | Smoke before | Smoke now |
+|---|---:|---:|---:|---:|
+| Small room, 16 shapes, plume | 2.28 (3.74) | 0.83 (0.99) | 1.15 | 0.96 |
+| Small room, 16 shapes, volcanic | 1.89 (2.44) | 0.75 (0.94) | 1.01 | 0.96 |
+| Kit courtyard, 4 shapes, plume | 1.01 (1.37) | 0.94 (1.01) | 1.02 | 0.99 |
+| Kit courtyard, 4 shapes, volcanic | 0.94 (1.25) | 0.91 (1.00) | 1.01 | 0.99 |
+
+The rest below 1 is what shapes clear away, what leaves the box and what is lost where the bend folds; not separated. No measurable cost (lighting 0.48 ms before and after).

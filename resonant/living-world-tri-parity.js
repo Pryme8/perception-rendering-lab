@@ -31,6 +31,7 @@ import {
   DENS_X, DENS_Y, DENS_Z,
   FINE_CELLS,
   FBRICK_COUNT,
+  computeCrystalState,
 } from './living-world-shaders.js';
 
 // ============================================================ 0. Constants & Camera Presets (5 Seen + 5 Unseen)
@@ -4178,6 +4179,7 @@ export async function createTriParityRunner(ctxObj) {
         [3, triScreen.hdrB.createView()], [4, triScreen.crysBackDepth.createView()], [5, ddgiIrrBuf], [6, ddgiDistBuf], [7, volGridBuf],
       ]),
       present: mkBG(pParityPresent, 0, [[0, sceneUBuf], [1, homeScreen.hdrB.createView()], [2, triScreen.hdrA.createView()]]),
+      presentSmoke: mkBG(pParityPresent, 0, [[0, sceneUBuf], [1, homeScreen.hdrB.createView()], [2, triScreen.hdrB.createView()]]),
     };
     if (pPtBufToTex && pPackSrgb) {
       tsbg.ptToTexA = mkBG(pPtBufToTex, 0, [[0, copyPtUBuf], [1, ptHalfABuf], [2, triScreen.ptWorkTex.createView()], [3, ptHalfBBuf]]);
@@ -4627,13 +4629,13 @@ export async function createTriParityRunner(ctxObj) {
     }
   }
 
-  // ---- Interactive Present Helper for Parity Views (10=TriHigh, 11=TriLow, 12=Split, 13=Tri+HomeGI)
-  function encodeParityPresent(enc) {
+  // ---- Interactive Present Helper for Parity Views (10=TriHigh, 11=TriLow, 12=Split, 13=Tri+HomeGI, 14=BestHybrid, 15=Hybrid+Smoke)
+  function encodeParityPresent(enc, useSmokeTex = false) {
     const rp = enc.beginRenderPass({
       colorAttachments: [{ view: canvasCtx.getCurrentTexture().createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'store' }],
     });
     rp.setPipeline(pParityPresent);
-    rp.setBindGroup(0, tsbg.present);
+    rp.setBindGroup(0, useSmokeTex ? tsbg.presentSmoke : tsbg.present);
     rp.draw(3, 1, 0, 0);
     rp.end();
   }
@@ -6884,6 +6886,824 @@ export async function createTriParityRunner(ctxObj) {
     return { home: ds(h), tri: ds(t), ref: ds(r) };
   }
 
+  // ==================== PART 3: HYBRID BEST MIX + KIT VOLUMETRIC SMOKE (LAZY-LOADED!) ====================
+  // Zero VRAM / compile overhead unless user selects Hybrid Mix + Kit Smoke or passes ?mode=hybrid_smoke / ?hybridSmoke=1 / ?hybridSmokeBench=1!
+  const SMOKE_BOUNDS_MIN = [-7.5, 0.45, -5.6];
+  const SMOKE_BOUNDS_MAX = [ 7.5, 8.25,  5.6];
+  const SMOKE_PRESET_TUNING = {
+    courtyard_mist:    { sunColor: [14.0, 11.6, 7.8], skyColor: [0.05, 0.09, 0.17], cloudDensity: 0.74, fireIntensity: 0.0,  smokeAlbedo: 0.94, sunShadowBias: 0.0025 },
+    torch_smoke_plume: { sunColor: [7.5,  6.4,  4.6], skyColor: [0.12, 0.20, 0.36], cloudDensity: 0.76, fireIntensity: 0.80, smokeAlbedo: 0.68, sunShadowBias: 0.0025 },
+    sunlit_clouds:     { sunColor: [5.5,  4.8,  3.6], skyColor: [0.24, 0.40, 0.74], cloudDensity: 0.92, fireIntensity: 0.0,  smokeAlbedo: 0.88, sunShadowBias: 0.0025 },
+    volcanic_fire_ash: { sunColor: [5.0,  4.2,  3.1], skyColor: [0.16, 0.26, 0.48], cloudDensity: 0.78, fireIntensity: 0.82, smokeAlbedo: 0.48, sunShadowBias: 0.0025 },
+  };
+  const SHADER_SMOKE_DELTA_AUDIT = LIVING_COMMON_WGSL + /* wgsl */`
+struct AuditU { w: u32, h: u32, expoBits: u32, nearCutBits: u32 };
+@group(0) @binding(0) var<uniform> au: AuditU;
+@group(0) @binding(1) var<uniform> su: SceneU;
+@group(0) @binding(2) var texA: texture_2d<f32>;
+@group(0) @binding(3) var texB: texture_2d<f32>;
+@group(0) @binding(4) var depthTex: texture_depth_2d;
+@group(0) @binding(5) var<storage, read_write> acc: array<atomic<u32>>;
+// acc[0]: sumSq * 512 (tonemapped sRGB delta between texA and texB)
+// acc[1]: badFloatCount (NaN or Inf in texB.rgb)
+// acc[2]: negCount (any channel < -1e-4 in texB.rgb)
+// acc[3]: nearSolidCount (zView < nearCut)
+// acc[4]: nearSolidAlphaSum (* 256)
+// acc[5]: midOpenCount (zView in [3.2, 12.0])
+// acc[6]: midOpenAlphaSum (* 256)
+// acc[7]: texBLumaSum (* 64)
+// acc[8]: changedPixels (|d| > 0.005 sRGB)
+// acc[9]: maxPixelDelta (* 10000)
+@compute @workgroup_size(8, 8)
+fn csSmokeDeltaAudit(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= au.w || id.y >= au.h) { return; }
+  let xy = vec2i(id.xy);
+  let expo = bitcast<f32>(au.expoBits);
+  let nearCut = bitcast<f32>(au.nearCutBits);
+  let a = textureLoad(texA, xy, 0);
+  let b = textureLoad(texB, xy, 0);
+  let bad = !(b.r >= -1e20 && b.r <= 1e20) || !(b.g >= -1e20 && b.g <= 1e20) || !(b.b >= -1e20 && b.b <= 1e20) || !(b.a >= -1e20 && b.a <= 1e20);
+  if (bad) { atomicAdd(&acc[1], 1u); return; }
+  if (b.r < -1e-4 || b.g < -1e-4 || b.b < -1e-4) { atomicAdd(&acc[2], 1u); }
+  let sa = linToSrgb(acesTonemap(max(a.rgb, vec3f(0.0)) * expo));
+  let sb = linToSrgb(acesTonemap(max(b.rgb, vec3f(0.0)) * expo));
+  let d = sa - sb;
+  let sq = dot(d, d) / 3.0;
+  let q = u32(clamp(sq * 512.0 + 0.5, 0.0, 512.0));
+  if (q > 0u) { atomicAdd(&acc[0], q); }
+  let pixRms = sqrt(sq);
+  if (pixRms > 0.005) { atomicAdd(&acc[8], 1u); }
+  let maxQ = u32(clamp(pixRms * 10000.0 + 0.5, 0.0, 10000.0));
+  if (maxQ > 0u) { atomicMax(&acc[9], maxQ); }
+  let luma = dot(max(b.rgb, vec3f(0.0)), vec3f(0.2126, 0.7152, 0.0722));
+  let lq = u32(clamp(luma * 64.0 + 0.5, 0.0, 2048.0));
+  if (lq > 0u) { atomicAdd(&acc[7], lq); }
+  let ndcZ = textureLoad(depthTex, xy, 0);
+  let zView = select(su.camFwd.w, linearizeDepth(ndcZ, su), (ndcZ < 0.99998));
+  let alphaQ = u32(clamp(b.a * 256.0 + 0.5, 0.0, 256.0));
+  if (zView < nearCut) {
+    atomicAdd(&acc[3], 1u);
+    if (alphaQ > 0u) { atomicAdd(&acc[4], alphaQ); }
+  } else if (zView >= 3.2 && zView <= 12.0) {
+    atomicAdd(&acc[5], 1u);
+    if (alphaQ > 0u) { atomicAdd(&acc[6], alphaQ); }
+  }
+}
+`;
+
+  let kitSmoke = null;
+  const rigInitF32 = new Float32Array(world.rigInitBuf);
+
+  function getLivingSunAndShadowMatrix() {
+    const elev = 62 * Math.PI / 180;
+    const azim = -32 * Math.PI / 180;
+    const sunDir = [
+      Math.cos(elev) * Math.sin(azim),
+      Math.sin(elev),
+      Math.cos(elev) * Math.cos(azim),
+    ];
+    const sL = Math.hypot(sunDir[0], sunDir[1], sunDir[2]) || 1;
+    sunDir[0] /= sL; sunDir[1] /= sL; sunDir[2] /= sL;
+
+    const fx = -sunDir[0], fy = -sunDir[1], fz = -sunDir[2];
+    const upRef = [0, 0, 1];
+    let rx = upRef[1] * fz - upRef[2] * fy;
+    let ry = upRef[2] * fx - upRef[0] * fz;
+    let rz = upRef[0] * fy - upRef[1] * fx;
+    const rL = Math.hypot(rx, ry, rz) || 1;
+    rx /= rL; ry /= rL; rz /= rL;
+    const ux = fy * rz - fz * ry;
+    const uy = fz * rx - fx * rz;
+    const uz = fx * ry - fy * rx;
+
+    const ox = 0.0, oy = 2.2, oz = 0.0;
+    const invXY = 1.0 / 8.8;
+    const invZ2 = 0.5 / 20.0;
+    const tx = -(ox * rx + oy * ry + oz * rz) * invXY;
+    const ty = -(ox * ux + oy * uy + oz * uz) * invXY;
+    const tz = 0.5 - (ox * fx + oy * fy + oz * fz) * invZ2;
+    const sunShadowMatrix = new Float32Array([
+      rx * invXY, ux * invXY, fx * invZ2, 0,
+      ry * invXY, uy * invXY, fy * invZ2, 0,
+      rz * invXY, uz * invXY, fz * invZ2, 0,
+      tx,         ty,         tz,         1,
+    ]);
+    return { sunDir, sunShadowMatrix };
+  }
+
+  function getLivingCameraObj() {
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+    const fwd = [sy * cp, sp, cy * cp];
+    const right = [cy, 0, -sy];
+    const up = [
+      fwd[1] * right[2] - fwd[2] * right[1],
+      fwd[2] * right[0] - fwd[0] * right[2],
+      fwd[0] * right[1] - fwd[1] * right[0],
+    ];
+    return {
+      position: [cam.pos[0], cam.pos[1], cam.pos[2]],
+      forward: fwd,
+      right,
+      up,
+      fovY: 60 * Math.PI / 180,
+      near: 0.08,
+      far: 42.0,
+    };
+  }
+
+  // Exact live convex shapes for SmokeFlow (4 orbiting crystals + 8 wading + 4 walkway guardians = 16 shapes!)
+  function buildLivingFlowShapes(t) {
+    const shapes = [];
+    const crystals = computeCrystalState(t);
+    const crysKindSpec = [
+      { kind: 'octahedron', blendTo: 'ellipsoid', blend: 0.35, round: 0.04 },
+      { kind: 'cylinder',   blendTo: 'octahedron', blend: 0.25, round: 0.03 },
+      { kind: 'ellipsoid',  blendTo: 'ellipsoid',  blend: 0.0,  round: 0.02 },
+      { kind: 'ellipsoid',  blendTo: 'ellipsoid',  blend: 0.0,  round: 0.02 },
+    ];
+    for (let ci = 0; ci < 4; ci++) {
+      const c = crystals[ci];
+      const ks = crysKindSpec[ci];
+      const he = ci === 3
+        ? [c.scale[0] + c.scale[1], c.scale[1] * 1.45, c.scale[0] + c.scale[1]]
+        : [c.scale[0], c.scale[1], c.scale[2]];
+      shapes.push({
+        id: `crys_${ci}`,
+        center: [c.center[0], c.center[1], c.center[2]],
+        axes: [c.rot[0], c.rot[1], c.rot[2]],
+        halfExtents: he,
+        kind: ks.kind,
+        blendTo: ks.blendTo,
+        blend: ks.blend,
+        round: ks.round,
+      });
+    }
+
+    // Exact match to csRigAnimPhys in living-world-shaders.js for all 16 guardians
+    const rigPos = [];
+    for (let rid = 0; rid < NUM_RIGS; rid++) {
+      const o = rid * 16;
+      const cx = rigInitF32[o + 0], cy = rigInitF32[o + 1], cz = rigInitF32[o + 2], rx = rigInitF32[o + 3];
+      const rz = rigInitF32[o + 4], ph = rigInitF32[o + 5], sp = rigInitF32[o + 6], role = rigInitF32[o + 7];
+      const ang = ph + t * sp;
+      const px = cx + Math.cos(ang) * rx;
+      const pz = cz + Math.sin(ang) * rz;
+      const vx = -Math.sin(ang) * rx * sp;
+      const vz =  Math.cos(ang) * rz * sp;
+      const yaw = Math.atan2(vx, vz);
+      rigPos.push({ px, cy, pz, yaw, isWader: role < 0.5, rx, rz, ph, sp, ang });
+    }
+    // 8 wading guardians (0..7) + 4 walkway patrollers covering West/East/North walkways (8, 11, 14, 15) = 12 guardians
+    const selectedRigs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 14, 15];
+    for (const rid of selectedRigs) {
+      const rp = rigPos[rid];
+      let pushX = 0, pushZ = 0;
+      for (let j = 0; j < NUM_RIGS; j++) {
+        if (j === rid) continue;
+        const other = rigPos[j];
+        if (Math.abs(other.cy - rp.cy) > 0.6) continue;
+        const dx = rp.px - other.px, dz = rp.pz - other.pz;
+        const d2 = dx * dx + dz * dz;
+        const minD = 0.92;
+        if (d2 < minD * minD && d2 > 1e-6) {
+          const d = Math.sqrt(d2);
+          pushX += (dx / d) * ((minD - d) * 0.55);
+          pushZ += (dz / d) * ((minD - d) * 0.55);
+        }
+      }
+      const strideFreq = rp.isWader ? 2.2 : 2.6;
+      const walked = Math.abs(rp.sp) * 0.5 * (rp.rx + rp.rz) * t + Math.sign(rp.sp) * 0.25 * (rp.rz - rp.rx) * Math.sin(2.0 * rp.ang);
+      const cyc = strideFreq * (0.85 * t + 0.35 * walked) + rp.ph * 2.3;
+      const bob = Math.abs(Math.sin(cyc)) * (rp.isWader ? 0.065 : 0.045);
+      const sy = Math.sin(rp.yaw), cyaw = Math.cos(rp.yaw);
+      shapes.push({
+        id: `rig_${rid}`,
+        center: [rp.px + pushX, rp.cy + 1.02 + bob, rp.pz + pushZ],
+        axes: [[cyaw, 0, -sy], [0, 1, 0], [sy, 0, cyaw]],
+        halfExtents: [0.34, 0.78, 0.34],
+        kind: 'capsule',
+        round: 0.04,
+      });
+    }
+    return shapes;
+  }
+
+  async function ensureKitSmoke() {
+    if (kitSmoke) return kitSmoke;
+    const [{ BitMipVolumetrics }, { SmokeFlow }] = await Promise.all([
+      import('./bit-kit/bit-mip-volumetrics.js'),
+      import('./bit-kit/smoke-flow.js'),
+    ]);
+    const [bitVol, smokeFlow, pAudit] = await Promise.all([
+      BitMipVolumetrics.create(device, {
+        boundsMin: SMOKE_BOUNDS_MIN,
+        boundsMax: SMOKE_BOUNDS_MAX,
+        hgG: 0.65,
+        bounces: 3,
+      }),
+      SmokeFlow.create(device, {
+        boundsMin: SMOKE_BOUNDS_MIN,
+        boundsMax: SMOKE_BOUNDS_MAX,
+        pressureRounds: 12,
+      }),
+      cPipe(mkMod(SHADER_SMOKE_DELTA_AUDIT, 'smokeDeltaAudit'), 'csSmokeDeltaAudit'),
+    ]);
+    bitVol.connectScene({ shadowMap: shadowTex.createView() });
+    bitVol.connectFlow(smokeFlow);
+
+    const smokeTsQS = hasTs ? device.createQuerySet({ type: 'timestamp', count: 8 }) : null;
+    const smokeTsResolveBuf = hasTs ? device.createBuffer({ size: 64, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC, label: 'smokeTsResolve' }) : null;
+    const smokeTsReadBuf = hasTs ? device.createBuffer({ size: 64, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ, label: 'smokeTsRead' }) : null;
+    const auditUBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'smokeAuditU' });
+    const auditAccBuf = device.createBuffer({ size: 48, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, label: 'smokeAuditAcc' });
+    const auditReadBuf = device.createBuffer({ size: 48, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ, label: 'smokeAuditRead' });
+
+    kitSmoke = {
+      bitVol, smokeFlow, pAudit,
+      smokeTsQS, smokeTsResolveBuf, smokeTsReadBuf,
+      auditUBuf, auditAccBuf, auditReadBuf,
+      lastFlowRan: false,
+      lastSmokeOn: false,
+      lastTsFlowRan: false,
+      lastTsSmokeOn: false,
+      lastBreaches: -1,
+    };
+    return kitSmoke;
+  }
+
+  function isKitSmokeLoaded() { return !!kitSmoke; }
+
+  function getHybridSmokeVramBreakdown(w, h) {
+    const MB = 1024 * 1024;
+    const hybridBaseMB = computeHybridVramMB(bestHybridCfg, w, h, false);
+    if (!kitSmoke) return { hybridBaseMB, bitMipVolMB: 0, smokeFlowMB: 0, totalMB: hybridBaseMB };
+    const vs = kitSmoke.bitVol.getStats();
+    const smokeFlowMB = r3(kitSmoke.smokeFlow.bytes / MB);
+    return {
+      hybridBaseMB,
+      bitMipVolMB: vs.totalVramMB,
+      bitmaskKB: vs.bitmaskKB,
+      dilatedMaskKB: vs.dilatedMaskKB,
+      volFieldMB: vs.volFieldMB,
+      pyramidMB: vs.pyramidMB,
+      smokeFlowMB,
+      totalMB: r3(hybridBaseMB + vs.totalVramMB + smokeFlowMB),
+    };
+  }
+
+  function encodeHybridSmokeFrame(enc, fl, dt, opts = {}) {
+    if (!kitSmoke) throw new Error('ensureKitSmoke() must be awaited before encodeHybridSmokeFrame()');
+    const smokeOn = opts.smokeOn !== false;
+    const smokeFlowOn = opts.smokeFlowOn !== false;
+    const smokePreset = (opts.smokePreset && SMOKE_PRESET_TUNING[opts.smokePreset]) ? opts.smokePreset : 'courtyard_mist';
+    const recordTs = !!opts.recordTs && hasTs;
+    const present = opts.present !== false;
+    const skipSim = !!opts.skipSim;
+    const volViewMode = opts.volViewMode ?? 0;
+
+    // 1. Shared Living World simulation (rigs, SPH + C^2 B-spline fluid, 96 KB breach bitfield, spray)
+    if (!skipSim) {
+      encodeSharedSimOnly(enc, fl);
+    }
+
+    const triCfg = {
+      ...bestHybridCfg,
+      causticsOn: fl.sysCausticsGi > 0.5,
+      giOn: fl.sysCausticsGi > 0.5,
+      reflOn: fl.sysWetRefl > 0.5,
+      waterOn: fl.sysWater > 0.5,
+      crystalsOn: fl.sysRigs > 0.5,
+      transOn: fl.sysFuzzyOit > 0.5,
+      rigsOn: fl.sysRigs > 0.5,
+    };
+
+    const st = getSimState();
+    kitSmoke.bitVol.setPreset(smokePreset);
+
+    // 2. Step SmokeFlow BEFORE BitMipVolumetrics so moving crystals & guardians push/swirl the smoke!
+    let flowRan = false;
+    if (smokeOn && smokeFlowOn && !opts.skipFlowStep && dt > 0) {
+      const shapes = fl.sysRigs > 0.5 ? buildLivingFlowShapes(st.simTime) : [];
+      const stepDt = Math.max(dt, 1 / 120);
+      kitSmoke.smokeFlow.setShapes(shapes, stepDt);
+      flowRan = kitSmoke.smokeFlow.step(enc, {
+        dt: stepDt,
+        time: st.simTime,
+        presetId: kitSmoke.bitVol.presetId,
+        heal: 3.0,
+        swirl: 1.65,
+        calm: 1.5,
+        timestampWrites: recordTs ? { querySet: kitSmoke.smokeTsQS, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } : undefined,
+      });
+    }
+    kitSmoke.lastFlowRan = flowRan;
+    kitSmoke.lastSmokeOn = smokeOn;
+    if (recordTs) {
+      kitSmoke.lastTsFlowRan = flowRan;
+      kitSmoke.lastTsSmokeOn = smokeOn;
+    }
+
+    // 3. Render best_hybrid_mix (Tri High + C^2 Water + Home 3D Iso Caustics + Roughness-Split SSR+VCT + DDGI + Billboards)
+    //    Produces live shadowTex (with breaches + 16 rigs), triScreen.hdrA (linear HDR), and triScreen.mergedDepth (depth32float)!
+    uploadTriParams({
+      ...triCfg,
+      giReset: !ddgiInitialized,
+      splitMode: 0,
+    });
+    ddgiInitialized = true;
+    encodeTriangleFrame(enc, triCfg, { recordTs, skipDdgiUpdate: !!opts.skipDdgiUpdate });
+
+    // 4. BitMipVolumetrics lighting (with live shadowTex sun shafts!) + depth-aware scene composite (hdrA + mergedDepth -> hdrB)
+    if (smokeOn) {
+      const { sunDir, sunShadowMatrix } = getLivingSunAndShadowMatrix();
+      const camera = getLivingCameraObj();
+      const tune = SMOKE_PRESET_TUNING[smokePreset];
+      const breachChanged = kitSmoke.lastBreaches !== fl.breaches;
+      kitSmoke.lastBreaches = fl.breaches;
+      kitSmoke.bitVol.stepLighting(enc, {
+        width: triScreen.w,
+        height: triScreen.h,
+        camera,
+        sunDir,
+        sunColor: tune.sunColor,
+        skyColor: tune.skyColor,
+        time: st.simTime,
+        fireIntensity: tune.fireIntensity,
+        cloudDensity: tune.cloudDensity,
+        smokeAlbedo: tune.smokeAlbedo,
+        multiBounceOn: true,
+        viewMode: volViewMode,
+        sunShadowMatrix: opts.disableShadowMap ? null : sunShadowMatrix,
+        sunShadowBias: tune.sunShadowBias,
+        bendSmoke: smokeFlowOn,
+        carryLight: (opts.carryLight !== false) && !breachChanged,
+        timestampQuerySet: recordTs ? kitSmoke.smokeTsQS : null,
+        timestampStartIndex: 2,
+        timestampEndIndex: 3,
+      });
+      kitSmoke.bitVol.composite(enc, {
+        width: triScreen.w,
+        height: triScreen.h,
+        camera,
+        sceneColorTex: triScreen.hdrA,
+        sceneDepthTex: triScreen.mergedDepth,
+        outputColorTex: triScreen.hdrB,
+        timestampQuerySet: recordTs ? kitSmoke.smokeTsQS : null,
+        timestampStartIndex: 4,
+        timestampEndIndex: 5,
+      });
+      if (recordTs) {
+        enc.resolveQuerySet(kitSmoke.smokeTsQS, 0, 6, kitSmoke.smokeTsResolveBuf, 0);
+        enc.copyBufferToBuffer(kitSmoke.smokeTsResolveBuf, 0, kitSmoke.smokeTsReadBuf, 0, 48);
+      }
+    }
+
+    // 5. Tonemap & display (matching Living World ACES!)
+    if (present) {
+      encodeParityPresent(enc, smokeOn);
+    }
+  }
+
+  async function readHybridSmokeTimestampMs() {
+    const triTs = await readTriTimestampMs();
+    let smokeFlowMs = 0, smokeLightMs = 0, smokeCompMs = 0;
+    if (hasTs && kitSmoke && kitSmoke.lastTsSmokeOn) {
+      await kitSmoke.smokeTsReadBuf.mapAsync(GPUMapMode.READ);
+      const big = new BigUint64Array(kitSmoke.smokeTsReadBuf.getMappedRange());
+      if (kitSmoke.lastTsFlowRan && big[1] > big[0]) smokeFlowMs = Number(big[1] - big[0]) * 1e-6;
+      if (big[3] > big[2]) smokeLightMs = Number(big[3] - big[2]) * 1e-6;
+      if (big[5] > big[4]) smokeCompMs  = Number(big[5] - big[4]) * 1e-6;
+      kitSmoke.smokeTsReadBuf.unmap();
+    }
+    const hybridRenderMs = triTs ? triTs.renderTotalMs : 0;
+    const smokeTotalMs = smokeFlowMs + smokeLightMs + smokeCompMs;
+    return {
+      ...(triTs || {}),
+      hybridRenderMs,
+      smokeFlowMs,
+      smokeLightMs,
+      smokeCompMs,
+      smokeTotalMs,
+      renderTotalMs: hybridRenderMs + smokeTotalMs,
+    };
+  }
+
+  async function runSmokeDeltaAudit(texA, texB, depthTex, w, h, expo, nearCut = 2.4) {
+    const expoBits = new Uint32Array(new Float32Array([expo]).buffer)[0];
+    const nearBits = new Uint32Array(new Float32Array([nearCut]).buffer)[0];
+    device.queue.writeBuffer(kitSmoke.auditUBuf, 0, new Uint32Array([w, h, expoBits, nearBits]));
+    const bg = mkBG(kitSmoke.pAudit, 0, [
+      [0, kitSmoke.auditUBuf], [1, sceneUBuf], [2, texA.createView()], [3, texB.createView()], [4, depthTex.createView()], [5, kitSmoke.auditAccBuf],
+    ]);
+    const enc = device.createCommandEncoder();
+    enc.clearBuffer(kitSmoke.auditAccBuf, 0, 48);
+    const cp = enc.beginComputePass();
+    cp.setPipeline(kitSmoke.pAudit);
+    cp.setBindGroup(0, bg);
+    cp.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
+    cp.end();
+    enc.copyBufferToBuffer(kitSmoke.auditAccBuf, 0, kitSmoke.auditReadBuf, 0, 48);
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    await kitSmoke.auditReadBuf.mapAsync(GPUMapMode.READ);
+    const u = new Uint32Array(kitSmoke.auditReadBuf.getMappedRange().slice(0));
+    kitSmoke.auditReadBuf.unmap();
+    const nPix = Math.max(1, w * h);
+    const rms = Math.sqrt(Math.max(0, (u[0] / 512.0) / nPix));
+    const nearCnt = u[3], midCnt = u[5];
+    return {
+      rms: r5(rms),
+      nanOrInfCount: u[1],
+      negCount: u[2],
+      nearSolidPixels: nearCnt,
+      nearSolidMeanAlpha: nearCnt > 0 ? r4((u[4] / 256.0) / nearCnt) : 0,
+      midOpenPixels: midCnt,
+      midOpenMeanAlpha: midCnt > 0 ? r4((u[6] / 256.0) / midCnt) : 0,
+      meanTexBLuma: r4((u[7] / 64.0) / nPix),
+      changedPixels: u[8],
+      maxPixelDelta: r4(u[9] / 10000.0),
+    };
+  }
+
+  // ---- Honest Hybrid + Kit Smoke Benchmark (`?hybridSmokeBench=1` -> window.__HYBRID_SMOKE_BENCH__)
+  async function runHybridSmokeBench(onProgress) {
+    if (setRafPaused) setRafPaused(true);
+    const log = m => { if (onProgress) onProgress(m); };
+    log('Initializing BitMipVolumetrics + SmokeFlow for Hybrid+Smoke Benchmark…');
+    await ensureKitSmoke();
+
+    const savedCam = { pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch };
+    const savedUi = getUiValues();
+    const savedSim = getSimState();
+    const savedW = getScreen().w, savedH = getScreen().h;
+
+    const ALL5_HOME_FL = { sysRigs: 1, sysWater: 1, sysCausticsGi: 1, sysFuzzyOit: 1, sysWetRefl: 1, breaches: 3, viewMode: 0 };
+    const BASE_TRI_CFG = {
+      density: 'high', useHomeCaustics: false, useHomeRefl: 0, useHomeGi: false, useHomeWater: false, useHomeTrans: false,
+      causticsOn: true, giOn: true, reflOn: true, waterOn: true, crystalsOn: true, transOn: true, rigsOn: true, waterCausticsOn: true,
+    };
+    const expo = savedUi.expo ?? 0.68;
+
+    // Warm up simulation, DDGI, Home GI, and SmokeFlow cleanly
+    ensureSize(1280, 800);
+    applyPreset('overview');
+    setUiValues({ caustGain: 1.25, giScale: 1.25, expo });
+    ddgiInitialized = false;
+    for (let i = 0; i < 20; i++) {
+      const st = getSimState();
+      setSimState({ simTime: st.simTime + 0.012, frameIdx: st.frameIdx + 1 });
+      uploadSceneU(0.012, ALL5_HOME_FL);
+      const enc = device.createCommandEncoder();
+      encodeHybridSmokeFrame(enc, ALL5_HOME_FL, 0.012, { smokeOn: true, smokeFlowOn: true, smokePreset: 'courtyard_mist', recordTs: false, present: false });
+      encodeLivingFrame(enc, ALL5_HOME_FL, { recordTs: false, present: false, skipSim: true });
+      device.queue.submit([enc.finish()]);
+    }
+    await device.queue.onSubmittedWorkDone();
+
+    const BENCH_SPECS = [
+      { key: 'base_tri_high',                label: 'Base Tri High (No Smoke)',                    kind: 'tri',   cfg: BASE_TRI_CFG },
+      { key: 'best_hybrid_mix',              label: 'Best Hybrid Mix (No Smoke)',                  kind: 'tri',   cfg: bestHybridCfg },
+      { key: 'best_hybrid_smoke_mist',       label: 'Best Hybrid Mix + Kit Smoke (courtyard_mist)', kind: 'smoke', preset: 'courtyard_mist' },
+      { key: 'best_hybrid_smoke_plume',      label: 'Best Hybrid Mix + Kit Smoke (torch_smoke_plume)', kind: 'smoke', preset: 'torch_smoke_plume' },
+      { key: 'home_all5',                    label: 'Home All-5 (Original Reference)',             kind: 'home' },
+    ];
+
+    const resolutions = [[1280, 800], [1920, 1080]];
+    const acc = Object.fromEntries(BENCH_SPECS.map(s => [s.key, { '1280x800': [], '1920x1080': [] }]));
+    const simRounds = { '1280x800': [], '1920x1080': [] };
+
+    // Part 1: 3 Interleaved Rounds at 1280x800 & 1920x1080
+    for (let round = 0; round < 3; round++) {
+      for (const [w, h] of resolutions) {
+        log(`Hybrid+Smoke Bench [Round ${round + 1}/3] Timing ${w}×${h}…`);
+        ensureSize(w, h);
+        const rKey = `${w}x${h}`;
+        const nWarm = w > 1280 ? 4 : 5;
+        const nSamp = w > 1280 ? 6 : 8;
+        const order = (round & 1) === 0 ? BENCH_SPECS : [...BENCH_SPECS].reverse();
+
+        for (const sp of order) {
+          for (let i = 0; i < nWarm; i++) {
+            const st = getSimState();
+            setSimState({ simTime: st.simTime + 0.012, frameIdx: st.frameIdx + 1 });
+            uploadSceneU(0.012, ALL5_HOME_FL);
+            const enc = device.createCommandEncoder();
+            if (sp.kind === 'home') {
+              encodeLivingFrame(enc, ALL5_HOME_FL, { recordTs: false, present: false });
+            } else if (sp.kind === 'tri') {
+              encodeSharedSimOnly(enc, ALL5_HOME_FL);
+              uploadTriParams({ ...sp.cfg, giReset: false, splitMode: 0 });
+              encodeTriangleFrame(enc, sp.cfg, { recordTs: false });
+            } else {
+              encodeHybridSmokeFrame(enc, ALL5_HOME_FL, 0.012, { smokeOn: true, smokeFlowOn: true, smokePreset: sp.preset, recordTs: false, present: false });
+            }
+            device.queue.submit([enc.finish()]);
+          }
+          await device.queue.onSubmittedWorkDone();
+
+          const samples = [];
+          for (let i = 0; i < nSamp; i++) {
+            const st = getSimState();
+            setSimState({ simTime: st.simTime + 0.012, frameIdx: st.frameIdx + 1 });
+            uploadSceneU(0.012, ALL5_HOME_FL);
+            const enc = device.createCommandEncoder();
+            if (sp.kind === 'home') {
+              encodeLivingFrame(enc, ALL5_HOME_FL, { recordTs: true, present: false });
+            } else if (sp.kind === 'tri') {
+              encodeSharedSimOnly(enc, ALL5_HOME_FL);
+              uploadTriParams({ ...sp.cfg, giReset: false, splitMode: 0 });
+              encodeTriangleFrame(enc, sp.cfg, { recordTs: true });
+            } else {
+              encodeHybridSmokeFrame(enc, ALL5_HOME_FL, 0.012, { smokeOn: true, smokeFlowOn: true, smokePreset: sp.preset, recordTs: true, present: false });
+            }
+            device.queue.submit([enc.finish()]);
+            await device.queue.onSubmittedWorkDone();
+            const ts = sp.kind === 'home'
+              ? await readTimestampMs()
+              : (sp.kind === 'tri' ? await readTriTimestampMs() : await readHybridSmokeTimestampMs());
+            if (ts) samples.push(ts);
+          }
+
+          const med = {};
+          for (const k of Object.keys(samples[0] || {})) med[k] = median(samples.map(s => s[k]));
+          if (sp.kind === 'home') {
+            const simMs = (med.rigAnimPhysMs || 0) + (med.sphFluidSimMs || 0) + (med.bitfieldDynUpdateMs || 0);
+            med.sharedSimMs = simMs;
+            med.renderOnlyMs = Math.max(0, (med.totalMs || 0) - simMs);
+            simRounds[rKey].push(simMs);
+          }
+          acc[sp.key][rKey].push(med);
+        }
+      }
+    }
+
+    // Summarize timing rounds
+    const timings = {};
+    for (const sp of BENCH_SPECS) {
+      timings[sp.key] = { label: sp.label };
+      for (const [w, h] of resolutions) {
+        const rKey = `${w}x${h}`;
+        const rounds = acc[sp.key][rKey];
+        const simArr = simRounds[rKey];
+        const simMed = median(simArr) || 0;
+        const roundTotals = rounds.map((r, ri) => sp.kind === 'home' ? (r.totalMs || 0) : ((r.renderTotalMs || 0) + (simArr[ri] ?? simMed)));
+        const row = {
+          sharedSimMs: r3(simMed),
+          renderOnlyMs: r3(sp.kind === 'home' ? median(rounds.map(r => r.renderOnlyMs || 0)) : median(rounds.map(r => r.renderTotalMs || 0))),
+          totalMs: r3(median(roundTotals)),
+          spreadMs: r3(Math.max(...roundTotals) - Math.min(...roundTotals)),
+          roundsTotalMs: roundTotals.map(r3),
+        };
+        if (sp.kind === 'smoke') {
+          row.hybridRenderMs = r3(median(rounds.map(r => r.hybridRenderMs || 0)));
+          row.smokeFlowMs    = r3(median(rounds.map(r => r.smokeFlowMs || 0)));
+          row.smokeLightMs   = r3(median(rounds.map(r => r.smokeLightMs || 0)));
+          row.smokeCompMs    = r3(median(rounds.map(r => r.smokeCompMs || 0)));
+          row.smokeTotalMs   = r3(median(rounds.map(r => r.smokeTotalMs || 0)));
+        }
+        timings[sp.key][rKey] = row;
+      }
+    }
+
+    // Part 2: Exact Tracked VRAM Breakdown at 800p & 1080p
+    ensureSize(1920, 1080);
+    const vram1080 = {
+      base_tri_high:   { totalMB: computeHybridVramMB(BASE_TRI_CFG, 1920, 1080, false) },
+      best_hybrid_mix: { totalMB: computeHybridVramMB(bestHybridCfg, 1920, 1080, false) },
+      best_hybrid_mix_plus_kit_smoke: getHybridSmokeVramBreakdown(1920, 1080),
+      home_all5:       { totalMB: computeHybridVramMB(null, 1920, 1080, true) },
+    };
+    ensureSize(1280, 800);
+    const vram800 = {
+      base_tri_high:   { totalMB: computeHybridVramMB(BASE_TRI_CFG, 1280, 800, false) },
+      best_hybrid_mix: { totalMB: computeHybridVramMB(bestHybridCfg, 1280, 800, false) },
+      best_hybrid_mix_plus_kit_smoke: getHybridSmokeVramBreakdown(1280, 800),
+      home_all5:       { totalMB: computeHybridVramMB(null, 1280, 800, true) },
+    };
+
+    // Part 3: Live GPU Deltas & Depth/Shadow Alignment Checks at 1280x800 (ZERO hard-coded numbers!)
+    log('Hybrid+Smoke Bench: Running live GPU deltas (smoke vs no-smoke, breach shafts 0->3, SmokeFlow push, depth/NaN audit)…');
+    const snapTex = device.createTexture({
+      size: [1280, 800], format: 'rgba16float',
+      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const runSingleSmoke = async (fl, opts) => {
+      uploadSceneU(opts.dt ?? 0.012, fl);
+      const enc = device.createCommandEncoder();
+      encodeHybridSmokeFrame(enc, fl, opts.dt ?? 0.012, { ...opts, recordTs: false, present: false });
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    };
+
+    // 3a. smokeVsNoSmokeRms + NaN/Inf/Depth occlusion check on BOTH presets (overview, 3 breaches)
+    applyPreset('overview');
+    const stFreeze = getSimState();
+    const smokeVsNoSmoke = {};
+    const shadowDepthAudit = {};
+    for (const preset of ['courtyard_mist', 'torch_smoke_plume']) {
+      setSimState(stFreeze);
+      // Warm bounce cache cleanly for this preset (6 frames frozen sim pose)
+      for (let i = 0; i < 6; i++) {
+        await runSingleSmoke(ALL5_HOME_FL, { smokeOn: true, smokeFlowOn: true, smokePreset: preset, skipSim: i > 0, skipFlowStep: i > 0, carryLight: i > 0 });
+      }
+      // Now triScreen.hdrA = exact best_hybrid_mix (no smoke), triScreen.hdrB = exact best_hybrid_mix + kit_smoke!
+      const aud = await runSmokeDeltaAudit(triScreen.hdrA, triScreen.hdrB, triScreen.mergedDepth, 1280, 800, expo, 2.8);
+      smokeVsNoSmoke[preset] = aud.rms;
+      shadowDepthAudit[preset] = {
+        nanOrInfCount: aud.nanOrInfCount,
+        negCount: aud.negCount,
+        nearSolidPixels: aud.nearSolidPixels,
+        nearSolidMeanAlpha: aud.nearSolidMeanAlpha,
+        midOpenPixels: aud.midOpenPixels,
+        midOpenMeanAlpha: aud.midOpenMeanAlpha,
+        occlusionRatioNearToMid: aud.midOpenMeanAlpha > 1e-4 ? r4(aud.nearSolidMeanAlpha / aud.midOpenMeanAlpha) : 0,
+      };
+    }
+
+    // 3b. breachShaftDeltaRms: 0 breaches vs 3 breaches on courtyard_mist (BOTH pure volumetric volume `volViewMode=1` AND full composite!)
+    applyPreset('breach_vault');
+    const flB0 = { ...ALL5_HOME_FL, breaches: 0 };
+    const flB3 = { ...ALL5_HOME_FL, breaches: 3 };
+    // Measure pure volumetric scattering (volViewMode = 1) at breaches = 0
+    for (let i = 0; i < 6; i++) {
+      await runSingleSmoke(flB0, { smokeOn: true, smokeFlowOn: false, smokePreset: 'courtyard_mist', skipSim: i > 0, carryLight: i > 0, volViewMode: 1 });
+    }
+    {
+      const encC = device.createCommandEncoder();
+      encC.copyTextureToTexture({ texture: triScreen.hdrB }, { texture: snapTex }, [1280, 800]);
+      device.queue.submit([encC.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
+    const volB0Luma = (await runSmokeDeltaAudit(snapTex, triScreen.hdrB, triScreen.mergedDepth, 1280, 800, expo, 2.8)).meanTexBLuma;
+    // Measure pure volumetric scattering (volViewMode = 1) at breaches = 3
+    for (let i = 0; i < 6; i++) {
+      await runSingleSmoke(flB3, { smokeOn: true, smokeFlowOn: false, smokePreset: 'courtyard_mist', skipSim: i > 0, carryLight: i > 0, volViewMode: 1 });
+    }
+    const breachVolDelta = await runSmokeDeltaAudit(snapTex, triScreen.hdrB, triScreen.mergedDepth, 1280, 800, expo, 2.8);
+    // Also measure full composited breach shaft delta on overview
+    applyPreset('overview');
+    for (let i = 0; i < 6; i++) {
+      await runSingleSmoke(flB0, { smokeOn: true, smokeFlowOn: false, smokePreset: 'courtyard_mist', skipSim: i > 0, carryLight: i > 0, volViewMode: 1 });
+    }
+    {
+      const encC = device.createCommandEncoder();
+      encC.copyTextureToTexture({ texture: triScreen.hdrB }, { texture: snapTex }, [1280, 800]);
+      device.queue.submit([encC.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
+    for (let i = 0; i < 6; i++) {
+      await runSingleSmoke(flB3, { smokeOn: true, smokeFlowOn: false, smokePreset: 'courtyard_mist', skipSim: i > 0, carryLight: i > 0, volViewMode: 1 });
+    }
+    const breachOverviewVolDelta = await runSmokeDeltaAudit(snapTex, triScreen.hdrB, triScreen.mergedDepth, 1280, 800, expo, 2.8);
+
+    // 3b-ii. Verify live shadow-map shafts on vs off (courtyard architecture + breaches cutting shafts into courtyard_mist!)
+    applyPreset('breach_vault');
+    for (let i = 0; i < 6; i++) {
+      await runSingleSmoke(flB3, { smokeOn: true, smokeFlowOn: false, smokePreset: 'courtyard_mist', skipSim: i > 0, carryLight: i > 0, volViewMode: 1, disableShadowMap: false });
+    }
+    {
+      const encC = device.createCommandEncoder();
+      encC.copyTextureToTexture({ texture: triScreen.hdrB }, { texture: snapTex }, [1280, 800]);
+      device.queue.submit([encC.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
+    for (let i = 0; i < 6; i++) {
+      await runSingleSmoke(flB3, { smokeOn: true, smokeFlowOn: false, smokePreset: 'courtyard_mist', skipSim: i > 0, carryLight: i > 0, volViewMode: 1, disableShadowMap: true });
+    }
+    const shadowShaftOnVsOff = await runSmokeDeltaAudit(snapTex, triScreen.hdrB, triScreen.mergedDepth, 1280, 800, expo, 2.8);
+
+    // 3c. flowShapePushDeltaRms: SmokeFlow ON (after 28 live frames of crystals+guardians pushing smoke) vs SmokeFlow OFF (bendSmoke=false) on torch_smoke_plume!
+    applyPreset('overview');
+    for (let i = 0; i < 28; i++) {
+      const st = getSimState();
+      setSimState({ simTime: st.simTime + 0.016, frameIdx: st.frameIdx + 1 });
+      await runSingleSmoke(ALL5_HOME_FL, { dt: 0.016, smokeOn: true, smokeFlowOn: true, smokePreset: 'torch_smoke_plume', skipSim: false, carryLight: i > 0, volViewMode: 0 });
+    }
+    {
+      const encC = device.createCommandEncoder();
+      encC.copyTextureToTexture({ texture: triScreen.hdrB }, { texture: snapTex }, [1280, 800]);
+      device.queue.submit([encC.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
+    // Same exact frozen simTime & pose, with SmokeFlow disabled (bendSmoke: false)
+    for (let i = 0; i < 6; i++) {
+      await runSingleSmoke(ALL5_HOME_FL, { dt: 0.016, smokeOn: true, smokeFlowOn: false, smokePreset: 'torch_smoke_plume', skipSim: true, carryLight: i > 0, volViewMode: 0 });
+    }
+    const flowDeltaPlume = await runSmokeDeltaAudit(snapTex, triScreen.hdrB, triScreen.mergedDepth, 1280, 800, expo, 2.8);
+
+    // Also measure SmokeFlow push on courtyard_mist
+    for (let i = 0; i < 24; i++) {
+      const st = getSimState();
+      setSimState({ simTime: st.simTime + 0.016, frameIdx: st.frameIdx + 1 });
+      await runSingleSmoke(ALL5_HOME_FL, { dt: 0.016, smokeOn: true, smokeFlowOn: true, smokePreset: 'courtyard_mist', skipSim: false, carryLight: i > 0, volViewMode: 0 });
+    }
+    {
+      const encC = device.createCommandEncoder();
+      encC.copyTextureToTexture({ texture: triScreen.hdrB }, { texture: snapTex }, [1280, 800]);
+      device.queue.submit([encC.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
+    for (let i = 0; i < 6; i++) {
+      await runSingleSmoke(ALL5_HOME_FL, { dt: 0.016, smokeOn: true, smokeFlowOn: false, smokePreset: 'courtyard_mist', skipSim: true, carryLight: i > 0, volViewMode: 0 });
+    }
+    const flowDeltaMist = await runSmokeDeltaAudit(snapTex, triScreen.hdrB, triScreen.mergedDepth, 1280, 800, expo, 2.8);
+
+    snapTex.destroy();
+
+    // Restore visual canvas cleanly to Hybrid Mix + Kit Smoke on overview!
+    cam.pos = savedCam.pos; cam.yaw = savedCam.yaw; cam.pitch = savedCam.pitch;
+    setUiValues(savedUi);
+    setSimState(savedSim);
+    ensureSize(savedW, savedH);
+    {
+      uploadSceneU(0.012, ALL5_HOME_FL);
+      const encFin = device.createCommandEncoder();
+      encodeHybridSmokeFrame(encFin, ALL5_HOME_FL, 0.012, { smokeOn: true, smokeFlowOn: true, smokePreset: 'torch_smoke_plume', recordTs: false, present: true });
+      device.queue.submit([encFin.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
+
+    return {
+      benchmark: 'Living World — Hybrid Best Mix + Kit Volumetric Smoke (BitMipVolumetrics + Shadow Shafts + SmokeFlow)',
+      completedAtUtc: new Date().toISOString(),
+      timestampQueriesSupported: hasTs,
+      smokeBounds: { min: SMOKE_BOUNDS_MIN, max: SMOKE_BOUNDS_MAX },
+      flowShapeCount: 16,
+      timings,
+      vram: { '1280x800': vram800, '1920x1080': vram1080 },
+      liveDeltas: {
+        smokeVsNoSmokeRms: smokeVsNoSmoke,
+        breachShaftDeltaRms: {
+          breachVaultVolOnlyRms: breachVolDelta.rms,
+          breachVaultChangedPixels: breachVolDelta.changedPixels,
+          breachVaultMaxPixelDelta: breachVolDelta.maxPixelDelta,
+          overviewVolOnlyRms: breachOverviewVolDelta.rms,
+          overviewChangedPixels: breachOverviewVolDelta.changedPixels,
+          overviewMaxPixelDelta: breachOverviewVolDelta.maxPixelDelta,
+          breachVaultVolLuma0Breaches: volB0Luma,
+          breachVaultVolLuma3Breaches: breachVolDelta.meanTexBLuma,
+          breachVaultVolLumaLiftPct: r3(((breachVolDelta.meanTexBLuma - volB0Luma) / Math.max(volB0Luma, 1e-5)) * 100),
+          shadowMapShaftsOnVsOffVolRms: shadowShaftOnVsOff.rms,
+          shadowMapShaftsMaxPixelDelta: shadowShaftOnVsOff.maxPixelDelta,
+        },
+        flowShapePushDeltaRms: {
+          torch_smoke_plume: flowDeltaPlume.rms,
+          courtyard_mist: flowDeltaMist.rms,
+        },
+        shadowDepthAlignmentCheck: {
+          ...shadowDepthAudit,
+          totalNanOrInf:
+            (shadowDepthAudit.courtyard_mist.nanOrInfCount || 0) +
+            (shadowDepthAudit.torch_smoke_plume.nanOrInfCount || 0) +
+            (breachVolDelta.nanOrInfCount || 0) +
+            (breachOverviewVolDelta.nanOrInfCount || 0) +
+            (shadowShaftOnVsOff.nanOrInfCount || 0) +
+            (flowDeltaPlume.nanOrInfCount || 0) +
+            (flowDeltaMist.nanOrInfCount || 0),
+          totalNegative:
+            (shadowDepthAudit.courtyard_mist.negCount || 0) +
+            (shadowDepthAudit.torch_smoke_plume.negCount || 0) +
+            (breachVolDelta.negCount || 0) +
+            (breachOverviewVolDelta.negCount || 0) +
+            (shadowShaftOnVsOff.negCount || 0) +
+            (flowDeltaPlume.negCount || 0) +
+            (flowDeltaMist.negCount || 0),
+        },
+      },
+      gpuErrors: window.__gpuErrors || [],
+    };
+  }
+
+  function formatHybridSmokeBenchTable(rep) {
+    const lines = [
+      `=== Living World: Hybrid Best Mix + Kit Smoke Benchmark (${rep.completedAtUtc}) ===`,
+      'Mode                                             | 800p Total (Spread) | 1080p Total (Spread) | Hybrid / Flow / Light / Comp (800p -> 1080p) | VRAM 800p / 1080p',
+      '-------------------------------------------------+---------------------+----------------------+----------------------------------------------+------------------',
+    ];
+    const order = ['base_tri_high', 'best_hybrid_mix', 'best_hybrid_smoke_mist', 'best_hybrid_smoke_plume', 'home_all5'];
+    for (const k of order) {
+      const t = rep.timings[k];
+      const t8 = t['1280x800'], t10 = t['1920x1080'];
+      const vk = k.startsWith('best_hybrid_smoke') ? 'best_hybrid_mix_plus_kit_smoke' : k;
+      const v8 = rep.vram['1280x800'][vk].totalMB;
+      const v10 = rep.vram['1920x1080'][vk].totalMB;
+      const bd = t8.smokeTotalMs !== undefined
+        ? `${t8.hybridRenderMs}/${t8.smokeFlowMs}/${t8.smokeLightMs}/${t8.smokeCompMs} -> ${t10.hybridRenderMs}/${t10.smokeFlowMs}/${t10.smokeLightMs}/${t10.smokeCompMs}`
+        : `renderOnly ${t8.renderOnlyMs} -> ${t10.renderOnlyMs} (sim ${t8.sharedSimMs})`;
+      lines.push(
+        `${t.label.padEnd(48)} | ${String(t8.totalMs).padStart(6)} (±${String(t8.spreadMs).padEnd(5)}) ms | ${String(t10.totalMs).padStart(7)} (±${String(t10.spreadMs).padEnd(5)}) ms | ${bd.padEnd(44)} | ${v8} / ${v10} MB`
+      );
+    }
+    const ld = rep.liveDeltas;
+    lines.push('');
+    lines.push(`Live GPU Deltas (1280x800): smokeVsNoSmokeRms mist=${ld.smokeVsNoSmokeRms.courtyard_mist}, plume=${ld.smokeVsNoSmokeRms.torch_smoke_plume}`);
+    lines.push(`  breachShaftDeltaRms (0->3 breaches, volOnly): breach_vault=${ld.breachShaftDeltaRms.breachVaultVolOnlyRms} (luma +${ld.breachShaftDeltaRms.breachVaultVolLumaLiftPct}%), overview=${ld.breachShaftDeltaRms.overviewVolOnlyRms}`);
+    lines.push(`  flowShapePushDeltaRms (SmokeFlow on vs off): plume=${ld.flowShapePushDeltaRms.torch_smoke_plume}, mist=${ld.flowShapePushDeltaRms.courtyard_mist}`);
+    lines.push(`  shadowDepthAlignmentCheck: NaN/Inf=${ld.shadowDepthAlignmentCheck.totalNanOrInf}, Neg=${ld.shadowDepthAlignmentCheck.totalNegative}, near/mid alpha ratio mist=${ld.shadowDepthAlignmentCheck.courtyard_mist.occlusionRatioNearToMid}, plume=${ld.shadowDepthAlignmentCheck.torch_smoke_plume.occlusionRatioNearToMid}`);
+    return lines.join('\n');
+  }
+
   return {
     ensureSize,
     encodeInteractiveParityFrame,
@@ -6894,5 +7714,12 @@ export async function createTriParityRunner(ctxObj) {
     formatSwapStudyTable,
     runOpticsDiag,
     readCausticMaps,
+    ensureKitSmoke,
+    isKitSmokeLoaded,
+    encodeHybridSmokeFrame,
+    readHybridSmokeTimestampMs,
+    getHybridSmokeVramBreakdown,
+    runHybridSmokeBench,
+    formatHybridSmokeBenchTable,
   };
 }

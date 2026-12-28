@@ -29,7 +29,7 @@
   button.primary:hover { background:#115e59; }
   button.warn { background:#451a03; border-color:#fbbf2466; color:#fef3c7; font-weight:600; }
   button.warn:hover { background:#78350f; }
-  select { flex:1; }
+  select { flex:1; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
   .row { display:flex; gap:6px; }
   .row button { flex:1; }
   input[type=range] { flex:1; accent-color:var(--hot); }
@@ -57,6 +57,7 @@
     <option value="3">Level-Set Water Normals</option>
     <option value="4">Fuzzy OIT Depth Heatmap</option>
     <option value="5">Bitfield Occupancy Slice</option>
+    <option value="15">Hybrid Mix + Kit Smoke (SSR+VCT)</option>
   </select></label>
   <label>Camera<select id="preset">
     <option value="overview" selected>Sanctuary Overview</option>
@@ -64,6 +65,17 @@
     <option value="crystal_wet">Crystal Caustic &amp; Wet Floor</option>
     <option value="breach_vault">Breached Vault GI</option>
   </select></label>
+  <div id="smokeControls" style="display:none;gap:3px;padding:5px 7px;border:1px solid #5eead444;border-radius:7px;background:#091a1c88;">
+    <div class="sub" style="margin-top:0">Kit Volumetric Smoke (Lazy-Loaded)</div>
+    <label>Preset<select id="smokePreset">
+      <option value="courtyard_mist" selected>Courtyard Mist (Sun Shafts)</option>
+      <option value="torch_smoke_plume">Torch Smoke &amp; Fire Plume</option>
+      <option value="sunlit_clouds">Sunlit Cumulus Overhead</option>
+      <option value="volcanic_fire_ash">Volcanic Fire &amp; Ash</option>
+    </select></label>
+    <label class="check"><input type="checkbox" id="smokeOn" checked>Smoke On (Multi-Bounce + Shadow Shafts)</label>
+    <label class="check"><input type="checkbox" id="smokeFlowOn" checked>SmokeFlow Shape Push (4 Crystals + 12 Rigs)</label>
+  </div>
 
   <div class="sub">5 Live Bit-Level Systems</div>
   <label class="check"><input type="checkbox" id="sysRigs" checked>1. Support-Map Rigs (16 / 224 limbs) + 4 Crystals</label>
@@ -174,8 +186,15 @@ function applyPreset(name) {
   cam.pos = [...p.pos]; cam.yaw = p.yaw; cam.pitch = p.pitch;
   $('preset').value = name in PRESETS ? name : 'overview';
 }
+const wantHybridSmoke = qs.get('mode') === 'hybrid_smoke' || qs.get('hybridSmoke') === '1' || qs.get('hybridSmokeBench') === '1' || qs.get('view') === '15';
 if (qs.get('preset')) applyPreset(qs.get('preset'));
+if (wantHybridSmoke && !qs.has('view')) $('viewMode').value = '15';
 if (qs.get('view')) $('viewMode').value = qs.get('view');
+if (qs.get('smokePreset') && ['courtyard_mist', 'torch_smoke_plume', 'sunlit_clouds', 'volcanic_fire_ash'].includes(qs.get('smokePreset'))) {
+  $('smokePreset').value = qs.get('smokePreset');
+}
+if (qs.get('smoke') === '0') $('smokeOn').checked = false;
+if (qs.get('smokeFlow') === '0') $('smokeFlowOn').checked = false;
 if (qs.get('breaches') === '0') $('breachesOpen').checked = false;
 if (qs.get('pause') === '1') $('playAnim').checked = false;
 
@@ -303,7 +322,8 @@ async function main() {
   }
   const initW = qs.get('w') ? parseInt(qs.get('w'), 10) : Math.min(window.innerWidth || 1280, 1920);
   const initH = qs.get('h') ? parseInt(qs.get('h'), 10) : Math.min(window.innerHeight || 800, 1080);
-  configureCanvas(qs.get('bench') === '1' ? 1280 : initW, qs.get('bench') === '1' ? 800 : initH);
+  const fixed800 = qs.get('bench') === '1' || qs.get('hybridSmokeBench') === '1';
+  configureCanvas(fixed800 ? 1280 : initW, fixed800 ? 800 : initH);
 
   // ---- Build Procedural Sanctuary World Data
   const world = buildLivingWorldData();
@@ -770,7 +790,8 @@ async function main() {
 
   // ---- Smoothing over time. 0 turns a part off; everything at 0 is the page as first built.
   const SMOOTH_ON = { caustics: 0.5, light: 0.07, picture: 0.15, water: 0.25, adapt: 0.4, clip: 0.75, viscosity: 0.3, photons: 2, follow: 7 }, SMOOTH_OFF = { caustics: 0, light: 0, picture: 0, water: 0, adapt: 0, clip: 1.25, viscosity: 0, photons: 0, follow: 0 };
-  let smoothing = qs.get('smooth') === '0' || qs.get('triParity') === '1' || qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1' || qs.get('bench') === '1' ? SMOOTH_OFF : SMOOTH_ON;
+  const defaultSmoothOff = qs.get('smooth') === '0' || qs.get('triParity') === '1' || qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1' || qs.get('bench') === '1' || wantHybridSmoke;
+  let smoothing = qs.get('smooth') === '1' ? SMOOTH_ON : (defaultSmoothOff ? SMOOTH_OFF : SMOOTH_ON);
   let settleFrames = 0, lastBreaches = -1, vpNow = null, vpOld = null, crystalsNow = null, crystalsOld = null, waterFrozen = false;
   $('smoothOn').checked = smoothing === SMOOTH_ON; $('smoothOn').addEventListener('change', e => { smoothing = e.target.checked ? SMOOTH_ON : SMOOTH_OFF; });
   const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
@@ -1538,113 +1559,208 @@ async function main() {
 
   $('benchBtn').addEventListener('click', () => { runFullBench(); });
 
-  // ---- Optional Opt-In Triangle Parity / Swap-Study Module (LOADED ONLY when ?triParity=1, ?swapStudy=1, or ?neutralStudy=1 -> ZERO impact on default path / ?bench=1!)
+  // ---- Optional Opt-In Triangle Parity / Swap-Study / Hybrid+Smoke Module (LAZY-LOADED ONLY when requested -> ZERO impact on default path / ?bench=1!)
   let parityRunner = null;
-  if (qs.get('triParity') === '1' || qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1') {
-    const mod = await import('./living-world-tri-parity.js');
-    PRESETS.offscreen_break = mod.OFFSCREEN_BREAK_PRESET;
-    if (mod.UNSEEN_PRESETS) Object.assign(PRESETS, mod.UNSEEN_PRESETS);
-    const optP = document.createElement('option');
-    optP.value = 'offscreen_break'; optP.textContent = 'Off-Screen Break (SSR/SSRefr Test)';
-    $('preset').appendChild(optP);
-    if (qs.get('preset') && qs.get('preset') in PRESETS) applyPreset(qs.get('preset'));
+  let parityInitPromise = null;
+  let parityUiAdded = false;
+  let offscreenPresetAdded = false;
+  let hybridSmokeInitPromise = null;
+  let hybridSmokeWarming = false;
 
-    for (const [val, txt] of [
-      ['10', 'Triangle Stack (High Density)'],
-      ['11', 'Triangle Stack (Low Density)'],
-      ['12', 'Split: Home All-5 | Tri Stack (High)'],
-      ['13', 'Triangle Stack + Home GI (Control)'],
-      ['14', 'Best Hybrid Mix (Auto Swap-In)'],
-    ]) {
-      const o = document.createElement('option');
-      o.value = val; o.textContent = txt;
-      $('viewMode').appendChild(o);
+  async function ensureParityRunner(addParityUi = false) {
+    if (!parityInitPromise) {
+      parityInitPromise = (async () => {
+        const mod = await import('./living-world-tri-parity.js');
+        PRESETS.offscreen_break = mod.OFFSCREEN_BREAK_PRESET;
+        if (mod.UNSEEN_PRESETS) Object.assign(PRESETS, mod.UNSEEN_PRESETS);
+        if (!offscreenPresetAdded) {
+          offscreenPresetAdded = true;
+          const optP = document.createElement('option');
+          optP.value = 'offscreen_break'; optP.textContent = 'Off-Screen Break (SSR/SSRefr Test)';
+          $('preset').appendChild(optP);
+        }
+        if (qs.get('preset') && qs.get('preset') in PRESETS) applyPreset(qs.get('preset'));
+
+        const runner = await mod.createTriParityRunner({
+          device, hasTs, presentFmt, canvasCtx: ctx, world,
+          sceneUBuf, chamberVboBuf, bitStaticFineBuf, bitMetaBuf, dirtyBrickBuf,
+          surfelGeomBuf, surfelStateBuf, surfelCausticBuf, volGridBuf,
+          boneLimbsBuf, sphPosBuf, sphVelBuf, fluidGridBuf, densRawF32Buf, fluidDensTex3D, fluidBrickMaskBuf,
+          wpPktsBuf, shadowTex, shadowSmp, linSmp,
+          causticTex, causticMapBuf,
+          pChGbuf, pChShadow, bgChGbuf, bgChShad,
+          pScanBlk, pScanTop, pScanAdd,
+          pCaustPh, pCaustRes, pCaustClr, bgCaustPh, bgCaustRes, bgCaustClr,
+          pGiRelight, pGiBounce, pGiClrDirty, pVolGrid,
+          bgGiRel, bgGiBnc, bgGiClrD, bgVolGrid, NUM_BRICKS,
+          voxAccBuf, vctFaceFullViews,
+          pVctClr, pVctSurf, pVctRigs, pVctRes, pVctMip,
+          bgVctClr, bgVctSurf, bgVctRigs, bgVctResList, bgVctMipList, bgVctSampleRefl, pWetRefl,
+          VCT_X, VCT_Y, VCT_Z, VCT_VOX, VCT_STRIDE_U32,
+          pFZPre, bgFZPre, zPreIndirectBuf,
+          pWpProj, pWpScan, pWpBin, pWpRes,
+          bgWpProj, bgWpScan, bgWpBin, bgWpRes0,
+          wpCountersBuf, tileCountsBuf, tileMaxZBuf,
+          sharedBufBytes: {
+            chamberVbo: world.chamberVbo.byteLength,
+            shadowTex: 1024 * 1024 * 4,
+            wpPkts: world.wpInit.byteLength,
+            surfelGi: world.surfelGeom.byteLength + world.nSurfels * 20 + NUM_BRICKS * 16,
+            homeCaustics: CAUSTIC_RES * CAUSTIC_RES * 12 + CAUSTIC_RES * CAUSTIC_RES * 8,
+            vctPyramid: vramBuckets.vctPyramid,
+            wp32Oit: vramBuckets.wp32Oit - world.wpInit.byteLength,
+          },
+          configureCanvas, buildScreenTargets, buildScreenBindGroups,
+          uploadSceneU, encodeLivingFrame, encodeSharedSimOnly, encodeRebuildFromCurrentSph,
+          readTimestampMs, applyPreset, cam, PRESETS,
+          getScreen: () => screen,
+          getVramBuckets: () => vramBuckets,
+          getSimState: () => ({ simTime, frameIdx }),
+          setSimState: st => { if (st.simTime !== undefined) simTime = st.simTime; if (st.frameIdx !== undefined) frameIdx = st.frameIdx; },
+          setRafPaused: v => { rafPaused = v; },
+          getUiValues: () => ({ expo: +$('expo').value, caustGain: +$('caustGain').value, giScale: +$('giScale').value }),
+          setUiValues: v => {
+            if (v.expo !== undefined) { $('expo').value = String(v.expo); $('expoV').textContent = (+v.expo).toFixed(2); }
+            if (v.caustGain !== undefined) { $('caustGain').value = String(v.caustGain); $('caustGainV').textContent = (+v.caustGain).toFixed(2); }
+            if (v.giScale !== undefined) { $('giScale').value = String(v.giScale); $('giScaleV').textContent = (+v.giScale).toFixed(2); }
+          },
+        });
+        parityRunner = runner;
+        window.__parityRunner = parityRunner;
+        return runner;
+      })();
     }
-    if (qs.get('view')) $('viewMode').value = qs.get('view');
+    const runner = await parityInitPromise;
+    if (addParityUi && !parityUiAdded) {
+      parityUiAdded = true;
+      for (const [val, txt] of [
+        ['10', 'Triangle Stack (High Density)'],
+        ['11', 'Triangle Stack (Low Density)'],
+        ['12', 'Split: Home All-5 | Tri Stack (High)'],
+        ['13', 'Triangle Stack + Home GI (Control)'],
+        ['14', 'Best Hybrid Mix (Auto Swap-In)'],
+      ]) {
+        const o = document.createElement('option');
+        o.value = val; o.textContent = txt;
+        $('viewMode').appendChild(o);
+      }
+      if (qs.get('view')) $('viewMode').value = qs.get('view');
 
-    parityRunner = await mod.createTriParityRunner({
-      device, hasTs, presentFmt, canvasCtx: ctx, world,
-      sceneUBuf, chamberVboBuf, bitStaticFineBuf, bitMetaBuf, dirtyBrickBuf,
-      surfelGeomBuf, surfelStateBuf, surfelCausticBuf, volGridBuf,
-      boneLimbsBuf, sphPosBuf, sphVelBuf, fluidGridBuf, densRawF32Buf, fluidDensTex3D, fluidBrickMaskBuf,
-      wpPktsBuf, shadowTex, shadowSmp, linSmp,
-      causticTex, causticMapBuf,
-      pChGbuf, pChShadow, bgChGbuf, bgChShad,
-      pScanBlk, pScanTop, pScanAdd,
-      pCaustPh, pCaustRes, pCaustClr, bgCaustPh, bgCaustRes, bgCaustClr,
-      pGiRelight, pGiBounce, pGiClrDirty, pVolGrid,
-      bgGiRel, bgGiBnc, bgGiClrD, bgVolGrid, NUM_BRICKS,
-      voxAccBuf, vctFaceFullViews,
-      pVctClr, pVctSurf, pVctRigs, pVctRes, pVctMip,
-      bgVctClr, bgVctSurf, bgVctRigs, bgVctResList, bgVctMipList, bgVctSampleRefl, pWetRefl,
-      VCT_X, VCT_Y, VCT_Z, VCT_VOX, VCT_STRIDE_U32,
-      pFZPre, bgFZPre, zPreIndirectBuf,
-      pWpProj, pWpScan, pWpBin, pWpRes,
-      bgWpProj, bgWpScan, bgWpBin, bgWpRes0,
-      wpCountersBuf, tileCountsBuf, tileMaxZBuf,
-      sharedBufBytes: {
-        chamberVbo: world.chamberVbo.byteLength,
-        shadowTex: 1024 * 1024 * 4,
-        wpPkts: world.wpInit.byteLength,
-        surfelGi: world.surfelGeom.byteLength + world.nSurfels * 20 + NUM_BRICKS * 16,
-        homeCaustics: CAUSTIC_RES * CAUSTIC_RES * 12 + CAUSTIC_RES * CAUSTIC_RES * 8,
-        vctPyramid: vramBuckets.vctPyramid,
-        wp32Oit: vramBuckets.wp32Oit - world.wpInit.byteLength,
-      },
-      configureCanvas, buildScreenTargets, buildScreenBindGroups,
-      uploadSceneU, encodeLivingFrame, encodeSharedSimOnly, encodeRebuildFromCurrentSph,
-      readTimestampMs, applyPreset, cam, PRESETS,
-      getScreen: () => screen,
-      getVramBuckets: () => vramBuckets,
-      getSimState: () => ({ simTime, frameIdx }),
-      setSimState: st => { if (st.simTime !== undefined) simTime = st.simTime; if (st.frameIdx !== undefined) frameIdx = st.frameIdx; },
-      setRafPaused: v => { rafPaused = v; },
-      getUiValues: () => ({ expo: +$('expo').value, caustGain: +$('caustGain').value, giScale: +$('giScale').value }),
-      setUiValues: v => {
-        if (v.expo !== undefined) { $('expo').value = String(v.expo); $('expoV').textContent = (+v.expo).toFixed(2); }
-        if (v.caustGain !== undefined) { $('caustGain').value = String(v.caustGain); $('caustGainV').textContent = (+v.caustGain).toFixed(2); }
-        if (v.giScale !== undefined) { $('giScale').value = String(v.giScale); $('giScaleV').textContent = (+v.giScale).toFixed(2); }
-      },
-    });
+      const runParityUi = async () => {
+        rafPaused = true;
+        const outEl = $('benchOut');
+        outEl.style.display = 'block';
+        outEl.dataset.done = '0';
+        outEl.textContent = 'Running Living World Triangle Renderer Parity Benchmark (Stage 1 + Stage 2 + Neutral 2x 72-spp PT Reference + Flicker + Swap Study)…';
+        const rep = await parityRunner.runParityBenchmark(msg => { outEl.textContent = msg; });
+        window.__LIVING_PARITY__ = rep;
+        window.__benchReport = rep;
+        if (rep.swapStudy) window.__SWAP_STUDY__ = rep.swapStudy;
+        outEl.textContent = parityRunner.formatParitySummaryTable(rep) + '\n\n' + JSON.stringify(rep, null, 2);
+        outEl.dataset.done = '1';
+      };
+      const runSwapUi = async () => {
+        rafPaused = true;
+        const outEl = $('benchOut');
+        outEl.style.display = 'block';
+        outEl.dataset.done = '0';
+        const nMoments = Math.max(1, Math.min(3, parseInt(qs.get('moments') || '3', 10) || 3));
+        outEl.textContent = `Running Neutral 2x-Field 1-at-a-Time Hybrid Swap-In Study (10 views × ${nMoments} moments, 800p & 1080p, 32-frame flicker, VRAM)…`;
+        const rep = await parityRunner.runSwapStudy(msg => { outEl.textContent = msg; }, { numMoments: nMoments });
+        window.__SWAP_STUDY__ = rep;
+        window.__benchReport = rep;
+        outEl.textContent = (parityRunner.formatSwapStudyTable ? parityRunner.formatSwapStudyTable(rep) + '\n\n' : '') + JSON.stringify(rep, null, 2);
+        outEl.dataset.done = '1';
+      };
+      const pBtn = document.createElement('button');
+      pBtn.textContent = 'Run Tri Parity Bench';
+      pBtn.className = 'primary';
+      pBtn.addEventListener('click', runParityUi);
+      $('benchBtn').parentElement.appendChild(pBtn);
+      const sBtn = document.createElement('button');
+      sBtn.textContent = 'Run Swap Study';
+      sBtn.addEventListener('click', runSwapUi);
+      $('benchBtn').parentElement.appendChild(sBtn);
+      window.__runTriParityBench = runParityUi;
+      window.__runSwapStudy = runSwapUi;
+    }
+    return runner;
+  }
 
-    const runParityUi = async () => {
-      rafPaused = true;
-      const outEl = $('benchOut');
-      outEl.style.display = 'block';
-      outEl.dataset.done = '0';
-      outEl.textContent = 'Running Living World Triangle Renderer Parity Benchmark (Stage 1 + Stage 2 + Neutral 2x 72-spp PT Reference + Flicker + Swap Study)…';
-      const rep = await parityRunner.runParityBenchmark(msg => { outEl.textContent = msg; });
-      window.__LIVING_PARITY__ = rep;
-      window.__benchReport = rep;
-      if (rep.swapStudy) window.__SWAP_STUDY__ = rep.swapStudy;
-      outEl.textContent = parityRunner.formatParitySummaryTable(rep) + '\n\n' + JSON.stringify(rep, null, 2);
-      outEl.dataset.done = '1';
+  function getSmokeUiOpts() {
+    return {
+      smokeOn: $('smokeOn').checked,
+      smokeFlowOn: $('smokeFlowOn').checked,
+      smokePreset: $('smokePreset').value,
     };
-    const runSwapUi = async () => {
-      rafPaused = true;
-      const outEl = $('benchOut');
-      outEl.style.display = 'block';
-      outEl.dataset.done = '0';
-      const nMoments = Math.max(1, Math.min(3, parseInt(qs.get('moments') || '3', 10) || 3));
-      outEl.textContent = `Running Neutral 2x-Field 1-at-a-Time Hybrid Swap-In Study (10 views × ${nMoments} moments, 800p & 1080p, 32-frame flicker, VRAM)…`;
-      const rep = await parityRunner.runSwapStudy(msg => { outEl.textContent = msg; }, { numMoments: nMoments });
-      window.__SWAP_STUDY__ = rep;
-      window.__benchReport = rep;
-      outEl.textContent = (parityRunner.formatSwapStudyTable ? parityRunner.formatSwapStudyTable(rep) + '\n\n' : '') + JSON.stringify(rep, null, 2);
-      outEl.dataset.done = '1';
-    };
-    const pBtn = document.createElement('button');
-    pBtn.textContent = 'Run Tri Parity Bench';
-    pBtn.className = 'primary';
-    pBtn.addEventListener('click', runParityUi);
-    $('benchBtn').parentElement.appendChild(pBtn);
-    const sBtn = document.createElement('button');
-    sBtn.textContent = 'Run Swap Study';
-    sBtn.addEventListener('click', runSwapUi);
-    $('benchBtn').parentElement.appendChild(sBtn);
-    window.__runTriParityBench = runParityUi;
-    window.__runSwapStudy = runSwapUi;
-    window.__parityRunner = parityRunner;
+  }
+
+  function updateSmokeControlsVisibility() {
+    const isSmokeView = parseInt($('viewMode').value, 10) === 15;
+    $('smokeControls').style.display = isSmokeView ? 'grid' : 'none';
+  }
+
+  async function ensureHybridSmokeMode(doWarmup = false) {
+    if (!hybridSmokeInitPromise) {
+      hybridSmokeInitPromise = (async () => {
+        $('stats').textContent = 'Lazy-loading Hybrid Mix + BitMipVolumetrics + SmokeFlow…';
+        const runner = await ensureParityRunner(false);
+        await runner.ensureKitSmoke();
+        const runHybridSmokeBenchUi = async () => {
+          rafPaused = true;
+          const outEl = $('benchOut');
+          outEl.style.display = 'block';
+          outEl.dataset.done = '0';
+          outEl.textContent = 'Running Hybrid Best Mix + Kit Smoke Benchmark (800p & 1080p, 3 interleaved rounds, VRAM, live GPU deltas)…';
+          const rep = await runner.runHybridSmokeBench(msg => { outEl.textContent = msg; });
+          window.__HYBRID_SMOKE_BENCH__ = rep;
+          window.__benchReport = rep;
+          outEl.textContent = runner.formatHybridSmokeBenchTable(rep) + '\n\n' + JSON.stringify(rep, null, 2);
+          outEl.dataset.done = '1';
+          if (qs.get('hybridSmokeBench') !== '1') rafPaused = false;
+          return rep;
+        };
+        window.__runHybridSmokeBench = runHybridSmokeBenchUi;
+        return runner;
+      })();
+    }
+    const runner = await hybridSmokeInitPromise;
+    updateSmokeControlsVisibility();
+    if (doWarmup && parseInt($('viewMode').value, 10) === 15) {
+      hybridSmokeWarming = true;
+      try {
+        runner.ensureSize(screen.w, screen.h);
+        const fl = getFlags();
+        const sOpts = getSmokeUiOpts();
+        for (let wi = 0; wi < 12; wi++) {
+          if (parseInt($('viewMode').value, 10) !== 15) break;
+          simTime += 0.012; frameIdx++;
+          uploadSceneU(0.012, fl);
+          const encW = device.createCommandEncoder();
+          runner.encodeHybridSmokeFrame(encW, fl, 0.012, { ...sOpts, recordTs: false, present: wi === 11 });
+          device.queue.submit([encW.finish()]);
+        }
+        await device.queue.onSubmittedWorkDone();
+      } finally {
+        hybridSmokeWarming = false;
+      }
+    }
+    return runner;
+  }
+
+  $('viewMode').addEventListener('change', () => {
+    updateSmokeControlsVisibility();
+    if (parseInt($('viewMode').value, 10) === 15 && (!parityRunner || !parityRunner.isKitSmokeLoaded())) {
+      ensureHybridSmokeMode(true).catch(err => fail(err?.stack || String(err)));
+    }
+  });
+  updateSmokeControlsVisibility();
+
+  if (qs.get('triParity') === '1' || qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1') {
+    await ensureParityRunner(true);
+  }
+  if (wantHybridSmoke) {
+    await ensureHybridSmokeMode(false);
   }
 
   if (qs.get('noise') === '1') {
@@ -1664,7 +1780,8 @@ async function main() {
     lastT = now;
 
     updateFlyCamera(dtRaw);
-    if ($('playAnim').checked) {
+    const animPlaying = $('playAnim').checked;
+    if (animPlaying) {
       simTime += dtRaw;
     }
     splashImpulse = Math.max(0, splashImpulse - dtRaw * 1.4);
@@ -1672,8 +1789,34 @@ async function main() {
 
     const fl = getFlags();
     const dtStep = Math.min(dtRaw, 0.014);
+    const flowDt = animPlaying ? dtRaw : 0;
     nextFrameHistory(fl);
     uploadSceneU(dtStep, fl);
+
+    if (fl.viewMode === 15) {
+      if (hybridSmokeWarming || !parityRunner || !parityRunner.isKitSmokeLoaded()) return;
+      parityRunner.ensureSize(screen.w, screen.h);
+      const doTs = hasTs && !tsBusy && (frameIdx % 12 === 0);
+      const sOpts = getSmokeUiOpts();
+      const enc = device.createCommandEncoder();
+      parityRunner.encodeHybridSmokeFrame(enc, fl, flowDt, { ...sOpts, recordTs: doTs, present: true });
+      device.queue.submit([enc.finish()]);
+      if (doTs) {
+        tsBusy = true;
+        device.queue.onSubmittedWorkDone().then(async () => {
+          const ts = await parityRunner.readHybridSmokeTimestampMs();
+          if (ts) {
+            const vb = parityRunner.getHybridSmokeVramBreakdown(screen.w, screen.h);
+            $('stats').textContent =
+              `Hybrid+Smoke: ${ts.renderTotalMs.toFixed(2)} ms · ${screen.w}×${screen.h} · Breaches ${breachCount}/3\n` +
+              `Hyb ${ts.hybridRenderMs.toFixed(2)} · Flow ${ts.smokeFlowMs.toFixed(2)} · Light ${ts.smokeLightMs.toFixed(2)} · Comp ${ts.smokeCompMs.toFixed(2)} ms\n` +
+              `VRAM ${vb.totalMB.toFixed(1)} MB (${vb.hybridBaseMB.toFixed(1)}+${vb.bitMipVolMB.toFixed(1)}+${vb.smokeFlowMB.toFixed(1)}) · ${sOpts.smokeOn ? sOpts.smokePreset : 'OFF'}`;
+          }
+          tsBusy = false;
+        }).catch(() => { tsBusy = false; });
+      }
+      return;
+    }
 
     if (parityRunner && fl.viewMode >= 10) {
       parityRunner.ensureSize(screen.w, screen.h);
@@ -1711,7 +1854,7 @@ async function main() {
   }
 
   window.addEventListener('resize', () => {
-    if (rafPaused || qs.get('bench') === '1' || ((qs.get('triParity') === '1' || qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1') && !qs.has('view') && qs.get('interactive') !== '1')) return;
+    if (rafPaused || qs.get('bench') === '1' || qs.get('hybridSmokeBench') === '1' || ((qs.get('triParity') === '1' || qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1') && !qs.has('view') && qs.get('interactive') !== '1')) return;
     const nw = Math.max(320, Math.min(window.innerWidth, 1920));
     const nh = Math.max(240, Math.min(window.innerHeight, 1080));
     if (nw !== curW || nh !== curH) {
@@ -1722,16 +1865,29 @@ async function main() {
     }
   });
 
-  if (parityRunner && (qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1') && !qs.has('view') && qs.get('interactive') !== '1') {
+  if (qs.get('hybridSmokeBench') === '1') {
+    await window.__runHybridSmokeBench();
+  } else if (parityRunner && (qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1') && !qs.has('view') && qs.get('interactive') !== '1') {
     await window.__runSwapStudy();
-  } else if (parityRunner && (qs.get('bench') === '1' || (!qs.has('view') && qs.get('interactive') !== '1'))) {
+  } else if (parityRunner && qs.get('triParity') === '1' && (qs.get('bench') === '1' || (!qs.has('view') && qs.get('interactive') !== '1'))) {
     await window.__runTriParityBench();
   } else if (qs.get('bench') === '1') {
     await runFullBench();
   } else {
-    // Render first visible frame immediately (warm up DDGI probes cleanly if in parity interactive view!)
+    // Render first visible frame immediately (warm up DDGI probes cleanly if in parity or hybrid+smoke interactive view!)
     const fl = getFlags();
-    if (parityRunner && fl.viewMode >= 10) {
+    if (fl.viewMode === 15 && parityRunner && parityRunner.isKitSmokeLoaded()) {
+      parityRunner.ensureSize(screen.w, screen.h);
+      const sOpts = getSmokeUiOpts();
+      for (let wi = 0; wi < 14; wi++) {
+        simTime += 0.012; frameIdx++;
+        uploadSceneU(0.012, fl);
+        const encW = device.createCommandEncoder();
+        parityRunner.encodeHybridSmokeFrame(encW, fl, 0.012, { ...sOpts, recordTs: false, present: wi === 13 });
+        device.queue.submit([encW.finish()]);
+      }
+      await device.queue.onSubmittedWorkDone();
+    } else if (parityRunner && fl.viewMode >= 10) {
       parityRunner.ensureSize(screen.w, screen.h);
       for (let wi = 0; wi < 12; wi++) {
         frameIdx++;

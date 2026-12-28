@@ -284,6 +284,7 @@ const SHADER_VOL_GENERATE = WGSL_VOL_COMMON + /* wgsl */`
 @group(0) @binding(3) var<storage, read_write> coarseMaskAtomic: array<atomic<u32>>;
 @group(0) @binding(4) var bendTex: texture_3d<f32>; // from SmokeFlow: how shapes have pushed the smoke about
 @group(0) @binding(5) var bendSamp: sampler;
+fn bendAt(u: vec3f) -> vec3f { return textureSampleLevel(bendTex, bendSamp, u, 0.0).xyz; }
 
 var<workgroup> wgLo: atomic<u32>;
 var<workgroup> wgHi: atomic<u32>;
@@ -360,6 +361,16 @@ fn main(
     let bend = textureSampleLevel(bendTex, bendSamp, u, 0.0);
     p += bend.xyz * params.v9.xyz * vec3f(64.0, 32.0, 64.0);
     left = 1.0 - smoothstep(0.05, 0.85, bend.w);
+    // Smoke spread over more room gets thinner: scale by the volume it came from, or bending would make more of it.
+    let cell = vec3f(1.0 / 64.0, 1.0 / 32.0, 1.0 / 64.0);
+    let per = 0.5 * params.v9.xyz / cell;
+    let ex = vec3f(cell.x, 0.0, 0.0);
+    let ey = vec3f(0.0, cell.y, 0.0);
+    let ez = vec3f(0.0, 0.0, cell.z);
+    let jx = vec3f(1.0, 0.0, 0.0) + per.x * (bendAt(u + ex) - bendAt(u - ex));
+    let jy = vec3f(0.0, 1.0, 0.0) + per.y * (bendAt(u + ey) - bendAt(u - ey));
+    let jz = vec3f(0.0, 0.0, 1.0) + per.z * (bendAt(u + ez) - bendAt(u - ez));
+    left *= clamp(dot(jx, cross(jy, jz)), 0.0, 2.0);
   }
   let edgeU = min(u, vec3f(1.0) - u);
   let boxFade = smoothstep(0.015, 0.065, min(edgeU.x, min(edgeU.y, edgeU.z)));

@@ -142,7 +142,7 @@ bitVol.stepLighting(enc, { ...volOpts, bendSmoke: true });
 ```
 
 - Kinds: `ellipsoid`, `box`, `capsule`, `cylinder`, `cone`, `octahedron`, with `round` and a blend between two kinds (`blendTo`, `blend`). At most 16 shapes. Keep the `id` of a shape the same from frame to frame: its speed comes from its last position.
-- The smoke stays a formula. A 64 x 32 x 64 grid of air movement says how far each bit of it has been carried from where the formula puts it, and how much a shape has cleared away. Both fade back over `heal` seconds (3 by default).
+- The smoke stays a formula. A 64 x 32 x 64 grid of air movement says how far each bit of it has been carried from where the formula puts it, and how much a shape has cleared away. Both fade back over `heal` seconds (3 by default). Smoke spread over more room gets thinner in proportion, so pushing never adds fire or smoke by more than about 1%.
 - With no shapes and nothing left to fade, the pass is skipped and the picture is the same as without it.
 - Cost measured on one RTX 5080: 0.06 ms with 12 pressure rounds, 0.03 ms without them; 5.8 MB.
 - Limits: walls of the scene do not stop the moving air, the air grid's cells are 37.5 cm, so shapes under about half a metre hardly register, and the carried distance is capped at 4 m. It is a look, not a checked fluid simulation.
