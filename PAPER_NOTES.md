@@ -2388,3 +2388,23 @@ Memory 29.1 to 29.9 MB. Flicker with everything frozen, of 255 levels: torch 0.0
 - Still low: the torch floor, by about 15%. The volcanic light is up to 13% too strong facing the fire, and its blue 21% too strong.
 - The second agent's critique, written against the lamp version, named the lamps' overlap, lines spread only sideways and softening near the fire. The first two fit what was found; its third part of the fault (dark cells bleeding out of the stone base) was not seen: near the bowl the drawn floor is brighter than the value at the point itself.
 - One scene, one bowl. The 0.85 was chosen on these same points.
+
+### The two paper drafts checked, 2026-12-27 (orchestrator)
+
+`papers/volumetric-bit-mip/` (clouds) and `papers/bit-surfel-dxr/` (light grid against hardware), both read in full. Not committed: they carry the owner's name and the owner has not read them.
+
+- **Figures.** Every decimal figure was searched for in the drafts' raw result files by script; those not found there were read as settings, derived ratios or audit figures, and the main ratios were recomputed. No wrong measurement was found. The second agent's corrections from hand-off 77 are in the LaTeX, the web copy and the PDF.
+- **Wrong mathematics, fixed.** The cloud draft said that squaring an interpolated square root of the sun's transmittance avoids darkening because the root has "half the curvature". It does not. Halfway between two cells the result is exactly the mean of interpolated transmittance and interpolated optical depth.
+- **Weights.** The 14 "exact Voronoi" phase weights are 2% to 4% off:
+
+| | Forward axis | Forward diagonal | Side axis | Back diagonal | Back axis |
+|---|---:|---:|---:|---:|---:|
+| In the shader and the draft | 0.44536 | 0.09664 | 0.02497 | 0.01484 | 0.00885 |
+| Integrated over 32 million directions | 0.45355 | 0.09388 | 0.02596 | 0.01448 | 0.00918 |
+
+  The draft now prints both. The effect on the error has not been measured.
+- **Overstated, fixed.** "Independent audit" is now a re-run by a second AI agent in the project; cache residence and the causes of the 64-bit slowdown, of the 12-bounce rise and of the disc crossover are no longer stated as facts; the flicker lead is given as 14% to 17% below froxels; multiples against path tracing are gone.
+- **Gap now disclosed.** The crossover test charges the hardware for rebuilding every touched chunk, although the draft's own second test handles openings with a per-hit test on a fixed building and a 0.040 ms top-level update. That set-up was not swept and would move the break-evens towards hardware. The re-run's smaller static lead for hardware (2.4 to 3.2 times, against 3.5 to 3.8) is now stated too.
+- **References.** All were found in OpenAlex, on the course pages or in other catalogues, except that Radiance Cascades is a work-in-progress manuscript, not an ExileCon talk (fixed), and the Horizon clouds talk was not separately confirmed.
+
+Not checked: compiling with TeX (none installed), the figure scripts, prior art on either combination. No email address or local path is in the text or metadata of either PDF.
