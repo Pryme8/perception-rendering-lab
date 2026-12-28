@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Sparse Unified World — Eulerian Fire/Fog + Translucent SSS + Underwater Caustics in ONE Sparse Brick Pool</title>
+<style>
+  :root {
+    --bg: #070b11; --panel: rgba(11, 16, 24, 0.88); --border: rgba(148, 163, 184, 0.24);
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #34d399; --amber: #f59e0b; --cyan: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  #canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  #canvas:active { cursor: grabbing; }
+  #ui { position: fixed; top: 12px; left: 12px; width: 340px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(10px); box-shadow: 0 10px 30px rgba(0,0,0,0.48); z-index: 10; }
+  #ui h1 { margin: 0 0 2px; font-size: 14px; font-weight: 700; color: #f8fafc; }
+  #ui .sub { font-size: 11px; color: var(--muted); margin-bottom: 10px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+  .row label { font-size: 12px; color: #cbd5e1; white-space: nowrap; }
+  select, button, input[type="range"] { font: inherit; color: var(--text); }
+  select { flex: 1; background: #131b29; border: 1px solid var(--border); border-radius: 6px; padding: 4px 7px; font-size: 12px; }
+  input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .btns { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+  button { background: #172234; border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+  button:hover { background: #1e2e47; border-color: rgba(52, 211, 153, 0.55); }
+  button.active { background: rgba(52, 211, 153, 0.22); border-color: var(--accent); color: #d1fae5; }
+  .chk { display: flex; align-items: center; gap: 7px; font-size: 12px; margin-bottom: 5px; cursor: pointer; user-select: none; }
+  .chk input { accent-color: var(--amber); }
+  .val { width: 46px; text-align: right; font-variant-numeric: tabular-nums; color: #a7f3d0; font-size: 11px; }
+  #hud { position: fixed; top: 12px; right: 12px; width: 324px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 13px; backdrop-filter: blur(10px); font-size: 12px; font-variant-numeric: tabular-nums; z-index: 10; }
+  #hud .title { font-weight: 700; color: #f8fafc; margin-bottom: 6px; font-size: 12px; }
+  .kv { display: flex; justify-content: space-between; margin: 2px 0; color: #cbd5e1; }
+  .kv span:last-child { color: #f8fafc; font-weight: 600; }
+  .kv.dim span:last-child { color: var(--muted); font-weight: 400; }
+  .sep { border-top: 1px solid var(--border); margin: 6px 0; }
+  #splitLabels { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: none; gap: 24px; pointer-events: none; z-index: 10; }
+  .pill { background: rgba(8, 12, 18, 0.88); border: 1px solid var(--border); padding: 5px 13px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  #status { margin-top: 6px; font-size: 11px; color: var(--cyan); min-height: 15px; }
+  #benchOut { position: fixed; inset: 16px; background: rgba(7, 10, 16, 0.96); border: 1px solid var(--border); border-radius: 10px; padding: 14px; overflow: auto; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; color: #e2e8f0; display: none; z-index: 50; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<div id="ui">
+  <h1>Sparse Unified World</h1>
+  <div class="sub">ONE 10&sup3; Padded Sparse Brick Pool: Eulerian Fire+Fog + Jade/Wax SSS + Foliage + Water Caustics</div>
+
+  <div class="row">
+    <label for="modeSel">Mode</label>
+    <select id="modeSel">
+      <option value="sparse_unified_halfres">Sparse Unified Half-Res Bilateral (Fast)</option>
+      <option value="sparse_unified_fullres">Sparse Unified Full-Res</option>
+      <option value="split_half_full">Split: Half-Res Bilateral | Full-Res</option>
+      <option value="split_fire_on_off">Split: Coupled Fireball ON | Fire OFF</option>
+      <option value="split_mb_single">Split: 8-Bounce Sparse Pyramid | Single Scatter</option>
+    </select>
+  </div>
+
+  <div class="row">
+    <label for="camSel">View</label>
+    <select id="camSel">
+      <option value="sanctuary_hero">Sanctuary Overview (Fire+Fog+SSS+Water)</option>
+      <option value="backlit_fire_sss">Backlit Jade &amp; Wax (Fireball Behind)</option>
+      <option value="fog_wake_pool">Parted Fog Wake &amp; Pool Caustics</option>
+    </select>
+  </div>
+
+  <div class="btns">
+    <button id="playBtn" class="active">Pause</button>
+    <button id="resetBtn">Reset Sim</button>
+    <button id="benchBtn">Run ?bench=1</button>
+  </div>
+
+  <label class="chk"><input type="checkbox" id="fireChk" checked><span>Eulerian Fireball + Smoke Wake</span></label>
+  <label class="chk"><input type="checkbox" id="fogChk" checked><span>Courtyard Fog Bank (Parted by Fireball)</span></label>
+  <label class="chk"><input type="checkbox" id="causticsChk" checked><span>3D Underwater Caustic Shafts</span></label>
+  <label class="chk"><input type="checkbox" id="bricksChk"><span>Active 1.28m Sparse Brick Wireframe</span></label>
+
+  <div class="row">
+    <label for="splitSlider">Split</label>
+    <input type="range" id="splitSlider" min="0.05" max="0.95" step="0.01" value="0.50">
+    <span class="val" id="splitVal">50%</span>
+  </div>
+
+  <div class="row">
+    <label for="expoSlider">Exposure</label>
+    <input type="range" id="expoSlider" min="0.30" max="1.60" step="0.02" value="0.78">
+    <span class="val" id="expoVal">0.78</span>
+  </div>
+
+  <div id="status">Initializing WebGPU…</div>
+</div>
+
+<div id="hud">
+  <div class="title" id="hudMethod">Sparse Unified Half-Res Bilateral</div>
+  <div class="kv"><span>GPU Frame Total</span><span id="hudTotal">—</span></div>
+  <div class="kv dim"><span>SimFluid / SparseBuild</span><span id="hudSimBuild">—</span></div>
+  <div class="kv dim"><span>SunTrans / MB8 / Prim+Comp</span><span id="hudLightPrim">—</span></div>
+  <div class="sep"></div>
+  <div class="kv"><span>Active Sparse Bricks</span><span id="hudBricks">—</span></div>
+  <div class="kv dim"><span>Persistent Pool + Fluid VRAM</span><span id="hudVram">—</span></div>
+  <div class="kv dim"><span>Sim Time / Resolution</span><span id="hudRes">—</span></div>
+</div>
+
+<div id="splitLabels">
+  <span class="pill" id="splitLeftLbl" style="color:#6ee7b7">Half-Res Bilateral</span>
+  <span class="pill" id="splitRightLbl" style="color:#fde68a">Full-Res</span>
+</div>
+
+<pre id="benchOut" data-done="0"></pre>
+
+<script type="module">
+import {
+  SIM_W, SIM_H, SIM_D,
+  ATLAS_W, ATLAS_H, ATLAS_D,
+  MAX_BRICKS, BM_TOTAL_U32, RM_TOTAL_VEC2U, HG_G, computeSunFacePhases,
+  SHADER_SIM_INIT, SHADER_SIM_VEL, SHADER_SIM_DIV, SHADER_SIM_PRES, SHADER_SIM_PROJ, SHADER_SIM_FIELD,
+  SHADER_SPARSE_CLEAR, SHADER_SPARSE_ALLOC, SHADER_SPARSE_FINALIZE, SHADER_SPARSE_NEIGHBORS,
+  SHADER_SPARSE_COMPOSITE, SHADER_SPARSE_DILATE, SHADER_SPARSE_SUN_TRANS,
+  SHADER_SPARSE_DIRECT_MIP0, SHADER_SPARSE_MIP12, SHADER_SPARSE_MIP34, SHADER_SPARSE_MULTIBOUNCE,
+  SHADER_PRIMARY_HALF, SHADER_COMP_FULL, SHADER_PRESENT, SHADER_COPY_TEX,
+} from './sparse-unified-world-shaders.js';
+
+const $ = (id) => document.getElementById(id);
+const qs = new URLSearchParams(location.search);
+const isBenchUrl = qs.get('bench') === '1';
+const canvas = $('canvas');
+const setStatus = (msg) => { $('status').textContent = msg; };
+
+const CAMERA_PRESETS = {
+  sanctuary_hero: { pos: [0.45, 3.35, -6.45], target: [0.05, 2.25, 0.35], fovRad: 0.84, sunElev: 34 },
+  backlit_fire_sss: { pos: [-0.55, 2.72, -3.15], target: [-0.25, 2.45, 0.15], fovRad: 0.78, sunElev: 26 },
+  fog_wake_pool: { pos: [-3.95, 2.35, -4.15], target: [0.85, 1.95, 1.45], fovRad: 0.84, sunElev: 40 },
+};
+
+const METHOD_LABELS = {
+  sparse_unified_halfres: 'Sparse Unified Half-Res Bilateral (Fast)',
+  sparse_unified_fullres: 'Sparse Unified Full-Res',
+  split_half_full: 'Split: Half-Res Bilateral | Full-Res',
+  split_fire_on_off: 'Split: Coupled Fireball ON | Fire OFF',
+  split_mb_single: 'Split: 8-Bounce Sparse Pyramid | Single Scatter',
+};
+
+const SUN_COL = [5.6, 4.7, 3.6];
+
+function vecSub(a, b) { return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+function vecCross(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+function vecNorm(a) { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; }
+function makeSunDir(elevDeg) {
+  const el = elevDeg * Math.PI / 180, az = 0.45, ce = Math.cos(el);
+  return vecNorm([ce * Math.sin(az), Math.sin(el), ce * Math.cos(az)]);
+}
+function makeCam(pos, target, fovRad, aspect) {
+  const fwd = vecNorm(vecSub(target, pos));
+  const right = vecNorm(vecCross(fwd, [0, 1, 0]));
+  const up = vecCross(right, fwd);
+  return { pos, fwd, right, up, tanHalfFov: Math.tan(fovRad * 0.5), aspect };
+}
+function computeFireball(t) {
+  // Smooth figure-8 sweep passing BEHIND the jade/wax statues (backlighting them!) and carving through the courtyard fog bank!
+  const w = 0.82;
+  const px = 2.45 * Math.sin(t * w);
+  const py = 2.15 + 0.52 * Math.sin(t * w * 1.5);
+  const pz = 1.05 + 1.15 * Math.sin(t * w * 2.0);
+  const vx = 2.45 * w * Math.cos(t * w);
+  const vy = 0.52 * w * 1.5 * Math.cos(t * w * 1.5);
+  const vz = 1.15 * w * 2.0 * Math.cos(t * w * 2.0);
+  return { pos: [px, py, pz], vel: [vx, vy, vz], radius: 0.42 };
+}
+function acesSrgb(x) {
+  const v = Math.max(0, x);
+  const tm = Math.min(1, Math.max(0, (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)));
+  return tm <= 0.0031308 ? tm * 12.92 : 1.055 * Math.pow(tm, 1.0 / 2.4) - 0.055;
+}
+function median(a) { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; }
+function spread(a) { return Math.max(...a) - Math.min(...a); }
+
+const state = {
+  mode: qs.get('mode') || 'sparse_unified_halfres',
+  view: qs.get('view') || 'sanctuary_hero',
+  playing: qs.get('paused') === '1' ? false : !isBenchUrl,
+  fireOn: qs.get('fire') !== '0',
+  fogOn: qs.get('fog') !== '0',
+  causticsOn: qs.get('caustics') !== '0',
+  showBricks: qs.get('bricks') === '1',
+  splitPos: Number(qs.get('split') || 0.50),
+  exposure: Number(qs.get('expo') || 0.78),
+  simTime: Number(qs.get('time') || 2.15),
+  frameIdx: 0,
+  camPos: [...CAMERA_PRESETS.sanctuary_hero.pos],
+  camTarget: [...CAMERA_PRESETS.sanctuary_hero.target],
+  camFov: CAMERA_PRESETS.sanctuary_hero.fovRad,
+  sunElev: CAMERA_PRESETS.sanctuary_hero.sunElev,
+};
+
+if (qs.get('ui') === '0') { $('ui').style.display = 'none'; $('hud').style.display = 'none'; }
+function applyPreset(k) {
+  const p = CAMERA_PRESETS[k] || CAMERA_PRESETS.sanctuary_hero;
+  state.view = k; state.camPos = [...p.pos]; state.camTarget = [...p.target]; state.camFov = p.fovRad; state.sunElev = p.sunElev;
+  $('camSel').value = k;
+}
+applyPreset(state.view);
+$('modeSel').value = state.mode;
+$('fireChk').checked = state.fireOn;
+$('fogChk').checked = state.fogOn;
+$('causticsChk').checked = state.causticsOn;
+$('bricksChk').checked = state.showBricks;
+$('splitSlider').value = String(state.splitPos); $('splitVal').textContent = Math.round(state.splitPos * 100) + '%';
+$('expoSlider').value = String(state.exposure); $('expoVal').textContent = state.exposure.toFixed(2);
+$('playBtn').textContent = state.playing ? 'Pause' : 'Play';
+$('playBtn').classList.toggle('active', state.playing);
+
+async function init() {
+  if (!navigator.gpu) { setStatus('WebGPU unavailable'); return; }
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) { setStatus('No WebGPU adapter'); return; }
+  const hasTs = adapter.features.has('timestamp-query');
+  const device = await adapter.requestDevice({ requiredFeatures: hasTs ? ['timestamp-query'] : [] });
+  window.__GPU_ERRORS__ = 0;
+  device.addEventListener('uncapturederror', (e) => {
+    console.error('[WebGPU]', e.error?.message || e.error);
+    window.__GPU_ERRORS__++;
+  });
+
+  const ctx = canvas.getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: 'opaque' });
+
+  const linSamp = device.createSampler({
+    magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
+    addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge',
+  });
+
+  const mkCP = async (label, code) => {
+    const mod = device.createShaderModule({ label, code });
+    const info = await mod.getCompilationInfo();
+    for (const m of info.messages) if (m.type === 'error') throw new Error(`${label}:${m.lineNum}: ${m.message}`);
+    return device.createComputePipeline({ label, layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
+  };
+
+  setStatus('Compiling sparse unified world pipelines…');
+  const [
+    pSimInit, pSimVel, pSimDiv, pSimPres, pSimProj, pSimField,
+    pSpClear, pSpAlloc, pSpFin, pSpNbr, pSpComp, pSpDil,
+    pSpSun, pSpDir0, pSpMip12, pSpMip34, pSpMB,
+    pPrimHalf, pCompFull, pCopyTex,
+  ] = await Promise.all([
+    mkCP('simInit', SHADER_SIM_INIT), mkCP('simVel', SHADER_SIM_VEL), mkCP('simDiv', SHADER_SIM_DIV),
+    mkCP('simPres', SHADER_SIM_PRES), mkCP('simProj', SHADER_SIM_PROJ), mkCP('simField', SHADER_SIM_FIELD),
+    mkCP('spClear', SHADER_SPARSE_CLEAR), mkCP('spAlloc', SHADER_SPARSE_ALLOC), mkCP('spFin', SHADER_SPARSE_FINALIZE),
+    mkCP('spNbr', SHADER_SPARSE_NEIGHBORS), mkCP('spComp', SHADER_SPARSE_COMPOSITE), mkCP('spDil', SHADER_SPARSE_DILATE),
+    mkCP('spSun', SHADER_SPARSE_SUN_TRANS), mkCP('spDir0', SHADER_SPARSE_DIRECT_MIP0), mkCP('spMip12', SHADER_SPARSE_MIP12),
+    mkCP('spMip34', SHADER_SPARSE_MIP34), mkCP('spMB', SHADER_SPARSE_MULTIBOUNCE),
+    mkCP('primHalf', SHADER_PRIMARY_HALF), mkCP('compFull', SHADER_COMP_FULL), mkCP('copyTex', SHADER_COPY_TEX),
+  ]);
+
+  const presMod = device.createShaderModule({ label: 'present', code: SHADER_PRESENT });
+  const pPresent = device.createRenderPipeline({
+    label: 'present', layout: 'auto',
+    vertex: { module: presMod, entryPoint: 'vsMain' },
+    fragment: { module: presMod, entryPoint: 'fsMain', targets: [{ format }] },
+    primitive: { topology: 'triangle-list' },
+  });
+
+  // ============================================================ Persistent Fluid + Sparse Pool Resources
+  const mk3d = (sz, fmt = 'rgba16float') => device.createTexture({
+    size: sz, dimension: '3d', format: fmt,
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const simVelA = mk3d([SIM_W, SIM_H, SIM_D]);
+  const simVelB = mk3d([SIM_W, SIM_H, SIM_D]);
+  const simFieldA = mk3d([SIM_W, SIM_H, SIM_D]);
+  const simFieldB = mk3d([SIM_W, SIM_H, SIM_D]);
+  const simDiv = mk3d([SIM_W, SIM_H, SIM_D], 'r32float');
+  const simPresA = mk3d([SIM_W, SIM_H, SIM_D], 'r32float');
+  const simPresB = mk3d([SIM_W, SIM_H, SIM_D], 'r32float');
+
+  const brickOpticsTex = mk3d([ATLAS_W, ATLAS_H, ATLAS_D]);
+  const brickEmitTex = mk3d([ATLAS_W, ATLAS_H, ATLAS_D]);
+
+  const brickMetaBuf = device.createBuffer({ size: BM_TOTAL_U32 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const metaReadBuf = device.createBuffer({ size: 64, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const indirectBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT });
+  const brickSunBuf = device.createBuffer({ size: MAX_BRICKS * 64 * 8, usage: GPUBufferUsage.STORAGE });
+  const brickRadA = device.createBuffer({ size: MAX_BRICKS * 64 * 6 * 8, usage: GPUBufferUsage.STORAGE });
+  const brickRadB = device.createBuffer({ size: MAX_BRICKS * 64 * 6 * 8, usage: GPUBufferUsage.STORAGE });
+  const radMipsBuf = device.createBuffer({ size: RM_TOTAL_VEC2U * 8, usage: GPUBufferUsage.STORAGE });
+
+  const MB = 1024 * 1024;
+  const vramReport = {
+    eulerianFluid64x32x64_MB: +((SIM_W * SIM_H * SIM_D * (4 * 8 + 3 * 4)) / MB).toFixed(2),
+    sparseOpticsAndEmit10x10x10_MB: +((ATLAS_W * ATLAS_H * ATLAS_D * 8 * 2) / MB).toFixed(2),
+    sparseRadiancePingPong_MB: +((MAX_BRICKS * 64 * 6 * 8 * 2) / MB).toFixed(2),
+    sparseSunAndMipsAndMeta_MB: +((MAX_BRICKS * 64 * 8 + RM_TOTAL_VEC2U * 8 + BM_TOTAL_U32 * 4) / MB).toFixed(2),
+  };
+  vramReport.persistentTotal_MB = +(
+    vramReport.eulerianFluid64x32x64_MB +
+    vramReport.sparseOpticsAndEmit10x10x10_MB +
+    vramReport.sparseRadiancePingPong_MB +
+    vramReport.sparseSunAndMipsAndMeta_MB
+  ).toFixed(2);
+
+  // Uniform slots (64 x 256 B)
+  const paramSlots = Array.from({ length: 64 }, () => device.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+  const pF = new Float32Array(64), pU = new Uint32Array(pF.buffer);
+  function writeSlot(idx, cfg) {
+    const { cam, simTime, dt, exposure, sunDir, sunPhases, multiBounceOn, splitPos, showBricks, width, height, frameIdx, passIdx, modeFlags, fire } = cfg;
+    pF[0]=cam.pos[0]; pF[1]=cam.pos[1]; pF[2]=cam.pos[2]; pF[3]=simTime;
+    pF[4]=cam.fwd[0]; pF[5]=cam.fwd[1]; pF[6]=cam.fwd[2]; pF[7]=cam.tanHalfFov;
+    pF[8]=cam.right[0]; pF[9]=cam.right[1]; pF[10]=cam.right[2]; pF[11]=cam.aspect;
+    pF[12]=cam.up[0]; pF[13]=cam.up[1]; pF[14]=cam.up[2]; pF[15]=exposure;
+    pF[16]=sunDir[0]; pF[17]=sunDir[1]; pF[18]=sunDir[2]; pF[19]=dt;
+    pF[20]=SUN_COL[0]; pF[21]=SUN_COL[1]; pF[22]=SUN_COL[2]; pF[23]=multiBounceOn ? 1.0 : 0.0;
+    pF[24]=sunPhases[0]; pF[25]=sunPhases[1]; pF[26]=sunPhases[2]; pF[27]=sunPhases[3];
+    pF[28]=sunPhases[4]; pF[29]=sunPhases[5]; pF[30]=splitPos; pF[31]=showBricks ? 1.0 : 0.0;
+    pU[32]=width; pU[33]=height; pU[34]=frameIdx; pU[35]=passIdx || 0;
+    pU[36]=modeFlags || 0; pU[37]=0; pU[38]=0; pU[39]=0;
+    pF[40]=fire.pos[0]; pF[41]=fire.pos[1]; pF[42]=fire.pos[2]; pF[43]=fire.radius;
+    pF[44]=fire.vel[0]; pF[45]=fire.vel[1]; pF[46]=fire.vel[2]; pF[47]=cfg.firePower ?? 1.0;
+    for (let i = 48; i < 64; i++) pF[i] = 0;
+    device.queue.writeBuffer(paramSlots[idx], 0, pF);
+    return paramSlots[idx];
+  }
+
+  // Static bind groups
+  const bg = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries });
+  const bgSpClear = bg(pSpClear, [{ binding: 0, resource: { buffer: brickMetaBuf } }]);
+  const bgSpFin   = bg(pSpFin, [{ binding: 0, resource: { buffer: brickMetaBuf } }, { binding: 1, resource: { buffer: indirectBuf } }]);
+  const bgSpNbr   = bg(pSpNbr, [{ binding: 0, resource: { buffer: brickMetaBuf } }]);
+  const bgSpDil   = bg(pSpDil, [{ binding: 0, resource: { buffer: brickMetaBuf } }]);
+  const bgSpMip34 = bg(pSpMip34, [{ binding: 0, resource: { buffer: brickMetaBuf } }, { binding: 1, resource: { buffer: radMipsBuf } }]);
+  const bgSpMip12A = bg(pSpMip12, [{ binding: 0, resource: { buffer: brickRadA } }, { binding: 1, resource: { buffer: brickMetaBuf } }, { binding: 2, resource: { buffer: radMipsBuf } }]);
+  const bgSpMip12B = bg(pSpMip12, [{ binding: 0, resource: { buffer: brickRadB } }, { binding: 1, resource: { buffer: brickMetaBuf } }, { binding: 2, resource: { buffer: radMipsBuf } }]);
+
+  const bgSimDivFromB = bg(pSimDiv, [{ binding: 0, resource: simVelB.createView() }, { binding: 1, resource: simDiv.createView() }]);
+  const bgSimPresAtoB = bg(pSimPres, [{ binding: 0, resource: simPresA.createView() }, { binding: 1, resource: simDiv.createView() }, { binding: 2, resource: simPresB.createView() }]);
+  const bgSimPresBtoA = bg(pSimPres, [{ binding: 0, resource: simPresB.createView() }, { binding: 1, resource: simDiv.createView() }, { binding: 2, resource: simPresA.createView() }]);
+  const bgSimProjToA  = bg(pSimProj, [{ binding: 0, resource: simPresA.createView() }, { binding: 1, resource: simVelB.createView() }, { binding: 2, resource: simVelA.createView() }]);
+
+  let fieldCurIsA = true;
+  const curFieldTex = () => (fieldCurIsA ? simFieldA : simFieldB);
+  const nxtFieldTex = () => (fieldCurIsA ? simFieldB : simFieldA);
+
+  // Screen targets
+  let curW = 0, curH = 0, curHW = 0, curHH = 0;
+  let hdrL, hdrR, maskTex, volHalfRad, volHalfGuide, volFullRad, volFullGuide;
+  let copyBuf, readBuf;
+  function ensureScreen(w, h) {
+    if (curW === w && curH === h) return;
+    curW = w; curH = h; curHW = Math.ceil(w / 2); curHH = Math.ceil(h / 2);
+    [hdrL, hdrR, maskTex, volHalfRad, volHalfGuide, volFullRad, volFullGuide].forEach(t => t?.destroy());
+    [copyBuf, readBuf].forEach(b => b?.destroy());
+    const mk2 = (tw = w, th = h) => device.createTexture({ size: [tw, th], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+    hdrL = mk2(); hdrR = mk2(); maskTex = mk2();
+    volHalfRad = mk2(curHW, curHH); volHalfGuide = mk2(curHW, curHH);
+    volFullRad = mk2(w, h); volFullGuide = mk2(w, h);
+    copyBuf = device.createBuffer({ size: w * h * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    readBuf = device.createBuffer({ size: w * h * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  }
+
+  // Timestamps (5 stages = 10 queries: 0=Sim, 1=SparseBuild, 2=SunTrans, 3=MB8, 4=Primary+Comp)
+  const NUM_TS = 10;
+  const tsQS = hasTs ? device.createQuerySet({ type: 'timestamp', count: NUM_TS }) : null;
+  const tsRes = hasTs ? device.createBuffer({ size: NUM_TS * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) : null;
+  const tsRd  = hasTs ? device.createBuffer({ size: NUM_TS * 8, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : null;
+  const tsW = (on, i) => (hasTs && on) ? { timestampWrites: { querySet: tsQS, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } } : undefined;
+  async function readTs() {
+    if (!hasTs) return [0, 0, 0, 0, 0];
+    await tsRd.mapAsync(GPUMapMode.READ);
+    const b = new BigInt64Array(tsRd.getMappedRange());
+    const out = [0, 1, 2, 3, 4].map(i => { const d = Number(b[i * 2 + 1] - b[i * 2]) * 1e-6; return (d > 0 && d < 2000) ? d : 0; });
+    tsRd.unmap();
+    return out;
+  }
+
+  async function readStats() {
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(brickMetaBuf, 0, metaReadBuf, 0, 64);
+    device.queue.submit([enc.finish()]);
+    await metaReadBuf.mapAsync(GPUMapMode.READ);
+    const u = new Uint32Array(metaReadBuf.getMappedRange().slice(0));
+    metaReadBuf.unmap();
+    return {
+      nActive: u[0], overflow: u[1], activeRadCells: u[2], dynamicBricks: u[3],
+      poolUtilPct: +((u[0] / MAX_BRICKS) * 100).toFixed(1),
+      worldOccupancyPct: +((u[0] / 2048) * 100).toFixed(1),
+    };
+  }
+
+  async function readTexF32(tex, w, h) {
+    const enc = device.createCommandEncoder();
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pCopyTex);
+    cp.setBindGroup(0, bg(pCopyTex, [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: { buffer: copyBuf } }]));
+    cp.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
+    cp.end();
+    enc.copyBufferToBuffer(copyBuf, 0, readBuf, 0, w * h * 16);
+    device.queue.submit([enc.finish()]);
+    await readBuf.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(readBuf.getMappedRange().slice(0));
+    readBuf.unmap();
+    return out;
+  }
+
+  function makeFlags(cfg, extra = 0) {
+    return (cfg.fireOn ? 2 : 0) | (cfg.fogOn ? 4 : 0) | (cfg.causticsOn ? 8 : 0) | ((cfg.smokeShadowOn ?? true) ? 16 : 0) | extra;
+  }
+
+  function encodeSimInit(enc, cfg, sc) {
+    const s = writeSlot(sc.i++, { ...cfg, modeFlags: makeFlags(cfg) });
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pSimInit);
+    cp.setBindGroup(0, bg(pSimInit, [
+      { binding: 0, resource: { buffer: s } },
+      { binding: 1, resource: simVelA.createView() },
+      { binding: 2, resource: simFieldA.createView() },
+      { binding: 3, resource: simPresA.createView() },
+    ]));
+    cp.dispatchWorkgroups(SIM_W / 4, SIM_H / 4, SIM_D / 4);
+    cp.end();
+    fieldCurIsA = true;
+  }
+
+  function encodeSimStep(enc, cfg, sc, doTs) {
+    const s = writeSlot(sc.i++, { ...cfg, modeFlags: makeFlags(cfg) });
+    const cp = enc.beginComputePass(tsW(doTs, 0));
+    if (cfg.dt > 1e-5) {
+      cp.setPipeline(pSimVel);
+      cp.setBindGroup(0, bg(pSimVel, [
+        { binding: 0, resource: { buffer: s } },
+        { binding: 1, resource: simVelA.createView() },
+        { binding: 2, resource: curFieldTex().createView() },
+        { binding: 3, resource: linSamp },
+        { binding: 4, resource: simVelB.createView() },
+      ]));
+      cp.dispatchWorkgroups(SIM_W / 4, SIM_H / 4, SIM_D / 4);
+
+      cp.setPipeline(pSimDiv);
+      cp.setBindGroup(0, bgSimDivFromB);
+      cp.dispatchWorkgroups(SIM_W / 4, SIM_H / 4, SIM_D / 4);
+
+      // 4 Jacobi pressure iterations -> clean divergence-free wakes around pillars & statues
+      cp.setPipeline(pSimPres);
+      for (let it = 0; it < 4; it++) {
+        cp.setBindGroup(0, (it & 1) === 0 ? bgSimPresAtoB : bgSimPresBtoA);
+        cp.dispatchWorkgroups(SIM_W / 4, SIM_H / 4, SIM_D / 4);
+      }
+
+      cp.setPipeline(pSimProj);
+      cp.setBindGroup(0, bgSimProjToA);
+      cp.dispatchWorkgroups(SIM_W / 4, SIM_H / 4, SIM_D / 4);
+
+      cp.setPipeline(pSimField);
+      cp.setBindGroup(0, bg(pSimField, [
+        { binding: 0, resource: { buffer: s } },
+        { binding: 1, resource: simVelA.createView() },
+        { binding: 2, resource: curFieldTex().createView() },
+        { binding: 3, resource: linSamp },
+        { binding: 4, resource: nxtFieldTex().createView() },
+      ]));
+      cp.dispatchWorkgroups(SIM_W / 4, SIM_H / 4, SIM_D / 4);
+      fieldCurIsA = !fieldCurIsA;
+    }
+    cp.end();
+  }
+
+  function encodeSparseBuild(enc, cfg, sc, doTs) {
+    const s = writeSlot(sc.i++, { ...cfg, modeFlags: makeFlags(cfg) });
+    const cp = enc.beginComputePass(tsW(doTs, 1));
+    cp.setPipeline(pSpClear);
+    cp.setBindGroup(0, bgSpClear);
+    cp.dispatchWorkgroups(8);
+
+    cp.setPipeline(pSpAlloc);
+    cp.setBindGroup(0, bg(pSpAlloc, [
+      { binding: 0, resource: curFieldTex().createView() },
+      { binding: 1, resource: linSamp },
+      { binding: 2, resource: { buffer: brickMetaBuf } },
+    ]));
+    cp.dispatchWorkgroups(2048 / 64);
+
+    cp.setPipeline(pSpFin);
+    cp.setBindGroup(0, bgSpFin);
+    cp.dispatchWorkgroups(1);
+
+    cp.setPipeline(pSpNbr);
+    cp.setBindGroup(0, bgSpNbr);
+    cp.dispatchWorkgroups(MAX_BRICKS / 64);
+
+    cp.setPipeline(pSpComp);
+    cp.setBindGroup(0, bg(pSpComp, [
+      { binding: 0, resource: { buffer: s } },
+      { binding: 1, resource: curFieldTex().createView() },
+      { binding: 2, resource: linSamp },
+      { binding: 3, resource: brickOpticsTex.createView() },
+      { binding: 4, resource: brickEmitTex.createView() },
+      { binding: 5, resource: { buffer: brickMetaBuf } },
+    ]));
+    cp.dispatchWorkgroupsIndirect(indirectBuf, 0);
+
+    cp.setPipeline(pSpDil);
+    cp.setBindGroup(0, bgSpDil);
+    cp.dispatchWorkgroups(MAX_BRICKS / 64);
+    cp.end();
+  }
+
+  function encodeSparseLight(enc, cfg, sc, doTs) {
+    const sSun = writeSlot(sc.i++, { ...cfg, modeFlags: makeFlags(cfg) });
+    const cpS = enc.beginComputePass(tsW(doTs, 2));
+    cpS.setPipeline(pSpSun);
+    cpS.setBindGroup(0, bg(pSpSun, [
+      { binding: 0, resource: { buffer: sSun } },
+      { binding: 1, resource: brickOpticsTex.createView() },
+      { binding: 2, resource: linSamp },
+      { binding: 3, resource: { buffer: brickMetaBuf } },
+      { binding: 4, resource: { buffer: brickSunBuf } },
+    ]));
+    cpS.dispatchWorkgroupsIndirect(indirectBuf, 0);
+    cpS.end();
+
+    const cpM = enc.beginComputePass(tsW(doTs, 3));
+    if (cfg.multiBounceOn) {
+      const sD0 = writeSlot(sc.i++, { ...cfg, modeFlags: makeFlags(cfg) });
+      cpM.setPipeline(pSpDir0);
+      cpM.setBindGroup(0, bg(pSpDir0, [
+        { binding: 0, resource: { buffer: sD0 } },
+        { binding: 1, resource: brickOpticsTex.createView() },
+        { binding: 2, resource: brickEmitTex.createView() },
+        { binding: 3, resource: { buffer: brickSunBuf } },
+        { binding: 4, resource: { buffer: brickMetaBuf } },
+        { binding: 5, resource: { buffer: brickRadA } },
+      ]));
+      cpM.dispatchWorkgroupsIndirect(indirectBuf, 0);
+
+      for (let pass = 0; pass < 8; pass++) {
+        const fromA = (pass & 1) === 0;
+        const isFinal = pass === 7;
+        cpM.setPipeline(pSpMip12);
+        cpM.setBindGroup(0, fromA ? bgSpMip12A : bgSpMip12B);
+        cpM.dispatchWorkgroupsIndirect(indirectBuf, 0);
+
+        cpM.setPipeline(pSpMip34);
+        cpM.setBindGroup(0, bgSpMip34);
+        cpM.dispatchWorkgroups(256 / 64);
+
+        const sMb = writeSlot(sc.i++, { ...cfg, passIdx: pass, modeFlags: makeFlags(cfg, isFinal ? 1 : 0) });
+        cpM.setPipeline(pSpMB);
+        cpM.setBindGroup(0, bg(pSpMB, [
+          { binding: 0, resource: { buffer: sMb } },
+          { binding: 1, resource: brickOpticsTex.createView() },
+          { binding: 2, resource: brickEmitTex.createView() },
+          { binding: 3, resource: { buffer: brickSunBuf } },
+          { binding: 4, resource: { buffer: fromA ? brickRadA : brickRadB } },
+          { binding: 5, resource: { buffer: radMipsBuf } },
+          { binding: 6, resource: { buffer: brickMetaBuf } },
+          { binding: 7, resource: { buffer: fromA ? brickRadB : brickRadA } },
+        ]));
+        cpM.dispatchWorkgroupsIndirect(indirectBuf, 0);
+      }
+    }
+    cpM.end();
+  }
+
+  function encodeRender(enc, cfg, sc, outTex, halfRes, doTs) {
+    const rw = halfRes ? curHW : cfg.width;
+    const rh = halfRes ? curHH : cfg.height;
+    const vRad = halfRes ? volHalfRad : volFullRad;
+    const vGde = halfRes ? volHalfGuide : volFullGuide;
+
+    const sV = writeSlot(sc.i++, { ...cfg, width: rw, height: rh, modeFlags: makeFlags(cfg) });
+    const sC = writeSlot(sc.i++, { ...cfg, modeFlags: makeFlags(cfg) });
+    const cp = enc.beginComputePass(tsW(doTs, 4));
+    cp.setPipeline(pPrimHalf);
+    cp.setBindGroup(0, bg(pPrimHalf, [
+      { binding: 0, resource: { buffer: sV } },
+      { binding: 1, resource: brickOpticsTex.createView() },
+      { binding: 2, resource: brickEmitTex.createView() },
+      { binding: 3, resource: linSamp },
+      { binding: 4, resource: { buffer: brickSunBuf } },
+      { binding: 5, resource: { buffer: brickRadA } },
+      { binding: 6, resource: { buffer: brickMetaBuf } },
+      { binding: 7, resource: vRad.createView() },
+      { binding: 8, resource: vGde.createView() },
+    ]));
+    cp.dispatchWorkgroups(Math.ceil(rw / 8), Math.ceil(rh / 8));
+
+    cp.setPipeline(pCompFull);
+    cp.setBindGroup(0, bg(pCompFull, [
+      { binding: 0, resource: { buffer: sC } },
+      { binding: 1, resource: { buffer: brickSunBuf } },
+      { binding: 2, resource: { buffer: brickRadA } },
+      { binding: 3, resource: { buffer: brickMetaBuf } },
+      { binding: 4, resource: vRad.createView() },
+      { binding: 5, resource: vGde.createView() },
+      { binding: 6, resource: outTex.createView() },
+      { binding: 7, resource: maskTex.createView() },
+    ]));
+    cp.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8));
+    cp.end();
+  }
+
+  function encodePresent(enc, cfg, sc, leftTex, rightTex, isSplit) {
+    const s = writeSlot(sc.i++, { ...cfg, modeFlags: makeFlags(cfg, isSplit ? 32 : 0) });
+    const rp = enc.beginRenderPass({
+      colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r: 0.03, g: 0.04, b: 0.06, a: 1 } }],
+    });
+    rp.setPipeline(pPresent);
+    rp.setBindGroup(0, bg(pPresent, [
+      { binding: 0, resource: { buffer: s } },
+      { binding: 1, resource: leftTex.createView() },
+      { binding: 2, resource: rightTex.createView() },
+      { binding: 3, resource: linSamp },
+    ]));
+    rp.draw(3);
+    rp.end();
+  }
+
+  async function warmStartFluid(targetT, fireOn = true, fogOn = true) {
+    const steps = 48;
+    const dt = 0.035;
+    const t0 = targetT - steps * dt;
+    const sunDir = makeSunDir(state.sunElev);
+    const base = {
+      cam: makeCam(state.camPos, state.camTarget, state.camFov, 16 / 9),
+      simTime: t0, dt, exposure: state.exposure, sunDir, sunPhases: computeSunFacePhases(sunDir, HG_G),
+      multiBounceOn: true, splitPos: 0.5, showBricks: false, width: 64, height: 64, frameIdx: 0,
+      fireOn, fogOn, causticsOn: true, smokeShadowOn: true, fire: computeFireball(t0),
+    };
+    {
+      const enc = device.createCommandEncoder();
+      encodeSimInit(enc, base, { i: 0 });
+      device.queue.submit([enc.finish()]);
+    }
+    for (let k = 0; k < steps; k += 8) {
+      const enc = device.createCommandEncoder();
+      const sc = { i: 0 };
+      const endK = Math.min(steps, k + 8);
+      for (let j = k; j < endK; j++) {
+        const tj = t0 + (j + 1) * dt;
+        encodeSimStep(enc, { ...base, simTime: tj, fire: computeFireball(tj) }, sc, false);
+      }
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
+  }
+
+  // ============================================================ Benchmark Suite (?bench=1)
+  async function runBench() {
+    const outEl = $('benchOut');
+    outEl.style.display = 'block'; outEl.dataset.done = '0';
+    const log = (s) => { outEl.textContent += s + '\n'; setStatus(s); };
+    outEl.textContent = 'Running Sparse Unified World Benchmark (?bench=1)...\n';
+
+    const tEval = 2.15;
+    const pr = CAMERA_PRESETS.sanctuary_hero;
+    const sunDir = makeSunDir(pr.sunElev);
+    const sunPhases = computeSunFacePhases(sunDir, HG_G);
+
+    await warmStartFluid(tEval, true, true);
+
+    const timings = {};
+    let sparseStats = null;
+    for (const res of [{ key: '1280x800', w: 1280, h: 800 }, { key: '1920x1080', w: 1920, h: 1080 }]) {
+      ensureScreen(res.w, res.h);
+      const cam = makeCam(pr.pos, pr.target, pr.fovRad, res.w / res.h);
+      const cfg = {
+        cam, simTime: tEval, dt: 1 / 60, exposure: 0.78, sunDir, sunPhases,
+        multiBounceOn: true, splitPos: 0.5, showBricks: false, width: res.w, height: res.h, frameIdx: 1,
+        fireOn: true, fogOn: true, causticsOn: true, smokeShadowOn: true, fire: computeFireball(tEval),
+      };
+
+      const runOne = async (halfRes, doTs) => {
+        const enc = device.createCommandEncoder();
+        const sc = { i: 0 };
+        encodeSimStep(enc, { ...cfg, dt: 1 / 60 }, sc, doTs);
+        encodeSparseBuild(enc, cfg, sc, doTs);
+        encodeSparseLight(enc, cfg, sc, doTs);
+        encodeRender(enc, cfg, sc, hdrL, halfRes, doTs);
+        if (hasTs && doTs) {
+          enc.resolveQuerySet(tsQS, 0, NUM_TS, tsRes, 0);
+          enc.copyBufferToBuffer(tsRes, 0, tsRd, 0, NUM_TS * 8);
+        }
+        device.queue.submit([enc.finish()]);
+        if (hasTs && doTs) return await readTs();
+        await device.queue.onSubmittedWorkDone();
+        return null;
+      };
+
+      for (let w = 0; w < 3; w++) { await runOne(true, false); await runOne(false, false); }
+      const hRounds = [], fRounds = [];
+      const hStg = [[], [], [], [], []], fStg = [[], [], [], [], []];
+      for (let r = 0; r < 3; r++) {
+        const hT = [], fT = [];
+        for (let k = 0; k < 5; k++) {
+          const mh = await runOne(true, true);
+          const mf = await runOne(false, true);
+          if (mh) { hT.push(mh.reduce((a, b) => a + b, 0)); mh.forEach((v, i) => hStg[i].push(v)); }
+          if (mf) { fT.push(mf.reduce((a, b) => a + b, 0)); mf.forEach((v, i) => fStg[i].push(v)); }
+        }
+        if (hT.length) hRounds.push(median(hT));
+        if (fT.length) fRounds.push(median(fT));
+      }
+      if (!sparseStats) sparseStats = await readStats();
+      timings[res.key] = {
+        sparse_unified_halfres: {
+          totalMs: +median(hRounds).toFixed(3), spreadMs: +spread(hRounds).toFixed(3), roundMediansMs: hRounds.map(v => +v.toFixed(3)),
+          simMs: +median(hStg[0]).toFixed(3), sparseBuildMs: +median(hStg[1]).toFixed(3),
+          sunTransMs: +median(hStg[2]).toFixed(3), mb8Ms: +median(hStg[3]).toFixed(3), primaryCompMs: +median(hStg[4]).toFixed(3),
+        },
+        sparse_unified_fullres: {
+          totalMs: +median(fRounds).toFixed(3), spreadMs: +spread(fRounds).toFixed(3), roundMediansMs: fRounds.map(v => +v.toFixed(3)),
+          simMs: +median(fStg[0]).toFixed(3), sparseBuildMs: +median(fStg[1]).toFixed(3),
+          sunTransMs: +median(fStg[2]).toFixed(3), mb8Ms: +median(fStg[3]).toFixed(3), primaryCompMs: +median(fStg[4]).toFixed(3),
+        },
+      };
+      log(`[${res.key}] halfres=${timings[res.key].sparse_unified_halfres.totalMs} ms (prim=${timings[res.key].sparse_unified_halfres.primaryCompMs}) | fullres=${timings[res.key].sparse_unified_fullres.totalMs} ms (prim=${timings[res.key].sparse_unified_fullres.primaryCompMs})`);
+    }
+
+    // Live Cross-Media Coupling Deltas & Half-Res vs Full-Res Fidelity at 640x400
+    const ew = 640, eh = 400;
+    ensureScreen(ew, eh);
+    const camE = makeCam(pr.pos, pr.target, pr.fovRad, ew / eh);
+    const evalCfg = async (opts, halfRes = true) => {
+      await warmStartFluid(tEval, opts.fireOn, opts.fogOn);
+      const c = {
+        cam: camE, simTime: tEval, dt: 0, exposure: 0.78, sunDir, sunPhases,
+        multiBounceOn: opts.mbOn ?? true, splitPos: 0.5, showBricks: false, width: ew, height: eh, frameIdx: 1,
+        fireOn: opts.fireOn, fogOn: opts.fogOn, causticsOn: true, smokeShadowOn: opts.smokeShadowOn ?? true,
+        fire: computeFireball(tEval),
+      };
+      const enc = device.createCommandEncoder();
+      const sc = { i: 0 };
+      encodeSparseBuild(enc, c, sc, false);
+      encodeSparseLight(enc, c, sc, false);
+      encodeRender(enc, c, sc, hdrL, halfRes, false);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      return { hdr: await readTexF32(hdrL, ew, eh), mask: await readTexF32(maskTex, ew, eh) };
+    };
+
+    const fullOn   = await evalCfg({ fireOn: true,  fogOn: true, smokeShadowOn: true }, false);
+    const halfOn   = await evalCfg({ fireOn: true,  fogOn: true, smokeShadowOn: true }, true);
+    const fireOff  = await evalCfg({ fireOn: false, fogOn: true, smokeShadowOn: true }, true);
+    const noShad   = await evalCfg({ fireOn: true,  fogOn: true, smokeShadowOn: false }, true);
+    const singleSc = await evalCfg({ fireOn: true,  fogOn: true, smokeShadowOn: true, mbOn: false }, true);
+
+    const diffStats = (A, B, mask, maskChan = -1) => {
+      let se = 0, n = 0, peak = 0, bad = 0;
+      for (let i = 0; i < ew * eh; i++) {
+        const k = i * 4;
+        if (maskChan >= 0 && mask[k + maskChan] < 0.5) continue;
+        let d2 = 0;
+        for (let c = 0; c < 3; c++) {
+          const vA = A[k + c], vB = B[k + c];
+          if (!Number.isFinite(vA) || vA < -1e-4) bad++;
+          const d = acesSrgb(vA * 0.78) - acesSrgb(vB * 0.78);
+          d2 += d * d / 3.0;
+          if (Math.abs(d) > peak) peak = Math.abs(d);
+        }
+        se += d2; n++;
+      }
+      const mse = se / Math.max(1, n);
+      return { rms: +Math.sqrt(mse).toFixed(4), psnrDb: mse > 1e-12 ? +(-10 * Math.log10(mse)).toFixed(2) : 99, peak: +peak.toFixed(4), px: n, bad };
+    };
+
+    const coupling = {
+      halfResVsFullRes: diffStats(halfOn.hdr, fullOn.hdr, fullOn.mask, -1),
+      fireToSssBacklight_JadeWaxMask: diffStats(halfOn.hdr, fireOff.hdr, fullOn.mask, 0),
+      fireToWaterMask: diffStats(halfOn.hdr, fireOff.hdr, fullOn.mask, 1),
+      fireToStoneAndFogAll: diffStats(halfOn.hdr, fireOff.hdr, fullOn.mask, -1),
+      smokeShadowOnStoneMask: diffStats(halfOn.hdr, noShad.hdr, fullOn.mask, 2),
+      multiBounceVsSingleScatterAll: diffStats(halfOn.hdr, singleSc.hdr, fullOn.mask, -1),
+    };
+
+    const report = {
+      experiment: 'Sparse Unified World (10^3 Padded Sparse Brick Pool: Eulerian Fire/Fog + Jade/Wax SSS + Foliage + Water Caustics)',
+      timestamp: new Date().toISOString(),
+      hasTimestampQuery: hasTs,
+      vram: vramReport,
+      sparseStats,
+      timings,
+      couplingDeltas: coupling,
+      gpuErrors: window.__GPU_ERRORS__,
+    };
+    window.__SPARSE_UNIFIED_BENCH__ = report;
+    outEl.textContent = JSON.stringify(report, null, 2);
+    outEl.dataset.done = '1';
+    setStatus('Benchmark complete!');
+  }
+
+  // ============================================================ Interactive Loop
+  $('modeSel').addEventListener('change', (e) => { state.mode = e.target.value; });
+  $('camSel').addEventListener('change', (e) => applyPreset(e.target.value));
+  $('playBtn').addEventListener('click', () => { state.playing = !state.playing; $('playBtn').textContent = state.playing ? 'Pause' : 'Play'; $('playBtn').classList.toggle('active', state.playing); });
+  $('resetBtn').addEventListener('click', async () => { state.simTime = 2.15; await warmStartFluid(state.simTime, state.fireOn, state.fogOn); });
+  $('benchBtn').addEventListener('click', () => runBench());
+  $('fireChk').addEventListener('change', (e) => { state.fireOn = e.target.checked; });
+  $('fogChk').addEventListener('change', (e) => { state.fogOn = e.target.checked; });
+  $('causticsChk').addEventListener('change', (e) => { state.causticsOn = e.target.checked; });
+  $('bricksChk').addEventListener('change', (e) => { state.showBricks = e.target.checked; });
+  $('splitSlider').addEventListener('input', (e) => { state.splitPos = +e.target.value; $('splitVal').textContent = Math.round(state.splitPos * 100) + '%'; });
+  $('expoSlider').addEventListener('input', (e) => { state.exposure = +e.target.value; $('expoVal').textContent = state.exposure.toFixed(2); });
+
+  let drag = false, lx = 0, ly = 0;
+  canvas.addEventListener('pointerdown', (e) => { drag = true; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointerup', () => { drag = false; });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = (e.clientX - lx) * 0.006, dy = (e.clientY - ly) * 0.006; lx = e.clientX; ly = e.clientY;
+    const off = vecSub(state.camPos, state.camTarget), r = Math.hypot(off[0], off[1], off[2]);
+    const th = Math.atan2(off[0], off[2]) - dx;
+    const ph = Math.max(0.18, Math.min(Math.PI * 0.48, Math.acos(Math.max(-0.98, Math.min(0.98, off[1] / Math.max(1e-4, r)))) + dy));
+    state.camPos = [state.camTarget[0] + r * Math.sin(ph) * Math.sin(th), state.camTarget[1] + r * Math.cos(ph), state.camTarget[2] + r * Math.sin(ph) * Math.cos(th)];
+  });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const off = vecSub(state.camPos, state.camTarget), r = Math.max(1.8, Math.min(14, Math.hypot(off[0], off[1], off[2]) * Math.exp(e.deltaY * 0.0012)));
+    const d = vecNorm(off); state.camPos = [state.camTarget[0] + d[0] * r, state.camTarget[1] + d[1] * r, state.camTarget[2] + d[2] * r];
+  }, { passive: false });
+
+  if (isBenchUrl) { await runBench(); return; }
+
+  setStatus('Warm-starting Eulerian fire+fog fluid in sparse brick pool…');
+  await warmStartFluid(state.simTime, state.fireOn, state.fogOn);
+  setStatus('Ready — drag to orbit, scroll to zoom');
+
+  let lastT = performance.now(), tsBusy = false, statBusy = false, lastMs = [0, 0, 0, 0, 0], lastSt = null;
+  function frame(now) {
+    const dtWall = Math.min(0.035, Math.max(0.001, (now - lastT) * 0.001));
+    lastT = now;
+    const dtStep = state.playing ? dtWall : 0;
+    state.simTime += dtStep;
+
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const w = Math.max(64, Math.floor(window.innerWidth * dpr));
+    const h = Math.max(64, Math.floor(window.innerHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    ensureScreen(w, h);
+
+    const sunDir = makeSunDir(state.sunElev);
+    const cfg = {
+      cam: makeCam(state.camPos, state.camTarget, state.camFov, w / h),
+      simTime: state.simTime, dt: dtStep, exposure: state.exposure, sunDir, sunPhases: computeSunFacePhases(sunDir, HG_G),
+      multiBounceOn: true, splitPos: state.splitPos, showBricks: state.showBricks,
+      width: w, height: h, frameIdx: state.frameIdx++,
+      fireOn: state.fireOn, fogOn: state.fogOn, causticsOn: state.causticsOn, smokeShadowOn: true,
+      fire: computeFireball(state.simTime),
+    };
+
+    const m = state.mode;
+    const isSplit = m.startsWith('split_');
+    const doTs = hasTs && !tsBusy && !isSplit;
+    const enc = device.createCommandEncoder();
+    const sc = { i: 0 };
+
+    encodeSimStep(enc, cfg, sc, doTs);
+    encodeSparseBuild(enc, cfg, sc, doTs);
+
+    if (m === 'sparse_unified_halfres' || m === 'sparse_unified_fullres') {
+      encodeSparseLight(enc, cfg, sc, doTs);
+      encodeRender(enc, cfg, sc, hdrL, m === 'sparse_unified_halfres', doTs);
+      encodePresent(enc, cfg, sc, hdrL, hdrL, false);
+    } else if (m === 'split_half_full') {
+      encodeSparseLight(enc, cfg, sc, false);
+      encodeRender(enc, cfg, sc, hdrL, true, false);
+      encodeRender(enc, cfg, sc, hdrR, false, false);
+      encodePresent(enc, cfg, sc, hdrL, hdrR, true);
+    } else if (m === 'split_fire_on_off') {
+      encodeSparseLight(enc, cfg, sc, false);
+      encodeRender(enc, cfg, sc, hdrL, true, false);
+      const cfgOff = { ...cfg, fireOn: false, firePower: 0 };
+      encodeSparseLight(enc, cfgOff, sc, false);
+      encodeRender(enc, cfgOff, sc, hdrR, true, false);
+      encodePresent(enc, cfg, sc, hdrL, hdrR, true);
+    } else if (m === 'split_mb_single') {
+      encodeSparseLight(enc, cfg, sc, false);
+      encodeRender(enc, cfg, sc, hdrL, true, false);
+      encodeRender(enc, { ...cfg, multiBounceOn: false }, sc, hdrR, true, false);
+      encodePresent(enc, cfg, sc, hdrL, hdrR, true);
+    }
+
+    if (doTs) {
+      enc.resolveQuerySet(tsQS, 0, NUM_TS, tsRes, 0);
+      enc.copyBufferToBuffer(tsRes, 0, tsRd, 0, NUM_TS * 8);
+    }
+    device.queue.submit([enc.finish()]);
+
+    if (state.frameIdx >= 4) window.__CAPTURE_READY__ = true;
+    if (doTs) { tsBusy = true; readTs().then(ms => { lastMs = ms; tsBusy = false; }).catch(() => { tsBusy = false; }); }
+    if (!statBusy && state.frameIdx % 20 === 0) { statBusy = true; readStats().then(s => { lastSt = s; statBusy = false; }).catch(() => { statBusy = false; }); }
+
+    const sl = $('splitLabels');
+    sl.style.display = isSplit ? 'flex' : 'none';
+    if (isSplit) {
+      $('splitLeftLbl').textContent = m === 'split_half_full' ? 'Half-Res Bilateral' : m === 'split_fire_on_off' ? 'Coupled Fireball ON' : '8-Bounce Sparse Pyramid';
+      $('splitRightLbl').textContent = m === 'split_half_full' ? 'Full-Res' : m === 'split_fire_on_off' ? 'Fire OFF' : 'Single Scatter';
+    }
+    $('hudMethod').textContent = METHOD_LABELS[m] || m;
+    $('hudTotal').textContent = hasTs ? `${lastMs.reduce((a, b) => a + b, 0).toFixed(2)} ms` : 'n/a';
+    $('hudSimBuild').textContent = `${lastMs[0].toFixed(2)} / ${lastMs[1].toFixed(2)} ms`;
+    $('hudLightPrim').textContent = `${lastMs[2].toFixed(2)} / ${lastMs[3].toFixed(2)} / ${lastMs[4].toFixed(2)} ms`;
+    if (lastSt) $('hudBricks').textContent = `${lastSt.nActive} / ${MAX_BRICKS} (${lastSt.worldOccupancyPct}% world, ${lastSt.dynamicBricks} dyn)`;
+    $('hudVram').textContent = `${vramReport.persistentTotal_MB} MB`;
+    $('hudRes').textContent = `t=${state.simTime.toFixed(2)}s · ${w}×${h}`;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+init().catch((e) => { console.error(e); setStatus('Init error: ' + e.message); });
+</script>
+</body>
+</html>

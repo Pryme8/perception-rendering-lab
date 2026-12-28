@@ -2748,3 +2748,16 @@ Four new pages by the second agent. Every `?bench=1` re-run once on a quiet GPU 
 - Yes. Opening the wall more than doubles the light and a coloured box changes the balance clearly, at a point 5.5 m further along the ceiling as well. Jitter is 0.6% or less.
 - Mostly within 13% of the reference. Exception: beside the slab, on the wall, 23% to 29% too dark.
 - An opened wall shows 91% to 99% of its change within 30 frames. Moving a box is slow: about a third after 30 frames, because box moves keep the light's history. A puzzle needs a faster response there.
+
+## Audit of hand-off 96, sparse unified world, 2026-12-28
+
+`resonant/sparse-unified-world.html?bench=1` (second agent), re-run once by the orchestrator, RTX 5080, one browser tab of the jungle scene open beside it. GPU timestamps, medians of three rounds; the timer steps by about 0.066 ms.
+
+| Row | 1280 x 800, handed off | here | 1920 x 1080, handed off | here |
+|---|---|---|---|---|
+| Half-resolution march | 2.257 ms (cleanest round) | 2.163 ms | 3.870 ms (cleanest round) | 3.342 ms |
+| Full-resolution march | 7.37 to 7.46 ms | 4.981 ms | 13.7 to 14.2 ms | 9.437 ms |
+
+Half against full resolution: 43.11 dB (RMS 0.0070) at 640 x 400, as handed off. All six on/off differences between the coupled media are identical to the handed-off ones, 554 active bricks, 39.53 MB, no GPU errors.
+
+Corrections: the half-resolution march is 2.3 (1280 x 800) and 2.8 times (1080p) faster than the full one, not 3.2 to 3.8; the handed-off full-resolution rows were taken while something else used the GPU. The on/off differences show that the media light each other, not that the light is right: the page has no path-traced reference and no baseline.
