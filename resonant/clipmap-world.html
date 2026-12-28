@@ -550,6 +550,7 @@ async function start() {
   const GT_W = 512, GT_H = 320;
   const GT_TOTAL_PASSES = 16; // 16 passes × 16 spp = 256 spp
   const GT_SPP_PER_PASS = 16;
+  const BOUNCE_PASSES = 6; // relight passes after a full rebuild; more change nothing visible
   const gtAccumBuf = device.createBuffer({
     label: 'gtAccumBuf',
     size: GT_W * GT_H * 16,
@@ -1149,11 +1150,13 @@ async function start() {
     device.queue.submit([enc.finish()]);
     await device.queue.onSubmittedWorkDone();
 
-    enc = device.createCommandEncoder();
-    slot = encodeRelightOnly(enc, rCfg, jobs, off, 0, true, null);
-    device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, slot * SLOT_STRIDE);
-    device.queue.submit([enc.finish()]);
-    await device.queue.onSubmittedWorkDone();
+    for (let k = 0; k < BOUNCE_PASSES; k++) {
+      enc = device.createCommandEncoder();
+      slot = encodeRelightOnly(enc, rCfg, jobs, off, 0, true, null);
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, slot * SLOT_STRIDE);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
   }
 
   // Helper: synchronous GPU texture readback as Float32Array (RGBA32F per pixel)
@@ -1220,12 +1223,14 @@ async function start() {
     device.queue.submit([enc.finish()]);
     await device.queue.onSubmittedWorkDone();
 
-    // Pass 2: Multi-bounce radiance propagation across all 4 cascades!
-    enc = device.createCommandEncoder();
-    slot = encodeRelightOnly(enc, cfg, jobs, totalBricks, 0, true, null);
-    device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, slot * SLOT_STRIDE);
-    device.queue.submit([enc.finish()]);
-    await device.queue.onSubmittedWorkDone();
+    // Bounce passes until the light has spread
+    for (let k = 0; k < BOUNCE_PASSES; k++) {
+      enc = device.createCommandEncoder();
+      slot = encodeRelightOnly(enc, cfg, jobs, totalBricks, 0, true, null);
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, slot * SLOT_STRIDE);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
     return origins;
   }
 
@@ -1717,17 +1722,19 @@ async function start() {
 
     // Time the exact L0/L1 bit occupancy pass separately from direct relight!
     const encBreach = device.createCommandEncoder();
-    const sBr = encodeSlabUpdate(encBreach, cfgAfter, breachOccJobs.jobs, breachOccJobs.totalBricks, 0, false, [0, 1], [2, 3]);
+    const sBr = encodeSlabUpdate(encBreach, cfgAfter, breachOccJobs.jobs, breachOccJobs.totalBricks, 0, true, [0, 1], [2, 3]);
     const tsBreach = await submitAndReadTs(encBreach, sBr, [[0, 1], [2, 3]]);
     const breachOccOnlyMs = tsBreach.times[0];
     const breachOccAndRelightMs = tsBreach.times[0] + tsBreach.times[1];
 
     // Propagate direct sun onto newly exposed floor/wall + 2nd-bounce radiance onto ceiling & alcove!
     const encBounce = device.createCommandEncoder();
-    let sBn = encodeRelightOnly(encBounce, cfgAfter, breachRelJobs.jobs, breachRelJobs.totalBricks, 0, false, [0, 1]);
+    let sBn = encodeRelightOnly(encBounce, cfgAfter, breachRelJobs.jobs, breachRelJobs.totalBricks, 0, true, [0, 1]);
     sBn = encodeRelightOnly(encBounce, cfgAfter, breachRelJobs.jobs, breachRelJobs.totalBricks, sBn, true, [2, 3]);
     const tsBounce = await submitAndReadTs(encBounce, sBn, [[0, 1], [2, 3]]);
     const breachBounceMs = tsBounce.times[0] + tsBounce.times[1];
+    // the passes the live page spreads over the next frames
+    for (let k = 1; k < BOUNCE_PASSES; k++) { const e = device.createCommandEncoder(); await submitPlain(e, encodeRelightOnly(e, cfgAfter, breachRelJobs.jobs, breachRelJobs.totalBricks, 0, true, null)); }
 
     // Render AFTER breach (Ours + GT)
     {
@@ -1893,6 +1900,11 @@ async function start() {
     ['valley_far', [-30.0, 40.0, 60.0], 0.5, -0.2], ['citadel', [20.0, 48.0, 150.0], 0.1, -0.05], ['high', [-112.0, 128.0, -142.0], 0.44, -0.35],
     ['cliff', [40.0, 34.0, 40.0], -0.6, -0.15],
   ];
+  // chosen after the 2026-12-28 lighting repairs were finished; not used while making them
+  const FRESH_VIEWS = [
+    ['fresh_1', [1.8, 13.4, -1.9], 2.3, 0.0], ['fresh_2', [-2.4, 13.3, 1.7], 1.2, 0.1], ['fresh_3', [0.2, 15.9, 0.3], 4.6, -0.35], ['fresh_4', [2.0, 15.2, 2.2], 5.4, 0.15],
+    ['fresh_5', [-0.8, 13.8, -2.6], 6.0, 0.25], ['fresh_6', [7.5, 14.5, -6.0], 3.9, 0.05], ['fresh_7', [14.0, 18.0, 24.0], 2.6, -0.1], ['fresh_8', [-20.0, 24.0, -16.0], 1.0, -0.05],
+  ];
   function encodeStudyFrame(enc, sc, cfg, mode, slot, ts) {
     slot = encodePrimary(enc, sc, cfg, slot, ts ? [2, 3] : null);
     const a = ts ? [4, 5] : null, b = ts ? [6, 7] : null, c = ts ? [8, 9] : null;
@@ -1911,7 +1923,13 @@ async function start() {
     await device.queue.onSubmittedWorkDone();
   }
   // 256-path reference at any size
+  const refs = new Map();
   async function referenceAt(w, h, origins, passes = GT_TOTAL_PASSES) {
+    const key = JSON.stringify([w, h, passes, cam.pos, cam.yaw, cam.pitch, cloudTime, getSunDir(), $('breachOpen').checked, activeExtraBreach]);
+    if (!refs.has(key)) refs.set(key, await traceReference(w, h, origins, passes));
+    return refs.get(key);
+  }
+  async function traceReference(w, h, origins, passes) {
     const acc = device.createBuffer({ size: w * h * 16, usage: GPUBufferUsage.STORAGE });
     const tex = device.createTexture({ size: [w, h], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
     const view = tex.createView();
@@ -1941,7 +1959,7 @@ async function start() {
       cloudTime = 4.2;
       const place = v => { cam.pos = [...v[1]]; cam.yaw = v[2]; cam.pitch = v[3]; };
       const [w, h] = size;
-      if (accuracy) for (const v of STUDY_VIEWS.filter(x => views.includes(x[0]))) {
+      if (accuracy) for (const v of [...STUDY_VIEWS, ...FRESH_VIEWS].filter(x => views.includes(x[0]))) {
         setStatus(`Study: ${v[0]}`);
         place(v);
         const origins = await buildFullConvergedClipmap(w, h);
@@ -2062,6 +2080,7 @@ async function start() {
     const keep = { pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch, cloudTime, frameIdx, open: $('breachOpen').checked };
     const out = { size, view: 'courtyard_near', error: {}, afterFullRebuild: {} };
     const expo = +$('expo').value, [w, h] = size, v = STUDY_VIEWS[0];
+    const COURT_BOX = [[-5.0, 11.6, -5.0], [5.0, 18.0, 5.0], 1];
     const run = async f => { const e = device.createCommandEncoder(); await submitPlain(e, f(e)); };
     try {
       for (const m of modes) if (LOW_MODES[m]) await getLowPipes(m);
@@ -2074,18 +2093,23 @@ async function start() {
         const origins = await buildFullConvergedClipmap(w, h);
         $('breachOpen').checked = true;
         const cfg = () => buildBaseCfg(w, h, origins);
-        if (!again) {
-          const occ = buildAabbJobs(origins, [2.5, 11.8, -2.4], [5.1, 16.9, 2.4], 1);
-          const rel = buildAabbJobs(origins, [-5.0, 11.6, -5.0], [5.0, 18.0, 5.0], 1);
-          await run(e => encodeSlabUpdate(e, cfg(), occ.jobs, occ.totalBricks, 0, false, null));
-          await run(e => encodeRelightOnly(e, cfg(), rel.jobs, rel.totalBricks, 0, false, null));
+        const openWall = async () => {
+          const occ = buildAabbJobs(origins, [2.5, 11.8, -2.4], [5.1, 16.9, 2.4], 1), rel = buildAabbJobs(origins, ...COURT_BOX);
+          // relit with the bounced light already stored: starting from direct light alone made the room flash dark
+          await run(e => encodeSlabUpdate(e, cfg(), occ.jobs, occ.totalBricks, 0, true, null));
           await run(e => encodeRelightOnly(e, cfg(), rel.jobs, rel.totalBricks, 0, true, null));
-        }
+          await run(e => encodeRelightOnly(e, cfg(), rel.jobs, rel.totalBricks, 0, true, null));
+        };
         for (const m of modes) {
+          if (!again) { // every method starts from the closed wall
+            $('breachOpen').checked = false; await buildFullConvergedClipmap(w, h); $('breachOpen').checked = true;
+            await openWall();
+          }
           if (LOW_MODES[m]) ensureLow(sc, m).reset = true;
           const row = {};
           for (let k = 1; k <= frames[frames.length - 1]; k++) {
             frameIdx++;
+            if (!again && k > 1 && k <= BOUNCE_PASSES) { const rel = buildAabbJobs(origins, ...COURT_BOX); await run(e => encodeRelightOnly(e, cfg(), rel.jobs, rel.totalBricks, 0, true, null)); }
             await run(e => encodeStudyFrame(e, sc, cfg(), m, 0, false));
             if (frames.includes(k)) row[k] = +compareImages(await readTextureRGBA(sc.vFinalL, w, h), ref, expo).rgbRmse.toFixed(5);
           }
@@ -2113,6 +2137,7 @@ async function start() {
     $('cascadeLegend').style.display = (mode === 'cascade_overlay') ? 'flex' : 'none';
   }
 
+  let settling = null; // region whose light is still spreading after a wall opened: { box, left }
   function renderFrame(now) {
     if (benchRunning) return;
     const rawDtMs = Math.max(0.0, now - lastPerfMs);
@@ -2180,10 +2205,10 @@ async function start() {
       pendingFullRebuild = false;
       pendingBreachUpdate = false;
       pendingExtraBreachDirtyBox = null;
+      settling = null;
       lastSlabBricks = fullPlan.totalBricks;
       slot = encodeSlabUpdate(enc, cfg, fullPlan.jobs, fullPlan.totalBricks, slot, false, recordTs ? [0, 1] : null);
-      // Immediate 2nd-bounce pass on init so interiors look rich from Frame 1!
-      slot = encodeRelightOnly(enc, cfg, fullPlan.jobs, fullPlan.totalBricks, slot, true, null);
+      for (let k = 0; k < BOUNCE_PASSES; k++) slot = encodeRelightOnly(enc, cfg, fullPlan.jobs, fullPlan.totalBricks, slot, true, null);
       didScroll = true;
     } else {
       // ALWAYS run incremental toroidal slab scroll first if camera moved (never skipped on breach frames!)
@@ -2196,27 +2221,36 @@ async function start() {
       }
 
       if (pendingBreachUpdate || pendingExtraBreachDirtyBox) {
-        let brOcc, brRel;
+        let brOcc, brRel, relBox;
         if (pendingExtraBreachDirtyBox) {
           const { minW, maxW } = pendingExtraBreachDirtyBox;
           pendingExtraBreachDirtyBox = null;
           brOcc = buildAabbJobs(curOrigins, minW, maxW, 2);
           const pad = 4.0;
-          brRel = buildAabbJobs(curOrigins, [minW[0] - pad, minW[1] - pad, minW[2] - pad], [maxW[0] + pad, maxW[1] + pad, maxW[2] + pad], 2);
+          relBox = [[minW[0] - pad, minW[1] - pad, minW[2] - pad], [maxW[0] + pad, maxW[1] + pad, maxW[2] + pad], 2];
+          brRel = buildAabbJobs(curOrigins, ...relBox);
         } else {
           brOcc = buildAabbJobs(curOrigins, [2.5, 11.8, -2.4], [5.1, 16.9, 2.4], 1);
-          brRel = buildAabbJobs(curOrigins, [-5.0, 11.6, -5.0], [5.0, 18.0, 5.0], 1);
+          relBox = [[-5.0, 11.6, -5.0], [5.0, 18.0, 5.0], 1];
+          brRel = buildAabbJobs(curOrigins, ...relBox);
         }
         pendingBreachUpdate = false;
         lastSlabBricks += brOcc.totalBricks;
         if (brOcc.totalBricks > 0) {
-          slot = encodeSlabUpdate(enc, cfg, brOcc.jobs, brOcc.totalBricks, slot, false, (!didScroll && recordTs) ? [0, 1] : null);
+          slot = encodeSlabUpdate(enc, cfg, brOcc.jobs, brOcc.totalBricks, slot, true, (!didScroll && recordTs) ? [0, 1] : null);
           if (!didScroll && recordTs) { didScroll = true; didBreachTs = true; }
         }
         if (brRel.totalBricks > 0) {
-          slot = encodeRelightOnly(enc, cfg, brRel.jobs, brRel.totalBricks, slot, false, null);
+          // both passes use the bounced light already stored: starting from direct light alone made the room flash dark
           slot = encodeRelightOnly(enc, cfg, brRel.jobs, brRel.totalBricks, slot, true, null);
+          slot = encodeRelightOnly(enc, cfg, brRel.jobs, brRel.totalBricks, slot, true, null);
+          settling = { box: relBox, left: BOUNCE_PASSES - 1 };
         }
+      } else if (settling) {
+        // the light keeps spreading round the opening: one more bounce pass a frame
+        const again = buildAabbJobs(curOrigins, ...settling.box);
+        if (again.totalBricks > 0) slot = encodeRelightOnly(enc, cfg, again.jobs, again.totalBricks, slot, true, null);
+        if (--settling.left <= 0) settling = null;
       } else if (!didScroll && $('playClouds').checked && !needsGt) {
         // Lightweight rolling update: L2/L3 cloud occupancy + L0/L1 cloud-shadow relight
         const roll = buildRollingRefreshJobs(curOrigins, rollingSlice++);

@@ -878,8 +878,30 @@ cells four times larger. Medians of three new runs replace the figures above: te
 pixel, 0.0394 for the probe grids and 0.0396 for the finest three grids; courtyard view 0.036 (was 0.044), where the
 narrower blend also helps the probe grids (0.061 to 0.044). In flight 1.70 / 3.05 ms against 1.64 / 2.85 for the
 probe grids; on still views 9% to 12% more than them. One of the ten views was looked at during the repair; without
-it the means are 0.0305 against 0.0355, lower on 7 of 9. Bounced light indoors is still too warm: some cells count as
+it the means are 0.0305 against 0.0355, lower on 7 of 9. Bounced light indoors was still too warm: some cells counted as
 sunlit although they lie in shadow.
+
+**Indoor light repaired and the reference corrected, 2026-12-28.** The figures above were all scored against a
+faulty reference. It stopped after two bounces, which made rooms too dark; rays that ran out of steps counted as sky;
+and the sun shadow, in the picture and the reference alike, had an edge about 7 degrees wide and one-sided, where the sun's
+is about half a degree. In the grid, a cell that holds two surfaces (a roof and the ceiling under it) gave the sunlit side's light
+to the shaded one, cells gathered light along the same five directions everywhere, and one bounce pass was too few.
+Each side of a cell that is open to air is now lit on its own, the directions differ from cell to cell, and a rebuild runs
+six bounce passes. Medians of three runs, all methods against the corrected reference:
+
+| RGB RMSE | Ten views | All twelve | Eight views chosen afterwards |
+|---|---:|---:|---:|
+| Four grids, light per 4 by 4 pixels | 0.0214 | 0.0220 | 0.0262 |
+| Four grids, light per pixel | 0.0219 | 0.0224 | 0.0270 |
+| Four nested probe grids | 0.0294 | 0.0299 | 0.0428 |
+| Finest three grids, light per pixel | 0.0339 | 0.0332 | not run |
+| No bounced light | 0.2414 | 0.2449 | not run |
+
+The per-block light is closer than the probe grids on all ten views and all eight later ones, by under 5% on some; the probe
+grids read the same cells and gained as well. A frame in flight takes 1.73 / 3.08 ms at 1280 by 800 / 1080p against 1.67 / 2.86
+for the probe grids; still views included, that is 4% to 12% more. When a wall opens the cells keep their stored light while
+they are relit: error 0.039 in the first frame, 0.037 after 32. Interior bounced light rises 14.5% where the reference
+rises 18.6%. Still wrong: ceilings, inner corners and places far from an opening are up to about 20% too dark.
 
 ### 3.4 Other grids: a fluid surface, clouds, caustics (added 2026-12-27)
 

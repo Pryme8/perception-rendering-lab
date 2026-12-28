@@ -2585,3 +2585,36 @@ Medians of three runs on the final code (these replace the table of the previous
 - The back view is one of the ten "unseen" views and was used while choosing the repair. Without it: 0.0305 against 0.0355, lower on 7 of 9.
 - Tried and dropped: the same walk for the coarser grids and for the cells' own light (leaks through walls: back view 0.063 to 0.094), leaving black cell faces out of the mean (too bright), thinner voxelisation (floors too bright).
 - Still wrong: indoor light is too warm because some cells count as sunlit in shadow. Exact sun visibility for the cells removes the tint but darkens walls to about 0.8 of the reference, so two errors partly cancel.
+
+## Kilometre grid: warm indoor light repaired, reference corrected, 2026-12-28 (orchestrator)
+
+**Every earlier score of this page was taken against a faulty reference** (two bounces only; first-hit march of 64 steps, whose failures counted as sky; sun shadow edge about 7 degrees wide and one-sided, shared with the picture). Now: unlimited bounces with Russian roulette, 256 steps, an edge of about half a degree. Earlier and later figures cannot be compared.
+
+Same corrected reference for both versions of the grid, one run at 640 by 400, light per block (probe grids in brackets):
+
+| RGB RMSE | Before | After |
+|---|---:|---:|
+| Ten views of the study | 0.0404 (0.0478) | 0.0211 (0.0294) |
+| Eight views chosen after the work | 0.0643 (0.0740) | 0.0259 (0.0429) |
+
+Grid faults: cells with two surfaces gave the sunlit side's light to the shaded side; faces seen at an angle were dimmed; the same five gather directions in every cell, none lower than 36 degrees above the surface; one bounce pass after a rebuild. Now each direction open to air is lit on its own, directions are hashed per cell, six bounce passes. After a wall opens, relighting started from direct light alone and the room flashed dark (error 0.065 in the first frame); stored light is now kept and one more pass runs in each of the next five frames.
+
+| RGB RMSE | Ten views | All twelve | Eight views chosen afterwards |
+|---|---:|---:|---:|
+| Four grids, light per 4 by 4 pixels | 0.0214 | 0.0220 | 0.0262 |
+| Four grids, light per pixel | 0.0219 | 0.0224 | 0.0270 |
+| Four nested probe grids | 0.0294 | 0.0299 | 0.0428 |
+| Finest three grids, light per pixel | 0.0339 | 0.0332 | not run |
+| No bounced light | 0.2414 | 0.2449 | not run |
+
+The per-block light is closer than the probe grids on all ten views and all eight later ones, by under 5% on some; the probe
+grids read the same cells and gained as well. A frame in flight takes 1.73 / 3.08 ms at 1280 by 800 / 1080p against 1.67 / 2.86
+for the probe grids; still views included, that is 4% to 12% more. When a wall opens the cells keep their stored light while
+they are relit: error 0.039 in the first frame, 0.037 after 32. Interior bounced light rises 14.5% where the reference
+rises 18.6%. Still wrong: ceilings, inner corners and places far from an opening are up to about 20% too dark.
+
+- Cost of the change: scrolling 0.116 ms a frame (was 0.083), a frame in flight 1.73 ms (was 1.70).
+- Seams: 0.0084 across borders, 0.0107 inside a grid. Flicker in flight: 0.0195 per block, 0.0180 probe grids.
+- Two of the ten views (back view, looking up) were looked at during the work. The eight later ones were not.
+- Tried and dropped: longer rays, 8 to 64 gather directions (no better than 5), rays starting in the air voxels beside the surface (slightly worse).
+- Diagnosis took a wrong turn worth remembering: the grid's "extra" sunlight indoors was partly the reference's missing sunlight.

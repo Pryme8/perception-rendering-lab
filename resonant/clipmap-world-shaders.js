@@ -683,7 +683,8 @@ fn seeScene(ro: vec3f, rd: vec3f, breachOpen: f32) -> RayResult {
   return res;
 }
 
-// Analytic Hard/Soft Sun Shadow Ray (used identically by Primary & GT!)
+// Analytic sun shadow (the picture and the reference use the same one). The edge is about half a degree wide, like
+// the real sun's; it used to be about 7 degrees and one-sided, which took sunlight away wherever something was near.
 fn marchSunShadowAnalytic(ro: vec3f, sunDir: vec3f, breachOpen: f32, cloudTime: f32) -> f32 {
   var t = 0.05;
   var vis = 1.0;
@@ -693,7 +694,7 @@ fn marchSunShadowAnalytic(ro: vec3f, sunDir: vec3f, breachOpen: f32, cloudTime: 
     var bound = false;
     let h = sceneSdfBound(p, breachOpen, &bound).dist;
     if (h < 0.004) { return 0.0; }
-    if (!bound) { vis = min(vis, clamp(8.0 * h / t, 0.0, 1.0)); } // a bounding box casts no shadow
+    if (!bound) { vis = min(vis, clamp(100.0 * h / t, 0.0, 1.0)); } // a bounding box casts no shadow
     t += clamp(h, 0.025, 16.0);
     if (t > 460.0) { break; }
   }
@@ -914,11 +915,13 @@ fn sampleDirectionalRadiance(casc: u32, vx: i32, vy: i32, vz: i32, viewDir: vec3
   let fy = select(3u, 2u, (viewDir.y >= 0.0));
   let fz = select(5u, 4u, (viewDir.z >= 0.0));
   let w = viewDir * viewDir;
-  let wSum = max(w.x + w.y + w.z, 1e-5);
   let rxCol = unpackRgb9e5(radCache[base + fx]);
   let ryCol = unpackRgb9e5(radCache[base + fy]);
   let rzCol = unpackRgb9e5(radCache[base + fz]);
-  return (rxCol * w.x + ryCol * w.y + rzCol * w.z) / wSum;
+  // Mean over the directions that have a surface: a matte surface looks equally bright from every side it can be
+  // seen from. Seen from behind, or almost edge-on, it fades to black.
+  let lit = vec3f(vec3<bool>(any(rxCol > vec3f(0.0)), any(ryCol > vec3f(0.0)), any(rzCol > vec3f(0.0))));
+  return (rxCol * w.x + ryCol * w.y + rzCol * w.z) / max(dot(w, lit), 0.04);
 }
 
 // Fast 4-Cascade Bit-DDA Shadow Ray (returns 0.0 if occluded, 1.0 if unoccluded)
@@ -1139,6 +1142,53 @@ ${COMMON_WGSL}
 
 ${BIT_DDA_WGSL}
 
+// Directions +x -x +y -y +z -z in which some solid voxel of the 2x2x2 cell at v has air next to it
+fn openFaces(casc: u32, v: vec3i) -> u32 {
+  var solid: array<bool, 64>; // the 4x4x4 voxels around and including the cell
+  for (var i = 0; i < 64; i++) {
+    let o = vec3i(i & 3, (i >> 2u) & 3, i >> 4u);
+    if (dot(vec3i(o == vec3i(0)) + vec3i(o == vec3i(3)), vec3i(1)) > 1) { continue; } // edges and corners are not needed
+    let p = v + o - vec3i(1);
+    solid[i] = testOccBit(readOccBrick(casc, p.x >> 2u, p.y >> 2u, p.z >> 2u), u32(p.x & 3), u32(p.y & 3), u32(p.z & 3));
+  }
+  var faces = 0u;
+  for (var k = 0; k < 8; k++) {
+    let i = 21 + (k & 1) + ((k >> 1u) & 1) * 4 + (k >> 2u) * 16;
+    if (!solid[i]) { continue; }
+    faces |= select(0u, 1u, !solid[i + 1]) | select(0u, 2u, !solid[i - 1]) | select(0u, 4u, !solid[i + 4])
+      | select(0u, 8u, !solid[i - 4]) | select(0u, 16u, !solid[i + 16]) | select(0u, 32u, !solid[i - 16]);
+  }
+  return faces;
+}
+
+// Light arriving at a cell's surface with normal n, as outgoing light for albedo 1
+fn cellLight(cellCenter: vec3f, n: vec3f, bias: f32, casc: u32, maxC: u32, sunDir: vec3f, cloudTime: f32) -> vec3f {
+  let ndl = max(dot(n, sunDir), 0.0);
+  var sunVis = 0.0;
+  if (ndl > 0.001) {
+    sunVis = traceShadowBitDDA(cellCenter + n * bias + sunDir * (bias * 0.30), sunDir, casc, maxC, 460.0) * evalCloudShadow(cellCenter, sunDir, cloudTime);
+  }
+  // Five cosine-distributed rays, different in every cell and the same each time the cell is lit
+  let upOrigin = cellCenter + n * bias;
+  let doBounce = (params.misc2.w != 0u);
+  let ci = vec3i(floor(cellCenter * params.cascInvVox[casc].xyz * 0.5));
+  var rng = hashU32((u32(ci.x) * 73856093u) ^ (u32(ci.y) * 19349663u) ^ (u32(ci.z) * 83492791u) ^ casc);
+  let rot = rand01(&rng);
+  var indirectSum = vec3f(0.0);
+  for (var k = 0; k < 5; k++) {
+    let d = cosineSampleHemisphere((f32(k) + rand01(&rng)) / 5.0, fract(rot + f32(k) * 0.61803398875), n);
+    if (doBounce) {
+      indirectSum += traceGiBitDDA(upOrigin, d, casc, maxC, sunDir).radiance;
+    } else {
+      let sv = traceShadowBitDDA(upOrigin, d, casc, maxC, 140.0);
+      let clS = evalCloudShadow(upOrigin, d, cloudTime);
+      indirectSum += evalSkyRadiance(d, sunDir, false) * sv * mix(0.65, 1.0, clS);
+    }
+  }
+  // Physically exact diffuse outgoing radiance L_o = alb * (E_sun / PI + mean(L_i_hemisphere))
+  return SUN_RADIANCE * ndl * sunVis * INV_PI + indirectSum * (1.0 / 5.0);
+}
+
 @compute @workgroup_size(8, 1, 1)
 fn main(
   @builtin(workgroup_id) wgId: vec3u,
@@ -1228,47 +1278,8 @@ fn main(
     return;
   }
 
-  // Direct sun visibility via 4-cascade bit-DDA + drifting cloud shadow!
   // Cascade-aware bias: L0 clears 2x2x2 surface cell without punching through 0.76m walls; L1..L3 clears sloped terrain cleanly!
-  let biasMult = select(2.05, 1.65, (casc == 0u));
-  let bias = max(vSize.x, vSize.y) * biasMult;
-  let shadowOrigin = cellCenter + n * bias + sunDir * (bias * 0.30);
-  let ndl = max(dot(n, sunDir), 0.0);
-  var sunVis = 0.0;
-  if (ndl > 0.001) {
-    sunVis = traceShadowBitDDA(shadowOrigin, sunDir, casc, maxC, 460.0) * evalCloudShadow(cellCenter, sunDir, cloudTime);
-  }
-
-  // Oriented 5-ray cosine-stratified hemisphere gather around surface normal n (mean cos(theta) ~ 0.66)
-  let basis = buildONB(n);
-  let upOrigin = cellCenter + n * bias;
-  let doBounce = (params.misc2.w != 0u);
-
-  var hemiLocal = array<vec3f, 5>(
-    vec3f( 0.000,  0.000, 1.000),
-    vec3f( 0.810,  0.000, 0.586),
-    vec3f(-0.810,  0.000, 0.586),
-    vec3f( 0.000,  0.810, 0.586),
-    vec3f( 0.000, -0.810, 0.586)
-  );
-  var indirectSum = vec3f(0.0);
-  for (var k = 0; k < 5; k++) {
-    let d = normalize(basis * hemiLocal[k]);
-    if (doBounce) {
-      let gh = traceGiBitDDA(upOrigin, d, casc, maxC, sunDir);
-      indirectSum += gh.radiance;
-    } else {
-      let sv = traceShadowBitDDA(upOrigin, d, casc, maxC, 140.0);
-      let clS = evalCloudShadow(upOrigin, d, cloudTime);
-      indirectSum += evalSkyRadiance(d, sunDir, false) * sv * mix(0.65, 1.0, clS);
-    }
-  }
-  let indirectMean = indirectSum * (1.0 / 5.0);
-
-  // Physically exact diffuse outgoing radiance L_o = alb * (E_sun / PI + mean(L_i_hemisphere))
-  let outRad = alb * (SUN_RADIANCE * ndl * sunVis * INV_PI + indirectMean);
-
-  // Store into 6 directional faces weighted by normal alignment (near-zero back face prevents wall light bleed!)
+  let bias = max(vSize.x, vSize.y) * select(2.05, 1.65, (casc == 0u));
   var faceDirs = array<vec3f, 6>(
     vec3f( 1.0,  0.0,  0.0),
     vec3f(-1.0,  0.0,  0.0),
@@ -1277,10 +1288,17 @@ fn main(
     vec3f( 0.0,  0.0,  1.0),
     vec3f( 0.0,  0.0, -1.0)
   );
+  // A cell can hold several surfaces (both sides of a wall, a roof and the ceiling under it). The mean normal
+  // lights the directions it faces; every other direction in which the cell is open
+  // to air is lit on its own.
+  let open = openFaces(casc, vec3i(cx, cy, cz) * 2);
+  let meanLight = alb * cellLight(cellCenter, n, bias, casc, maxC, sunDir, cloudTime);
   for (var f = 0u; f < 6u; f++) {
-    let ndf = dot(n, faceDirs[f]);
-    let faceW = select(0.0, clamp(0.62 + 0.38 * ndf, 0.0, 1.0), (ndf >= -0.05));
-    radCache[radBase + f] = packRgb9e5(outRad * faceW);
+    var L = vec3f(0.0);
+    if (((open >> f) & 1u) == 0u) { L = vec3f(0.0); }
+    else if (dot(n, faceDirs[f]) > 0.1) { L = meanLight; }
+    else { L = alb * cellLight(cellCenter, faceDirs[f], bias, casc, maxC, sunDir, cloudTime); }
+    radCache[radBase + f] = packRgb9e5(L);
   }
 }
 `;
@@ -1659,7 +1677,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     direct0 = mix(direct0, skyR, fres * 0.72) + vec3f(1.0, 0.92, 0.76) * spec;
   }
 
-  // Multi-bounce Monte Carlo indirect path tracing (2 bounces: direct bounce + 2nd bounce!)
+  // Bounced light by path tracing, with as many bounces as a path survives
   var rng = hashU32(idx * 747796405u + passIdx * 2891336453u + 1234567u);
   var giPassSum = vec3f(0.0);
 
@@ -1669,11 +1687,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     var curN = n0;
     var pathRad = vec3f(0.0);
 
-    for (var bounce = 0; bounce < 2; bounce++) {
+    for (var bounce = 0; bounce < 24; bounce++) {
       let u1 = rand01(&rng);
       let u2 = rand01(&rng);
       let bDir = cosineSampleHemisphere(u1, u2, curN);
-      let bRes = marchSceneAnalytic(curPos, bDir, 0.04, 650.0, breachOpen, 64);
+      // a ray that runs out of steps counts as sky, so indoors it needs plenty (64 let false sky light in)
+      let bRes = marchSceneAnalytic(curPos, bDir, 0.04, 650.0, breachOpen, 256);
 
       if (!bRes.hit) {
         let skyR = evalSkyRadiance(bDir, sunDir, false);
@@ -1693,6 +1712,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       }
 
       throughput *= bAlb;
+      // from the second bounce on, continue with the probability of the surface's albedo (unbiased)
+      if (bounce >= 1) {
+        let q = clamp(max(bAlb.x, max(bAlb.y, bAlb.z)), 0.05, 0.95);
+        if (rand01(&rng) >= q) { break; }
+        throughput /= q;
+      }
       curPos = bPos + bN * max(0.06, bRes.t * 0.003);
       curN = bN;
     }
