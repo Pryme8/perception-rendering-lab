@@ -1193,83 +1193,108 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }
 `;
 
-// The fire as four soft lights, measured from the volume itself every frame.
-// Pass 6: emitted power and its centre for each 4x4x4 brick.
+// Where the fire is, and how large it is, measured from the volume itself every frame.
+// BitSurfelGI then looks at the flames from every point of a coarse grid.
+// Pass 6: emitted power, its centre and its spread for each layer of voxels in each 4x4x4 brick.
+// Summed voxel by voxel: the hottest spots are also the brightest, and averaging a cell first loses a sixth.
 const SHADER_FIRE_BRICKS = WGSL_VOL_COMMON + /* wgsl */`
 @group(0) @binding(0) var<uniform> params: VolParams;
 @group(0) @binding(1) var volFieldTex: texture_3d<f32>;
-@group(0) @binding(2) var linSamp: sampler;
 @group(0) @binding(3) var<storage, read> brickMask: array<vec2u>;
-@group(0) @binding(4) var<storage, read_write> brickFire: array<array<vec4f, 2>, 2048>;
-var<workgroup> wPow: array<vec3f, 64>;
-var<workgroup> wPos: array<vec4f, 64>;
+@group(0) @binding(4) var<storage, read_write> brickFire: array<array<vec4f, 2>, 16384>; // [brick * 8 + layer]
+var<workgroup> wPow: array<array<vec4f, 2>, 64>;
+var<workgroup> wPos: array<array<vec4f, 2>, 64>;
 
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) li: u32) {
-  let cellSz = (params.v8.xyz - params.v7.xyz) / vec3f(64.0, 32.0, 64.0);
-  var e = vec3f(0.0);
-  if (brickBitTest(vec3i(gid), &brickMask)) {
-    let vf = textureSampleLevel(volFieldTex, linSamp, (vec3f(gid) + vec3f(0.5)) / vec3f(64.0, 32.0, 64.0), 0.0);
-    if (vf.a > 1e-4) { e = blackbodyRGB(vf.b) * vf.a * (cellSz.x * cellSz.y * cellSz.z); }
-  }
-  let lum = dot(e, vec3f(0.299, 0.587, 0.114));
-  wPow[li] = e;
-  wPos[li] = vec4f((params.v7.xyz + (vec3f(gid) + vec3f(0.5)) * cellSz) * lum, lum);
-  workgroupBarrier();
-  if (li == 0u) {
-    var a = vec3f(0.0);
+  let voxSz = (params.v8.xyz - params.v7.xyz) / vec3f(128.0, 64.0, 128.0);
+  let on = brickBitTest(vec3i(gid), &brickMask);
+  for (var h = 0u; h < 2u; h++) {
+    var a = vec4f(0.0);
     var b = vec4f(0.0);
-    for (var i = 0u; i < 64u; i++) { a += wPow[i]; b += wPos[i]; }
-    let id = wid.x + wid.y * 16u + wid.z * 128u;
-    brickFire[id][0] = vec4f(a, 0.0);
+    if (on) {
+      for (var q = 0u; q < 4u; q++) {
+        let c = gid * 2u + vec3u(q & 1u, h, q >> 1u);
+        let vf = textureLoad(volFieldTex, c, 0);
+        if (vf.a <= 1e-4) { continue; }
+        let e = blackbodyRGB(vf.b) * vf.a * (voxSz.x * voxSz.y * voxSz.z);
+        let lum = dot(e, vec3f(0.299, 0.587, 0.114));
+        let x = params.v7.xyz + (vec3f(c) + vec3f(0.5)) * voxSz;
+        a += vec4f(e, dot(x, x) * lum);
+        b += vec4f(x * lum, lum);
+      }
+    }
+    wPow[li][h] = a;
+    wPos[li][h] = b;
+  }
+  workgroupBarrier();
+  if (li < 8u) {
+    let y = li >> 1u;
+    var a = vec4f(0.0);
+    var b = vec4f(0.0);
+    for (var z = 0u; z < 4u; z++) { for (var q = 0u; q < 4u; q++) { let i = z * 16u + y * 4u + q; a += wPow[i][li & 1u]; b += wPos[i][li & 1u]; } }
+    let id = (wid.x + wid.y * 16u + wid.z * 128u) * 8u + li;
+    brickFire[id][0] = a;
     brickFire[id][1] = b;
   }
 }
 `;
 
-// Pass 7: four lights stacked over the height of the fire. The split follows its mean height and spread,
-// so nothing jumps when the flames move.
+// Pass 7: the same summed over each of the 64 height layers.
+const SHADER_FIRE_LAYERS = /* wgsl */`
+@group(0) @binding(0) var<storage, read> brickFire: array<array<vec4f, 2>, 16384>;
+@group(0) @binding(1) var<storage, read_write> layerFire: array<array<vec4f, 2>, 64>;
+@compute @workgroup_size(64)
+fn main(@builtin(local_invocation_index) y: u32) {
+  var a = vec4f(0.0);
+  var b = vec4f(0.0);
+  for (var z = 0u; z < 16u; z++) {
+    for (var x = 0u; x < 16u; x++) {
+      let id = (x + (y >> 3u) * 16u + z * 128u) * 8u + (y & 7u);
+      a += brickFire[id][0];
+      b += brickFire[id][1];
+    }
+  }
+  layerFire[y][0] = a;
+  layerFire[y][1] = b;
+}
+`;
+
+// Pass 8: middle, half width and half height of the flames, leaving out the faintest 1% above and below.
 const SHADER_FIRE_LIGHTS = /* wgsl */`
-struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, pos: array<vec4f, 4>, rad: array<vec4f, 4> };
-@group(0) @binding(0) var<storage, read> brickFire: array<array<vec4f, 2>, 2048>;
+struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, fire: vec4f, fireSize: vec4f }; // fire: middle, w > 0 while it burns; fireSize: half width, half height
+@group(0) @binding(0) var<storage, read> layerFire: array<array<vec4f, 2>, 64>;
 @group(0) @binding(1) var<storage, read_write> medium: Medium;
 
 @compute @workgroup_size(1)
 fn main() {
-  var w = 0.0; var m = 0.0; var v = 0.0;
-  for (var i = 0u; i < 2048u; i++) {
-    let b = brickFire[i][1];
-    if (b.w <= 0.0) { continue; }
-    let y = b.y / b.w;
-    w += b.w; m += b.w * y; v += b.w * y * y;
+  var a = vec4f(0.0);
+  var b = vec4f(0.0);
+  var yy = 0.0;
+  for (var i = 0u; i < 64u; i++) {
+    let l = layerFire[i][1];
+    a += layerFire[i][0];
+    b += l;
+    if (l.w > 0.0) { yy += l.y * l.y / l.w; }
   }
-  if (w <= 1e-5) {
-    for (var k = 0u; k < 4u; k++) { medium.pos[k] = vec4f(0.0, 0.0, 0.0, 1.0); medium.rad[k] = vec4f(0.0); }
+  if (b.w <= 1e-5) {
+    medium.fire = vec4f(0.0);
     return;
   }
-  m /= w;
-  let sd = max(sqrt(max(v / w - m * m, 0.0)), 0.05);
-  var p: array<vec4f, 4>; var c: array<vec3f, 4>; var q: array<f32, 4>;
-  for (var i = 0u; i < 2048u; i++) {
-    let b = brickFire[i][1];
-    if (b.w <= 0.0) { continue; }
-    let x = b.xyz / b.w;
-    let s = clamp((x.y - m) / (0.9 * sd) + 1.5, 0.0, 2.9999);
-    let k = u32(s);
-    let f = s - f32(k);
-    for (var j = 0u; j < 2u; j++) {
-      let g = select(1.0 - f, f, j == 1u);
-      p[k + j] += vec4f(b.xyz, b.w) * g;
-      q[k + j] += dot(x, x) * b.w * g;
-      c[k + j] += brickFire[i][0].rgb * g;
-    }
+  let m = b.xyz / b.w;
+  let wide = max((a.w - yy) / b.w - m.x * m.x - m.z * m.z, 0.0) * 0.5; // variance along one sideways axis
+  let step = 1.0 / (medium.invSize.y * 64.0);
+  var lo = 0.0;
+  var hi = 0.0;
+  var sum = 0.0;
+  for (var i = 0u; i < 64u; i++) {
+    let next = sum + layerFire[i][1].w / b.w;
+    if (sum < 0.01 && next >= 0.01) { lo = f32(i) + (0.01 - sum) / max(next - sum, 1e-6); }
+    if (sum < 0.99 && next >= 0.99) { hi = f32(i) + (0.99 - sum) / max(next - sum, 1e-6); }
+    sum = next;
   }
-  for (var k = 0u; k < 4u; k++) {
-    let x = p[k].xyz / max(p[k].w, 1e-6);
-    let spread = max(q[k] / max(p[k].w, 1e-6) - dot(x, x), 0.0);
-    medium.pos[k] = vec4f(x, spread * 0.6667 + 0.12); // w: size of the light squared
-    medium.rad[k] = vec4f(c[k], 0.0);
-  }
+  medium.fire = vec4f(m.x, medium.bounds_on.y + 0.5 * (lo + hi) * step, m.z, b.w);
+  medium.fireSize = vec4f(3.5 * sqrt(wide) + 0.13, 0.6 * (hi - lo) * step + 0.12, 0.0, 0.0); // generous: the faint outer flames are the ones seen
 }
 `;
 
@@ -1395,10 +1420,11 @@ export class BitMipVolumetrics {
     // Links to the scene: the fire's lights and the volume's bounds, and stand-ins until a scene is connected
     this._scene = { shadowMap: null, airView: null };
     this._msSet = 0;
-    this._mediumBuf = d.createBuffer({ label: 'BitMipVolumetrics.medium', size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-    this._brickFireBuf = d.createBuffer({ label: 'BitMipVolumetrics.brickFire', size: 2048 * 32, usage: GPUBufferUsage.STORAGE });
-    this._buffers.push(this._mediumBuf, this._brickFireBuf);
-    this._vram.uniformBytes = (this._vram.uniformBytes || 0) + 176 + 2048 * 32;
+    this._mediumBuf = d.createBuffer({ label: 'BitMipVolumetrics.medium', size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    this._brickFireBuf = d.createBuffer({ label: 'BitMipVolumetrics.brickFire', size: 16384 * 32, usage: GPUBufferUsage.STORAGE });
+    this._layerFireBuf = d.createBuffer({ label: 'BitMipVolumetrics.layerFire', size: 64 * 32, usage: GPUBufferUsage.STORAGE });
+    this._buffers.push(this._mediumBuf, this._brickFireBuf, this._layerFireBuf);
+    this._vram.uniformBytes = (this._vram.uniformBytes || 0) + 80 + 16384 * 32 + 64 * 32;
     const noShadow = d.createTexture({ size: [1, 1], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
     const noAir = d.createTexture({ size: [1, 1, 1], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
     this._textures.push(noShadow, noAir);
@@ -1443,6 +1469,7 @@ export class BitMipVolumetrics {
       this._pipeMultiBounce,
       this._pipeComposite,
       this._pipeFireBricks,
+      this._pipeFireLayers,
       this._pipeFireLights,
     ] = await Promise.all([
       mkPipe('BitMipVolumetrics.clear', SHADER_CLEAR_MASKS),
@@ -1454,6 +1481,7 @@ export class BitMipVolumetrics {
       mkPipe('BitMipVolumetrics.multiBounce', SHADER_VOL_MULTIBOUNCE),
       mkPipe('BitMipVolumetrics.composite', SHADER_VOL_COMPOSITE),
       mkPipe('BitMipVolumetrics.fireBricks', SHADER_FIRE_BRICKS),
+      mkPipe('BitMipVolumetrics.fireLayers', SHADER_FIRE_LAYERS),
       mkPipe('BitMipVolumetrics.fireLights', SHADER_FIRE_LIGHTS),
     ]);
 
@@ -1507,15 +1535,21 @@ export class BitMipVolumetrics {
       entries: [
         { binding: 0, resource: this._paramBinding(0) },
         { binding: 1, resource: this._volFieldView },
-        { binding: 2, resource: this._linSamp },
         { binding: 3, resource: { buffer: this._brickMaskBuf } },
         { binding: 4, resource: { buffer: this._brickFireBuf } },
+      ],
+    });
+    this._bgFireLayers = d.createBindGroup({
+      layout: this._pipeFireLayers.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this._brickFireBuf } },
+        { binding: 1, resource: { buffer: this._layerFireBuf } },
       ],
     });
     this._bgFireLights = d.createBindGroup({
       layout: this._pipeFireLights.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: { buffer: this._brickFireBuf } },
+        { binding: 0, resource: { buffer: this._layerFireBuf } },
         { binding: 1, resource: { buffer: this._mediumBuf } },
       ],
     });
@@ -1841,12 +1875,15 @@ export class BitMipVolumetrics {
     }
     this._msSet = msSet;
 
-    // Pass 6 and 7: the fire as lights for the scene
+    // Pass 6 to 8: where the fire is, for the scene
     {
       const pass = commandEncoder.beginComputePass(passDescEnd);
       pass.setPipeline(this._pipeFireBricks);
       pass.setBindGroup(0, this._bgFireBricks);
       pass.dispatchWorkgroups(16, 8, 16);
+      pass.setPipeline(this._pipeFireLayers);
+      pass.setBindGroup(0, this._bgFireLayers);
+      pass.dispatchWorkgroups(1);
       pass.setPipeline(this._pipeFireLights);
       pass.setBindGroup(0, this._bgFireLights);
       pass.dispatchWorkgroups(1);

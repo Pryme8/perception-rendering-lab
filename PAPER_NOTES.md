@@ -2361,3 +2361,30 @@ Memory 27.1 to 29.1 MB.
 - **Sky.** Smoke took about three times (pi) more skylight than surfaces did, which washed out the shafts. Both now read the same sky. The darkest 5% of the fog falls to 0.53 of its unshadowed brightness (0.64 before), 0.40 with a sun at 25 degrees and denser mist (0.56 before).
 - **Flicker with everything frozen, not linked / linked, of 255 levels:** volcanic 0.024 / 0.125, mist 0.017 / 0.021. The volcanic noise comes from few rays meeting the bright core. Capping a ray removes it but takes 24% to 52% of the bounced light there, so it is not used.
 - Not measured: the bounced light under smoke, and the shafts themselves, against a path tracer; other scenes; a second fire. The established parts (shadow-mapped shafts, point lights standing in for a flame) were not searched for prior art; no novelty is claimed.
+
+### Dim firelight on the floor fixed in the drop-in kit, 2026-12-27 (orchestrator, at the owner's request)
+
+`resonant/bit-kit/`, RTX 5080. **This replaces the firelight table of the entry above.** That reference stopped rays at the 19 cm blocks of the light grid, which are fatter than the bowl, and overstated light in dense flames. The new one marches 4,096 rays a point through the volume and stops them at the scene's 7,126 nearest real triangles. Scored on the floor at 2.6 to 8.4 m from the fire, light arriving straight from the flames only.
+
+| Share of the reference, two moments each | Before | After |
+|---|---:|---:|
+| Torch, floor, mean | 0.68, 0.51 | 0.86, 0.84 |
+| Torch, floor 2.6 m from the middle | 0.00, 0.00 | 0.83, 0.78 |
+| Volcanic, floor, mean | 0.54, 0.54 | 0.97, 0.99 |
+| Volcanic, floor 2.6 m from the middle | 0.05, 0.03 | 0.84, 0.86 |
+| Correlation on the floor, torch / volcanic | 0.64, 0.46 / 0.19, 0.22 | 0.89, 0.86 / 0.96, 0.93 |
+| Points 1.8 m up facing the fire, torch / volcanic | 0.87, 0.85 / 0.95, 1.07 | 1.00, 0.99 / 1.08, 1.13 |
+| Colour, red / green / blue, worst case | 0.73 / 1.25 / 2.22 | 1.06 / 1.15 / 1.21 |
+
+Causes, in order of size: four lamps standing for the flames were each fully seen or fully hidden by the bowl; the blocks make the rim about 14 cm too tall; the light had the colour of the hidden hot core. Now each cell of the 48 x 24 x 48 grid looks at the flames along 4 by 7 lines and keeps direction, strength and colour; a line may cut 0.85 of a block before it counts as blocked.
+
+| Frame at 1280 by 800, ms, old and new alternated | Before | After |
+|---|---:|---:|
+| Torch / clouds / volcanic / mist | 1.84 / 1.57 / 2.03 / 2.62 | 2.16 / 1.51 / 2.36 / 2.62 |
+
+Memory 29.1 to 29.9 MB. Flicker with everything frozen, of 255 levels: torch 0.091 to 0.084, volcanic 0.136 to 0.140.
+
+- What did not help: more lines per lamp (1, 3, 5), eight lamps instead of four.
+- Still low: the torch floor, by about 15%. The volcanic light is up to 13% too strong facing the fire, and its blue 21% too strong.
+- The second agent's critique, written against the lamp version, named the lamps' overlap, lines spread only sideways and softening near the fire. The first two fit what was found; its third part of the fault (dark cells bleeding out of the stone base) was not seen: near the bowl the drawn floor is brighter than the value at the point itself.
+- One scene, one bowl. The 0.85 was chosen on these same points.

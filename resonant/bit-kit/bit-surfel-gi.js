@@ -349,7 +349,7 @@ fn sampleProbeTexInternal(
 
 // Smoke and fire from BitMipVolumetrics.getMedium(), as surfaces see them.
 const wgslMedium = (group, buf, sun, vis, samp) => /* wgsl */`
-struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, pos: array<vec4f, 4>, rad: array<vec4f, 4> };
+struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, fire: vec4f, fireSize: vec4f }; // fire: middle, w > 0 while it burns; fireSize: half width, half height
 @group(${group}) @binding(${buf}) var<uniform> medium: Medium;
 @group(${group}) @binding(${sun}) var mediumSunTex: texture_3d<f32>;
 @group(${group}) @binding(${vis}) var fireVisTex: texture_3d<f32>;
@@ -364,18 +364,29 @@ fn sampleSmokeSun(p: vec3f) -> f32 {
   return t * t;
 }
 
-// Light from the fire on a surface at p facing n, in the units of sunColor * dot(n, sunDir).
+// Light from the fire on a surface at p facing n, in the units of sunColor * dot(n, sunDir). The grid holds
+// the sum of direction times light over the visible flames (w: the sum of light alone) in its first half along z,
+// and the colour of that light in its second.
 fn sampleFireLight(p: vec3f, n: vec3f) -> vec3f {
-  if (medium.bounds_on.w < 0.5 || medium.rad[1].r + medium.rad[2].r <= 0.0) { return vec3f(0.0); }
-  let cell = 1.0 / (medium.invSize.xyz * vec3f(textureDimensions(fireVisTex)));
-  let vis = textureSampleLevel(fireVisTex, mediumSamp, (p + n * cell * 0.5 - medium.bounds_on.xyz) * medium.invSize.xyz, 0.0);
-  var e = vec3f(0.0);
-  for (var k = 0u; k < 4u; k++) {
-    let d = medium.pos[k].xyz - p;
-    let r2 = dot(d, d) + medium.pos[k].w;
-    e += medium.rad[k].rgb * (max(dot(d, n), 0.0) * vis[k] / (r2 * sqrt(r2)));
-  }
-  return e;
+  if (medium.bounds_on.w < 0.5 || medium.fire.w <= 0.0) { return vec3f(0.0); }
+  let dim = vec3f(textureDimensions(fireVisTex)) * vec3f(1.0, 1.0, 0.5);
+  let lift = n * 0.5 / (medium.invSize.xyz * dim); // read half a cell off the surface, clear of the wall behind it
+  var u = (p + lift - medium.bounds_on.xyz) * medium.invSize.xyz;
+  u.z = clamp(u.z, 0.5 / dim.z, 1.0 - 0.5 / dim.z) * 0.5;
+  let v = textureSampleLevel(fireVisTex, mediumSamp, u, 0.0);
+  let c = textureSampleLevel(fireVisTex, mediumSamp, u + vec3f(0.0, 0.0, 0.5), 0.0).rgb;
+  // From there back to the surface: the flames keep their place, so their direction and distance change a little
+  let mean = v.xyz / max(v.w, 1e-6);
+  let far = length(medium.fire.xyz - p - lift);
+  let back = mean * far + lift;
+  let k = min(far * far / max(dot(back, back), 0.05), 2.0);
+  let dir = back * (v.w * k / max(length(back), 0.05)) * length(mean);
+  let light = v.w * k;
+  // Exact while all of the flames are above the surface's horizon, a smooth fade while they cross it
+  let m = dot(dir, n);
+  let w = 1.2 * sqrt(max(light * light - dot(dir, dir), 0.0)) + 1e-6;
+  let e = select(select((m + w) * (m + w) / (4.0 * w), 0.0, m < -w), m, m > w);
+  return c * (e / max(v.w, 1e-6));
 }
 `;
 
@@ -902,7 +913,7 @@ const SHADER_BIT_GI_TRACE = WGSL_GI_COMMON + WGSL_BREACH_HELPER + /* wgsl */`
 @group(0) @binding(7) var<storage, read> bitSurfRad: array<u32>;
 @group(0) @binding(8) var<storage, read> giIrradPrev: array<vec4f>;
 @group(0) @binding(9) var<storage, read_write> giIrradOut: array<vec4f>;
-struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, pos: array<vec4f, 4>, rad: array<vec4f, 4> };
+struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, fire: vec4f, fireSize: vec4f }; // fire: middle, w > 0 while it burns; fireSize: half width, half height
 @group(0) @binding(10) var<uniform> medium: Medium;
 @group(0) @binding(11) var volFieldTex: texture_3d<f32>;
 @group(0) @binding(12) var mediumSunTex: texture_3d<f32>;
@@ -1237,10 +1248,10 @@ fn csBitGiTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id)
 }
 `;
 
-// Pass 5: how much of each of the fire's four lights reaches a point, past walls, boxes and smoke.
+// Pass 5: the light of the fire at the points of a coarse grid, past walls, boxes and smoke.
 // A quarter of the cells is refreshed each frame.
 const SHADER_FIRE_VIS = WGSL_GI_COMMON + /* wgsl */`
-struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, pos: array<vec4f, 4>, rad: array<vec4f, 4> };
+struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, fire: vec4f, fireSize: vec4f }; // fire: middle, w > 0 while it burns; fireSize: half width, half height
 @group(0) @binding(0) var<uniform> gu: GiU;
 @group(0) @binding(1) var<uniform> du: DynU;
 @group(0) @binding(2) var<storage, read> bitGridMeta: array<u32>;
@@ -1249,6 +1260,11 @@ struct Medium { bounds_on: vec4f, invSize: vec4f, cfg: vec4f, pos: array<vec4f, 
 @group(0) @binding(5) var mediumSamp: sampler;
 @group(0) @binding(6) var fireVisOut: texture_storage_3d<rgba16float, write>;
 
+const FIRE_U: i32 = 4; // lines of sight across the flames, and up them
+const FIRE_V: i32 = 7;
+const FIRE_STEPS: i32 = 8; // along each
+const FIRE_GRAZE: f32 = 0.85; // cells are fatter than the shapes in them: a line may cut this much of a cell and still pass (below 1, so that a wall one cell thick stops it)
+
 fn insideBox(p: vec3f, k: u32) -> bool {
   let b = du.boxes[k];
   let r = p - b.center_hx.xyz;
@@ -1256,9 +1272,9 @@ fn insideBox(p: vec3f, k: u32) -> bool {
   return all(l <= vec3f(b.center_hx.w, b.ax_hy.w, b.ay_hz.w));
 }
 
-// Whole-cell walk from p towards the light. A cell inside a wall or a box is judged from where the ray leaves
-// it, so surfaces do not darken themselves.
-fn segmentVis(p: vec3f, rd: vec3f, tMax: f32) -> f32 {
+// Distance along rd at which a wall or a box stops the ray, or tMax. A point inside a wall or a box is judged
+// from where the ray leaves it, so surfaces do not darken themselves.
+fn hitDist(p: vec3f, rd: vec3f, tMax: f32) -> f32 {
   let gMin = gu.gridMin.xyz;
   let cellSz = 1.0 / gu.fineInv.xyz;
   let dim = vec3i(gu.fineDim.xyz);
@@ -1266,6 +1282,10 @@ fn segmentVis(p: vec3f, rd: vec3f, tMax: f32) -> f32 {
   let up = rd >= vec3f(0.0);
   var cell = clamp(vec3i(floor((p - gMin) * gu.fineInv.xyz)), vec3i(0), dim - vec3i(1));
   var left = false;
+  var tNow = 0.0;
+  var tHit = -1.0;
+  var deep = 0.0;
+  var tBox = tMax;
   var tested = 0u;
   for (var it = 0; it < 120; it++) {
     let b = cell >> vec3u(2u);
@@ -1275,12 +1295,13 @@ fn segmentVis(p: vec3f, rd: vec3f, tMax: f32) -> f32 {
       let k = countTrailingZeros(dm);
       dm &= dm - 1u;
       tested |= 1u << k;
-      if (!insideBox(p, k) && intersectDynObb(p, rd, 0.01, tMax, du.boxes[k]).hit) { return 0.0; }
+      if (!insideBox(p, k)) { let h = intersectDynObb(p, rd, 0.01, tBox, du.boxes[k]); if (h.hit) { tBox = h.t; } }
     }
     let m = vec2u(bitGridMeta[du.metaOff0.w + id * 2u] & bitGridMeta[du.metaOff1.x + id * 2u],
                   bitGridMeta[du.metaOff0.w + id * 2u + 1u] & bitGridMeta[du.metaOff1.x + id * 2u + 1u]);
     var lo = cell;
     var size = 1;
+    var solid = false;
     if ((m.x | m.y) == 0u) {
       lo = b * 4;
       size = 4;
@@ -1289,59 +1310,116 @@ fn segmentVis(p: vec3f, rd: vec3f, tMax: f32) -> f32 {
       let l = vec3u(cell & vec3i(3));
       let bit = (l.z << 4u) | (l.y << 2u) | l.x;
       if (((select(m.y, m.x, bit < 32u) >> (bit & 31u)) & 1u) == 0u) { left = true; }
-      else if (left) { return 0.0; }
+      else if (left) { solid = true; }
     }
     let hi = lo + vec3i(size);
     let te = (gMin + vec3f(select(lo, hi, up)) * cellSz - p) * inv;
     let t = min(te.x, min(te.y, te.z));
-    if (t >= tMax) { return 1.0; }
+    if (solid) {
+      if (tHit < 0.0) { tHit = tNow; }
+      deep += t - tNow;
+      if (deep > FIRE_GRAZE * cellSz.y) { return min(tHit, tBox); }
+    }
+    if (t >= tBox) { return tBox; }
     var c = clamp(vec3i(floor((p + rd * t - gMin) * gu.fineInv.xyz)), lo, hi - vec3i(1));
     if (te.x <= te.y && te.x <= te.z) { c.x = select(lo.x - 1, hi.x, up.x); }
     else if (te.y <= te.z) { c.y = select(lo.y - 1, hi.y, up.y); }
     else { c.z = select(lo.z - 1, hi.z, up.z); }
-    if (any(c < vec3i(0)) || any(c >= dim)) { return 1.0; }
+    if (any(c < vec3i(0)) || any(c >= dim)) { return tBox; }
     cell = c;
+    tNow = t;
   }
-  return 1.0;
+  return tBox;
+}
+
+// As blackbodyRGB in BitMipVolumetrics.
+fn flameRGB(temp: f32) -> vec3f {
+  let t = clamp(temp, 0.0, 1.0);
+  let c1 = vec3f(1.30, 0.28, 0.022);
+  let c2 = vec3f(1.70, 0.80, 0.14);
+  if (t < 0.35) { return mix(vec3f(0.65, 0.055, 0.005), c1, t / 0.35); }
+  if (t < 0.72) { return mix(c1, c2, (t - 0.35) / 0.37); }
+  return mix(c2, vec3f(2.15, 1.72, 1.05), (t - 0.72) / 0.28);
+}
+
+struct FireView { dir: vec4f, rgb: vec3f };
+
+// The flames as seen from p: a small picture of FIRE_U by FIRE_V lines of sight, each stopped by the first wall
+// or box and dimmed by smoke and flame on the way. dir.xyz: sum of direction times light, dir.w: sum of light.
+fn lookAtFire(p: vec3f) -> FireView {
+  let toC = medium.fire.xyz - p;
+  let dist = max(length(toC), 1e-3);
+  let ax = toC / dist;
+  let side = normalize(vec3f(-ax.z, 0.0, ax.x) + vec3f(1e-4, 0.0, 0.0));
+  let up = cross(side, ax);
+  let s2 = medium.fireSize.xyx * medium.fireSize.xyx;
+  let hu = sqrt(dot(s2, side * side));
+  let hv = sqrt(dot(s2, up * up));
+  let depth = sqrt(dot(s2, ax * ax));
+  let area = 4.0 * hu * hv / f32(FIRE_U * FIRE_V);
+  var sum = FireView(vec4f(0.0), vec3f(0.0));
+  for (var iv = 0; iv < FIRE_V; iv++) {
+    for (var iu = 0; iu < FIRE_U; iu++) {
+      let q = toC + side * (hu * ((f32(iu) + 0.5) * 2.0 / f32(FIRE_U) - 1.0)) + up * (hv * ((f32(iv) + 0.5) * 2.0 / f32(FIRE_V) - 1.0));
+      let len = length(q);
+      let rd = q / len;
+      let near = max(len - depth, 0.0);
+      let far = len + depth;
+      let tWall = hitDist(p, rd, far);
+      if (tWall <= near) { continue; }
+      var tau = 0.0;
+      for (var i = 0; i < 4; i++) {
+        tau += textureSampleLevel(volFieldTex, mediumSamp, (p + rd * (near * (f32(i) + 0.5) * 0.25) - medium.bounds_on.xyz) * medium.invSize.xyz, 0.0).r * near * 0.25;
+      }
+      let dt = (far - near) / f32(FIRE_STEPS);
+      var light = vec3f(0.0);
+      for (var i = 0; i < FIRE_STEPS; i++) {
+        let t = near + f32(i) * dt;
+        if (t >= tWall) { break; }
+        let vf = textureSampleLevel(volFieldTex, mediumSamp, (p + rd * (t + 0.5 * dt) - medium.bounds_on.xyz) * medium.invSize.xyz, 0.0);
+        let a = max(vf.r * dt, 1e-4);
+        light += flameRGB(vf.b) * (vf.a * dt * exp(-tau) * (1.0 - exp(-a)) / a * min((tWall - t) / dt, 1.0));
+        tau += a;
+        if (tau > 5.0) { break; }
+      }
+      light *= area * (dot(rd, ax) / max(len * len, 0.15)); // times the solid angle of this piece of the picture
+      let lum = dot(light, vec3f(0.299, 0.587, 0.114));
+      sum.dir += vec4f(rd * lum, lum);
+      sum.rgb += light;
+    }
+  }
+  return sum;
+}
+
+// Is there a wall or a box within reach h of p?
+fn nearSurface(p: vec3f, h: vec3f) -> bool {
+  let top = vec3i(gu.coarseDim.xyz) - vec3i(1);
+  let a = clamp(vec3i(floor((p - h - gu.gridMin.xyz) * gu.fineInv.xyz)) >> vec3u(2u), vec3i(0), top);
+  let b = clamp(vec3i(floor((p + h - gu.gridMin.xyz) * gu.fineInv.xyz)) >> vec3u(2u), vec3i(0), top);
+  for (var z = a.z; z <= b.z; z++) { for (var y = a.y; y <= b.y; y++) { for (var x = a.x; x <= b.x; x++) {
+    let id = u32((z * i32(gu.coarseDim.y) + y) * i32(gu.coarseDim.x) + x);
+    if ((bitGridMeta[du.metaOff0.z + id] & 0x0fffu) != 0u) { return true; }
+    if (((bitGridMeta[du.metaOff0.w + id * 2u] & bitGridMeta[du.metaOff1.x + id * 2u]) |
+         (bitGridMeta[du.metaOff0.w + id * 2u + 1u] & bitGridMeta[du.metaOff1.x + id * 2u + 1u])) != 0u) { return true; }
+  } } }
+  return false;
 }
 
 @compute @workgroup_size(4, 4, 4)
 fn csFireVis(@builtin(global_invocation_id) gid: vec3u) {
-  let dim = textureDimensions(fireVisOut);
+  let full = textureDimensions(fireVisOut);
+  let dim = vec3u(full.xy, full.z / 2u);
   if (any(gid >= dim)) { return; }
   let turn = (gid.x & 1u) + 2u * ((gid.y + gid.z) & 1u);
   if (gu.cfg.y < 0.24 && turn != (u32(gu.counts.w + 0.5) & 3u)) { return; }
-  if (medium.bounds_on.w < 0.5 || medium.rad[1].r + medium.rad[2].r <= 0.0) { return; }
+  if (medium.bounds_on.w < 0.5 || medium.fire.w <= 0.0) { return; }
   let p = medium.bounds_on.xyz + (vec3f(gid) + vec3f(0.5)) / vec3f(dim) / medium.invSize.xyz;
-  var v = vec4f(0.0);
-  for (var k = 0u; k < 4u; k++) {
-    let d = medium.pos[k].xyz - p;
-    let len = max(length(d), 1e-3);
-    if (medium.rad[k].r <= 0.0) { continue; }
-    let vis = segmentVis(p, d / len, len);
-    if (vis <= 0.0) { continue; }
-    // Smoke in front of the flames dims all of it. Inside the flames, light from the near side leaves more
-    // easily than light from the far side, so there the loss is averaged over where the emission sits.
-    let rd = d / len;
-    let r = 4.0 * sqrt(medium.pos[k].w);
-    let near = max(len - r, 0.0);
-    var tau = 0.0;
-    for (var i = 0; i < 5; i++) {
-      tau += textureSampleLevel(volFieldTex, mediumSamp, (p + rd * (near * (f32(i) + 0.5) * 0.2) - medium.bounds_on.xyz) * medium.invSize.xyz, 0.0).r * near * 0.2;
-    }
-    let dt = (len + r - near) / 12.0;
-    var seen = 0.0;
-    var all = 1e-6;
-    for (var i = 0; i < 12; i++) {
-      let vf = textureSampleLevel(volFieldTex, mediumSamp, (p + rd * (near + (f32(i) + 0.5) * dt) - medium.bounds_on.xyz) * medium.invSize.xyz, 0.0);
-      tau += vf.r * dt * 0.5;
-      seen += vf.a * exp(-tau);
-      all += vf.a;
-      tau += vf.r * dt * 0.5;
-    }
-    v[k] = seen / all;
-  }
-  textureStore(fireVisOut, vec3i(gid), v);
+  // Cells in open air light nothing the grid knows of, so they wait four times longer
+  let later = ((gid.x >> 1u) & 1u) + 2u * (((gid.y >> 1u) + (gid.z >> 1u)) & 1u);
+  if (gu.cfg.y < 0.24 && later != ((u32(gu.counts.w + 0.5) >> 2u) & 3u) && !nearSurface(p, 1.1 / (vec3f(dim) * medium.invSize.xyz))) { return; }
+  let v = lookAtFire(p);
+  textureStore(fireVisOut, gid, v.dir);
+  textureStore(fireVisOut, gid + vec3u(0u, 0u, dim.z), vec4f(v.rgb, 0.0));
 }
 `;
 
@@ -1679,14 +1757,14 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       this._textures.push(t);
       return t;
     };
-    this._fireVisTex = tex3('BitSurfelGI.fireVis', [48, 24, 48], GPUTextureUsage.STORAGE_BINDING);
+    this._fireVisTex = tex3('BitSurfelGI.fireVis', [48, 24, 96], GPUTextureUsage.STORAGE_BINDING);
     this._airTex = tex3('BitSurfelGI.air', [32, 16, 192], GPUTextureUsage.COPY_DST);
     this._airNextTex = tex3('BitSurfelGI.airNext', [32, 16, 192], GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC);
     this._fireVisView = this._fireVisTex.createView();
     this.airView = this._airTex.createView();
     const none = tex3('BitSurfelGI.noMedium', [1, 1, 1], 0).createView();
     this._medium = {
-      buffer: this._createBuf({ label: 'BitSurfelGI.noMediumU', size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+      buffer: this._createBuf({ label: 'BitSurfelGI.noMediumU', size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       volFieldView: none, sunTransView: none, scatterViews: [none, none, none, none, none, none], sampler: null,
     };
     this._hasMedium = false;
@@ -2590,7 +2668,7 @@ fn sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       this._vram.surfelCacheBytes +
       this._vram.probeGridBytes +
       this._vram.evalAndAuxBytes +
-      (48 * 24 * 48 + 2 * 32 * 16 * 192) * 8 +
+      (48 * 24 * 96 + 2 * 32 * 16 * 192) * 8 +
       256 + 144 * 16 + 48;
     return {
       bitOccupancyKB: +(this._vram.bitOccupancyBytes / 1024).toFixed(2),

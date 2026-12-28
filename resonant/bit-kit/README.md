@@ -102,8 +102,9 @@ bitVol.composite(enc, { width, height, sceneColorTex, sceneDepthTex, outputColor
 In the surface shader add `BitSurfelGI.wgslMediumSnippet(1, 3)`, bind `bitGI.getMediumBindGroupEntries(3)`, multiply the sun by `sampleSmokeSun(worldPos)` and add `albedo / PI * sampleFireLight(worldPos, normal)`. Call `bitVol.clearMedium()` on frames without smoke.
 
 - The shadow matrix maps world space to clip space with depth 0 to 1, nearer is smaller.
-- The fire is reduced to four soft lights measured from the volume every frame. A second fire far from the first would be merged with it.
-- Fire shadows come from a 48 x 24 x 48 grid, so they are soft; a quarter of it refreshes each frame.
+- Firelight comes from a 48 x 24 x 48 grid. Each cell looks at the flames along 4 by 7 lines, past walls, boxes and smoke, and keeps the direction, strength and colour of what it sees. A second fire far from the first would be merged with it.
+- A quarter of the grid cells near walls and boxes refreshes each frame, a sixteenth of those in open air. Fire shadows are soft, and an object the light grid does not know of casts none.
+- Against a reference that traces the scene's real triangles, the floor gets 0.84 to 0.86 of the torch's light and 0.97 to 0.99 of the volcanic fire's (four moments, one scene).
 - Smoke behind a wall can still pass a little scattered light through the wall.
 - `stepAndComposite()` still works for smoke on its own.
 
@@ -227,9 +228,9 @@ Measured in headless Chromium (Dawn WebGPU, hardware `timestamp-query`, 3 interl
 | Mode | `1280×800` Total (ms) | `1280×800` Marginal (ms) | `1920×1080` Total (ms) | `1920×1080` Marginal (ms) |
 |---|---:|---:|---:|---:|
 | `direct_tris_only` (baseline raster + `2048²` shadow) | `0.066` | — | `0.131` | — |
-| `tris_plus_bit_gi` (`+ BitSurfelGI`) | `0.524` | **`+0.458`** (`0.393` GI) | `0.590` | **`+0.459`** (`0.393` GI) |
-| `tris_plus_bit_vol` (`+ BitMipVolumetrics`, 8 bounces) | `1.311` | **`+1.245`** (`1.180` Vol) | `1.507` | **`+1.376`** (`1.376` Vol) |
-| `tris_plus_both_modules` (both, lighting each other) | **`1.802`** | **`+1.736`** | **`2.195`** | **`+2.064`** |
+| `tris_plus_bit_gi` (`+ BitSurfelGI`) | `0.524` | **`+0.458`** (`0.426` GI) | `0.590` | **`+0.459`** (`0.393` GI) |
+| `tris_plus_bit_vol` (`+ BitMipVolumetrics`, 8 bounces) | `1.114` | **`+1.048`** (`1.049` Vol) | `1.376` | **`+1.245`** (`1.245` Vol) |
+| `tris_plus_both_modules` (both, lighting each other) | **`2.359`** | **`+2.293`** | **`2.621`** | **`+2.490`** |
 
 These rows are one later run in the app's browser pane with the modules connected (timer steps of about 0.066 ms).
 
@@ -244,14 +245,14 @@ These rows are one later run in the app's browser pane with the modules connecte
 | | Surfel cache (`68,062` surfels × `12 B/surfel`) | `0.779 MB` |
 | | 6-face `rgba16float` Ambient-Cube `probeTex` (`48×24×36×6`) | `1.898 MB` |
 | | Eval surfels + spatial cell table + ping-pong irrad | `1.213 MB` |
-| | Fire visibility and open-air light (`rgba16float`) | `1.922 MB` |
-| | **`BitSurfelGI` Total** | **`6.244 MB`** |
+| | Firelight and open-air light (`rgba16float`) | `2.344 MB` |
+| | **`BitSurfelGI` Total** | **`6.666 MB`** |
 | **`BitMipVolumetrics`** | 2-level 64-bit brick + coarse bitmask | **`16.25 KB`** |
 | | 26-neighbor dilated brick mask | `16.00 KB` |
 | | `128×64×128` volField + `64×32×64` sunTrans (`rgba16float`) | `9.000 MB` |
 | | Ping-pong 4-level 6-face directional radiance pyramid | `13.711 MB` |
-| | **`BitMipVolumetrics` Total** (with fire-light buffers) | **`22.812 MB`** |
-| **Combined Stack** | Both drop-in modules together | **`29.056 MB`** |
+| | **`BitMipVolumetrics` Total** (with fire-light buffers) | **`23.251 MB`** |
+| **Combined Stack** | Both drop-in modules together | **`29.917 MB`** |
 
 ### Verified GPU Ablation & Dynamic Topology Deltas (`1280×800`)
 
