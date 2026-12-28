@@ -74,6 +74,7 @@
 
   <div class="sep"></div>
   <label class="check"><input type="checkbox" id="breachesOpen" checked>Wall Breaches Open (3 Live GPU Breaches)</label>
+  <label class="check"><input type="checkbox" id="smoothOn" checked>Smooth over time (water, light, caustics, picture)</label>
   <label class="check"><input type="checkbox" id="playAnim" checked>Play / Pause Simulation</label>
 
   <div class="row">
@@ -122,6 +123,7 @@ import {
   SHADER_SCAN,
   SHADER_SPH_GRID,
   SHADER_SPH_SIM,
+  SHADER_SPH_CALM,
   SHADER_FLUID_AABB,
   SHADER_FLUID_SPLAT,
   SHADER_FLUID_NORM,
@@ -148,6 +150,7 @@ import {
   SHADER_PRESENT,
   SHADER_PIXEL_DIFF,
   SHADER_COPY_HDR,
+  SHADER_TEMPORAL,
 } from './living-world-shaders.js';
 
 const $ = id => document.getElementById(id);
@@ -337,7 +340,8 @@ async function main() {
   }
 
   // ---- Persistent GPU Buffers
-  const sceneUBuf = createTrackedBuf('screenAndAux', 672, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'sceneU');
+  const sceneUBuf = createTrackedBuf('screenAndAux', 704, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'sceneU');
+  const temporalUBuf = createTrackedBuf('screenAndAux', 80, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'temporalU');
   const clearUBuf = createTrackedBuf('screenAndAux', 16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'clearU');
   const scanUBuf = createTrackedBuf('fluidGrid', 16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'scanU');
   const diffUBuf = createTrackedBuf('screenAndAux', 16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'diffU');
@@ -354,7 +358,7 @@ async function main() {
   const bitMetaBuf = createTrackedBuf('bitOccupancy', META_TOTAL_U32 * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'bitMeta');
   device.queue.writeBuffer(bitMetaBuf, 0, world.bitMetaStatic);
 
-  const dirtyBrickBuf = createTrackedBuf('bitOccupancy', 384 * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'dirtyBrickMask');
+  const dirtyBrickBuf = createTrackedBuf('bitOccupancy', 384 * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST, 'dirtyBrickMask');
   // Surfel cache: 8 B geom + 8 B state (4 B direct RGB9E5 + 4 B bounce GI RGB9E5) + caustic atomic
   const surfelGeomBuf = createTrackedBuf('surfelCache', world.surfelGeom.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'surfelGeom');
   device.queue.writeBuffer(surfelGeomBuf, 0, world.surfelGeom);
@@ -362,6 +366,7 @@ async function main() {
   const surfelCausticBuf = createTrackedBuf('surfelCache', world.nSurfels * 12, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'surfelCaustic');
   const volGridBuf = createTrackedBuf('surfelCache', NUM_BRICKS * 16, GPUBufferUsage.STORAGE, 'volGrid');
   const causticMapBuf = createTrackedBuf('surfelCache', CAUSTIC_RES * CAUSTIC_RES * 12, GPUBufferUsage.STORAGE, 'causticMap');
+  const causticHistBuf = createTrackedBuf('surfelCache', CAUSTIC_RES * CAUSTIC_RES * 8, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST, 'causticHist');
   const causticTex = createTrackedTex('surfelCache', {
     size: [CAUSTIC_RES, CAUSTIC_RES], format: 'rgba16float',
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
@@ -370,12 +375,13 @@ async function main() {
   // System 1: 16 Guardian Rigs (224 limbs x 64 B = 14.0 KB bone state!)
   const rigInitBuf = createTrackedBuf('rigState', world.rigInitBuf.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'rigInit');
   device.queue.writeBuffer(rigInitBuf, 0, world.rigInitBuf);
-  const boneLimbsBuf = createTrackedBuf('rigState', NUM_LIMBS * 64, GPUBufferUsage.STORAGE, 'boneLimbs');
+  const boneLimbsBuf = createTrackedBuf('rigState', NUM_LIMBS * 64, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC, 'boneLimbs');
+  const boneLimbsOldBuf = createTrackedBuf('rigState', NUM_LIMBS * 64, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'boneLimbsOld');
   const waderColsBuf = createTrackedBuf('rigState', 32 * 32, GPUBufferUsage.STORAGE, 'waderCols');
 
   // System 2: 32,768 SPH Particles + 96x48x96 Unser B-Spline + 48x24x48 Fine + 6.9 KB 64-bit Brick Mask
-  const sphPosBuf = createTrackedBuf('fluidGrid', world.sphPosInit.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'sphPos');
-  const sphVelBuf = createTrackedBuf('fluidGrid', world.sphVelInit.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'sphVel');
+  const sphPosBuf = createTrackedBuf('fluidGrid', world.sphPosInit.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST, 'sphPos');
+  const sphVelBuf = createTrackedBuf('fluidGrid', world.sphVelInit.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST, 'sphVel');
   device.queue.writeBuffer(sphPosBuf, 0, world.sphPosInit);
   device.queue.writeBuffer(sphVelBuf, 0, world.sphVelInit);
   const sphSortedPosBuf = createTrackedBuf('fluidGrid', NUM_SPH * 16, GPUBufferUsage.STORAGE, 'sphSortedPos');
@@ -463,9 +469,10 @@ async function main() {
 
   // ---- Screen-Dependent Targets (44 B/px: ping-pong hdrA/hdrB + single shared rgba8unorm diagTex -> <= 128 MB even at 1080p!)
   let screen = null;
+  let historyValid = false;
   function buildScreenTargets(w, h) {
     if (screen) {
-      for (const k of ['gbNormMat', 'gbAlbRough', 'opaqueDepth', 'fluidZMin', 'hdrA', 'hdrB', 'diagTex', 'mergedDepth']) {
+      for (const k of ['gbNormMat', 'gbAlbRough', 'opaqueDepth', 'fluidZMin', 'hdrA', 'hdrB', 'diagTex', 'mergedDepth', 'histTex', 'smoothTex']) {
         if (screen[k]) screen[k].destroy();
       }
       while (screenTexRefs.length > 1) { // keep shadowTex at index 0
@@ -486,7 +493,10 @@ async function main() {
       hdrB:        mk('rgba16float', RW_TEX, 8), // Wet refl -> Final OIT output
       diagTex:     mk('rgba8unorm',  RW_TEX, 4), // Shared diagnostic output (GI / Refl / WaterNorm / OITHeat)
       mergedDepth: mk('r32float',    RW_TEX, 4),
+      histTex:     mk('rgba16float', RW_TEX | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC, 8), // smoothed picture of the last frame
+      smoothTex:   mk('rgba16float', RW_TEX | GPUTextureUsage.COPY_SRC, 8),
     };
+    historyValid = false;
   }
   buildScreenTargets(curW, curH);
 
@@ -499,6 +509,7 @@ async function main() {
     scan:      mkMod(SHADER_SCAN, 'scan'),
     sphGrid:   mkMod(SHADER_SPH_GRID, 'sphGrid'),
     sphSim:    mkMod(SHADER_SPH_SIM, 'sphSim'),
+    sphCalm:   mkMod(SHADER_SPH_CALM, 'sphCalm'),
     fluidAabb: mkMod(SHADER_FLUID_AABB, 'fluidAabb'),
     fluidSplat:mkMod(SHADER_FLUID_SPLAT, 'fluidSplat'),
     fluidNorm: mkMod(SHADER_FLUID_NORM, 'fluidNorm'),
@@ -525,6 +536,8 @@ async function main() {
     present:   mkMod(SHADER_PRESENT, 'present'),
     pixDiff:   mkMod(SHADER_PIXEL_DIFF, 'pixDiff'),
     copyHdr:   mkMod(SHADER_COPY_HDR, 'copyHdr'),
+    clearCells: mkMod('@group(0) @binding(0) var<storage, read_write> a: array<u32>; @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) i: vec3u) { if (i.x < arrayLength(&a)) { a[i.x] = 0u; } }', 'clearCells'),
+    temporal:  mkMod(SHADER_TEMPORAL, 'temporal'),
   };
 
   const cPipe = (module, entryPoint) => device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
@@ -554,7 +567,7 @@ async function main() {
     pVctClr, pVctSurf, pVctRigs, pVctRes, pVctMip,
     pDefOpq, pWetRefl, pWaterLs,
     pSpray, pHiZ, pWpProj, pWpScan, pWpBin, pWpRes,
-    pPresent, pPixDiff, pCopyHdr,
+    pPresent, pPixDiff, pCopyHdr, pCaustResSmooth, pTemporal, pShow, pCalmDens, pCalmForce, pClearCells,
   ] = await Promise.all([
     cPipe(mods.rigAnim, 'csRigAnimPhys'),
     rPipe({ vertex: { module: mods.rigRen, entryPoint: 'vsRigGbuf' }, fragment: { module: mods.rigRen, entryPoint: 'fsRigGbuf', targets: gbufTargets }, primitive: { cullMode: 'none' }, depthStencil: depthState }),
@@ -605,6 +618,12 @@ async function main() {
     rPipe({ vertex: { module: mods.present, entryPoint: 'vsPresent' }, fragment: { module: mods.present, entryPoint: 'fsPresent', targets: [{ format: presentFmt }] } }),
     cPipe(mods.pixDiff, 'csPixelDiff'),
     cPipe(mods.copyHdr, 'csCopyHdr'),
+    cPipe(mods.caustRes, 'csCausticResolveSmooth'),
+    cPipe(mods.temporal, 'csTemporal'),
+    rPipe({ vertex: { module: mods.temporal, entryPoint: 'vsShow' }, fragment: { module: mods.temporal, entryPoint: 'fsShow', targets: [{ format: presentFmt }] } }),
+    cPipe(mods.sphCalm, 'csDensity'),
+    cPipe(mods.sphCalm, 'csForce'),
+    cPipe(mods.clearCells, 'main'),
   ]);
 
   const startupMs = +(performance.now() - bootT0).toFixed(1);
@@ -631,6 +650,9 @@ async function main() {
   const bgSphBin   = mkBG(pSphBin, 0, [[0, sceneUBuf], [1, sphPosBuf], [2, sphVelBuf], [3, sphPartCellBuf], [5, sphCursorsBuf], [6, sphSortedPosBuf], [7, sphSortedVelBuf]]);
   const bgSphStep  = mkBG(pSphStep, 0, [[0, sceneUBuf], [1, sphSortedPosBuf], [2, sphSortedVelBuf], [3, sphCellsBuf], [4, waderColsBuf], [5, sphPosBuf], [6, sphVelBuf], [7, healthCntBuf]]);
 
+  const bgCalmDens = mkBG(pCalmDens, 0, [[0, sceneUBuf], [1, sphSortedPosBuf], [2, sphSortedVelBuf], [3, sphCellsBuf]]);
+  const bgCalmForce = mkBG(pCalmForce, 0, [[0, sceneUBuf], [1, sphSortedPosBuf], [2, sphSortedVelBuf], [3, sphCellsBuf], [4, waderColsBuf], [5, sphPosBuf], [6, sphVelBuf], [7, healthCntBuf]]);
+  const bgClearCells = mkBG(pClearCells, 0, [[0, sphCellCntBuf]]);
   const bgAabbInit = mkBG(pAabbInit, 0, [[2, fluidAabbBuf]]);
   const bgAabbRed  = mkBG(pAabbRed, 0, [[0, sceneUBuf], [1, sphPosBuf], [2, fluidAabbBuf]]);
   const bgAabbFin  = mkBG(pAabbFin, 0, [[2, fluidAabbBuf], [3, fluidGridBuf]]);
@@ -648,6 +670,7 @@ async function main() {
 
   const bgCaustPh  = mkBG(pCaustPh, 0, [[0, sceneUBuf], [1, bitMetaBuf], [2, bitStaticFineBuf], [3, fluidGridBuf], [4, fluidDensTex3D.createView()], [5, linSmp], [6, causticMapBuf], [7, surfelCausticBuf]]);
   const bgCaustRes = mkBG(pCaustRes, 0, [[0, causticMapBuf], [1, causticTex.createView()]]);
+  const bgCaustResSmooth = mkBG(pCaustResSmooth, 0, [[0, causticMapBuf], [1, causticTex.createView()], [2, causticHistBuf], [3, sceneUBuf]]);
   const bgCaustClr = mkBG(pCaustClr, 0, [[0, causticMapBuf]]);
 
   const bgGiRel    = mkBG(pGiRelight, 0, [[0, sceneUBuf], [1, bitMetaBuf], [2, bitStaticFineBuf], [3, surfelGeomBuf], [4, surfelCausticBuf], [5, surfelStateBuf]]);
@@ -707,6 +730,11 @@ async function main() {
         [0, screen.hdrA.createView()], [1, screen.mergedDepth.createView()],
         [2, screen.hdrB.createView()], [3, screen.diagTex.createView()],
       ]),
+      temporal: mkBG(pTemporal, 0, [
+        [0, sceneUBuf], [1, temporalUBuf], [2, screen.hdrB.createView()], [3, screen.mergedDepth.createView()], [4, screen.histTex.createView()], [5, linSmp],
+        [6, screen.smoothTex.createView()], [7, screen.gbNormMat.createView()], [8, screen.opaqueDepth.createView()], [9, boneLimbsBuf], [10, boneLimbsOldBuf],
+      ]),
+      show: mkBG(pShow, 0, [[1, screen.smoothTex.createView()]]),
       present: mkBG(pPresent, 0, [
         [0, sceneUBuf], [1, screen.hdrB.createView()], [2, screen.diagTex.createView()],
         [3, bitMetaBuf], [4, bitStaticFineBuf],
@@ -716,7 +744,7 @@ async function main() {
   buildScreenBindGroups();
 
   // ---- Scene Uniform Uploader
-  const sceneAB = new ArrayBuffer(672);
+  const sceneAB = new ArrayBuffer(704);
   const sceneF32 = new Float32Array(sceneAB);
   const sceneU32 = new Uint32Array(sceneAB);
 
@@ -732,12 +760,26 @@ async function main() {
     };
   }
 
+  // ---- Smoothing over time. 0 turns a part off; everything at 0 is the page as first built.
+  const SMOOTH_ON = { caustics: 0.5, light: 0.07, picture: 0.15, clip: 1, viscosity: 0.3, photons: 2 }, SMOOTH_OFF = { caustics: 0, light: 0, picture: 0, clip: 1.25, viscosity: 0, photons: 0 };
+  let smoothing = qs.get('smooth') === '0' || qs.get('triParity') === '1' || qs.get('bench') === '1' ? SMOOTH_OFF : SMOOTH_ON;
+  let settleFrames = 0, lastBreaches = -1, vpNow = null, vpOld = null;
+  $('smoothOn').checked = smoothing === SMOOTH_ON; $('smoothOn').addEventListener('change', e => { smoothing = e.target.checked ? SMOOTH_ON : SMOOTH_OFF; });
+  const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+  const pictureOn = fl => smoothing.picture > 0 && fl.viewMode === 0;
+  function nextFrameHistory(fl) { vpOld = vpNow; if (fl.breaches !== lastBreaches) { settleFrames = lastBreaches < 0 ? 60 : 30; lastBreaches = fl.breaches; } else if (settleFrames > 0) settleFrames--; }
+
   function uploadSceneU(dt, fl) {
     const b = camBasis();
     const fovY = 60 * Math.PI / 180;
     const nearZ = 0.08, farZ = 42.0;
     const aspect = screen.w / screen.h;
     const vp = makeVPMatrix(b, aspect, fovY, nearZ, farZ);
+    vpNow = vp.slice();
+    const jx = pictureOn(fl) ? halton(frameIdx % 16 + 1, 2) - 0.5 : 0, jy = pictureOn(fl) ? halton(frameIdx % 16 + 1, 3) - 0.5 : 0;
+    for (let c = 0; c < 4; c++) { vp[c * 4] += 2 * jx / screen.w * vp[c * 4 + 3]; vp[c * 4 + 1] -= 2 * jy / screen.h * vp[c * 4 + 3]; }
+    sceneF32.set([smoothing.caustics, smoothing.light, settleFrames > 0 ? 1 : 0, smoothing.photons, jx, jy, smoothing.viscosity, 0], 168);
+    device.queue.writeBuffer(temporalUBuf, 0, new Float32Array([...(vpOld || vpNow), smoothing.picture, smoothing.clip, historyValid ? 1 : 0, +$('expo').value]));
     sceneF32.set(vp, 0);
     sceneF32.set([b.pos[0], b.pos[1], b.pos[2], nearZ], 16);
     sceneF32.set([b.fwd[0], b.fwd[1], b.fwd[2], farZ], 20);
@@ -817,6 +859,7 @@ async function main() {
     'levelsetWaterMs',          // 8 (ts 16..17)
     'wetFloorConeReflMs',       // 9 (ts 18..19)
     'wp32FuzzyOitMs',           // 10 (ts 20..21)
+    'smoothPictureMs',          // 11 (ts 22..23)
   ];
 
   function tsDesc(stageIdx, isBegin, isEnd, recordTs) {
@@ -831,6 +874,15 @@ async function main() {
   let lastStageMs = Object.fromEntries(STAGE_NAMES.map(k => [k, 0]));
   let lastTotalMs = 0;
 
+  function encodeWaterStep(cp) {      // sort the particles into cells, then one step as first built or two half steps of the calmer one
+    const calm = smoothing.viscosity > 0, go = (p, b, n) => { cp.setPipeline(p); cp.setBindGroup(0, b); cp.dispatchWorkgroups(n); };
+    for (let k = 0; k < (calm ? 2 : 1); k++) {
+      if (k) go(pClearCells, bgClearCells, Math.ceil(SPH_CELLS / 64));
+      go(pSphCount, bgSphCount, NUM_SPH / 64); go(pScanBlk, bgScanBlk, Math.ceil(SPH_CELLS / 256)); go(pScanTop, bgScanTop, 1); go(pScanAdd, bgScanAdd, Math.ceil(SPH_CELLS / 256)); go(pSphBin, bgSphBin, NUM_SPH / 64);
+      if (calm) { go(pCalmDens, bgCalmDens, NUM_SPH / 64); go(pCalmForce, bgCalmForce, NUM_SPH / 64); } else go(pSphStep, bgSphStep, NUM_SPH / 64);
+    }
+  }
+
   // ---- Shared Simulation Step Only (used ONLY by ?triParity=1 so both stacks draw identical frame state!)
   function encodeSharedSimOnly(enc, fl) {
     if (fl.sysRigs) {
@@ -843,12 +895,7 @@ async function main() {
       enc.clearBuffer(zPreCntBuf, 0, 16);
       enc.clearBuffer(fluidBrickMaskBuf, 0, FBRICK_COUNT * 8);
       const cp = enc.beginComputePass();
-      cp.setPipeline(pSphCount);  cp.setBindGroup(0, bgSphCount); cp.dispatchWorkgroups(NUM_SPH / 64);
-      cp.setPipeline(pScanBlk);   cp.setBindGroup(0, bgScanBlk);  cp.dispatchWorkgroups(Math.ceil(SPH_CELLS / 256));
-      cp.setPipeline(pScanTop);   cp.setBindGroup(0, bgScanTop);  cp.dispatchWorkgroups(1);
-      cp.setPipeline(pScanAdd);   cp.setBindGroup(0, bgScanAdd);  cp.dispatchWorkgroups(Math.ceil(SPH_CELLS / 256));
-      cp.setPipeline(pSphBin);    cp.setBindGroup(0, bgSphBin);   cp.dispatchWorkgroups(NUM_SPH / 64);
-      cp.setPipeline(pSphStep);   cp.setBindGroup(0, bgSphStep);  cp.dispatchWorkgroups(NUM_SPH / 64);
+      encodeWaterStep(cp);
       cp.setPipeline(pAabbInit);  cp.setBindGroup(0, bgAabbInit); cp.dispatchWorkgroups(1);
       cp.setPipeline(pAabbRed);   cp.setBindGroup(0, bgAabbRed);  cp.dispatchWorkgroups(NUM_SPH / 64);
       cp.setPipeline(pAabbFin);   cp.setBindGroup(0, bgAabbFin);  cp.dispatchWorkgroups(1);
@@ -883,6 +930,7 @@ async function main() {
     const tilesY = Math.ceil(screen.h / 16);
     const numTiles = tilesX * tilesY;
 
+    if (!skipSim) enc.copyBufferToBuffer(boneLimbsBuf, 0, boneLimbsOldBuf, 0, NUM_LIMBS * 64);
     // Clear per-frame GPU counters cleanly
     enc.clearBuffer(wpCountersBuf, 0, 16);
     enc.clearBuffer(tileCountsBuf, 0, numTiles * 4);
@@ -905,13 +953,7 @@ async function main() {
       enc.clearBuffer(zPreCntBuf, 0, 16);
       enc.clearBuffer(fluidBrickMaskBuf, 0, FBRICK_COUNT * 8);
       const cp = enc.beginComputePass({ timestampWrites: tsDesc(1, true, true, recordTs) });
-      // SPH grid count -> 2-level scan -> bin -> double-density SPH + wading rig impulses!
-      cp.setPipeline(pSphCount); cp.setBindGroup(0, bgSphCount); cp.dispatchWorkgroups(NUM_SPH / 64);
-      cp.setPipeline(pScanBlk);  cp.setBindGroup(0, bgScanBlk);  cp.dispatchWorkgroups(Math.ceil(SPH_CELLS / 256));
-      cp.setPipeline(pScanTop);  cp.setBindGroup(0, bgScanTop);  cp.dispatchWorkgroups(1);
-      cp.setPipeline(pScanAdd);  cp.setBindGroup(0, bgScanAdd);  cp.dispatchWorkgroups(Math.ceil(SPH_CELLS / 256));
-      cp.setPipeline(pSphBin);   cp.setBindGroup(0, bgSphBin);   cp.dispatchWorkgroups(NUM_SPH / 64);
-      cp.setPipeline(pSphStep);  cp.setBindGroup(0, bgSphStep);  cp.dispatchWorkgroups(NUM_SPH / 64);
+      encodeWaterStep(cp);
       // Tight dynamic AABB -> Poly6 splat -> normalize -> 3-pass Unser C^2 B-spline prefilter -> 64-bit brick mask + zPre!
       cp.setPipeline(pAabbInit);  cp.setBindGroup(0, bgAabbInit); cp.dispatchWorkgroups(1);
       cp.setPipeline(pAabbRed);   cp.setBindGroup(0, bgAabbRed);  cp.dispatchWorkgroups(NUM_SPH / 64);
@@ -945,7 +987,7 @@ async function main() {
       if (fl.sysCausticsGi) {
         cp.setPipeline(pCaustClr); cp.setBindGroup(0, bgCaustClr); cp.dispatchWorkgroups(Math.ceil((CAUSTIC_RES * CAUSTIC_RES * 3) / 64));
         cp.setPipeline(pCaustPh);  cp.setBindGroup(0, bgCaustPh);  cp.dispatchWorkgroups(NUM_PHOTONS / 64);
-        cp.setPipeline(pCaustRes); cp.setBindGroup(0, bgCaustRes); cp.dispatchWorkgroups(CAUSTIC_RES / 8, CAUSTIC_RES / 8);
+        if (smoothing.caustics > 0) { cp.setPipeline(pCaustResSmooth); cp.setBindGroup(0, bgCaustResSmooth); } else { cp.setPipeline(pCaustRes); cp.setBindGroup(0, bgCaustRes); } cp.dispatchWorkgroups(CAUSTIC_RES / 8, CAUSTIC_RES / 8);
       }
       cp.end();
     }
@@ -1098,6 +1140,15 @@ async function main() {
       }
     }
 
+    // ==================== STAGE 11: the finished picture, blended with where its surfaces were a frame ago
+    if (pictureOn(fl)) {
+      const cp = enc.beginComputePass({ timestampWrites: tsDesc(11, true, true, recordTs) });
+      cp.setPipeline(pTemporal); cp.setBindGroup(0, sbg.temporal); cp.dispatchWorkgroups(Math.ceil(screen.w / 8), Math.ceil(screen.h / 8));
+      cp.end();
+      enc.copyTextureToTexture({ texture: screen.smoothTex }, { texture: screen.histTex }, [screen.w, screen.h]);
+      historyValid = true;
+    } else { historyValid = false; if (recordTs) { const cp = enc.beginComputePass({ timestampWrites: tsDesc(11, true, true, recordTs) }); cp.end(); } }
+
     if (recordTs) {
       enc.resolveQuerySet(tsQuerySet, 0, STAGE_NAMES.length * 2, tsResolveBuf, 0);
       enc.copyBufferToBuffer(tsResolveBuf, 0, tsReadBuf, 0, STAGE_NAMES.length * 2 * 8);
@@ -1108,8 +1159,8 @@ async function main() {
       const rp = enc.beginRenderPass({
         colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'store' }],
       });
-      rp.setPipeline(pPresent);
-      rp.setBindGroup(0, sbg.present);
+      rp.setPipeline(pictureOn(fl) ? pShow : pPresent);
+      rp.setBindGroup(0, pictureOn(fl) ? sbg.show : sbg.present);
       rp.draw(3, 1, 0, 0);
       rp.end();
     }
@@ -1519,6 +1570,11 @@ async function main() {
     window.__runTriParityBench = runParityUi;
   }
 
+  if (qs.get('noise') === '1') {
+    const { attachNoiseTest } = await import('./living-noise.js');
+    window.livingNoise = attachNoiseTest({ device, mkBG, cPipe, mkMod, qs, $, getFlags, uploadSceneU, nextFrameHistory, encodeLivingFrame, encodeSharedSimOnly, readTimestampMs, applyPreset, configureCanvas, buildScreenTargets, buildScreenBindGroups, SMOOTH_ON, SMOOTH_OFF, NUM_LIMBS, restart: () => { device.queue.writeBuffer(sphPosBuf, 0, world.sphPosInit); device.queue.writeBuffer(sphVelBuf, 0, world.sphVelInit); simTime = 1.65; frameIdx = 0; }, bufs: { sphPosBuf, sphVelBuf, surfelStateBuf, causticHistBuf, dirtyBrickBuf, boneLimbsBuf, boneLimbsOldBuf }, getScreen: () => screen, pause: v => { rafPaused = v; }, setSmoothing: s => { smoothing = s; }, setHistoryValid: v => { historyValid = v; }, setSettle: v => { settleFrames = v; }, step: (dt, fi) => { simTime += dt; frameIdx += fi; } });
+  }
+
   // ---- Interactive Live Render Loop
   let lastT = performance.now();
   let tsBusy = false;
@@ -1539,6 +1595,7 @@ async function main() {
 
     const fl = getFlags();
     const dtStep = Math.min(dtRaw, 0.014);
+    nextFrameHistory(fl);
     uploadSceneU(dtStep, fl);
 
     if (parityRunner && fl.viewMode >= 10) {
@@ -1569,7 +1626,7 @@ async function main() {
             `S1 Rigs: ${ts.rigAnimPhysMs.toFixed(2)}  S2 SPH+Bsp: ${ts.sphFluidSimMs.toFixed(2)}  Water: ${ts.levelsetWaterMs.toFixed(2)}\n` +
             `S3 Bit: ${ts.bitfieldDynUpdateMs.toFixed(2)}  Caust: ${ts.causticPhotonsMs.toFixed(2)}  GI: ${ts.bitGiMs.toFixed(2)}\n` +
             `S4 OIT: ${ts.wp32FuzzyOitMs.toFixed(2)}  S5 VCT: ${ts.mipPyramidMs.toFixed(2)}  Refl: ${ts.wetFloorConeReflMs.toFixed(2)}\n` +
-            `Shadow: ${ts.shadowMs.toFixed(2)}  Primary+Def: ${ts.sanctuaryAndRigPrimaryMs.toFixed(2)}`;
+            `Shadow: ${ts.shadowMs.toFixed(2)}  Primary+Def: ${ts.sanctuaryAndRigPrimaryMs.toFixed(2)}  Smooth: ${ts.smoothPictureMs.toFixed(2)}`;
         }
         tsBusy = false;
       }).catch(() => { tsBusy = false; });

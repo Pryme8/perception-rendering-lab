@@ -1,31 +1,8 @@
 // The same comparison with real motion: colliding bodies (physics.hlsl) and a camera that flies from far off down into the pile.
 // Triangle detail is chosen again as things move, and trees are rebuilt in turn. See README.md.
 // Usage: dxr_moving.exe [bodies ...] [--res=1280x800] [--frames=240] [--only=text] [--out=file.json] [--levels] [--debug]
-#include "common.h"
-#include <numeric>
+#include "sim.h"
 
-struct PK { float dt, t, H; UINT n, maxP, maxC, G; float stir; };
-static ComPtr<ID3D12RootSignature> prs; static ComPtr<ID3D12CommandSignature> sig;
-static void loadP(const char* n) { std::string k = std::string("p_") + n; std::ifstream f(dir + "dxil/" + k + ".dxil", std::ios::binary); std::vector<char> b((std::istreambuf_iterator<char>(f)), {}); if (b.empty()) { printf("missing %s\n", k.c_str()); exit(1); }
-    if (!prs) HR(dev->CreateRootSignature(0, b.data(), b.size(), IID_PPV_ARGS(&prs))); D3D12_COMPUTE_PIPELINE_STATE_DESC d{}; d.CS = { b.data(), b.size() }; d.pRootSignature = prs.Get(); HR(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&pso[k]))); }
-
-struct Sim {      // physics state and one step of it
-    UINT n = 0, G = 0; float H = 0, t = .35f; Buf b[13]; PK k{};
-    void init(UINT count) {
-        n = count; H = n <= 4096 ? 13.f : n <= 16384 ? 25.5f : 50.5f; G = n <= 4096 ? 32 : n <= 16384 ? 48 : 64; UINT seed = 20261227; auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return seed / 4294967296.0; };
-        std::vector<float> B(n * 20ull), S(n * 16ull); int cols = std::max(8, (int)floor(H * 1.84 / .86)); double cell = H * 1.84 / cols;
-        for (UINT i = 0; i < n; i++) { float* o = &B[i * 20ull]; float* s = &S[i * 16ull]; int x = i % cols, z = (i / cols) % cols, y = i / (cols * cols); double jx = rnd(), jz = rnd(), jy = rnd(), R = .35 + rnd() * .11, u1 = rnd(), u2 = rnd() * 6.283185, u3 = rnd() * 6.283185;
-            o[0] = (float)(-H * .92 + (x + .5) * cell + (jx - .5) * cell * .22); o[2] = (float)(-H * .92 + (z + .5) * cell + (jz - .5) * cell * .22); o[1] = (float)(.52 + y * .86 + jy * .14); o[3] = (float)(R * 1.02);
-            o[4] = (float)(sqrt(1 - u1) * sin(u2)); o[5] = (float)(sqrt(1 - u1) * cos(u2)); o[6] = (float)(sqrt(u1) * sin(u3)); o[7] = (float)(sqrt(u1) * cos(u3)); double m = std::max(.45, 4.18879 * R * R * R);
-            s[0] = (float)((rnd() - .5) * .55); s[1] = (float)(-rnd() * .25); s[2] = (float)((rnd() - .5) * .55); s[3] = (float)(1 / m); for (int a = 4; a < 7; a++) s[a] = (float)((rnd() - .5) * 1.2); s[7] = (float)(1 / (.4 * m * R * R)); for (int a = 8; a < 12; a++) s[a] = (float)(rnd() * 6.283185); s[12] = (float)(.55 + rnd() * .65); s[13] = (float)(.5 + rnd() * .7); s[14] = (float)R; s[15] = 1; }
-        UINT mp = std::min(524288u, std::max(262144u, n * 8)), mc = std::min(1048576u, std::max(262144u, n * 12)); u64 g3 = (u64)G * G * G;
-        b[0] = upload(B.data(), B.size() * 4); b[1] = upload(S.data(), S.size() * 4); u64 sz[13] = { 0, 0, 64, g3 * 4, g3 * 8, n * 4ull, n * 16ull, mp * 8ull, mc * 48ull, n * 40ull, mp * 112ull, 64, g3 / 64 }; for (int i = 2; i < 13; i++) b[i] = mk(sz[i]); k = { 1 / 120.f, 0, H, n, mp, mc, G, 2.5f }; }
-    void pass(const char* p, UINT groups, int indirect = -1) { cmd->SetPipelineState(pso[std::string("p_") + p].Get()); if (indirect >= 0) { use(b[11], D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); cmd->ExecuteIndirect(sig.Get(), 1, b[11].r.Get(), indirect * 12ull, nullptr, 0); } else { use(b[11], UAV); cmd->Dispatch(groups, 1, 1); } uavAll(); }
-    void step() {
-        cmd->SetComputeRootSignature(prs.Get()); k.t = t; cmd->SetComputeRoot32BitConstants(0, 8, &k, 0); for (int i = 0; i < 13; i++) { use(b[i], UAV); cmd->SetComputeRootUnorderedAccessView(1 + i, b[i].va()); }
-        UINT w = (n + 63) / 64, g = G * G * G / 256; pass("csBegin", 1); pass("csClear", g); pass("csPrep", w); pass("csCount", w); pass("csScanA", g); pass("csScanB", 1); pass("csScanC", g); pass("csFill", w); pass("csBroad", w); pass("csInd", 1);
-        pass("csGjk", 0, 0); pass("csInd", 1); pass("csEpa", 0, 1); pass("csInd", 1); for (int i = 0; i < 4; i++) { pass("csSolve", 0, 2); pass("csApply", w); } pass("csMove", w); t += k.dt; cmd->SetComputeRootSignature(rs.Get()); }
-};
 struct Mapped { Buf b; char* p = nullptr; void make(u64 n, D3D12_HEAP_TYPE h) { b = mk(n, false, h); HR(b.r->Map(0, nullptr, (void**)&p)); } };
 struct Chunk { std::vector<UINT> id, order; UINT ln[4] = {}, at[4] = {}; u64 v0 = 0, vn = 0, cap = 0; UINT mapAt = 0; Buf blas; D3D12_RAYTRACING_GEOMETRY_DESC g[4]; bool rebuild = true; };
 static void split(std::vector<UINT> ids, const float* p, int depth, std::vector<Chunk>& out) {      // equal halves along the longest side
@@ -41,8 +18,7 @@ int main(int argc, char** argv) {
     D3D12_COMMAND_QUEUE_DESC qd{}; HR(dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue))); HR(queue->GetTimestampFrequency(&tsFreq)); ComPtr<ID3D12InfoQueue> iq; if (dbg) dev.As(&iq);
     HR(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc))); HR(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr, IID_PPV_ARGS(&cmd))); HR(cmd->Close()); HR(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))); ev = CreateEvent(nullptr, FALSE, FALSE, nullptr);
     D3D12_QUERY_HEAP_DESC hd{}; hd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; hd.Count = 16; HR(dev->CreateQueryHeap(&hd, IID_PPV_ARGS(&qh))); qrb = mk(128, false, D3D12_HEAP_TYPE_READBACK).r;
-    for (const char* n : { "csBoxes", "csInstances", "csVertsChunk", "csRaysFloor", "tSupBox", "tSupInst", "tTriChunk" }) load(n); for (const char* n : { "csBegin", "csPrep", "csCount", "csScanA", "csScanB", "csScanC", "csFill", "csClear", "csBroad", "csInd", "csGjk", "csEpa", "csSolve", "csApply", "csMove" }) loadP(n);
-    { D3D12_INDIRECT_ARGUMENT_DESC a{}; a.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH; D3D12_COMMAND_SIGNATURE_DESC s{}; s.ByteStride = 12; s.NumArgumentDescs = 1; s.pArgumentDescs = &a; HR(dev->CreateCommandSignature(&s, nullptr, IID_PPV_ARGS(&sig))); }
+    for (const char* n : { "csBoxes", "csInstances", "csVertsChunk", "csRaysFloor", "tSupBox", "tSupInst", "tTriChunk" }) load(n); loadPhysics();
 
     const UINT NR = W * H; Buf rays[3], ref[3], hits = mk(NR * 16ull); for (int i = 0; i < 3; i++) { rays[i] = mk(NR * 32ull); ref[i] = mk(NR * 16ull); }
     std::vector<F3> V; std::vector<UINT> T; const UINT dv[4] = { 0, 12, 54, 216 }, nvL[4] = { 12, 42, 162, 642 }, ntL[4] = { 20, 80, 320, 1280 }; std::vector<UINT> mesh[4]; for (int l = 0; l < 4; l++) { std::vector<F3> v; sphere(l, v, mesh[l]); for (UINT x : mesh[l]) T.push_back(x + dv[l]); V.insert(V.end(), v.begin(), v.end()); } Buf dirs = upload(V.data(), V.size() * 12), tris = upload(T.data(), T.size() * 4);
@@ -96,11 +72,10 @@ int main(int argc, char** argv) {
                 for (UINT i = 0; i < NR; i++) { if (Y[i].tmax <= 0) continue; nn++; bool x = A[i].t >= 0, y = B[i].t >= 0; if (x != y) { wrong++; continue; } if (!x || m == 1) continue; double d = (A[i].t - B[i].t) * 1000; if (fabs(d) > (m == 2 ? 20 : 200)) { wrong++; continue; } both++; e2 += d * d; an += acos(std::min(1.f, A[i].n.x * B[i].n.x + A[i].n.y * B[i].n.y + A[i].n.z * B[i].n.z)) * 57.29578; }
                 rayCount += nn; if (m == 0) { q[0] += e2 / std::max<u64>(both, 1); q[1] += an / std::max<u64>(both, 1); q[2] += 100.0 * wrong / nn; q[5] += 100.0 * both / nn; } if (m == 1) q[3] += 100.0 * wrong / nn; if (m == 2) q[4] += 100.0 * wrong / nn; } }
         }
-        auto cn = read<UINT>(sim.b[2], 5); auto co = read<float>(sim.b[8], std::min(cn[2], sim.k.maxC) * 12ull); auto fin = read<float>(bodies, n * 20ull); double pen = 0, pmax = 0; UINT touching = 0; for (size_t i = 0; i < co.size(); i += 12) if (co[i + 2] > 0) { touching++; pen += co[i + 2]; pmax = std::max<double>(pmax, co[i + 2]); } u64 hash = 1469598103934665603ull; UINT bad = 0; float top = 0; for (size_t i = 0; i < fin.size(); i++) { UINT u; memcpy(&u, &fin[i], 4); hash = (hash ^ u) * 1099511628211ull; if (!(fabsf(fin[i]) < 1e4f)) bad++; if (i % 20 == 1) top = std::max(top, fin[i]); }
         double me[7] = {}, seg[3] = {}, sd = scored; std::vector<double> tot; for (int f = 0; f < FR; f++) { for (int i = 0; i < 7; i++) me[i] += tm[f][i] / FR; seg[std::min(2, f * 3 / FR)] += tm[f][6] * 3 / FR; tot.push_back(tm[f][6]); } std::sort(tot.begin(), tot.end()); double p95 = tot[(size_t)(FR * .95)], mx = tot.back(); q[0] = sqrt(q[0] / sd); for (int i = 1; i < 6; i++) q[i] /= sd;
         if (ci < 0) continue; printf("%6u %-50s %5.0f tri | phys %.3f | geo %.3f tree %.3f prim %.3f shadow %.3f bounce %.3f = %6.3f ms (far %.2f mid %.2f near %.2f; p95 %.2f max %.2f) | %6.0f MB | depth %.2f mm, normal %.2f deg, wrong %.3f%%, shadow %.3f%%, bounce %.3f%% | cover %.0f%%, %.2f M rays\n", n, c.name, triSum, me[0], me[1], me[2], me[3], me[4], me[5], me[6], seg[0], seg[1], seg[2], p95, mx, peak, q[0], q[1], q[2], q[3], q[4], q[5], rayCount / sd / 1e6);
-        if (ci == 0 || dbg) printf("       motion %016llx: pairs %u, epa %u, contacts %u (limits %u, %u), overlapping %u mean %.1f mm max %.1f mm, top %.1f m, bad values %u\n", hash, cn[0], cn[1], cn[2], sim.k.maxP, sim.k.maxC, touching, pen / std::max(1u, touching) * 1e3, pmax * 1e3, top, bad); fflush(stdout);
-        js << (first ? "" : ",\n") << "{\"bodies\":" << n << ",\"method\":\"" << c.name << "\",\"trianglesMean\":" << triSum << ",\"physicsMs\":" << me[0] << ",\"geometryMs\":" << me[1] << ",\"treeMs\":" << me[2] << ",\"primaryMs\":" << me[3] << ",\"shadowMs\":" << me[4] << ",\"bounceMs\":" << me[5] << ",\"totalMs\":" << me[6] << ",\"farMs\":" << seg[0] << ",\"midMs\":" << seg[1] << ",\"nearMs\":" << seg[2] << ",\"p95Ms\":" << p95 << ",\"maxMs\":" << mx << ",\"peakMB\":" << peak << ",\"depthRmsMm\":" << q[0] << ",\"normalMeanDeg\":" << q[1] << ",\"wrongPrimaryPct\":" << q[2] << ",\"wrongShadowPct\":" << q[3] << ",\"wrongBouncePct\":" << q[4] << ",\"millionRays\":" << rayCount / sd / 1e6 << ",\"motion\":\"" << std::hex << hash << std::dec << "\"}"; first = false;
+        sim.report(ci == 0 || dbg);
+        js << (first ? "" : ",\n") << "{\"bodies\":" << n << ",\"method\":\"" << c.name << "\",\"trianglesMean\":" << triSum << ",\"physicsMs\":" << me[0] << ",\"geometryMs\":" << me[1] << ",\"treeMs\":" << me[2] << ",\"primaryMs\":" << me[3] << ",\"shadowMs\":" << me[4] << ",\"bounceMs\":" << me[5] << ",\"totalMs\":" << me[6] << ",\"farMs\":" << seg[0] << ",\"midMs\":" << seg[1] << ",\"nearMs\":" << seg[2] << ",\"p95Ms\":" << p95 << ",\"maxMs\":" << mx << ",\"peakMB\":" << peak << ",\"depthRmsMm\":" << q[0] << ",\"normalMeanDeg\":" << q[1] << ",\"wrongPrimaryPct\":" << q[2] << ",\"wrongShadowPct\":" << q[3] << ",\"wrongBouncePct\":" << q[4] << ",\"millionRays\":" << rayCount / sd / 1e6 << ",\"motion\":\"" << std::hex << sim.hash << std::dec << "\"}"; first = false;
     }
     js << "\n]}\n"; if (iq) { u64 m = iq->GetNumStoredMessages(); printf("debug messages: %llu\n", m); for (u64 i = 0; i < std::min<u64>(m, 8); i++) { SIZE_T l = 0; iq->GetMessage(i, nullptr, &l); std::vector<char> b(l); auto* x = (D3D12_MESSAGE*)b.data(); iq->GetMessage(i, x, &l); printf("%.300s\n", x->pDescription); } }
     return 0;

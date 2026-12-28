@@ -3,7 +3,7 @@
 Two tests. The second, with physics and a moving camera, is the fairer one and comes first.
 
     pwsh native/dxr_support/build.ps1                        (PowerShell 7)
-    native/dxr_support/dxr_moving.exe                        (about 90 s; writes RESULTS_MOVING.json; --res=1920x1080, --only=text, --shots)
+    native/dxr_support/dxr_moving.exe                        (about 60 s; writes RESULTS_MOVING.json; --res=1920x1080, --only=text, --shots)
 
 ## With physics and a moving camera
 
@@ -14,36 +14,58 @@ bit-identical for every row. Far, near: mean over the first and last third of th
 
 | 1280 by 800 | 4,096: far / near / mean | 16,384: far / near / mean | 65,536: far / near / mean | Worst frame at 65,536 | Depth error at 65,536 | Peak memory at 65,536 |
 |---|---:|---:|---:|---:|---:|---:|
-| Support maps, medium search | 1.04 / 0.91 / 1.01 | 1.09 / 1.02 / 1.08 | 1.32 / 1.29 / 1.35 | 1.7 | 2.6 mm | 21 MB |
-| Support maps, fine search | 1.27 / 1.07 / 1.21 | 1.32 / 1.22 / 1.32 | 1.61 / 1.56 / 1.63 | 2.0 | 0.5 mm | 21 MB |
-| Triangles, one pixel, coarse off screen, 32 trees | 0.91 / 1.01 / 1.03 | 0.92 / 1.40 / 1.20 | 1.15 / 2.36 / 1.85 | 3.0 | 40.8 mm | 494 MB |
-| Triangles, one pixel, coarse off screen, 8 trees | 0.66 / 0.79 / 0.77 | 0.78 / 1.37 / 1.12 | 1.02 / 2.30 / 1.77 | 3.8 | 40.4 mm | 507 MB |
-| Triangles, one pixel, coarse off screen, one tree | 0.76 / 0.75 / 0.80 | 0.85 / 1.30 / 1.15 | 1.14 / 2.55 / 1.97 | 11.0 | 40.4 mm | 555 MB |
-| Triangles, one pixel, 32 trees | 0.81 / 1.59 / 1.24 | 0.94 / 2.75 / 1.91 | 1.16 / 4.22 / 2.74 | 6.0 | 40.8 mm | 940 MB |
-| Triangles, half a pixel, coarse off screen, 32 trees | 1.33 / 1.05 / 1.28 | 1.83 / 2.30 / 2.24 | 2.27 / 4.10 / 3.37 | 6.4 | 20.6 mm | 979 MB |
-| Triangles, two pixels, coarse off screen, 32 trees | 0.58 / 0.68 / 0.65 | 0.64 / 0.96 / 0.87 | 0.84 / 1.51 / 1.20 | 1.9 | 62.9 mm | 269 MB |
-| Triangles, 80 a body, 32 trees | 0.57 / 0.56 / 0.57 | 0.84 / 0.85 / 0.85 | 2.06 / 1.84 / 1.94 | 2.7 | 32.9 mm | 356 MB |
-| Triangles, 320 a body, 32 trees | 0.84 / 0.84 / 0.85 | 1.90 / 1.84 / 1.87 | 5.67 / 5.55 / 5.60 | 6.4 | 13.2 mm | 1403 MB |
+| Support maps, medium search | 0.95 / 0.81 / 0.91 | 1.10 / 1.01 / 1.08 | 1.33 / 1.29 / 1.35 | 1.7 | 2.6 mm | 21 MB |
+| Support maps, fine search | 1.15 / 0.97 / 1.10 | 1.32 / 1.22 / 1.32 | 1.61 / 1.59 / 1.65 | 2.1 | 0.5 mm | 21 MB |
+| Triangles, one pixel, coarse off screen, 32 trees | 0.79 / 0.89 / 0.89 | 0.93 / 1.38 / 1.21 | 1.17 / 2.39 / 1.87 | 2.9 | 40.9 mm | 494 MB |
+| Triangles, one pixel, coarse off screen, 8 trees | 0.66 / 0.76 / 0.76 | 0.77 / 1.29 / 1.09 | 1.03 / 2.34 / 1.79 | 3.8 | 40.5 mm | 507 MB |
+| Triangles, one pixel, coarse off screen, one tree | 0.68 / 0.74 / 0.76 | 0.83 / 1.31 / 1.13 | 1.15 / 2.57 / 1.99 | 11.2 | 40.4 mm | 555 MB |
+| Triangles, one pixel, 32 trees | 0.81 / 1.52 / 1.21 | 0.94 / 2.75 / 1.91 | 1.16 / 4.29 / 2.78 | 6.0 | 40.9 mm | 938 MB |
+| Triangles, half a pixel, coarse off screen, 32 trees | 1.33 / 1.05 / 1.28 | 1.80 / 2.13 / 2.12 | 2.27 / 4.10 / 3.38 | 6.4 | 20.6 mm | 978 MB |
+| Triangles, two pixels, coarse off screen, 32 trees | 0.57 / 0.66 / 0.64 | 0.63 / 0.94 / 0.82 | 0.84 / 1.51 / 1.20 | 2.0 | 62.9 mm | 270 MB |
+| Triangles, 80 a body, 32 trees | 0.56 / 0.54 / 0.55 | 0.84 / 0.83 / 0.84 | 1.93 / 1.83 / 1.88 | 2.6 | 33.0 mm | 356 MB |
+| Triangles, 320 a body, 32 trees | 0.86 / 0.82 / 0.85 | 1.92 / 1.87 / 1.89 | 5.54 / 5.39 / 5.46 | 6.2 | 13.2 mm | 1403 MB |
 
 "Coarse off screen": bodies outside the view, with a margin, get at most 80 triangles. "32 trees": the bodies are split into 32 groups in space, all
 refitted each frame and one rebuilt each frame with fresh detail levels. "One tree": rebuilt every 30 frames.
 
 What it says
-- Against the best triangle layout at one pixel of error, support maps cost 1.3 times more on average at 4,096 bodies, are level at 16,384
-  (1.08 against 1.12 ms) and cost 1.3 times less at 65,536 (1.35 against 1.77 ms). Near the pile they are 1.3 times ahead at 16,384 and 1.8
+- Against the best triangle layout at one pixel of error, support maps cost 1.2 times more on average at 4,096 bodies, are level at 16,384
+  (1.08 against 1.09 ms) and cost 1.3 times less at 65,536 (1.35 against 1.79 ms). Near the pile they are 1.3 times ahead at 16,384 and 1.8
   times at 65,536; from far off triangles are ahead at every count.
-- At 1920 by 1080 the mean is 1.88 against 1.76 ms at 16,384 bodies and 2.33 against 2.81 ms at 65,536: more pixels favour triangles.
+- At 1920 by 1080 the mean is 1.87 against 1.76 ms at 16,384 bodies and 2.33 against 2.63 ms at 65,536: more pixels favour triangles.
 - Coarse detail off screen, which the first test left out, cuts the triangles' time by 17% to 40%. **The 1.8 and 2.5 times leads of the first test were partly
   a weak baseline; quote this test in its place.**
-- Physics, the same on both sides, costs 0.9, 2.1 and 6.9 ms. With it the whole frame differs by 5% at 65,536 bodies.
-- What stays in support maps' favour at every count: depth error of 2.6 mm against 11 to 41 mm, 1 to 21 MB against 134 to 555 MB, and no
-  frame spikes (worst 1.7 ms at 65,536, against 3.0 to 11.0 ms for the triangle layouts).
+- Physics, the same on both sides, costs 0.17, 0.34 and 1.03 ms (it was 0.9, 2.1 and 6.9). With it the whole frame takes 1.08 against 0.93,
+  1.42 against 1.43 and 2.38 against 2.83 ms, so support maps cost 1.2 times less at 65,536 bodies.
+- What stays in support maps' favour at every count: depth error of 2.6 mm against 11 to 41 mm, 1 to 21 MB against 133 to 555 MB, and no
+  frame spikes (worst 1.7 ms at 65,536, against 2.9 to 11.2 ms for the triangle layouts).
 
 What it does not say
 - Choosing detail levels, sorting body lists and allocating trees for the triangles runs on the processor and is not charged.
 - The reference is the support function at a tighter tolerance, so the error lead is by construction.
 - The pile is squeezed hard: touching bodies overlap by 20 to 24 mm on average (radius about 400 mm), as on the page, which uses the same four solver passes.
-- One flight, one GPU, one kind of shape, one run of the full table; the main rows were run two or three times and agree within 5%.
+- One flight, one GPU, one kind of shape, one run of the full table; the main rows were run two or three times and agree within 5% (8% at 1080p). One row (65,536,
+  medium search) was re-timed alone because another program disturbed it.
+
+## The physics step
+
+    native/dxr_support/dxr_phys.exe                          (time per pass; --old for the first version, --check against the processor, --settle=900)
+
+| Physics, one frame (two steps), ms | 4,096 | 16,384 | 65,536 bodies |
+|---|---:|---:|---:|
+| First version (GJK, then EPA for overlapping pairs) | 0.85 | 1.93 | 6.28 |
+| Now | 0.16 | 0.31 | 0.93 |
+| of which pair search / overlap step / contact solve / rest | 0.06 / 0.03 / 0.04 / 0.03 | 0.08 / 0.06 / 0.10 / 0.07 | 0.22 / 0.15 / 0.38 / 0.18 |
+
+The overlap of two convex bodies is the smallest value of the support function of their difference over all directions. The old route built a
+polytope to find it, three quarters of the time at 65,536 bodies. The new one starts each pair from its own direction of the step before, kept in a
+hash table, and refines it with Newton steps on the sphere; pairs that do not settle in 16 steps fall back to the old route (15 fallbacks in 180 frames at
+65,536 bodies). The contact sums are packed two to a 64-bit atomic. This kind of solver is established; no prior-art search was made.
+
+Checks: against an independent double-precision search on the processor (about 6,000 pairs at each count) the new step misses no pair and
+reports 1 to 3 extra ones (the old one 180 to 202); its overlap is above the true one by 0.02 to 0.03 mm at the 99th percentile and 0.4 mm at worst (old
+0.45 to 0.77 mm, and up to 321 mm at worst). After 920 frames the piles agree with the old solver's: contacts within 0.8%, mean overlap within 4%, no bad values.
+Two runs give identical bits. No DirectX debug messages.
 
 ## First test: choreographed motion, still camera
 

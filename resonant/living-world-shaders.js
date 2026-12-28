@@ -738,6 +738,8 @@ struct SceneU {
   breach1: vec4f,       // xyz: center, w: active radius
   breach2: vec4f,       // xyz: center, w: active radius
   crystals: array<CrystalInfo, 4>,
+  smoothing: vec4f,     // x: caustic blend (0 = no history), y: bounced-light blend (0 = the page's first scheme), z: 1 while light settles after a wall changes, w: caustics, +1 = new photon positions every frame, +2 = wider filter
+  jitter: vec4f,        // xy: sub-pixel camera offset in pixels, z: water smoothing between neighbours (0 = the first water step)
 };
 
 struct BoneLimb {
@@ -908,8 +910,8 @@ fn qFromAxisAngle(ax: vec3f, ang: f32) -> vec4f {
 
 // ---------------- Camera & Depth Reconstruction
 fn camRayDir(su: SceneU, px: f32, py: f32) -> vec3f {
-  let ndcX = (px / su.viewDim.x) * 2.0 - 1.0;
-  let ndcY = 1.0 - (py / su.viewDim.y) * 2.0;
+  let ndcX = ((px - su.jitter.x) / su.viewDim.x) * 2.0 - 1.0;
+  let ndcY = 1.0 - ((py - su.jitter.y) / su.viewDim.y) * 2.0;
   let tanY = su.camUp.w;
   let tanX = tanY * su.camRight.w;
   return normalize(su.camFwd.xyz + su.camRight.xyz * (ndcX * tanX) + su.camUp.xyz * (ndcY * tanY));
@@ -2268,6 +2270,64 @@ fn csSphStep(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
+// Second water step (weakly compressible SPH, an established method). The first one above never settles: its pressure force is not equal and opposite
+// between neighbours, it has almost no viscosity, and it drops neighbours of crowded cells. Here pressure comes from an energy, so
+// forces balance, walls count as neighbours, and velocities are averaged with those nearby. Two half steps a frame.
+export const SHADER_SPH_CALM = LIVING_COMMON_WGSL + /* wgsl */`
+struct WaderCol { pos_r: vec4f, vel_id: vec4f };
+@group(0) @binding(0) var<uniform> su: SceneU;
+@group(0) @binding(1) var<storage, read> sortedPos: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> sortedVel: array<vec4f>; // w: pressure
+@group(0) @binding(3) var<storage, read> sphCells: array<vec2u>;
+@group(0) @binding(4) var<storage, read> waderCols: array<WaderCol>;
+@group(0) @binding(5) var<storage, read_write> sphPosOut: array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> sphVelOut: array<vec4f>;
+@group(0) @binding(7) var<storage, read_write> healthCnt: array<atomic<u32>>;
+const H = 0.22; const RHO0 = 5.7; const C2 = 45.0; const LO = vec3f(-3.55, 0.22, -2.35); const HI = vec3f(3.55, 2.75, 2.35);
+fn cellOf(p: vec3f) -> vec3i { let u = clamp((p - POOL_MIN) / (POOL_MAX - POOL_MIN), vec3f(0.0), vec3f(0.9999)); return clamp(vec3i(u * vec3f(f32(SPH_GX), f32(SPH_GY), f32(SPH_GZ))), vec3i(0), vec3i(SPH_GX, SPH_GY, SPH_GZ) - 1); }
+fn floorAt(p: vec3f) -> f32 { if (abs(p.x) < 1.60) { if (abs(p.z) > 2.08) { return 0.82; } if (abs(p.z) > 1.78) { return 0.52; } } return LO.y; }
+// Closeness to the floor and the four walls, half a particle spacing behind the surface
+fn wallQ(p: vec3f) -> array<f32, 5> { let s = 0.046; return array<f32, 5>(max(0.0, 1.0 - max(p.y - floorAt(p), 0.0) / H - s / H), max(0.0, 1.0 - (p.x - LO.x + s) / H), max(0.0, 1.0 - (HI.x - p.x + s) / H), max(0.0, 1.0 - (p.z - LO.z + s) / H), max(0.0, 1.0 - (HI.z - p.z + s) / H)); }
+
+@compute @workgroup_size(64)
+fn csDensity(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= su.counts0.y) { return; } let p = sortedPos[i].xyz; let c0 = cellOf(p); var rho = 1.0; let lim = vec3i(SPH_GX, SPH_GY, SPH_GZ) - 1;
+  for (var z = max(c0.z - 1, 0); z <= min(c0.z + 1, lim.z); z++) { for (var y = max(c0.y - 1, 0); y <= min(c0.y + 1, lim.y); y++) { for (var x = max(c0.x - 1, 0); x <= min(c0.x + 1, lim.x); x++) {
+    let c = sphCells[u32((z * SPH_GY + y) * SPH_GX + x)];
+    for (var k = c.x; k < c.x + min(c.y, 128u); k++) { if (k == i) { continue; } let d = p - sortedPos[k].xyz; let r2 = dot(d, d); if (r2 < H * H) { let q = 1.0 - sqrt(r2) / H; rho += q * q; } }
+  } } }
+  let w = wallQ(p); for (var a = 0; a < 5; a++) { rho += 4.6 * w[a] * w[a]; }
+  sortedVel[i].w = C2 * max(rho / RHO0 - 1.0, 0.0);
+}
+
+@compute @workgroup_size(64)
+fn csForce(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x; if (i >= su.counts0.y) { return; } let sp = sortedPos[i]; let p = sp.xyz; let vp = sortedVel[i]; var v = vp.xyz; let c0 = cellOf(p); let lim = vec3i(SPH_GX, SPH_GY, SPH_GZ) - 1;
+  var acc = vec3f(0.0, -9.2, 0.0); var vm = vec3f(0.0); var wm = 0.0; let g = 2.0 / (H * RHO0);
+  for (var z = max(c0.z - 1, 0); z <= min(c0.z + 1, lim.z); z++) { for (var y = max(c0.y - 1, 0); y <= min(c0.y + 1, lim.y); y++) { for (var x = max(c0.x - 1, 0); x <= min(c0.x + 1, lim.x); x++) {
+    let c = sphCells[u32((z * SPH_GY + y) * SPH_GX + x)];
+    for (var k = c.x; k < c.x + min(c.y, 128u); k++) { if (k == i) { continue; } let d = p - sortedPos[k].xyz; let r2 = dot(d, d); if (r2 < H * H && r2 > 1e-8) { let r = sqrt(r2); let q = 1.0 - r / H; let o = sortedVel[k]; acc += d / r * ((vp.w + o.w) * g * q + 60.0 * max(q - 0.6, 0.0)); vm += (o.xyz - v) * q; wm += q; } }
+  } } }
+  var nw = array<vec3f, 5>(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), vec3f(-1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), vec3f(0.0, 0.0, -1.0));
+  let w = wallQ(p); for (var a = 0; a < 5; a++) { acc += nw[a] * (2.0 * vp.w * g * 4.6 * w[a] + 40.0 * max(w[a] - 0.7, 0.0)); }
+  let t = su.sunCol.w; acc.y += 0.32 * sin(p.x * 2.1 + t * 2.4) * cos(p.z * 2.5 - t * 1.9) * smoothstep(0.6, 1.05, p.y);
+  if (su.flags0.x > 0.5) { for (var k = 0u; k < 32u; k++) { let c = waderCols[k]; let d = p - c.pos_r.xyz; let rad = c.pos_r.w + 0.16; let d2 = dot(d, d);
+    if (d2 < rad * rad && d2 > 1e-6) { let l = sqrt(d2); let pen = 1.0 - l / rad; acc += d / l * (pen * 48.0) + c.vel_id.xyz * (pen * 18.0) + vec3f(0.0, pen * 16.0 * (0.4 + length(c.vel_id.xz)), 0.0); } } }
+  let splash = su.flags1.z; if (splash > 0.01) { let rr = length(p.xz); let ring = exp(-pow((rr - 0.85) * 1.6, 2.0)); let core = exp(-rr * rr * 1.2); let o = select(vec2f(1.0, 0.0), p.xz / max(rr, 1e-4), rr > 1e-4);
+    v += vec3f(o.x * (2.6 * ring + 1.2 * core), (4.6 * ring + 2.8 * core) * smoothstep(0.3, 1.05, p.y), o.y * (2.6 * ring + 1.2 * core)) * (splash * 0.5); }
+  let dt = clamp(su.params0.w, 0.004, 0.016) * 0.5;
+  v = (v + vm / max(wm, 1.0) * su.jitter.z + acc * dt) * 0.998; let l = length(v); if (l > 7.5) { v *= 7.5 / l; }
+  var q = p + v * dt;
+  if (floorAt(q) > q.y + 0.03 && floorAt(p) <= p.y + 0.03) { // the side of a pool step: a solid block, not a floor to be lifted to
+    q.z = p.z; v.z *= -0.2; if (floorAt(q) > q.y + 0.03) { q.x = p.x; v.x *= -0.2; } }
+  let fl = floorAt(q);
+  if (q.x < LO.x) { q.x = LO.x; v.x = abs(v.x) * 0.2; } if (q.x > HI.x) { q.x = HI.x; v.x = -abs(v.x) * 0.2; } if (q.z < LO.z) { q.z = LO.z; v.z = abs(v.z) * 0.2; } if (q.z > HI.z) { q.z = HI.z; v.z = -abs(v.z) * 0.2; }
+  if (q.y < fl) { q.y = min(fl, p.y + 0.02); v.y = max(v.y, 0.0); } if (q.y > HI.y) { q.y = HI.y; v.y = 0.0; }
+  if (any(q != q) || any(v != v)) { atomicAdd(&healthCnt[0], 1u); q = vec3f(0.0, 0.65, 0.0); v = vec3f(0.0); }
+  let at = bitcast<u32>(sp.w); sphPosOut[at] = vec4f(q, vp.w); sphVelOut[at] = vec4f(v, 0.0);
+}
+`;
+
 // Dynamic Tight-AABB Reduction for 96x48x96 Fluid Grid
 export const SHADER_FLUID_AABB = LIVING_COMMON_WGSL + /* wgsl */`
 @group(0) @binding(0) var<uniform> su: SceneU;
@@ -2809,6 +2869,7 @@ fn csCausticPhotons(@builtin(global_invocation_id) id: vec3u) {
   let waterOn = su.flags0.y > 0.5;
   let rigsOn = su.flags0.x > 0.5;
 
+  let turn = select(vec2f(0.0), r2Seq(u32(su.shFwd.w + 0.5) & 1023u), (u32(su.smoothing.w + 0.5) & 1u) == 1u); // moves the whole sample pattern each frame
   let nPool = 65532u;
   let nCrys = 65532u;
   var o = vec3f(0.0);
@@ -2819,7 +2880,7 @@ fn csCausticPhotons(@builtin(global_invocation_id) id: vec3u) {
 
   if (idx < nPool) {
     ch = idx % 3u;
-    let uv = r2Seq(idx / 3u);
+    let uv = fract(r2Seq(idx / 3u) + turn);
     o = vec3f(mix(-2.78, 2.78, uv.x), 5.86, mix(-1.38, 2.38, uv.y));
     let area = 5.56 * 3.76;
     flux = sunCol * channelColor(ch) * (area * max(0.2, sunD.y) / f32(nPool));
@@ -2830,7 +2891,7 @@ fn csCausticPhotons(@builtin(global_invocation_id) id: vec3u) {
     let cIdx = i32((sub / 3u) % 4u);
     let c = su.crystals[cIdx];
     let perCrys = f32(nCrys) / 4.0;
-    let u = r2Seq(sub / 12u + u32(cIdx) * 99733u);
+    let u = fract(r2Seq(sub / 12u + u32(cIdx) * 99733u) + turn);
     let r = sqrt(u.x) * c.rot0Bound.w;
     let ang = u.y * 2.0 * PI;
     let b = makeBasis(sunD);
@@ -2927,6 +2988,29 @@ fn csCausticResolve(@builtin(global_invocation_id) id: vec3u) {
   textureStore(causticTex, vec2u(id.x, id.y), vec4f(col, 1.0));
 }
 
+// The same with a memory of earlier frames. The map is fixed in the world, so no reprojection is needed.
+@group(0) @binding(2) var<storage, read_write> causticHist: array<vec2u>;
+@group(0) @binding(3) var<uniform> su: SceneU;
+@compute @workgroup_size(8, 8)
+fn csCausticResolveSmooth(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= CAUSTIC_RES || id.y >= CAUSTIC_RES) { return; }
+  let x = i32(id.x); let y = i32(id.y); let k = id.y * CAUSTIC_RES + id.x;
+  var sum = readC(x, y) * 4.0;
+  sum += (readC(x - 1, y) + readC(x + 1, y) + readC(x, y - 1) + readC(x, y + 1)) * 2.0;
+  sum += (readC(x - 1, y - 1) + readC(x + 1, y - 1) + readC(x - 1, y + 1) + readC(x + 1, y + 1)) * 1.0;
+  var now = sum * (1.0 / 16.0);
+  if (su.smoothing.w > 1.5) { // one photon covers about two texels, so gather over 7 by 7
+    now = vec3f(0.0); var ws = 0.0;
+    for (var dy = -3; dy <= 3; dy++) { for (var dx = -3; dx <= 3; dx++) { let g = exp(-f32(dx * dx + dy * dy) * 0.22); now += readC(x + dx, y + dy) * g; ws += g; } }
+    now /= ws;
+  }
+  now = min(now, vec3f(60.0));
+  let h = causticHist[k]; let old = vec3f(unpack2x16float(h.x), unpack2x16float(h.y).x);
+  let col = mix(old, now, su.smoothing.x);
+  causticHist[k] = vec2u(pack2x16float(col.xy), pack2x16float(vec2f(col.z, 0.0)));
+  textureStore(causticTex, vec2u(id.x, id.y), vec4f(min(col, vec3f(14.0)), 1.0));
+}
+
 @compute @workgroup_size(64)
 fn csCausticClearBuf(@builtin(global_invocation_id) id: vec3u) {
   let n = CAUSTIC_RES * CAUSTIC_RES * 3u;
@@ -3009,7 +3093,8 @@ fn csBitGiRelight(@builtin(global_invocation_id) id: vec3u) {
 
   let caustOn = su.flags0.z > 0.5;
   let totalDirect = direct + select(vec3f(0.0), min(caust * su.params0.x * 1.35, vec3f(16.0)), caustOn);
-  let outRad = sf.alb * totalDirect;
+  var outRad = sf.alb * totalDirect;
+  if (su.smoothing.y > 0.0) { outRad = mix(decodeRGB9E5(surfelState[i].x), outRad, select(0.12, 0.5, su.smoothing.z > 0.5)); }
   surfelState[i].x = encodeRGB9E5(outRad);
 }
 
@@ -3028,7 +3113,8 @@ fn csBitGiBounce(@builtin(global_invocation_id) id: vec3u) {
   let bIdx = bx + u32(BRICK_X) * (bz + u32(BRICK_Z) * by);
   let isDirty = ((dirtyBrickMask[bIdx >> 5u] >> (bIdx & 31u)) & 1u) != 0u;
   let frame = u32(su.shFwd.w + 0.5);
-  if (!isDirty && ((i & 1u) != (frame & 1u))) { return; }
+  let keep = su.smoothing.y > 0.0; // keeps its history everywhere; a changed wall raises the blend for all points for a short time instead
+  if (select(!isDirty, su.smoothing.z < 0.5, keep) && ((i & 1u) != (frame & 1u))) { return; }
 
   let sunD = normalize(su.sunDir.xyz);
   let basis = makeBasis(sf.nor);
@@ -3060,7 +3146,7 @@ fn csBitGiBounce(@builtin(global_invocation_id) id: vec3u) {
 
   let newIrr = sumIrr * (1.0 / f32(nRays));
   let prevIrr = decodeRGB9E5(surfelState[i].y);
-  let alpha = select(0.28, 0.65, isDirty);
+  let alpha = select(select(0.28, 0.65, isDirty), select(su.smoothing.y, 0.30, su.smoothing.z > 0.5), keep);
   surfelState[i].y = encodeRGB9E5(mix(prevIrr, newIrr, alpha));
 }
 
@@ -4671,5 +4757,79 @@ fn csCopyHdr(@builtin(global_invocation_id) id: vec3u) {
   let dim = textureDimensions(srcTex);
   if (id.x >= dim.x || id.y >= dim.y) { return; }
   textureStore(dstTex, vec2u(id.xy), textureLoad(srcTex, vec2i(id.xy), 0));
+}
+`;
+
+// ============================================================ Smoothing of the finished picture over time (temporal anti-aliasing, an established method)
+// Earlier pictures are moved to where each surface is now (camera motion; exact motion for the jointed figures) and limited to the colours around the pixel.
+export const SHADER_TEMPORAL = LIVING_COMMON_WGSL + /* wgsl */`
+struct TemporalU { prevVp: mat4x4f, prm: vec4f }; // prm: blend, clip width in standard deviations, history valid, exposure
+@group(0) @binding(0) var<uniform> su: SceneU;
+@group(0) @binding(1) var<uniform> tu: TemporalU;
+@group(0) @binding(2) var nowTex: texture_2d<f32>;
+@group(0) @binding(3) var depthTex: texture_2d<f32>;
+@group(0) @binding(4) var histTex: texture_2d<f32>;
+@group(0) @binding(5) var smp: sampler;
+@group(0) @binding(6) var outTex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var idTex: texture_2d<f32>;
+@group(0) @binding(8) var opaqueZ: texture_depth_2d;
+@group(0) @binding(9) var<storage, read> limbs: array<BoneLimb>;
+@group(0) @binding(10) var<storage, read> limbsOld: array<BoneLimb>;
+
+fn squash(c: vec3f) -> vec3f { let e = max(c, vec3f(0.0)) * tu.prm.w; return e / (1.0 + max(e.x, max(e.y, e.z))); }
+fn unsquash(c: vec3f) -> vec3f { return c / (max(1.0 - max(c.x, max(c.y, c.z)), 1e-3) * tu.prm.w); }
+fn toY(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), 0.5 * (c.x - c.z), dot(c, vec3f(-0.25, 0.5, -0.25))); }
+fn fromY(c: vec3f) -> vec3f { let t = c.x - c.z; return vec3f(t + c.y, c.x + c.z, t - c.y); }
+
+@compute @workgroup_size(8, 8)
+fn csTemporal(@builtin(global_invocation_id) id: vec3u) {
+  let dim = vec2i(su.viewDim.xy);
+  let xy = vec2i(id.xy);
+  if (any(xy >= dim)) { return; }
+  var m1 = vec3f(0.0); var m2 = vec3f(0.0); var now = vec3f(0.0); var zBest = 1e9; var at = xy;
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let q = clamp(xy + vec2i(x, y), vec2i(0), dim - 1);
+    let c = toY(squash(textureLoad(nowTex, q, 0).rgb)); m1 += c; m2 += c * c;
+    if (x == 0 && y == 0) { now = c; }
+    let z = textureLoad(depthTex, q, 0).r; if (z < zBest) { zBest = z; at = q; }
+  } }
+  m1 /= 9.0; let sd = sqrt(max(m2 / 9.0 - m1 * m1, vec3f(0.0)));
+  let pf = vec2f(at) + 0.5; let rd = camRayDir(su, pf.x, pf.y);
+  let here = su.camPos.xyz + rd * (zBest / max(dot(rd, su.camFwd.xyz), 0.12)); var wp = here;
+  let tag = textureLoad(idTex, at, 0).w;
+  if (tag >= -0.5 && linearizeDepth(textureLoad(opaqueZ, at, 0), su) < zBest + 0.02) {
+    let k = min(u32(tag + 0.5), NUM_LIMBS - 1u); let a = limbs[k]; let b = limbsOld[k];
+    if (dot(b.quat, b.quat) > 0.5) { wp = b.pos_r.xyz + qRot(b.quat, qRotInv(a.quat, wp - a.pos_r.xyz)); }
+  }
+  let old = tu.prevVp * vec4f(wp, 1.0); let new_ = su.vp * vec4f(here, 1.0);
+  var out = now;
+  if (tu.prm.z > 0.5 && old.w > 0.05 && new_.w > 0.05) {
+    let uvOld = vec2f(old.x / old.w * 0.5 + 0.5, 0.5 - old.y / old.w * 0.5);
+    let uvNew = vec2f(new_.x / new_.w * 0.5 + 0.5, 0.5 - new_.y / new_.w * 0.5) - su.jitter.xy / su.viewDim.xy;
+    let uv = (vec2f(xy) + 0.5) / su.viewDim.xy + (uvOld - uvNew);
+    if (all(uv > vec2f(0.0)) && all(uv < vec2f(1.0))) {
+      // Catmull-Rom from five bilinear reads keeps a moving picture sharp
+      let sp = uv * su.viewDim.xy; let c0 = floor(sp - 0.5) + 0.5; let f = sp - c0;
+      let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f);
+      let w12 = w1 + w2; let i = 1.0 / su.viewDim.xy; let p0 = (c0 - 1.0) * i; let p3 = (c0 + 2.0) * i; let p12 = (c0 + w2 / w12) * i;
+      var h = textureSampleLevel(histTex, smp, vec2f(p12.x, p12.y), 0.0).rgb * (w12.x * w12.y);
+      h += textureSampleLevel(histTex, smp, vec2f(p12.x, p0.y), 0.0).rgb * (w12.x * w0.y) + textureSampleLevel(histTex, smp, vec2f(p12.x, p3.y), 0.0).rgb * (w12.x * w3.y);
+      h += textureSampleLevel(histTex, smp, vec2f(p0.x, p12.y), 0.0).rgb * (w0.x * w12.y) + textureSampleLevel(histTex, smp, vec2f(p3.x, p12.y), 0.0).rgb * (w3.x * w12.y);
+      h /= w12.x * w12.y + w12.x * (w0.y + w3.y) + w12.y * (w0.x + w3.x);
+      var hy = toY(clamp(h, vec3f(0.0), vec3f(1.0)));
+      let r = (hy - m1) / max(sd * tu.prm.y, vec3f(1e-4)); let far = max(abs(r.x), max(abs(r.y), abs(r.z)));
+      if (far > 1.0) { hy = m1 + (hy - m1) / far; }
+      out = mix(hy, now, tu.prm.x);
+    }
+  }
+  textureStore(outTex, id.xy, vec4f(clamp(fromY(out), vec3f(0.0), vec3f(0.999)), 1.0));
+}
+
+@group(0) @binding(0) var<uniform> suP: SceneU;
+@group(0) @binding(1) var shownTex: texture_2d<f32>;
+@vertex fn vsShow(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f { return vec4f(f32(vi & 1u) * 4.0 - 1.0, f32(vi >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
+@fragment fn fsShow(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let c = textureLoad(shownTex, vec2i(pos.xy), 0).rgb; let e = c / max(1.0 - max(c.x, max(c.y, c.z)), 1e-3);
+  return vec4f(linToSrgb(acesTonemap(e)), 1.0);
 }
 `;

@@ -2111,3 +2111,61 @@ each effect switched off: the page's isolated reflection score is not valid (bot
 not; ours scores better without reflections on four of five views). Inside the full scene, reflections lower the whole-picture error on both sides on all
 five views; on wet-floor pixels ours is worse with them than without in two views. The triangles' caustic map changes the error by 0.0006 or less; ours
 lowers it by 0.001 to 0.007.
+
+## Faster contact physics, and noise between frames on the all-systems page, 2026-12-27 (orchestrator)
+
+**Physics in `native/dxr_support/`** (`dxr_phys.exe`; RTX 5080, 60 or more frames after settling, timed alone).
+
+| Physics, one frame (two steps), ms | 4,096 | 16,384 | 65,536 bodies |
+|---|---:|---:|---:|
+| First version (GJK, then EPA for overlapping pairs) | 0.85 | 1.93 | 6.28 |
+| Now | 0.16 | 0.31 | 0.93 |
+| of which pair search / overlap step / contact solve / rest | 0.06 / 0.03 / 0.04 / 0.03 | 0.08 / 0.06 / 0.10 / 0.07 | 0.22 / 0.15 / 0.38 / 0.18 |
+
+The overlap of two convex bodies is the smallest value of the support function of their difference over all directions. The old route built a
+polytope to find it, three quarters of the time at 65,536 bodies. The new one starts each pair from its own direction of the step before, kept in a
+hash table, and refines it with Newton steps on the sphere; pairs that do not settle in 16 steps fall back to the old route (15 fallbacks in 180 frames at
+65,536 bodies). The contact sums are packed two to a 64-bit atomic. This kind of solver is established; no prior-art search was made.
+
+Checks: against an independent double-precision search on the processor (about 6,000 pairs at each count) the new step misses no pair and
+reports 1 to 3 extra ones (the old one 180 to 202); its overlap is above the true one by 0.02 to 0.03 mm at the 99th percentile and 0.4 mm at worst (old
+0.45 to 0.77 mm, and up to 321 mm at worst). After 920 frames the piles agree with the old solver's: contacts within 0.8%, mean overlap within 4%, no bad values.
+Two runs give identical bits. No DirectX debug messages.
+
+The moving-camera test re-run with it (1280 by 800; far / near / mean; replaces the table above; physics separate):
+
+| 1280 by 800 | 4,096: far / near / mean | 16,384: far / near / mean | 65,536: far / near / mean | Worst frame at 65,536 | Depth error at 65,536 | Peak memory at 65,536 |
+|---|---:|---:|---:|---:|---:|---:|
+| Support maps, medium search | 0.95 / 0.81 / 0.91 | 1.10 / 1.01 / 1.08 | 1.33 / 1.29 / 1.35 | 1.7 | 2.6 mm | 21 MB |
+| Support maps, fine search | 1.15 / 0.97 / 1.10 | 1.32 / 1.22 / 1.32 | 1.61 / 1.59 / 1.65 | 2.1 | 0.5 mm | 21 MB |
+| Triangles, one pixel, coarse off screen, 32 trees | 0.79 / 0.89 / 0.89 | 0.93 / 1.38 / 1.21 | 1.17 / 2.39 / 1.87 | 2.9 | 40.9 mm | 494 MB |
+| Triangles, one pixel, coarse off screen, 8 trees | 0.66 / 0.76 / 0.76 | 0.77 / 1.29 / 1.09 | 1.03 / 2.34 / 1.79 | 3.8 | 40.5 mm | 507 MB |
+| Triangles, one pixel, coarse off screen, one tree | 0.68 / 0.74 / 0.76 | 0.83 / 1.31 / 1.13 | 1.15 / 2.57 / 1.99 | 11.2 | 40.4 mm | 555 MB |
+| Triangles, one pixel, 32 trees | 0.81 / 1.52 / 1.21 | 0.94 / 2.75 / 1.91 | 1.16 / 4.29 / 2.78 | 6.0 | 40.9 mm | 938 MB |
+| Triangles, half a pixel, coarse off screen, 32 trees | 1.33 / 1.05 / 1.28 | 1.80 / 2.13 / 2.12 | 2.27 / 4.10 / 3.38 | 6.4 | 20.6 mm | 978 MB |
+| Triangles, two pixels, coarse off screen, 32 trees | 0.57 / 0.66 / 0.64 | 0.63 / 0.94 / 0.82 | 0.84 / 1.51 / 1.20 | 2.0 | 62.9 mm | 270 MB |
+| Triangles, 80 a body, 32 trees | 0.56 / 0.54 / 0.55 | 0.84 / 0.83 / 0.84 | 1.93 / 1.83 / 1.88 | 2.6 | 33.0 mm | 356 MB |
+| Triangles, 320 a body, 32 trees | 0.86 / 0.82 / 0.85 | 1.92 / 1.87 / 1.89 | 5.54 / 5.39 / 5.46 | 6.2 | 13.2 mm | 1403 MB |
+
+Physics 0.17 / 0.34 / 1.03 ms on both sides. Whole frame, support maps against the best triangle layout: 1.08 against 0.93, 1.42 against 1.43, 2.38 against
+2.83 ms. At 1920 by 1080, without physics: 1.56 against 1.24, 1.87 against 1.76, 2.33 against 2.63 ms. The 65,536-body medium-search row was re-timed alone; its first run held one frame of
+51 ms from another program. Compiling the tracing shader for shader model 6.6 instead of 6.5 made support-map tracing about 1.3 times slower; only the physics uses 6.6.
+
+**Noise on `resonant/living-world.html`** (`?noise=1`, `resonant/living-noise.js`; 768 by 480, 16 frames, sRGB 0 to 1; clean picture = 32 averaged frames of the
+same moment; every version sees the same motion). Jitter = mean second difference of a pixel over time; it holds real motion too.
+
+| | Clean picture's own jitter | Jitter, before -> after | Error against the clean picture, before -> after | Error change per frame, 8 by 8 blocks, before -> after |
+|---|---:|---:|---:|---:|
+| Overview, moving | 0.051 -> 0.041 | 0.062 -> 0.025 | 0.017 -> 0.022 | 0.0076 -> 0.0071 |
+| Among the figures, moving | 0.079 -> 0.059 | 0.087 -> 0.042 | 0.014 -> 0.022 | 0.0058 -> 0.0105 |
+| Overview, frozen | 0.0004 | 0.0066 -> 0.0050 | 0.018 -> 0.012 | 0.0040 -> 0.0010 |
+
+Causes: the largest was real motion, not sampling. The water never settled: particle speed 1.20 -> 0.68 m/s and velocity change per step 0.34 -> 0.055 m/s with
+figures wading, median particle height 0.22 (squashed on the floor) -> 0.61 m. Its pressure forces were not equal and opposite, it had almost no viscosity, and crowded cells dropped neighbours in
+random order. Then bounced light with little memory (most of the frozen noise), caustic photons landing in single texels, and no anti-aliasing. Fixes: a weakly compressible SPH step in two half
+steps, light blend 0.07, caustic blend 0.5 with a 7 by 7 filter, temporal anti-aliasing with exact motion for the jointed figures only. All established methods.
+
+Reading. Jitter falls 2.0 to 2.4 times. Smoothing the picture also removes some real fast sparkle and lags behind the water, which has no motion vectors, so in motion the error against a clean
+picture rises, most among the figures. After a wall opens the light reaches the same error sooner than before (0.034 against 0.043 after seven frames) after a worse first three. Cost: 1.97 -> 2.23 ms at 1280 by 800,
+3.08 -> 3.34 at 1080p, in steps of 0.066. Off for `?smooth=0`, `?triParity=1` and `?bench=1`, so hand-off 72's figures stand. Not done: motion vectors for the
+water and glass, the triangle renderer with the calm water, viewers.

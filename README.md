@@ -368,10 +368,10 @@ One run each on one machine unless the notes say otherwise; details and settings
   faster at every tier. The reference is the shapes' own mathematical definition.
 - **Unique morphing bodies in ray-tracing hardware** ([`native/dxr_support/`](native/dxr_support/)): the hardware
   gets one box a body and the support function answers the hits. With colliding bodies that all change shape every
-  frame and a camera flying into the pile, update and trace cost 1.35 ms at 65,536 bodies against 1.77 ms for
-  triangles with changing detail held to one pixel of error, 1.08 against 1.12 ms at 16,384 and 1.01 against 0.77 ms
+  frame and a camera flying into the pile, update and trace cost 1.35 ms at 65,536 bodies against 1.79 ms for
+  triangles with changing detail held to one pixel of error, 1.08 against 1.09 ms at 16,384 and 0.91 against 0.76 ms
   at 4,096 (1280 by 800, about 2.4 million rays). Near the pile the lead at 65,536 is 1.8 times. Physics, the same on
-  both sides, takes 6.9 ms there, so the whole frame gains 5%. Memory is 21 against about 500 MB. Shapes that do
+  both sides, takes 1.03 ms there (6.9 ms before a faster overlap solver), so the whole frame is 2.38 against 2.83 ms. Memory is 21 against about 500 MB. Shapes that do
   not change, fewer bodies or more rays favour triangles.
 - **A 32-byte wave packet** ([`native/packet_format/`](native/packet_format/)): Sponza's packets shrink from 176
   to 32 bytes each (61.1 to 11.4 MB) with unchanged scores against the triangle picture on five views, and the
@@ -457,7 +457,8 @@ One run each on one machine unless the notes say otherwise; details and settings
   1.9 / 2.8 ms, picture error 0.101 against a path-traced reference. A triangle renderer doing the same jobs
   (`?triParity=1`: screen-space reflections and refraction, a caustic map, marching cubes, sorted blending, a probe
   grid) takes 0.9 / 1.4 ms at error 0.104. So triangles draw it in about half the time; ours flickers about a fifth
-  less.
+  less. The page now also smooths over time (calmer water, longer light and caustic memory, temporal anti-aliasing): frame-to-frame
+  jitter falls 2 to 2.4 times for 0.26 ms more, with slightly more lag in motion; `?smooth=0` shows the page as compared above.
 - **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and
   surface RMS error is 0.09% of model size, across five animation poses.
 - **Resonant surfaces, files:** the showcase scene is 41.7 KB as a compact `.rsi` file (14-bit positions,

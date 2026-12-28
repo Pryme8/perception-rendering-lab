@@ -862,6 +862,15 @@ against 95 MB. The reference uses our shape definitions, which favours our side.
 its isolated reflection score is not used here, because both renderers read light caches that the reference
 does not have in that mode.
 
+*Noise between frames.* The page as measured above changed strongly from frame to frame. Four causes were found by switching parts off: the
+water simulation never came to rest (its pressure forces did not balance, and neighbours in crowded cells were dropped in random order);
+bounced light was re-sampled with little memory; caustic photons landed in single texels; and edges had no anti-aliasing. The page now uses a
+balanced water step, longer light memory, a wider caustic filter with memory, and temporal anti-aliasing, all established techniques, behind one switch.
+Mean second difference of each pixel over time, which scores jitter: 0.062 to 0.025 on the overview and 0.087 to 0.042 among the figures,
+part of it from calmer water. With the scene frozen, noise on 8 by 8 blocks falls from 0.0040 to 0.0010. The price is 0.26 ms (2.23 / 3.34 ms
+a frame) and some lag: in motion the error against a clean picture of the same moment rises from 0.017 to 0.022 on the overview and 0.014 to 0.022 among the figures.
+The comparison with triangles above was made before this change and with it off.
+
 ### 3.5 Against a game engine's own bounced light (added 2026-12-27)
 
 Every baseline above is our own code. As a first outside one, the same Sponza file was loaded in Godot 4.8 with the same
@@ -1292,25 +1301,33 @@ bit-identical for every row. Far, near: mean over the first and last third of th
 
 | 1280 by 800 | 4,096: far / near / mean | 16,384: far / near / mean | 65,536: far / near / mean | Worst frame at 65,536 | Depth error at 65,536 | Peak memory at 65,536 |
 |---|---:|---:|---:|---:|---:|---:|
-| Support maps, medium search | 1.04 / 0.91 / 1.01 | 1.09 / 1.02 / 1.08 | 1.32 / 1.29 / 1.35 | 1.7 | 2.6 mm | 21 MB |
-| Support maps, fine search | 1.27 / 1.07 / 1.21 | 1.32 / 1.22 / 1.32 | 1.61 / 1.56 / 1.63 | 2.0 | 0.5 mm | 21 MB |
-| Triangles, one pixel, coarse off screen, 32 trees | 0.91 / 1.01 / 1.03 | 0.92 / 1.40 / 1.20 | 1.15 / 2.36 / 1.85 | 3.0 | 40.8 mm | 494 MB |
-| Triangles, one pixel, coarse off screen, 8 trees | 0.66 / 0.79 / 0.77 | 0.78 / 1.37 / 1.12 | 1.02 / 2.30 / 1.77 | 3.8 | 40.4 mm | 507 MB |
-| Triangles, one pixel, coarse off screen, one tree | 0.76 / 0.75 / 0.80 | 0.85 / 1.30 / 1.15 | 1.14 / 2.55 / 1.97 | 11.0 | 40.4 mm | 555 MB |
-| Triangles, one pixel, 32 trees | 0.81 / 1.59 / 1.24 | 0.94 / 2.75 / 1.91 | 1.16 / 4.22 / 2.74 | 6.0 | 40.8 mm | 940 MB |
-| Triangles, half a pixel, coarse off screen, 32 trees | 1.33 / 1.05 / 1.28 | 1.83 / 2.30 / 2.24 | 2.27 / 4.10 / 3.37 | 6.4 | 20.6 mm | 979 MB |
-| Triangles, two pixels, coarse off screen, 32 trees | 0.58 / 0.68 / 0.65 | 0.64 / 0.96 / 0.87 | 0.84 / 1.51 / 1.20 | 1.9 | 62.9 mm | 269 MB |
-| Triangles, 80 a body, 32 trees | 0.57 / 0.56 / 0.57 | 0.84 / 0.85 / 0.85 | 2.06 / 1.84 / 1.94 | 2.7 | 32.9 mm | 356 MB |
-| Triangles, 320 a body, 32 trees | 0.84 / 0.84 / 0.85 | 1.90 / 1.84 / 1.87 | 5.67 / 5.55 / 5.60 | 6.4 | 13.2 mm | 1403 MB |
+| Support maps, medium search | 0.95 / 0.81 / 0.91 | 1.10 / 1.01 / 1.08 | 1.33 / 1.29 / 1.35 | 1.7 | 2.6 mm | 21 MB |
+| Support maps, fine search | 1.15 / 0.97 / 1.10 | 1.32 / 1.22 / 1.32 | 1.61 / 1.59 / 1.65 | 2.1 | 0.5 mm | 21 MB |
+| Triangles, one pixel, coarse off screen, 32 trees | 0.79 / 0.89 / 0.89 | 0.93 / 1.38 / 1.21 | 1.17 / 2.39 / 1.87 | 2.9 | 40.9 mm | 494 MB |
+| Triangles, one pixel, coarse off screen, 8 trees | 0.66 / 0.76 / 0.76 | 0.77 / 1.29 / 1.09 | 1.03 / 2.34 / 1.79 | 3.8 | 40.5 mm | 507 MB |
+| Triangles, one pixel, coarse off screen, one tree | 0.68 / 0.74 / 0.76 | 0.83 / 1.31 / 1.13 | 1.15 / 2.57 / 1.99 | 11.2 | 40.4 mm | 555 MB |
+| Triangles, one pixel, 32 trees | 0.81 / 1.52 / 1.21 | 0.94 / 2.75 / 1.91 | 1.16 / 4.29 / 2.78 | 6.0 | 40.9 mm | 938 MB |
+| Triangles, half a pixel, coarse off screen, 32 trees | 1.33 / 1.05 / 1.28 | 1.80 / 2.13 / 2.12 | 2.27 / 4.10 / 3.38 | 6.4 | 20.6 mm | 978 MB |
+| Triangles, two pixels, coarse off screen, 32 trees | 0.57 / 0.66 / 0.64 | 0.63 / 0.94 / 0.82 | 0.84 / 1.51 / 1.20 | 2.0 | 62.9 mm | 270 MB |
+| Triangles, 80 a body, 32 trees | 0.56 / 0.54 / 0.55 | 0.84 / 0.83 / 0.84 | 1.93 / 1.83 / 1.88 | 2.6 | 33.0 mm | 356 MB |
+| Triangles, 320 a body, 32 trees | 0.86 / 0.82 / 0.85 | 1.92 / 1.87 / 1.89 | 5.54 / 5.39 / 5.46 | 6.2 | 13.2 mm | 1403 MB |
 
 "Coarse off screen": bodies outside the view, with a margin, get at most 80 triangles. "32 trees": the bodies are split into 32 groups in space, all
 refitted each frame and one rebuilt each frame with fresh detail levels. "One tree": rebuilt every 30 frames.
 
-Support maps cost 1.3 times more than the best triangle layout at 4,096 bodies, are level at 16,384 and cost 1.3
+Support maps cost 1.2 times more than the best triangle layout at 4,096 bodies, are level at 16,384 and cost 1.3
 times less at 65,536 (1.8 times near the pile). These figures replace the leads of the still-camera test. Physics is
-the same on both sides and takes 6.9 ms at 65,536 bodies, so the whole frame differs by 5%. The planning of triangle
+the same on both sides and takes 1.03 ms at 65,536 bodies, so the whole frame takes 2.38 against 2.83 ms. The planning of triangle
 detail runs on the processor and is not charged. Memory (21 against about 500 MB) and the absence of rebuild spikes
 stay in support maps' favour; the error lead is by construction.
+
+The physics took 6.9 ms in the first version of this test. Three quarters of it went into measuring overlap by growing a polytope (EPA).
+The overlap is the minimum over directions of the support function of the two bodies' difference, so it can be found from the maps directly:
+each pair starts from its direction of the last step and is refined by Newton steps on the sphere, with the old route as a fallback.
+With contact sums packed into 64-bit atomics, a frame of two steps falls from 0.85 / 1.93 / 6.28 to 0.16 / 0.31 / 0.93 ms at 4,096 / 16,384 /
+65,536 bodies, timed alone. Against a double-precision search on the processor it misses none of about 6,000 pairs at each count, and its
+overlap is closer than that of the polytope route (99th percentile 0.03 against 0.45 to 0.77 mm too large). Solvers of this kind are established;
+no prior-art search was made.
 
 **Jointed figures** (`wild/support-skin-rig.html`, 2,048 figures of 14 rigid limbs): 28,672 limbs draw and
 collide from 1.8 MB with no mesh, at about twice the cost of 1,280-triangle skinned figures (1.18 to 1.25
