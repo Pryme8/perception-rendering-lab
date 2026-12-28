@@ -449,8 +449,8 @@ One run each on one machine unless the notes say otherwise; details and settings
 - **Light grid over a kilometre** ([`resonant/clipmap-world.html`](resonant/clipmap-world.html), second agent,
   audited): four nested grids around the camera (cells from 12.5 cm to 8 m, 12 MB in all) give bounced light
   over a 1 km world of analytic shapes at 2.2 to 2.4 ms a frame at 1280 by 800 and 4.1 to 4.5 ms at 1080p. Over
-  twelve views the error against a path-traced reference is 0.034, where no bounced light scores about 0.24 and four
-  nested probe grids score 0.041 at 6% to 10% less time a frame. Light is traced once per 4 by 4 pixels, blended over
+  twelve views the error against a path-traced reference is 0.034, where no bounced light scores 0.23 and four
+  nested probe grids score 0.041 at 3% to 10% less time a frame. Light is traced once per 4 by 4 pixels, blended over
   frames and spread along edges. Nested camera-centred grids and reduced-resolution tracing are established ideas.
 - **Tesla valve, water and smoke without a grid** ([`flow/index.html`](flow/index.html), [write-up](flow/CONCEPT.md)): the
   same channel shown twice with the same flow in opposite directions, as dyed water or smoke in air. The fluid is
