@@ -580,12 +580,15 @@ const dynCrateVboData = new Float32Array(DYN_CRATE_MAX_VERTS * 10);
 
 function updateDynamicCrateVbo(crates) {
   let vo = 0;
+  let crateIdx = 0;
   const emitQuad = (p0, p1, p2, p3, n, col) => {
     const pushV = (p) => {
       dynCrateVboData[vo++] = p[0]; dynCrateVboData[vo++] = p[1]; dynCrateVboData[vo++] = p[2];
       dynCrateVboData[vo++] = n[0]; dynCrateVboData[vo++] = n[1]; dynCrateVboData[vo++] = n[2];
       dynCrateVboData[vo++] = col[0]; dynCrateVboData[vo++] = col[1]; dynCrateVboData[vo++] = col[2];
-      dynCrateVboData[vo++] = -1.0; // negative matId = dynamic crate (never breached!)
+      // Negative matId = dynamic crate (never breached). It also names the crate and the corner,
+      // so the shader can rebuild a position on the crate and the pattern turns with it.
+      dynCrateVboData[vo++] = -(1 + p[3] + 8 * crateIdx);
     };
     const flip = dot3(cross3(sub3(p1, p0), sub3(p2, p0)), n) < 0;
     if (flip) {
@@ -604,6 +607,7 @@ function updateDynamicCrateVbo(crates) {
       cx + ax[0] * sx * hx + ay[0] * sy * hy + az[0] * sz * hz,
       cy + ax[1] * sx * hx + ay[1] * sy * hy + az[1] * sz * hz,
       cz + ax[2] * sx * hx + ay[2] * sy * hy + az[2] * sz * hz,
+      (sx > 0 ? 1 : 0) + (sy > 0 ? 2 : 0) + (sz > 0 ? 4 : 0),
     ];
     const c = b.color;
     emitQuad(pt(1,-1,-1), pt(1,-1,1), pt(1,1,1), pt(1,1,-1), ax, c);
@@ -612,6 +616,7 @@ function updateDynamicCrateVbo(crates) {
     emitQuad(pt(-1,-1,1), pt(1,-1,1), pt(1,-1,-1), pt(-1,-1,-1), [-ay[0],-ay[1],-ay[2]], c);
     emitQuad(pt(1,-1,1), pt(-1,-1,1), pt(-1,1,1), pt(1,1,1), az, c);
     emitQuad(pt(-1,-1,-1), pt(1,-1,-1), pt(1,1,-1), pt(-1,1,-1), [-az[0],-az[1],-az[2]], c);
+    crateIdx++;
   }
   return crates.length * 36;
 }
@@ -696,6 +701,7 @@ struct VOut {
   @location(0) wp: vec3f,
   @location(1) wn: vec3f,
   @location(2) col_mat: vec4f,
+  @location(3) crate_seed: vec4f, // xyz: position on the crate in metres, w: which crate
 };
 
 fn hash3(pIn: vec3f) -> f32 {
@@ -743,6 +749,12 @@ fn sampleShadowPcf(wp: vec3f, n: vec3f) -> f32 {
   o.wp = v.p;
   o.wn = v.n;
   o.col_mat = v.col_mat;
+  o.crate_seed = vec4f(0.0);
+  if (v.col_mat.w < 0.0) {
+    let code = u32(-v.col_mat.w - 0.5);
+    let corner = vec3f(f32(code & 1u), f32((code >> 1u) & 1u), f32((code >> 2u) & 1u));
+    o.crate_seed = vec4f((corner * 2.0 - 1.0) * 0.62, f32(code >> 3u));
+  }
   return o;
 }
 
@@ -768,12 +780,15 @@ fn sampleShadowPcf(wp: vec3f, n: vec3f) -> f32 {
   var emit = vec3f(0.0);
 
   // Subtle procedural stone/terracotta/moss variation
-  let n1 = procNoise(f.wp * 2.2);
+  // Static surfaces are patterned by world position, crates by position on the crate.
+  let patP = select(f.wp, f.crate_seed.xyz + f.crate_seed.w * 7.3, matId < 0.0);
+  let n1 = procNoise(patP * 2.2);
   let n2 = procNoise(f.wp * 7.5);
   if (matId < 0.0) {
     // Dynamic colored crate
     rough = 0.34;
-    let edge = min(min(fract(f.wp.x * 1.2), 1.0 - fract(f.wp.x * 1.2)), min(fract(f.wp.y * 1.2), 1.0 - fract(f.wp.y * 1.2)));
+    let seamD = abs(f.crate_seed.xyz * 1.2 - round(f.crate_seed.xyz * 1.2)); // one seam across the middle of each face, both ways
+    let edge = min(seamD.x, min(seamD.y, seamD.z));
     alb *= (0.90 + 0.14 * n1) * (0.92 + 0.08 * smoothstep(0.0, 0.06, edge));
     emit = alb * 0.14;
   } else if (matId < 0.5) {
