@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8"><title>Flow checks</title>
+<style>body{margin:0;background:#111;color:#ddd;font:13px system-ui}pre{margin:8px}</style><canvas id="c" width="1280" height="640"></canvas><pre id="o"></pre>
+<script type="module">
+import { makeValve, makeStraight, fluidDistance } from './valve-shape.js';
+import { ParticleFlow } from './particle-flow.js';
+const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+const device = await ad.requestDevice({ requiredLimits: { maxStorageBuffersPerShaderStage: 10, maxComputeInvocationsPerWorkgroup: 256, maxComputeWorkgroupSizeX: 256, maxStorageBufferBindingSize: 256 << 20 } });
+window.errors = []; device.onuncapturederror = (e) => { errors.push(e.error.message.slice(0, 600)); };
+const make = (shape, o) => ParticleFlow.create(device, { period: shape.period * (o.repeat || 1), halfHeight: shape.halfHeight, distance: (x, y) => fluidDistance(shape, ((x % shape.period) + shape.period) % shape.period, y), ...o });
+// Straight channel: the profile is a parabola with peak 1.5 and the drop per length is 12 / Re
+async function channel({ Re = 10, perWidth = 16, time, ...o } = {}) {
+  const f = await make(makeStraight(1.5), { Re, perWidth, ...o });
+  const t0 = performance.now(); await f.run(time ?? Math.min(0.5 * Re, 30)); await f.drop(); await f.run(1); const d = await f.drop();
+  const P = await f.read(f.pos), V = await f.read(f.vel); let e = 0, n = 0;
+  for (let i = 0; i < f.count; i++) { const y = P[4 * i + 1], u = 1.5 * (1 - 4 * y * y); e += (V[4 * i] - u) ** 2; n += u * u; }
+  const r = { Re, perWidth, count: f.count, drop: d.push, exact: 12 / Re, ratio: d.push * Re / 12, profileError: Math.sqrt(e / n), fast: d.fast, steps: f.steps, sec: (performance.now() - t0) / 1000 };
+  f.destroy(); return r;
+}
+function draw(P, V, G, f, what = 'speed') {
+  const g = document.getElementById('c').getContext('2d'), s = Math.min(1280 / f.period, 640 / (2 * f.halfHeight + 0.2)); g.fillStyle = '#111'; g.fillRect(0, 0, 1280, 640);
+  const z = Math.max(1, s / f.perWidth + 0.7);
+  for (let i = 0; i < f.count; i++) {
+    if (f.depth && Math.abs(P[4 * i + 2]) > 1.5 / f.perWidth) continue;
+    const q = what === 'spin' ? G[4 * i + 3] / 12 : Math.hypot(V[4 * i], V[4 * i + 1], V[4 * i + 2]) / 2.2;
+    g.fillStyle = what === 'spin' ? `rgb(${128 + 127 * q | 0},${128 - 90 * Math.abs(q) | 0},${128 - 127 * q | 0})` : `hsl(${240 - 240 * Math.min(q, 1)} 90% ${25 + 30 * Math.min(q, 1)}%)`;
+    g.fillRect(P[4 * i] * s, 320 - P[4 * i + 1] * s, z, z);
+  }
+}
+async function valve({ Re = 100, perWidth = 24, direction = 1, settle = 30, time = 30, what = 'speed', plan, show = true, ...o } = {}) {
+  const shape = makeValve(plan), f = await make(shape, { Re, perWidth, direction, ...o }); window.f = f;
+  const t0 = performance.now(); await f.run(settle); await f.drop();
+  const parts = []; for (let k = 0; k < 6; k++) { await f.run(time / 6); parts.push((await f.drop())); }
+  const push = parts.map((p) => p.push * direction), m = push.reduce((a, b) => a + b) / 6;
+  const P = await f.read(f.pos), V = await f.read(f.vel), G = await f.read(f.G); if (show) draw(P, V, G, f, what);
+  let out = 0, bad = 0; for (let i = 0; i < f.count; i++) { const d = fluidDistance(shape, P[4 * i] % shape.period, P[4 * i + 1]); if (!(d < 1 / perWidth)) out++; if (!isFinite(P[4 * i] + V[4 * i])) bad++; }
+  const r = { Re, perWidth, direction, count: f.count, walls: f.wallCount, drop: +m.toFixed(4), spread: +Math.sqrt(push.reduce((a, b) => a + (b - m) ** 2, 0) / 5).toFixed(4), fast: +Math.max(...parts.map((p) => p.fast)).toFixed(2), out, bad, steps: f.steps, sec: +((performance.now() - t0) / 1000).toFixed(1) };
+  if (window.f === f && !o.keep) f.destroy(); return r;
+}
+// Both directions at each Reynolds number (by channel width); the ratio is what the literature calls diodicity
+async function sweep(list, o = {}) {
+  const out = []; for (const Re of list) { const a = await valve({ Re, ...o, direction: 1 }), b = await valve({ Re, ...o, direction: -1 }); out.push({ Re, n: a.perWidth, easy: a.drop, sdE: a.spread, hard: b.drop, sdH: b.spread, ratio: +(b.drop / a.drop).toFixed(3), fast: [a.fast, b.fast], out: a.out + b.out, bad: a.bad + b.bad, sec: a.sec + b.sec }); window.partial = out; }
+  return out;
+}
+Object.assign(window, { channel, valve, sweep, make, device, draw, start: (p) => { window.res = null; p.then((r) => { window.res = r; }, (e) => { window.res = 'ERR ' + e.stack; }); return 'started'; } });
+document.getElementById('o').textContent = 'ready';
+</script>

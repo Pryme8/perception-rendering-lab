@@ -941,6 +941,26 @@ Limits. Accuracy is not compared: Godot has no path tracer and its shading and e
 natively and our frame figures come from the browser; its frame includes work ours does not. Default quality settings,
 one scene, one GPU.
 
+### 3.6 Flow through shapes without a grid (added 2026-12-27)
+
+`flow/index.html` runs water with dye or air with smoke through a Tesla valve, a channel whose side loops hold a stream
+back in one direction only. The fluid is particles (smoothed particle hydrodynamics in the transport-velocity form of
+Adami, Hu and Adams, 2013), neighbours are found through a hash with no stored cells and no outer box, and every wall is
+the hull of two circles, given by its support function. In a plain channel the pressure drop is within 0.3% of the exact
+value with 32 particles across, in a square pipe within 1.5% with 20.
+
+Ratio of the pressure needed the hard way to the easy way at the same flow, one run each:
+
+| Reynolds number, by channel width | 50 | 150 | 300 | 600 |
+|---|---:|---:|---:|---:|
+| Channel 2.1 times as deep as wide, 14 particles across | 1.10 | 1.59 | 2.12 | 2.29 |
+| Flat flow, 32 particles across (nearest speeds) | 1.08 | 1.75 at 100, 3.41 at 200 | 3.91 | 4.54 at 500 |
+
+Nguyen, Abouezzi and Ristroph (2021) measured close to 1 up to about 100, a switch between 100 and 300, and about 2 from
+300 to 1,500 on Tesla's channel plan with the same proportions of depth to width. Our plan differs and repeats without
+ends, so this is agreement in trend and size, not a reproduction. With 18 particles across instead of 14 the ratio at 300 is 2.23. The flat flow overstates the effect about twice.
+Neither the particle method nor the valve is new.
+
 ## 4. Support maps
 
 ### 4.1 Definition and standard facts

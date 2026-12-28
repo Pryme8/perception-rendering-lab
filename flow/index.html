@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tesla valve: water and smoke without a grid</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0c0f14;color:#e6e9ee;font:14px/1.4 system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100vw;height:100vh;display:block;touch-action:none}
+.panel{position:fixed;left:14px;top:14px;width:272px;background:#11161ee6;border:1px solid #2a3442;border-radius:8px;padding:12px 14px}
+h1{font-size:16px;margin:0 0 4px}.panel p{margin:0 0 10px;color:#aab4c2;font-size:12.5px}
+label{display:flex;justify-content:space-between;margin-top:9px;font-size:12.5px;color:#c4ccd8}label output{color:#fff;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#4aa8ff}select,button{font:inherit;font-size:12.5px;background:#1c2430;color:#e6e9ee;border:1px solid #35425a;border-radius:5px;padding:5px 8px;cursor:pointer}
+.row{display:flex;gap:6px;margin-top:9px}.row>*{flex:1}button:hover,select:hover{border-color:#5d7aa8}:focus-visible{outline:2px solid #4aa8ff;outline-offset:2px}
+.tag{border-top:1px solid #2a3442;padding:9px 0 0;margin-top:11px}
+.tag b{display:block;font-size:14px}.bar{height:8px;background:#222c39;border-radius:4px;margin:7px 0 4px;overflow:hidden}.bar i{display:block;height:100%;background:#4aa8ff;width:0}
+.num{font-variant-numeric:tabular-nums;color:#aab4c2;font-size:12.5px}
+#mid strong{font-size:28px;display:inline-block;margin-right:8px;font-variant-numeric:tabular-nums;line-height:1.1}
+#err{position:fixed;left:50%;top:40%;transform:translateX(-50%);background:#2a1414;border:1px solid #803030;padding:14px;border-radius:8px;display:none;max-width:560px}
+.hideui .panel{display:none}
+</style></head><body>
+<canvas id="c"></canvas>
+<div class="panel"><h1>Tesla valve</h1><p>The same channel, the same flow, in opposite directions. No moving parts: the loops turn the stream against itself one way only.</p>
+<div class="row"><select id="fluid" aria-label="Fluid"><option value="water">Water with dye</option><option value="smoke">Air with smoke</option></select><select id="show" aria-label="View"><option value="look">Look</option><option value="speed">Speed</option><option value="spin">Spin</option></select></div>
+<div class="row"><select id="deep" aria-label="Depth"><option value="0">Flat flow, fine detail</option><option value="1">Full depth, coarser and slower</option></select></div>
+<label for="re"><span>Reynolds number</span><output id="reo"></output></label><input id="re" type="range" min="0" max="1" step="0.005">
+<label for="rate"><span>Playback, widths a second</span><output id="rateo"></output></label><input id="rate" type="range" min="0.1" max="2" step="0.05" value="1">
+<div class="row"><button id="swap">Swap directions</button><button id="pause">Pause</button></div>
+<div class="tag" id="ta"><b></b><div class="bar"><i></i></div><div class="num"></div></div>
+<div class="tag" id="tb"><b></b><div class="bar"><i></i></div><div class="num"></div></div>
+<div class="tag" id="mid"><strong>–</strong><span class="num">times the pressure</span></div>
+<p id="info" class="tag"></p></div>
+<div id="err" role="alert"></div>
+<script type="module">
+import { makeValve, fluidDistance } from './valve-shape.js';
+import { ParticleFlow } from './particle-flow.js';
+const $ = (i) => document.getElementById(i), qs = new URLSearchParams(location.search);
+const fail = (t) => { $('err').style.display = 'block'; $('err').textContent = t; };
+if (qs.get('hideui') === '1') document.body.classList.add('hideui');
+if (!navigator.gpu) { fail('This page needs WebGPU. Try a current Chrome or Edge.'); throw new Error('no WebGPU'); }
+const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+if (!adapter || adapter.limits.maxStorageBuffersPerShaderStage < 10) { fail('This page needs a graphics card that allows ten storage buffers in a shader.'); throw new Error('limits'); }
+const timed = adapter.features.has('timestamp-query');
+const device = await adapter.requestDevice({ requiredFeatures: timed ? ['timestamp-query'] : [], requiredLimits: { maxStorageBuffersPerShaderStage: 10 } });
+device.onuncapturederror = (e) => { console.error(e.error.message); fail('Graphics error: ' + e.error.message.slice(0, 300)); };
+
+// ---- the two flows
+const shape = makeValve(), repeat = +(qs.get('n') || 2), perWidth = +(qs.get('res') || (+qs.get('depth') ? 14 : 28)), depth = +(qs.get('depth') || 0), thick = depth || 1;
+const wide = shape.period * repeat, tip = shape.islands[1], y0 = -Math.abs(tip.by) + 0.5 / Math.cos(shape.angle);
+const state = { Re: +(qs.get('re') || 300), rate: +(qs.get('rate') || (depth ? 0.3 : 1)), fluid: qs.get('fluid') || 'water', show: qs.get('show') || 'look', paused: false, flip: 1, yaw: 0, tilt: 0, dist: 1 };
+// What comes in at an end carries two streaks of dye, or one band of smoke. The easy stream comes in above the
+// tip of the island that stands at the seam, the hard one runs below it into the loop.
+const inlet = /* wgsl */`
+fn inletDye(p: vec3f) -> vec2f {
+  let y = p.y - select(${y0.toFixed(5)}, ${(-Math.abs(tip.by) - 0.45).toFixed(5)}, p.x > 0.5 * LX);
+  if (live.inlet > 0.5) { return vec2f(1.0 - smoothstep(0.2, 0.24, abs(y)), 0.0); }
+  return vec2f(1.0 - smoothstep(0.10, 0.13, abs(y - 0.2)), 1.0 - smoothstep(0.10, 0.13, abs(y + 0.2)));
+}`;
+const near = (x, y) => fluidDistance(shape, ((x % shape.period) + shape.period) % shape.period, y);
+const flows = await Promise.all([1, -1].map((direction) => ParticleFlow.create(device, { period: wide, halfHeight: shape.halfHeight, distance: near, perWidth, depth, Re: state.Re, lowestRe: 20, sound: +(qs.get('sound') || 12), direction, inlet, schmidt: 20 })));
+const lift = shape.halfHeight + 0.75; // the valves sit this far above and below the middle
+
+// ---- the walls, once, as a distance picture for the glass
+const DW = 1024, DH = Math.round(DW * (2 * shape.halfHeight + 1) / shape.period / 4) * 4, DY = shape.halfHeight + 0.5;
+const half = (v) => { const f = new Float32Array([v]), i = new Int32Array(f.buffer)[0], s = (i >> 16) & 0x8000, e = ((i >> 23) & 255) - 112; return e <= 0 ? s : s | (e << 10) | ((i >> 13) & 1023); };
+const dist = new Uint16Array(DW * DH); for (let j = 0; j < DH; j++) for (let i = 0; i < DW; i++) dist[j * DW + i] = half(fluidDistance(shape, (i + 0.5) / DW * shape.period, ((j + 0.5) / DH * 2 - 1) * DY));
+const wallTex = device.createTexture({ size: [DW, DH], format: 'r16float', usage: 6 }); device.queue.writeTexture({ texture: wallTex }, dist, { bytesPerRow: DW * 2 }, [DW, DH]);
+const across = device.createSampler({ addressModeU: 'repeat', magFilter: 'linear', minFilter: 'linear' }), clampS = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+
+const canvas = $('c'), ctx = canvas.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat(); ctx.configure({ device, format });
+const VIEW = /* wgsl */`
+struct View { right: vec4f, up: vec4f, ahead: vec4f, eye: vec4f, size: vec4f, mode: vec4f };
+@group(0) @binding(0) var<uniform> view: View;
+`;
+const viewBuf = device.createBuffer({ size: 96, usage: 72 });
+// Particles as soft dots, added up; dividing by their total weight gives the mean along the line of sight
+const dots = device.createShaderModule({ code: VIEW + /* wgsl */`
+@group(1) @binding(0) var<storage, read> P: array<vec4f>;
+@group(1) @binding(1) var<storage, read> V: array<vec4f>;
+@group(1) @binding(2) var<storage, read> G: array<vec4f>;
+struct O { @builtin(position) at: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) a: vec4f, @location(2) @interpolate(flat) b: vec4f };
+@vertex fn vs(@builtin(vertex_index) k: u32, @builtin(instance_index) i: u32, @location(0) up: f32) -> O {
+  let c = array(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, 1))[k];
+  let p = P[i]; let w = vec3f(p.x - ${(wide / 2).toFixed(5)}, p.y + up, p.z) - view.eye.xyz;
+  let v = vec3f(dot(w, view.right.xyz), dot(w, view.up.xyz), dot(w, view.ahead.xyz));
+  let xy = (v.xy + c * ${(2.3 / perWidth).toFixed(5)}) * view.eye.w;
+  var o: O; o.at = vec4f(xy.x / view.size.z + view.mode.z * v.z, xy.y, 0.0, v.z); o.q = c;
+  o.a = vec4f(p.w, V[i].w, 1.0, 0.0); o.b = vec4f(V[i].xy, G[i].w, 0.0); return o;
+}
+struct Out { @location(0) a: vec4f, @location(1) b: vec4f };
+@fragment fn fs(i: O) -> Out { let k = max(1.0 - dot(i.q, i.q), 0.0); return Out(i.a * k * k, i.b * k * k); }
+` });
+const add = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } };
+const dotPipe = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: dots, buffers: [{ arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32' }] }] }, fragment: { module: dots, targets: [{ format: 'rgba16float', blend: add }, { format: 'rgba16float', blend: add }] }, primitive: { topology: 'triangle-strip' } });
+const glass = device.createShaderModule({ code: VIEW + /* wgsl */`
+@group(0) @binding(1) var A: texture_2d<f32>; @group(0) @binding(2) var B: texture_2d<f32>; @group(0) @binding(3) var walls: texture_2d<f32>;
+@group(0) @binding(4) var wrapS: sampler; @group(0) @binding(5) var S: sampler;
+const HALF = ${(wide / 2).toFixed(5)}; const T = ${(thick / 2).toFixed(4)}; const BLOCK = vec3f(${(wide / 2).toFixed(5)}, ${(shape.halfHeight + 0.45).toFixed(4)}, ${(thick / 2 + 0.25).toFixed(4)});
+@vertex fn vs(@builtin(vertex_index) k: u32) -> @builtin(position) vec4f { return vec4f(f32(k & 1u) * 4.0 - 1.0, f32(k >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
+fn wall(p: vec2f) -> f32 { return textureSampleLevel(walls, wrapS, vec2f((p.x + HALF) / ${shape.period.toFixed(6)}, clamp(p.y / ${(2 * DY).toFixed(5)} + 0.5, 0.0, 1.0)), 0.0).r; }
+fn wallN(p: vec2f) -> vec2f { let e = 0.02; let g = vec2f(wall(p + vec2f(e, 0)) - wall(p - vec2f(e, 0)), wall(p + vec2f(0, e)) - wall(p - vec2f(0, e))); return g / max(length(g), 1e-4); }
+fn box(ro: vec3f, rd: vec3f, b: vec3f) -> vec2f { let a = (-b - ro) / rd; let c = (b - ro) / rd; let lo = min(a, c); let hi = max(a, c); return vec2f(max(lo.x, max(lo.y, lo.z)), min(hi.x, min(hi.y, hi.z))); }
+// Where a point of the channel is on the screen: a flat flow is the same at every depth, so look it up in the middle plane
+fn onScreen(p: vec3f) -> vec2f { let w = p - view.eye.xyz; let v = vec3f(dot(w, view.right.xyz), dot(w, view.up.xyz), dot(w, view.ahead.xyz)); let c = vec2f(v.x * view.eye.w / view.size.z / v.z + view.mode.z, v.y * view.eye.w / v.z); return vec2f(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5); }
+fn heat(x: f32) -> vec3f { let t = clamp(x, 0.0, 1.0); return clamp(vec3f(1.6 * t - 0.25, 1.5 * t * (1.25 - 0.55 * t) , 0.55 + 0.9 * t - 1.7 * t * t), vec3f(0.02), vec3f(1.0)); }
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let uv = at.xy / view.size.xy; let s = vec2f((uv.x * 2.0 - 1.0 - view.mode.z) * view.size.z, 1.0 - uv.y * 2.0) / view.eye.w;
+  let rd = normalize(view.ahead.xyz + s.x * view.right.xyz + s.y * view.up.xyz); let ro = view.eye.xyz;
+  let smoke = view.mode.x > 0.5; let show = view.mode.y;
+  // the room: a light table behind dyed water, a dark one behind smoke
+  let far = length(s * vec2f(0.8, 1.0));
+  var back = select(mix(vec3f(0.93, 0.95, 0.96), vec3f(0.60, 0.67, 0.73), smoothstep(0.0, 0.75, far)), mix(vec3f(0.060, 0.075, 0.10), vec3f(0.012, 0.015, 0.022), smoothstep(0.0, 0.7, far)), smoke);
+  var col = back;
+  let px = 1.2 / (view.eye.w * view.size.y * 0.5) * length(ro);
+  for (var k = 0; k < 2; k++) {
+    let up = select(-${lift.toFixed(4)}, ${lift.toFixed(4)}, k == 0); let o = ro - vec3f(0.0, up, 0.0);
+    // metal ends hide where the channel goes on
+    let e = box(o, rd, BLOCK + vec3f(0.45, 0.0, 0.0)); let b = box(o, rd, BLOCK);
+    if (e.x > e.y || e.y < 0.0) { continue; }
+    let pe = o + rd * e.x;
+    if (abs(pe.x) > HALF - 0.22) { let g = clamp(pe.y / BLOCK.y, -1.0, 1.0); let m = 0.30 + 0.28 * exp(-pow((g - 0.55) * 3.0, 2.0)) + 0.1 * exp(-pow((g + 0.6) * 5.0, 2.0)) - 0.12 * g * g; let groove = 1.0 - 0.35 * exp(-pow((abs(pe.x) - HALF - 0.16) * 14.0, 2.0)); col = vec3f(0.93, 0.95, 1.0) * m * groove * select(1.0, 0.55, smoke); continue; }
+    if (b.x > b.y) { continue; }
+    let front = o + rd * b.x;
+    // walk through the channel's depth; the glass bends the ray on the way in
+    let rg = normalize(vec3f(rd.xy / 1.49, rd.z)); let start = front + rg * ((T - front.z) / rg.z);
+    var inside = 0.0; var side = 0.0; var n = vec2f(0.0); let steps = 28.0; let dl = 2.0 * T / steps / abs(rg.z); let soft = max(px, 1.3 * dl * length(rg.xy));
+    var dyeSum = vec2f(0.0); var moving = vec4f(0.0);
+    for (var i = 0.0; i < steps; i += 1.0) {
+      let q = start + rg * (dl * (i + 0.5)); let d = wall(q.xy); let open = clamp(0.5 - d / soft, 0.0, 1.0) * dl; inside += open;
+      if (open > 0.0) { let at = ${depth ? 'uv' : 'onScreen(vec3f(q.x, q.y + up, 0.0))'}; let a = textureSampleLevel(A, S, at, 0.0); let w = open / max(a.z, 1e-3); dyeSum += w * a.xy; if (show > 0.5) { moving += w * textureSampleLevel(B, S, at, 0.0); } }
+      let near = exp(-d * d * 700.0) * dl; side += near; if (near > 0.002) { n += near * wallN(q.xy); }
+    }
+    let full = inside / (2.0 * T / abs(rg.z));
+    // the block itself: slightly green glass, darker edges, a soft highlight
+    let edge = max(abs(front.x) / BLOCK.x, abs(front.y) / BLOCK.y); let rim = smoothstep(0.985, 1.0, abs(front.y) / BLOCK.y);
+    col = select(col * vec3f(0.955, 0.985, 0.975), col + vec3f(0.010, 0.013, 0.016), smoke);
+    col = mix(col, select(vec3f(0.45, 0.62, 0.60), vec3f(0.16, 0.21, 0.23), smoke), rim * 0.6);
+    let nn = n / max(side, 1e-3); let lightDir = normalize(vec2f(-0.45, 0.9));
+    // what is in the channel
+    let a = dyeSum / max(inside, 1e-3);
+    if (show > 0.5) {
+      let m = moving / max(inside, 1e-3);
+      var c = heat(length(m.xy) / 2.6);
+      if (show > 1.5) { let w = clamp(m.z / 9.0, -1.0, 1.0); c = mix(vec3f(0.93), select(vec3f(0.10, 0.32, 0.85), vec3f(0.86, 0.22, 0.10), w > 0.0), pow(abs(w), 0.7)); }
+      col = mix(col, c, full);
+    } else if (!smoke) {
+      let water = exp(-inside * vec3f(0.10, 0.03, 0.015));
+      let dye = exp(-inside * 3.4 * (a.x * vec3f(1.35, 0.42, 0.06) + a.y * vec3f(0.05, 1.05, 0.85)));
+      col = col * mix(vec3f(1.0), water, full) * dye;
+    } else {
+      // light from above along the block: how much smoke it has crossed by the time it is here
+      var shade = 0.0; let stepUv = vec2f(lightDir.x, -lightDir.y) * vec2f(view.size.w, 1.0) * 0.0075;
+      for (var i = 1.0; i <= 14.0; i += 1.0) { let m = textureSampleLevel(A, S, uv + stepUv * i * (0.6 + 0.08 * i), 0.0); shade += (m.x / max(m.z, 0.15)) * (0.6 + 0.16 * i); }
+      let sun = exp(-shade * 0.20); let t = 1.0 - exp(-inside * a.x * 4.5);
+      let lit = vec3f(1.0, 0.96, 0.90) * (0.16 + 0.95 * sun) + vec3f(0.10, 0.15, 0.24);
+      col = mix(col, lit * 0.86, t);
+    }
+    // the cut faces of the glass: bright towards the light, dark away from it
+    let g = dot(-nn, lightDir); let f = clamp(side * select(1.5, 2.6, smoke), 0.0, 1.0);
+    col = mix(col, select(vec3f(0.30, 0.40, 0.43), vec3f(0.10, 0.13, 0.16), smoke), f * select(0.50, 0.55, smoke) * (0.65 - 0.35 * g));
+    col += vec3f(0.95, 0.98, 1.0) * f * pow(max(g, 0.0), 3.0) * select(0.30, 0.42, smoke);
+    // reflection of a long lamp on the front face
+    let r = reflect(rd, vec3f(0.0, 0.0, 1.0)); let lamp = exp(-pow((r.y - 0.30 - 0.12 * r.x) * 9.0, 2.0)); col += vec3f(1.0) * lamp * select(0.10, 0.045, smoke);
+  }
+  let grain = fract(sin(dot(at.xy, vec2f(12.99, 78.23))) * 43758.5) - 0.5;
+  return vec4f(pow(max(col, vec3f(0.0)), vec3f(select(1.0, 0.85, smoke))) + grain / 255.0, 1.0);
+}` });
+const glassPipe = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: glass }, fragment: { module: glass, targets: [{ format }] } });
+const liftBufs = [lift, -lift].map((v, i) => { const b = device.createBuffer({ size: 4 * flows[i].count, usage: 40 }); device.queue.writeBuffer(b, 0, new Float32Array(flows[i].count).fill(v)); return b; });
+const dotView = device.createBindGroup({ layout: dotPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: viewBuf } }] });
+const dotData = flows.map((f) => [0, 1].map((t) => device.createBindGroup({ layout: dotPipe.getBindGroupLayout(1), entries: [f.P[t], f.V[t], f.G].map((buffer, binding) => ({ binding, resource: { buffer } })) })));
+let W = 0, Hh = 0, tA, tB, glassBind;
+function resize() {
+  const w = Math.min(Math.round(innerWidth * devicePixelRatio), 2560), h = Math.min(Math.round(innerHeight * devicePixelRatio), 1600); if (w === W && h === Hh) return;
+  W = canvas.width = Math.max(w, 2); Hh = canvas.height = Math.max(h, 2); tA?.destroy(); tB?.destroy();
+  [tA, tB] = [0, 1].map(() => device.createTexture({ size: [W, Hh], format: 'rgba16float', usage: 20 }));
+  glassBind = device.createBindGroup({ layout: glassPipe.getBindGroupLayout(0), entries: [{ buffer: viewBuf }, tA.createView(), tB.createView(), wallTex.createView(), across, clampS].map((resource, binding) => ({ binding, resource })) });
+}
+function draw(enc, target, timestampWrites) {
+  const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw), ct = Math.cos(state.tilt), st = Math.sin(state.tilt), zoom = 3.2, aspect = W / Hh;
+  const side = document.body.classList.contains('hideui') || innerWidth < 900 ? 0 : 300 / innerWidth; // share of the width under the column
+  const need = Math.max((lift + shape.halfHeight + 0.9), (wide / 2 + 0.9) / (aspect * (1 - side))), D = zoom * need * state.dist + 1;
+  const ahead = [-sy * ct, -st, -cy * ct], right = [cy, 0, -sy], up = [-sy * st, ct, -cy * st];
+  device.queue.writeBuffer(viewBuf, 0, new Float32Array([...right, 0, ...up, 0, ...ahead, 0, -ahead[0] * D, -ahead[1] * D, -ahead[2] * D, zoom, W, Hh, aspect, 1 / aspect, state.fluid === 'smoke' ? 1 : 0, { look: 0, speed: 1, spin: 2 }[state.show], side, 0]));
+  const p = enc.beginRenderPass({ colorAttachments: [tA, tB].map((t) => ({ view: t.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] })), timestampWrites: timestampWrites && { querySet: timestampWrites.querySet, beginningOfPassWriteIndex: 2 } });
+  p.setPipeline(dotPipe); p.setBindGroup(0, dotView);
+  flows.forEach((f, i) => { p.setBindGroup(1, dotData[i][f.turn]); p.setVertexBuffer(0, liftBufs[i]); p.draw(4, f.count); }); p.end();
+  const g = enc.beginRenderPass({ colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store' }], timestampWrites: timestampWrites && { querySet: timestampWrites.querySet, endOfPassWriteIndex: 3 } });
+  g.setPipeline(glassPipe); g.setBindGroup(0, glassBind); g.draw(3); g.end();
+}
+// ---- timing
+const Qs = timed && device.createQuerySet({ type: 'timestamp', count: 4 }), qb = timed && device.createBuffer({ size: 32, usage: 516 }), qr = timed && device.createBuffer({ size: 32, usage: 9 });
+let busy = false, ms = { flow: 0, picture: 0, steps: 0 };
+// ---- one frame
+let owed = 0, last = 0, frame = 0, reading = false; const push = [0, 0], settled = [0, 0];
+function advance(dt, enc, ts) {
+  owed = Math.min(owed + dt * state.rate, 0.12); const step = flows[0].dt; let n = Math.floor(owed / step);
+  const most = ms.flow ? Math.max(2, Math.floor(11 / (ms.flow / Math.max(ms.steps, 1)))) : 12; if (n > most) { n = most; owed = 0; } else owed -= n * step;
+  if (n < 1) return 0;
+  flows[0].encode(enc, n, ts ? { querySet: Qs, beginningOfPassWriteIndex: 0 } : undefined); flows[1].encode(enc, n, ts ? { querySet: Qs, endOfPassWriteIndex: 1 } : undefined); return n;
+}
+async function gauges() {
+  if (reading) return; reading = true;
+  try { for (let i = 0; i < 2; i++) { const t0 = flows[i].time, d = (await flows[i].drop()).push * flows[i].direction; if (isFinite(d) && t0 > settled[i] + (depth ? 8 : 12)) { const k = push[i] ? 0.1 : 1; push[i] += (d - push[i]) * k; } } } finally { reading = false; }
+  const top = Math.max(push[0], push[1], 1e-6), Re = state.Re, air = state.fluid === 'smoke';
+  // an 8 mm channel: speed = Re * viscosity / width; pressure = density * speed^2 * drop, per width of length
+  const nu = air ? 1.5e-5 : 1.0e-6, rho = air ? 1.2 : 1000, w = 0.008, U = Re * nu / w, scale = rho * U * U * wide;
+  [['ta', 0], ['tb', 1]].forEach(([id, i]) => { const e = $(id), easy = flows[i].direction > 0; e.querySelector('b').textContent = easy ? 'Easy way →' : '← Hard way'; e.querySelector('i').style.background = easy ? '#4aa8ff' : '#ff7a4a'; e.querySelector('i').style.width = 100 * Math.max(push[i], 0) / top + '%'; const v = push[i] * scale; e.querySelector('.num').textContent = push[i] ? `pressure drop ${v >= 1 ? v.toFixed(1) + ' Pa' : (v * 1000).toFixed(v * 1000 < 10 ? 1 : 0) + ' mPa'}` : 'settling'; });
+  const hard = flows[0].direction > 0 ? 1 : 0; $('mid').querySelector('strong').textContent = push[0] && push[1] ? (push[hard] / push[1 - hard]).toFixed(2) : '–';
+  $('info').textContent = `Shown for an 8 mm channel: ${U * 100 < 10 ? (U * 100).toFixed(1) : Math.round(U * 100)} cm/s, slowed about ${Math.max(1, Math.round(U / w / state.rate))} times. ${(flows[0].count * 2).toLocaleString('en')} particles, ${ms.steps} steps a frame, ${(ms.flow + ms.picture).toFixed(1)} ms. ${depth ? '' : 'A flat flow overstates the difference: with real depth it is about 2 at Re 300, as in experiments.'}`;
+}
+function tick(now) {
+  requestAnimationFrame(tick); resize(); const dt = Math.min((now - last) / 1000, 0.05); last = now;
+  const enc = device.createCommandEncoder(), ts = timed && !busy && !state.paused; const n = state.paused ? 0 : advance(dt, enc, ts);
+  const time = ts && n > 0; draw(enc, ctx.getCurrentTexture().createView(), time ? { querySet: Qs } : undefined);
+  if (time) { enc.resolveQuerySet(Qs, 0, 4, qb, 0); enc.copyBufferToBuffer(qb, 0, qr, 0, 32); busy = true; }
+  device.queue.submit([enc.finish()]);
+  if (time) qr.mapAsync(1).then(() => { const t = new BigInt64Array(qr.getMappedRange()), a = Number(t[1] - t[0]) / 1e6, b = Number(t[3] - t[2]) / 1e6; qr.unmap(); busy = false; if (a > 0 && a < 200) { ms.flow = ms.flow ? ms.flow * 0.9 + a * 0.1 : a; ms.steps = ms.stepsRaw = n; } if (b > 0 && b < 200) ms.picture = ms.picture ? ms.picture * 0.9 + b * 0.1 : b; }, () => {});
+  if (frame++ % 15 === 0) gauges();
+}
+// ---- controls
+const reAt = (x) => Math.round(20 * Math.pow(40, x)), at = (re) => Math.log(re / 20) / Math.log(40);
+function apply() {
+  $('reo').textContent = state.Re; $('rateo').textContent = state.rate.toFixed(2);
+  flows.forEach((f, i) => { f.set({ Re: state.Re, schmidt: state.fluid === 'smoke' ? 4 : 30, inlet: state.fluid === 'smoke' ? 1 : 0, direction: (i ? -1 : 1) * state.flip }); push[i] = 0; settled[i] = f.time; });
+}
+$('re').value = at(state.Re); $('re').oninput = (e) => { state.Re = reAt(+e.target.value); apply(); }; $('rate').value = state.rate; $('rate').oninput = (e) => { state.rate = +e.target.value; $('rateo').textContent = state.rate.toFixed(2); };
+$('fluid').value = state.fluid; $('fluid').onchange = (e) => { state.fluid = e.target.value; flows.forEach((f) => f.clearDye()); apply(); }; $('show').value = state.show; $('show').onchange = (e) => { state.show = e.target.value; };
+$('deep').value = depth ? '1' : '0'; $('deep').onchange = (e) => { const u = new URL(location.href); u.searchParams.set('depth', e.target.value); for (const k of ['fluid', 'show']) u.searchParams.set(k, state[k]); u.searchParams.set('re', state.Re); u.searchParams.delete('rate'); u.searchParams.delete('res'); location.href = u.href; };
+$('swap').onclick = () => { state.flip = -state.flip; apply(); }; $('pause').onclick = () => { state.paused = !state.paused; $('pause').textContent = state.paused ? 'Go on' : 'Pause'; };
+let drag = null; canvas.onpointerdown = (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); }; canvas.onpointerup = () => { drag = null; };
+canvas.onpointermove = (e) => { if (!drag) return; state.yaw = Math.max(-0.9, Math.min(0.9, state.yaw - (e.clientX - drag[0]) * 0.004)); state.tilt = Math.max(-0.7, Math.min(0.7, state.tilt + (e.clientY - drag[1]) * 0.004)); drag = [e.clientX, e.clientY]; };
+canvas.onwheel = (e) => { e.preventDefault(); state.dist = Math.max(0.25, Math.min(1.6, state.dist * Math.exp(e.deltaY * 0.001))); }; canvas.addEventListener('wheel', () => {}, { passive: false });
+apply(); requestAnimationFrame(tick);
+window.valve = { flows, state, apply, ms, device, push, shape, skip: async (t) => { state.paused = true; await Promise.all(flows.map((f) => f.run(t, 32))); await gauges(); push.fill(0); state.paused = false; } };
+</script></body></html>

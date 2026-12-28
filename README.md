@@ -451,6 +451,13 @@ One run each on one machine unless the notes say otherwise; details and settings
   twelve views the error against a path-traced reference is 0.034, where no bounced light scores about 0.24 and four
   nested probe grids score 0.041 at 6% to 10% less time a frame. Light is traced once per 4 by 4 pixels, blended over
   frames and spread along edges. Nested camera-centred grids and reduced-resolution tracing are established ideas.
+- **Tesla valve, water and smoke without a grid** ([`flow/index.html`](flow/index.html), [write-up](flow/CONCEPT.md)): the
+  same channel shown twice with the same flow in opposite directions, as dyed water or smoke in air. The fluid is
+  particles only, with no grid or box around it, and the walls are the shapes' own support functions. With real depth the
+  hard way needs 1.10, 1.59, 2.12 and 2.29 times the pressure at Reynolds numbers 50, 150, 300 and 600; a published
+  experiment on Tesla's own channel plan finds close to 1 up to 100 and about 2 from 300 to 1,500. The flat version the
+  page opens with is finer and faster (4.5 ms a frame for both valves) but overstates the effect about twice. The
+  particle method is an established one.
 - **Drop-in light and smoke modules** ([`resonant/bit-kit/`](resonant/bit-kit/), second agent, audited): the
   light grid and the cloud method as JavaScript files for any WebGPU triangle renderer, lighting each other, at about
   1.8 ms together with a torch burning and 30 MB. Against a path-traced reference of the same courtyard (one scene,

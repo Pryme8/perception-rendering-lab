@@ -2479,3 +2479,17 @@ With smoke, final code, 1,536 paths:
   The gain from the reflections holds under every reference, the gain from the caustics too but is under 1%, and the gain from the water depends on how the reference turns particles into a surface: no claim for the water. Best mix 1.18 / 1.64 ms against 1.05 / 1.44 ms for triangles, error 5% to 7% lower. Water and triangle surface are both made from the same simulated particles.
 - **81, corrected cone weights** in the cloud method: all twelve rows reproduce. Errors move by -0.0001 to +0.0008, time not at all. The clouds paper's figures stand with the old weights.
 - **79, grid walk without tears** on the cloud pages: the `?ablate=1` table reproduces; the 192-view tear test was not re-run.
+
+## Tesla valve without a grid, 2026-12-27 (orchestrator, at the owner's request)
+
+`flow/`: page, shape description, particle solver, measuring page; method, tables and limits in `flow/CONCEPT.md`. RTX 5080, one run each.
+
+| Pressure, hard way over easy way | Re 50 | 150 | 300 | 600 |
+|---|---:|---:|---:|---:|
+| Full depth (2.1 widths), 14 particles across | 1.10 | 1.59 | 2.12 | 2.29 |
+| Experiment (Nguyen et al. 2021, read through a fetched copy) | close to 1 | switching on | about 2 | about 2 |
+
+- Exact checks: plain channel, pressure 0.997 of exact and profile error 0.13% at 32 across; square pipe 0.985 at 20 across; ratio 1.01 at Re 25, where it must be 1.
+- Flat flow gives 3.9 at Re 300, about twice the deep value. That is not the sound speed (3.94 with it doubled); at Re 500 the flat value is not settled (4.73, 4.54, 5.58 with 24, 32, 48 across).
+- First plan of the channel, with loops open on both sides, gave 1.07 at Re 500: the loops must open downstream. The shape matters more than anything else here.
+- Finer check at full depth: 2.23 at Re 300 with 18 across, against 2.12 with 14.
