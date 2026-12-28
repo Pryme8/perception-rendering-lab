@@ -42,6 +42,26 @@ export const HG_W_FWD = 0.671710;
 export const HG_W_SIDE = 0.075965;
 export const HG_W_BACK = 0.024430;
 
+// Original coarse-quadrature Voronoi HG weights for g = 0.65
+// (default for paper figure reproducibility; 1.8% to 3.8% off exact 32M-direction Voronoi integral)
+export const HG14_WEIGHTS_OLD = {
+  cardFwd: 0.445364,
+  diagFwd: 0.096635,
+  cardSide: 0.024972,
+  diagBack: 0.014840,
+  cardBack: 0.008848,
+};
+
+// Exact 32M-direction Voronoi HG weights for g = 0.65
+// (matches 5-dp 0.45355, 0.09388, 0.02596, 0.01448, 0.00918; sum = 1.000000)
+export const HG14_WEIGHTS_EXACT32M = {
+  cardFwd: 0.453553,
+  diagFwd: 0.093875,
+  cardSide: 0.025960,
+  diagBack: 0.014483,
+  cardBack: 0.009175,
+};
+
 // Exact 6-face averaged HG phase for sun propagation direction dSunProp = -sunDir
 export function computeSunFacePhases(sunDir, g = HG_G) {
   const dx = -sunDir[0], dy = -sunDir[1], dz = -sunDir[2];
@@ -96,13 +116,23 @@ const HG_W_FWD: f32 = 0.671710;
 const HG_W_SIDE: f32 = 0.075965;
 const HG_W_BACK: f32 = 0.024430;
 
-// Exact Voronoi solid-angle-integrated 14-cone (6 cardinal + 8 diagonal) HG weights for g = 0.65:
+// Original coarse-quadrature Voronoi HG weights (default for paper figure reproducibility;
+// 1.8% to 3.8% off exact 32M-direction Voronoi integral; g = 0.65):
 // Sum = 0.445364 + 4*0.096635 + 4*0.024972 + 4*0.014840 + 0.008848 = 1.000000
 const HG14_CARD_FWD:  f32 = 0.445364;
 const HG14_DIAG_FWD:  f32 = 0.096635;
 const HG14_CARD_SIDE: f32 = 0.024972;
 const HG14_DIAG_BACK: f32 = 0.014840;
 const HG14_CARD_BACK: f32 = 0.008848;
+
+// Exact 32M-direction Voronoi HG weights (g = 0.65; opt-in via ?coneWeights=exact32m):
+// Matches 5-dp 0.45355, 0.09388, 0.02596, 0.01448, 0.00918
+// Sum = 0.453553 + 4*0.093875 + 4*0.025960 + 4*0.014483 + 0.009175 = 1.000000
+const HG14_EXACT_CARD_FWD:  f32 = 0.453553;
+const HG14_EXACT_DIAG_FWD:  f32 = 0.093875;
+const HG14_EXACT_CARD_SIDE: f32 = 0.025960;
+const HG14_EXACT_DIAG_BACK: f32 = 0.014483;
+const HG14_EXACT_CARD_BACK: f32 = 0.009175;
 
 struct Params {
   v0: vec4f,  // camPos.xyz, simTime
@@ -417,6 +447,28 @@ fn brickNonEmpty(bx: u32, by: u32, bz: u32, brickBuf: ptr<storage, array<vec2u>,
   let bIdx = bx + by * 16u + bz * 128u;
   let mask = (*brickBuf)[bIdx];
   return (mask.x | mask.y) != 0u;
+}
+
+// Grid walk for one ray. Keeps whole-number cell coordinates and always steps the axis whose
+// face comes first, so a ray running along a grid plane cannot stall, go backwards or skip a cell.
+struct GridStep { tExit: f32, cell: vec3i };
+
+fn stepOutOf(lo: vec3i, size: i32, ro: vec3f, rd: vec3f, invRd: vec3f, bMin: vec3f, cellSz: vec3f) -> GridStep {
+  let up = rd >= vec3f(0.0);
+  let hi = lo + vec3i(size);
+  let face = bMin + vec3f(select(lo, hi, up)) * cellSz;
+  let te = (face - ro) * invRd;
+  let t = min(te.x, min(te.y, te.z));
+  // Where the ray leaves the block, kept inside it on the two axes it does not cross
+  var c = clamp(vec3i(floor((ro + rd * t - bMin) / cellSz)), lo, hi - vec3i(1));
+  if (te.x <= te.y && te.x <= te.z) { c.x = select(lo.x - 1, hi.x, up.x); }
+  else if (te.y <= te.z) { c.y = select(lo.y - 1, hi.y, up.y); }
+  else { c.z = select(lo.z - 1, hi.z, up.z); }
+  return GridStep(t, c);
+}
+
+fn outsideGrid(c: vec3i) -> bool {
+  return any(c < vec3i(0)) || any(c >= vec3i(64, 32, 64));
 }
 
 fn coarseBrickTest(bx: u32, by: u32, bz: u32, coarseBuf: ptr<storage, array<vec2u>, read>) -> bool {
@@ -865,17 +917,20 @@ fn main(
     }
   }
 
-  let sigmaT = clamp(sigmaCloud + sigmaSmoke, 0.0, 4.0);
+  // Fade the thinnest smoke & fire to exact zero so any cell left out by the bordered mask is truly empty
+  let sigmaRaw = clamp(sigmaCloud + sigmaSmoke, 0.0, 4.0);
+  let sigmaT = sigmaRaw * smoothstep(0.0005, 0.005, sigmaRaw);
+  let fireEmitClean = fireEmit * smoothstep(0.0005, 0.005, fireEmit);
   var albedo = 0.96;
   if (sigmaT > 1e-4) {
     let baseSootAlb = mix(0.45, 0.25, sootDarkness);
     let smokeAlb = mix(baseSootAlb, 0.60, clamp(fireTemp * 0.7, 0.0, 1.0));
-    albedo = (sigmaCloud * 0.96 + sigmaSmoke * smokeAlb) / sigmaT;
+    albedo = (sigmaCloud * 0.96 + sigmaSmoke * smokeAlb) / max(sigmaCloud + sigmaSmoke, 1e-6);
   }
 
-  textureStore(volFieldOut, vec3i(gid), vec4f(sigmaT, albedo, fireTemp, fireEmit));
+  textureStore(volFieldOut, vec3i(gid), vec4f(sigmaT, albedo, fireTemp, fireEmitClean));
 
-  let occupied = (sigmaT > 0.002) || (fireEmit > 0.002);
+  let occupied = (sigmaT > 0.0) || (fireEmitClean > 0.0);
   if (occupied) {
     let cell = gid >> vec3u(1u);
     let lx = cell.x & 3u;
@@ -1002,63 +1057,38 @@ ${WGSL_COMMON}
 fn marchSunTauBitmask(pStart: vec3f, sunDir: vec3f) -> f32 {
   let hit = intersectBox(pStart, sunDir, VOL_MIN, VOL_MAX);
   let tEnd = hit.y;
-  if (tEnd <= 0.02) { return 0.0; }
+  if (tEnd <= 0.01) { return 0.0; }
 
-  var t = 0.04;
+  var t = 0.0;
   var tau = 0.0;
   let invRd = safeInvDir(sunDir);
+  var cell = clamp(vec3i(floor(pStart - VOL_MIN)), vec3i(0), vec3i(63, 31, 63));
 
-  for (var iter = 0; iter < 96; iter++) {
-    if (t >= tEnd || tau > 10.0) { break; }
-    let pos = pStart + sunDir * t;
-    let rel = pos - VOL_MIN;
-    let cell = vec3i(floor(rel));
-    if (cell.x < 0 || cell.x >= 64 || cell.y < 0 || cell.y >= 32 || cell.z < 0 || cell.z >= 64) {
-      break;
-    }
-    let bx = u32(cell.x) >> 2u;
-    let by = u32(cell.y) >> 2u;
-    let bz = u32(cell.z) >> 2u;
+  for (var iter = 0; iter < 170; iter++) {
+    if (t >= tEnd || tau > 10.0 || outsideGrid(cell)) { break; }
+    let b = vec3u(cell) >> vec3u(2u);
 
-    if (!brickNonEmpty(bx, by, bz, &brickMask)) {
-      let bMin = VOL_MIN + vec3f(f32(bx * 4u), f32(by * 4u), f32(bz * 4u));
-      let bMax = bMin + vec3f(4.0);
-      let nextB = vec3f(
-        select(bMin.x, bMax.x, (sunDir.x >= 0.0)),
-        select(bMin.y, bMax.y, (sunDir.y >= 0.0)),
-        select(bMin.z, bMax.z, (sunDir.z >= 0.0))
-      );
-      let tExitB = (nextB - pStart) * invRd;
-      let tNext = min(tExitB.x, min(tExitB.y, tExitB.z));
-      t = max(t + 0.15, tNext + 0.005);
+    if (!brickNonEmpty(b.x, b.y, b.z, &brickMask)) {
+      let g = stepOutOf(vec3i(b) * 4, 4, pStart, sunDir, invRd, VOL_MIN, vec3f(1.0));
+      t = max(t, g.tExit);
+      cell = g.cell;
       continue;
     }
 
-    let cMin = VOL_MIN + vec3f(cell);
-    let cMax = cMin + vec3f(1.0);
-    let nextC = vec3f(
-      select(cMin.x, cMax.x, (sunDir.x >= 0.0)),
-      select(cMin.y, cMax.y, (sunDir.y >= 0.0)),
-      select(cMin.z, cMax.z, (sunDir.z >= 0.0))
-    );
-    let tExitC = (nextC - pStart) * invRd;
-    let tCellEnd = min(tEnd, min(tExitC.x, min(tExitC.y, tExitC.z)));
-
-    if (!brickBitTest(cell, &brickMask)) {
-      t = max(t + 0.02, tCellEnd + 0.002);
-      continue;
+    let g = stepOutOf(cell, 1, pStart, sunDir, invRd, VOL_MIN, vec3f(1.0));
+    if (brickBitTest(cell, &brickMask)) {
+      let segLen = max(0.0, min(tEnd, g.tExit) - t);
+      let nSub = select(1, 2, (segLen > 0.45));
+      let dt = segLen / f32(nSub);
+      for (var s = 0; s < nSub; s++) {
+        let ps = pStart + sunDir * (t + (f32(s) + 0.5) * dt);
+        let uvw = worldToVolUVW(ps);
+        let sig = textureSampleLevel(volFieldTex, linSamp, uvw, 0.0).r;
+        tau += sig * dt;
+      }
     }
-
-    let segLen = max(0.0, tCellEnd - t);
-    let nSub = select(1, 2, (segLen > 0.45));
-    let dt = segLen / f32(nSub);
-    for (var s = 0; s < nSub; s++) {
-      let ps = pStart + sunDir * (t + (f32(s) + 0.5) * dt);
-      let uvw = worldToVolUVW(ps);
-      let sig = textureSampleLevel(volFieldTex, linSamp, uvw, 0.0).r;
-      tau += sig * dt;
-    }
-    t = tCellEnd + 0.002;
+    t = max(t, g.tExit);
+    cell = g.cell;
   }
   return min(tau, 10.0);
 }
@@ -1440,6 +1470,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let coord = vec3i(gid);
   let isFinalMs = (params.u1.w & 1u) != 0u;
   let use6Cone = (params.u1.w & 2u) != 0u;
+  let useExact32m = (params.u1.w & 8u) != 0u;
 
   if (!pyrCellActive(gid, pyrW, &activeMask)) {
     textureStore(outFace0, coord, vec4f(0.0));
@@ -1496,14 +1527,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let diagToPZ = dPPN + dPNN + dNPN + dNNN;
     let diagToNZ = dPPP + dPNP + dNPP + dNNP;
 
+    let wCardFwd  = select(HG14_CARD_FWD,  HG14_EXACT_CARD_FWD,  useExact32m);
+    let wDiagFwd  = select(HG14_DIAG_FWD,  HG14_EXACT_DIAG_FWD,  useExact32m);
+    let wCardSide = select(HG14_CARD_SIDE, HG14_EXACT_CARD_SIDE, useExact32m);
+    let wDiagBack = select(HG14_DIAG_BACK, HG14_EXACT_DIAG_BACK, useExact32m);
+    let wCardBack = select(HG14_CARD_BACK, HG14_EXACT_CARD_BACK, useExact32m);
+
     if (params.u1.z == 0u) {
-      ms0 = inFromNX * HG14_CARD_FWD + inFromPX * HG14_CARD_BACK + (sumY + sumZ) * HG14_CARD_SIDE + diagToPX * HG14_DIAG_FWD + diagToNX * HG14_DIAG_BACK;
-      ms1 = inFromPX * HG14_CARD_FWD + inFromNX * HG14_CARD_BACK + (sumY + sumZ) * HG14_CARD_SIDE + diagToNX * HG14_DIAG_FWD + diagToPX * HG14_DIAG_BACK;
-      ms2 = inFromNY * HG14_CARD_FWD + inFromPY * HG14_CARD_BACK + (sumX + sumZ) * HG14_CARD_SIDE + diagToPY * HG14_DIAG_FWD + diagToNY * HG14_DIAG_BACK;
+      ms0 = inFromNX * wCardFwd + inFromPX * wCardBack + (sumY + sumZ) * wCardSide + diagToPX * wDiagFwd + diagToNX * wDiagBack;
+      ms1 = inFromPX * wCardFwd + inFromNX * wCardBack + (sumY + sumZ) * wCardSide + diagToNX * wDiagFwd + diagToPX * wDiagBack;
+      ms2 = inFromNY * wCardFwd + inFromPY * wCardBack + (sumX + sumZ) * wCardSide + diagToPY * wDiagFwd + diagToNY * wDiagBack;
     } else {
-      ms0 = inFromPY * HG14_CARD_FWD + inFromNY * HG14_CARD_BACK + (sumX + sumZ) * HG14_CARD_SIDE + diagToNY * HG14_DIAG_FWD + diagToPY * HG14_DIAG_BACK;
-      ms1 = inFromNZ * HG14_CARD_FWD + inFromPZ * HG14_CARD_BACK + (sumX + sumY) * HG14_CARD_SIDE + diagToPZ * HG14_DIAG_FWD + diagToNZ * HG14_DIAG_BACK;
-      ms2 = inFromPZ * HG14_CARD_FWD + inFromNZ * HG14_CARD_BACK + (sumX + sumY) * HG14_CARD_SIDE + diagToNZ * HG14_DIAG_FWD + diagToPZ * HG14_DIAG_BACK;
+      ms0 = inFromPY * wCardFwd + inFromNY * wCardBack + (sumX + sumZ) * wCardSide + diagToNY * wDiagFwd + diagToPY * wDiagBack;
+      ms1 = inFromNZ * wCardFwd + inFromPZ * wCardBack + (sumX + sumY) * wCardSide + diagToPZ * wDiagFwd + diagToNZ * wDiagBack;
+      ms2 = inFromPZ * wCardFwd + inFromNZ * wCardBack + (sumX + sumY) * wCardSide + diagToNZ * wDiagFwd + diagToPZ * wDiagBack;
     }
   }
 
@@ -1612,30 +1649,32 @@ fn sampleDirMs(uvw: vec3f, propDir: vec3f) -> vec3f {
 
 fn terrainVolShadowBit(pHit: vec3f, sunDir: vec3f) -> f32 {
   let hit = intersectBox(pHit, sunDir, VOL_MIN, VOL_MAX);
-  if (hit.y <= max(0.0, hit.x)) { return 1.0; }
-  var t = max(0.05, hit.x + 0.05);
+  let tStart = max(0.0, hit.x);
   let tEnd = hit.y;
+  if (tEnd <= tStart + 0.01) { return 1.0; }
+  var t = tStart;
   var tau = 0.0;
   let invRd = safeInvDir(sunDir);
-  for (var i = 0; i < 72; i++) {
-    if (t >= tEnd || tau > 7.0) { break; }
-    let pos = pHit + sunDir * t;
-    let cell = vec3i(floor(pos - VOL_MIN));
-    if (cell.x < 0 || cell.x >= 64 || cell.y < 0 || cell.y >= 32 || cell.z < 0 || cell.z >= 64) { break; }
-    let bx = u32(cell.x) >> 2u;
-    let by = u32(cell.y) >> 2u;
-    let bz = u32(cell.z) >> 2u;
-    if (!brickNonEmpty(bx, by, bz, &brickMask)) {
-      let bMin = VOL_MIN + vec3f(f32(bx * 4u), f32(by * 4u), f32(bz * 4u));
-      let nextB = select(bMin, bMin + vec3f(4.0), (sunDir >= vec3f(0.0)));
-      let tExit = (nextB - pHit) * invRd;
-      t = max(t + 0.25, min(tExit.x, min(tExit.y, tExit.z)) + 0.02);
+  var cell = clamp(vec3i(floor(pHit + sunDir * t - VOL_MIN)), vec3i(0), vec3i(63, 31, 63));
+  for (var i = 0; i < 170; i++) {
+    if (t >= tEnd || tau > 7.0 || outsideGrid(cell)) { break; }
+    let b = vec3u(cell) >> vec3u(2u);
+    if (!brickNonEmpty(b.x, b.y, b.z, &brickMask)) {
+      let g = stepOutOf(vec3i(b) * 4, 4, pHit, sunDir, invRd, VOL_MIN, vec3f(1.0));
+      t = max(t, g.tExit);
+      cell = g.cell;
       continue;
     }
-    let dt = 0.85;
-    let uvw = worldToVolUVW(pHit + sunDir * (t + 0.5 * dt));
-    tau += textureSampleLevel(volFieldTex, linSamp, uvw, 0.0).r * dt;
-    t += dt;
+    let g = stepOutOf(cell, 1, pHit, sunDir, invRd, VOL_MIN, vec3f(1.0));
+    if (brickBitTest(cell, &brickMask)) {
+      let segLen = max(0.0, min(tEnd, g.tExit) - t);
+      if (segLen > 1e-4) {
+        let uvw = worldToVolUVW(pHit + sunDir * (t + 0.5 * segLen));
+        tau += textureSampleLevel(volFieldTex, linSamp, uvw, 0.0).r * segLen;
+      }
+    }
+    t = max(t, g.tExit);
+    cell = g.cell;
   }
   return exp(-tau);
 }
@@ -1738,38 +1777,28 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let invRd = safeInvDir(rd);
     let jitter = ign(gid.x, gid.y);
     var t = tVolStart;
+    var cell = clamp(vec3i(floor(ro + rd * tVolStart - VOL_MIN)), vec3i(0), vec3i(63, 31, 63));
 
     for (var iter = 0; iter < 200; iter++) {
-      if (t >= tVolEnd || trans < 0.004) { break; }
-      let pos = ro + rd * t;
-      let cell = vec3i(floor(pos - VOL_MIN));
-      if (cell.x < 0 || cell.x >= 64 || cell.y < 0 || cell.y >= 32 || cell.z < 0 || cell.z >= 64) {
-        t += 0.25;
+      if (t >= tVolEnd || trans < 0.004 || outsideGrid(cell)) { break; }
+      let b = vec3u(cell) >> vec3u(2u);
+
+      if (!brickNonEmpty(b.x, b.y, b.z, &brickMask)) {
+        let g = stepOutOf(vec3i(b) * 4, 4, ro, rd, invRd, VOL_MIN, vec3f(1.0));
+        t = max(t, g.tExit);
+        cell = g.cell;
         continue;
       }
 
-      let bx = u32(cell.x) >> 2u;
-      let by = u32(cell.y) >> 2u;
-      let bz = u32(cell.z) >> 2u;
+      let g = stepOutOf(cell, 1, ro, rd, invRd, VOL_MIN, vec3f(1.0));
+      let occupied = brickBitTest(cell, &brickMask);
+      cell = g.cell;
 
-      if (!brickNonEmpty(bx, by, bz, &brickMask)) {
-        let bMin = VOL_MIN + vec3f(f32(bx * 4u), f32(by * 4u), f32(bz * 4u));
-        let nextB = select(bMin, bMin + vec3f(4.0), (rd >= vec3f(0.0)));
-        let tExitB = (nextB - ro) * invRd;
-        let tNext = min(tExitB.x, min(tExitB.y, tExitB.z));
-        t = max(t + 0.05, tNext + 0.001);
+      if (!occupied) {
+        t = max(t, g.tExit);
         continue;
       }
-
-      let cMin = VOL_MIN + vec3f(cell);
-      let nextC = select(cMin, cMin + vec3f(1.0), (rd >= vec3f(0.0)));
-      let tExitC = (nextC - ro) * invRd;
-      let tCellEnd = min(tVolEnd, min(tExitC.x, min(tExitC.y, tExitC.z)));
-
-      if (!brickBitTest(cell, &brickMask)) {
-        t = max(t + 0.01, tCellEnd + 0.0005);
-        continue;
-      }
+      let tCellEnd = min(tVolEnd, g.tExit);
 
       let dtStride = 0.28;
       var tCur = t;
@@ -1808,7 +1837,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         }
         tCur += dt;
       }
-      t = tCellEnd + 0.0002;
+      t = max(t, g.tExit);
     }
   }
 
@@ -2257,47 +2286,39 @@ ${WGSL_COMMON}
 
 fn ratioTrackSun(pStart: vec3f, sunDir: vec3f, rngState: ptr<function, u32>) -> f32 {
   let hit = intersectBox(pStart, sunDir, VOL_MIN, VOL_MAX);
+  let tStart = max(0.005, hit.x);
   let tEnd = hit.y;
-  if (tEnd <= 0.02) { return 1.0; }
+  if (tEnd <= tStart + 0.01) { return 1.0; }
 
-  var t = max(0.01, hit.x + 0.005);
+  var t = tStart;
   var tr = 1.0;
   let invRd = safeInvDir(sunDir);
+  var cell = clamp(vec3i(floor(pStart + sunDir * t - VOL_MIN)), vec3i(0), vec3i(63, 31, 63));
 
   for (var iter = 0; iter < 320; iter++) {
-    if (t >= tEnd || tr < 1e-4) { break; }
-    let pos = pStart + sunDir * t;
-    let cell = vec3i(floor(pos - VOL_MIN));
-    if (cell.x < 0 || cell.x >= 64 || cell.y < 0 || cell.y >= 32 || cell.z < 0 || cell.z >= 64) { break; }
+    if (t >= tEnd || tr < 1e-4 || outsideGrid(cell)) { break; }
+    let b = vec3u(cell) >> vec3u(2u);
 
-    let bx = u32(cell.x) >> 2u;
-    let by = u32(cell.y) >> 2u;
-    let bz = u32(cell.z) >> 2u;
-
-    if (!brickNonEmpty(bx, by, bz, &dilatedMask)) {
-      let bMin = VOL_MIN + vec3f(f32(bx * 4u), f32(by * 4u), f32(bz * 4u));
-      let nextB = select(bMin, bMin + vec3f(4.0), (sunDir >= vec3f(0.0)));
-      let tExit = (nextB - pStart) * invRd;
-      t = max(t + 0.05, min(tExit.x, min(tExit.y, tExit.z)) + 0.004);
+    if (!brickNonEmpty(b.x, b.y, b.z, &dilatedMask)) {
+      let g = stepOutOf(vec3i(b) * 4, 4, pStart, sunDir, invRd, VOL_MIN, vec3f(1.0));
+      t = max(t, g.tExit);
+      cell = g.cell;
       continue;
     }
+    let g = stepOutOf(cell, 1, pStart, sunDir, invRd, VOL_MIN, vec3f(1.0));
     if (!brickBitTest(cell, &dilatedMask)) {
-      let cMin = VOL_MIN + vec3f(cell);
-      let nextC = select(cMin, cMin + vec3f(1.0), (sunDir >= vec3f(0.0)));
-      let tExit = (nextC - pStart) * invRd;
-      t = max(t + 0.02, min(tExit.x, min(tExit.y, tExit.z)) + 0.004);
+      t = max(t, g.tExit);
+      cell = g.cell;
       continue;
     }
 
     let u = max(1e-6, 1.0 - rngNext(rngState));
     let dt = -log(u) / SIGMA_MAJ;
-    let cMin = VOL_MIN + vec3f(cell);
-    let nextC = select(cMin, cMin + vec3f(1.0), (sunDir >= vec3f(0.0)));
-    let tExit = (nextC - pStart) * invRd;
-    let tCellEnd = min(tEnd, min(tExit.x, min(tExit.y, tExit.z)));
+    let tCellEnd = min(tEnd, g.tExit);
 
     if (t + dt >= tCellEnd) {
-      t = tCellEnd + 0.0002;
+      t = max(t, g.tExit);
+      cell = g.cell;
       continue;
     }
     t += dt;
@@ -2348,43 +2369,32 @@ fn traceVolPath(roIn: vec3f, rdIn: vec3f, maxBounces: u32, rngState: ptr<functio
     if (tVolEnd > tVolStart) {
       let invRd = safeInvDir(rd);
       var t = tVolStart;
+      var cell = clamp(vec3i(floor(ro + rd * tVolStart - VOL_MIN)), vec3i(0), vec3i(63, 31, 63));
 
       for (var iter = 0; iter < 512; iter++) {
-        if (t >= tVolEnd) { break; }
-        let pos = ro + rd * t;
-        let cell = vec3i(floor(pos - VOL_MIN));
-        if (cell.x < 0 || cell.x >= 64 || cell.y < 0 || cell.y >= 32 || cell.z < 0 || cell.z >= 64) {
-          t += 0.25;
-          continue;
-        }
-        let bx = u32(cell.x) >> 2u;
-        let by = u32(cell.y) >> 2u;
-        let bz = u32(cell.z) >> 2u;
+        if (t >= tVolEnd || outsideGrid(cell)) { break; }
+        let b = vec3u(cell) >> vec3u(2u);
 
-        if (!brickNonEmpty(bx, by, bz, &dilatedMask)) {
-          let bMin = VOL_MIN + vec3f(f32(bx * 4u), f32(by * 4u), f32(bz * 4u));
-          let nextB = select(bMin, bMin + vec3f(4.0), (rd >= vec3f(0.0)));
-          let tExit = (nextB - ro) * invRd;
-          t = max(t + 0.05, min(tExit.x, min(tExit.y, tExit.z)) + 0.004);
+        if (!brickNonEmpty(b.x, b.y, b.z, &dilatedMask)) {
+          let g = stepOutOf(vec3i(b) * 4, 4, ro, rd, invRd, VOL_MIN, vec3f(1.0));
+          t = max(t, g.tExit);
+          cell = g.cell;
           continue;
         }
+        let g = stepOutOf(cell, 1, ro, rd, invRd, VOL_MIN, vec3f(1.0));
         if (!brickBitTest(cell, &dilatedMask)) {
-          let cMin = VOL_MIN + vec3f(cell);
-          let nextC = select(cMin, cMin + vec3f(1.0), (rd >= vec3f(0.0)));
-          let tExit = (nextC - ro) * invRd;
-          t = max(t + 0.02, min(tExit.x, min(tExit.y, tExit.z)) + 0.004);
+          t = max(t, g.tExit);
+          cell = g.cell;
           continue;
         }
 
-        let cMin = VOL_MIN + vec3f(cell);
-        let nextC = select(cMin, cMin + vec3f(1.0), (rd >= vec3f(0.0)));
-        let tExit = (nextC - ro) * invRd;
-        let tCellEnd = min(tVolEnd, min(tExit.x, min(tExit.y, tExit.z)));
+        let tCellEnd = min(tVolEnd, g.tExit);
 
         let uStep = max(1e-6, 1.0 - rngNext(rngState));
         let dt = -log(uStep) / SIGMA_MAJ;
         if (t + dt >= tCellEnd) {
-          t = tCellEnd + 0.0005;
+          t = max(t, g.tExit);
+          cell = g.cell;
           continue;
         }
         t += dt;

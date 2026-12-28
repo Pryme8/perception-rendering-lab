@@ -79,6 +79,8 @@ import {
   NUM_BRICKS, NUM_COARSE,
   FROX_W, FROX_H, FROX_D, FROX_Z_NEAR, FROX_Z_FAR,
   HG_G,
+  HG14_WEIGHTS_OLD,
+  HG14_WEIGHTS_EXACT32M,
   computeSunFacePhases,
   SHADER_CLEAR_MASKS,
   SHADER_VOL_GENERATE,
@@ -104,6 +106,9 @@ const $ = id => document.getElementById(id);
 const fail = m => { $('error').textContent = m; $('error').style.display = 'grid'; console.error(m); };
 const qs = new URLSearchParams(location.search);
 if (qs.get('hideui') === '1') document.body.classList.add('hideui');
+const coneWeightsParam = (qs.get('coneWeights') || 'old').toLowerCase();
+const defaultUseExact32m = coneWeightsParam === 'exact32m';
+const defaultConeWeightsMode = defaultUseExact32m ? 'exact32m' : 'old';
 
 // ============================================================ 3 Distinct Scientific Regimes
 const REGIMES = {
@@ -728,7 +733,8 @@ async function start() {
     const pyr = opts.pyr || pyr64;
     const numBounces = Math.max(1, opts.numBounces ?? 8);
     const use6Cone = !!opts.use6Cone;
-    const coneFlag = use6Cone ? 2 : 0;
+    const useExact32m = opts.useExact32m !== undefined ? !!opts.useExact32m : defaultUseExact32m;
+    const coneFlag = (use6Cone ? 2 : 0) | (useExact32m ? 8 : 0);
     const pw = pyr.w, ph = pyr.h, pd = pyr.d, maxMip = pyr.mipCount - 1;
     const pyrU2 = { mipSrcW: pw, mipSrcH: ph, mipSrcD: pd, mipDstLevel: maxMip };
 
@@ -1165,6 +1171,7 @@ async function start() {
       brickBitfieldBytes: NUM_BRICKS * 8,
       coarseBitfieldBytes: NUM_COARSE * 8,
       hgG: HG_G,
+      coneWeights: defaultConeWeightsMode,
       movingGtSppPerFrame: benchMoveSpp,
       vramMB_800p: computeVramMb(1280, 800),
       vramMB_1080p: computeVramMb(1920, 1080),
@@ -1620,6 +1627,16 @@ async function start() {
       ablationB_pyramidRes: {},
       ablationC_cones: {},
       ablationD_formulaParityAndMoving: {},
+      ablationE_voronoiConeWeights: {
+        section: 'Ablation E: Voronoi Cone Weights (Old vs Exact 32M-Dir)',
+        defaultMode: 'old',
+        requestedConeWeightsParam: defaultConeWeightsMode,
+        weights: {
+          old: HG14_WEIGHTS_OLD,
+          exact32m: HG14_WEIGHTS_EXACT32M,
+        },
+        regimes: {},
+      },
     };
 
     async function generateVolumeSync(cfg) {
@@ -1664,6 +1681,7 @@ async function start() {
         pyr: pyrEntry.bundle,
         numBounces: opts.numBounces ?? 8,
         use6Cone: !!opts.use6Cone,
+        useExact32m: !!opts.useExact32m,
       });
       slot = encodePrimaryBit(enc, evalSet, cfg, slot, false, pyrEntry.bgEval, pyrEntry.bundle);
       device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, Math.max(1, slot) * SLOT_STRIDE);
@@ -1678,7 +1696,7 @@ async function start() {
       let slot = 0;
       const mCfg = { ...cfg, froxTemporalAlpha: froxAlpha, froxUseTemporal: froxUseTemp };
       if (method === 'bit_vol_mip') {
-        slot = encodeMultiBouncePyramid(enc, mCfg, slot, false);
+        slot = encodeMultiBouncePyramid(enc, mCfg, slot, false, { useExact32m: false });
         slot = encodePrimaryBit(enc, evalSet, mCfg, slot, false);
       } else if (method === 'beer_powder_std') {
         slot = encodeBeerPowder(enc, evalSet, mCfg, slot, false, [4, 5], true);
@@ -1800,7 +1818,7 @@ async function start() {
         await generateVolumeSync(cfgStatic);
       }
 
-      const defaultBitSrgb = await evalBitVariantAt320(cfgStatic, { numBounces: 8, pyrKey: '64x32x64', use6Cone: false });
+      const defaultBitSrgb = await evalBitVariantAt320(cfgStatic, { numBounces: 8, pyrKey: '64x32x64', use6Cone: false, useExact32m: false });
       const auxRaw = await readEvalTexFloat32(bgCopyEvalAux);
       const nPix = GT_W * GT_H;
       const deepMask = new Uint8Array(nPix);
@@ -1836,11 +1854,11 @@ async function start() {
       const bounceVariants = bounceList.map(b => ({ key: 'b' + b, numBounces: b }));
       const bounceAcc = {};
       for (const v of bounceVariants) {
-        const srgb = v.numBounces === 8 ? defaultBitSrgb : await evalBitVariantAt320(cfgStatic, { numBounces: v.numBounces, pyrKey: '64x32x64', use6Cone: false });
+        const srgb = v.numBounces === 8 ? defaultBitSrgb : await evalBitVariantAt320(cfgStatic, { numBounces: v.numBounces, pyrKey: '64x32x64', use6Cone: false, useExact32m: false });
         bounceAcc[v.key] = scoreAgainstGt(srgb, gtStats.gtSrgb, deepMask, fireMask, edgeMask, terrMask);
       }
       const bounceTime = await timeInterleaved800p(staticBasis, rInfo, bounceVariants, (enc, cfg, slot, v, recTs) => {
-        slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: pyr64, numBounces: v.numBounces, use6Cone: false });
+        slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: pyr64, numBounces: v.numBounces, use6Cone: false, useExact32m: false });
         slot = encodePrimaryBit(enc, tSet800, cfg, slot, recTs, tSet800.bgPrimaryBit, pyr64);
         return { slot, hasPrepass: true };
       });
@@ -1858,12 +1876,12 @@ async function start() {
       await generateVolumeSync(cfgStatic);
       const pyrAcc = {};
       for (const pc of pyrConfigs) {
-        const srgb = pc.key === '64x32x64' ? defaultBitSrgb : await evalBitVariantAt320(cfgStatic, { numBounces: 8, pyrKey: pc.key, use6Cone: false });
+        const srgb = pc.key === '64x32x64' ? defaultBitSrgb : await evalBitVariantAt320(cfgStatic, { numBounces: 8, pyrKey: pc.key, use6Cone: false, useExact32m: false });
         pyrAcc[pc.key] = scoreAgainstGt(srgb, gtStats.gtSrgb, deepMask, fireMask, edgeMask, terrMask);
       }
       const pyrTime = await timeInterleaved800p(staticBasis, rInfo, pyrConfigs, (enc, cfg, slot, pc, recTs) => {
         const entry = pyrMap[pc.key];
-        slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: entry.bundle, numBounces: 8, use6Cone: false });
+        slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: entry.bundle, numBounces: 8, use6Cone: false, useExact32m: false });
         slot = encodePrimaryBit(enc, tSet800, cfg, slot, recTs, entry.bg800, entry.bundle);
         return { slot, hasPrepass: true };
       });
@@ -1885,11 +1903,11 @@ async function start() {
       await generateVolumeSync(cfgStatic);
       const coneAcc = {};
       for (const cc of coneConfigs) {
-        const srgb = !cc.use6Cone ? defaultBitSrgb : await evalBitVariantAt320(cfgStatic, { numBounces: 8, pyrKey: '64x32x64', use6Cone: true });
+        const srgb = !cc.use6Cone ? defaultBitSrgb : await evalBitVariantAt320(cfgStatic, { numBounces: 8, pyrKey: '64x32x64', use6Cone: true, useExact32m: false });
         coneAcc[cc.key] = scoreAgainstGt(srgb, gtStats.gtSrgb, deepMask, fireMask, edgeMask, terrMask);
       }
       const coneTime = await timeInterleaved800p(staticBasis, rInfo, coneConfigs, (enc, cfg, slot, cc, recTs) => {
-        slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: pyr64, numBounces: 8, use6Cone: cc.use6Cone });
+        slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: pyr64, numBounces: 8, use6Cone: cc.use6Cone, useExact32m: false });
         slot = encodePrimaryBit(enc, tSet800, cfg, slot, recTs, tSet800.bgPrimaryBit, pyr64);
         return { slot, hasPrepass: true };
       });
@@ -1916,7 +1934,7 @@ async function start() {
       const parityTime = await timeInterleaved800p(staticBasis, rInfo, parityVariants, (enc, cfg, slot, v, recTs) => {
         const m = v.key;
         if (m === 'bit_vol_mip') {
-          slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: pyr64, numBounces: 8, use6Cone: false });
+          slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: pyr64, numBounces: 8, use6Cone: false, useExact32m: false });
           slot = encodePrimaryBit(enc, tSet800, cfg, slot, recTs, tSet800.bgPrimaryBit, pyr64);
           return { slot, hasPrepass: true };
         }
@@ -1942,6 +1960,7 @@ async function start() {
       const gtFrames = [], gtHalfAFrames = [], gtHalfBFrames = [];
       const methodFrames = {};
       for (const m of parityMethods) methodFrames[m] = [];
+      const ablateEMoveFrames = { exact32m_b8: [], old_b12: [], exact32m_b12: [] };
 
       const basisForFrame = (k) => {
         const yaw = rInfo.yaw + k * yawStepRad;
@@ -2000,6 +2019,9 @@ async function start() {
           const srgb = await evalParityMethodAt320(m, cfgK, froxAVal, true);
           methodFrames[m].push(srgb);
         }
+        ablateEMoveFrames.exact32m_b8.push(await evalBitVariantAt320(cfgK, { numBounces: 8, pyrKey: '64x32x64', use6Cone: false, useExact32m: true }));
+        ablateEMoveFrames.old_b12.push(await evalBitVariantAt320(cfgK, { numBounces: 12, pyrKey: '64x32x64', use6Cone: false, useExact32m: false }));
+        ablateEMoveFrames.exact32m_b12.push(await evalBitVariantAt320(cfgK, { numBounces: 12, pyrKey: '64x32x64', use6Cone: false, useExact32m: true }));
       }
 
       const movingErrorDeltaRms = { movingGtSppPerFrame: moveSpp };
@@ -2048,6 +2070,102 @@ async function start() {
       result.ablationD_formulaParityAndMoving[rKey] = {
         methods: parityRows,
         movingErrorDeltaRms,
+      };
+
+      // ---- Ablation E: Voronoi Cone Weights (Old vs Exact 32M-Dir) ----
+      logProg(`[${rKey}] Ablation E: Voronoi Cone Weights (Old vs Exact 32M-Dir, b1/b2/b4/b8/b12 + 800p timings)…`);
+      await generateVolumeSync(cfgStatic);
+      const exactAccByBounce = {};
+      for (const b of bounceList) {
+        const srgb = await evalBitVariantAt320(cfgStatic, { numBounces: b, pyrKey: '64x32x64', use6Cone: false, useExact32m: true });
+        exactAccByBounce['b' + b] = scoreAgainstGt(srgb, gtStats.gtSrgb, deepMask, fireMask, edgeMask, terrMask);
+      }
+
+      const coneWeightTimeVariants = [
+        { key: 'old_b8',       numBounces: 8,  useExact32m: false },
+        { key: 'exact32m_b8',  numBounces: 8,  useExact32m: true },
+        { key: 'old_b12',      numBounces: 12, useExact32m: false },
+        { key: 'exact32m_b12', numBounces: 12, useExact32m: true },
+      ];
+      const coneWeightTime = await timeInterleaved800p(staticBasis, rInfo, coneWeightTimeVariants, (enc, cfg, slot, v, recTs) => {
+        slot = encodeMultiBouncePyramid(enc, cfg, slot, recTs, { pyr: pyr64, numBounces: v.numBounces, use6Cone: false, useExact32m: v.useExact32m });
+        slot = encodePrimaryBit(enc, tSet800, cfg, slot, recTs, tSet800.bgPrimaryBit, pyr64);
+        return { slot, hasPrepass: true };
+      });
+
+      const computeMoveDeltaRms = (frames) => {
+        let sumSq = 0;
+        for (let k = 0; k < moveTimes.length - 1; k++) {
+          const m0 = frames[k], m1 = frames[k + 1];
+          const g0 = gtFrames[k], g1 = gtFrames[k + 1];
+          for (let i = 0; i < nPix * 3; i++) {
+            const de = (m1[i] - g1[i]) - (m0[i] - g0[i]);
+            sumSq += de * de;
+          }
+        }
+        return +Math.sqrt(sumSq / ((moveTimes.length - 1) * nPix * 3)).toFixed(5);
+      };
+
+      const moveDeltaE = {
+        old_b8: movingErrorDeltaRms.bit_vol_mip,
+        exact32m_b8: computeMoveDeltaRms(ablateEMoveFrames.exact32m_b8),
+        old_b12: computeMoveDeltaRms(ablateEMoveFrames.old_b12),
+        exact32m_b12: computeMoveDeltaRms(ablateEMoveFrames.exact32m_b12),
+      };
+
+      const diffNullable = (a, b, digits = 5) => (a === null || b === null) ? null : +(a - b).toFixed(digits);
+      const makeDeltaObj = (ex, ol) => ({
+        psnrDb: +(ex.psnrDb - ol.psnrDb).toFixed(2),
+        rgbRmse: +(ex.rgbRmse - ol.rgbRmse).toFixed(5),
+        deepCloudShadowRmse: diffNullable(ex.deepCloudShadowRmse, ol.deepCloudShadowRmse),
+        fireScatterRmse: diffNullable(ex.fireScatterRmse, ol.fireScatterRmse),
+        edgeSharpnessRmse: diffNullable(ex.edgeSharpnessRmse, ol.edgeSharpnessRmse),
+        terrainBounceRmse: diffNullable(ex.terrainBounceRmse, ol.terrainBounceRmse),
+      });
+
+      const allBounces = {};
+      for (const b of bounceList) {
+        const bk = 'b' + b;
+        allBounces[bk] = {
+          bounces: b,
+          old: bounceAcc[bk],
+          exact32m: exactAccByBounce[bk],
+          delta_exact_minus_old: makeDeltaObj(exactAccByBounce[bk], bounceAcc[bk]),
+        };
+      }
+
+      const makeSideBySide = (b) => {
+        const bk = 'b' + b;
+        const ok = 'old_' + bk;
+        const ek = 'exact32m_' + bk;
+        return {
+          bounces: b,
+          old: {
+            ...coneWeightTime[ok],
+            ...bounceAcc[bk],
+            movingDeltaRms: moveDeltaE[ok],
+          },
+          exact32m: {
+            ...coneWeightTime[ek],
+            ...exactAccByBounce[bk],
+            movingDeltaRms: moveDeltaE[ek],
+          },
+          delta_exact_minus_old: {
+            ...makeDeltaObj(exactAccByBounce[bk], bounceAcc[bk]),
+            movingDeltaRms: +(moveDeltaE[ek] - moveDeltaE[ok]).toFixed(5),
+            totalMs: +(coneWeightTime[ek].totalMs - coneWeightTime[ok].totalMs).toFixed(3),
+          },
+        };
+      };
+
+      result.ablationE_voronoiConeWeights.regimes[rKey] = {
+        label: rInfo.label,
+        gtSpp: rInfo.gtSpp,
+        movingGtSppPerFrame: moveSpp,
+        gtMovingHalfNoiseFloor: movingErrorDeltaRms.gtMovingHalfNoiseFloor,
+        b8: makeSideBySide(8),
+        b12: makeSideBySide(12),
+        allBounces,
       };
     }
 
@@ -2266,8 +2384,9 @@ async function start() {
            (splitRightMs > 0 ? ` · rightHalf ${splitRightMs.toFixed(2)} ms` : '') +
            ` · denoise ${lastGpuMs.den.toFixed(2)} ms · TOTAL ${lastGpuMs.total.toFixed(2)} ms`)
         : `CPU frame: ${cpuFrameMsEma.toFixed(2)} ms (GPU timestamp-query unavailable)`;
+      const cwTag = defaultUseExact32m ? ' · coneWeights=exact32m' : '';
       setStatus(
-        `${cw}×${ch} · ${REGIMES[currentRegimeKey].label} · ${mode}\n` +
+        `${cw}×${ch} · ${REGIMES[currentRegimeKey].label} · ${mode}${cwTag}\n` +
         `${timingLines}\n` +
         `VRAM: Bit-Mip ${vram.bit_vol_mip} MB · Beer ${vram.beer_powder_hg} MB · Froxel ${vram.froxel_vol_fog} MB` +
         (gtNote ? `\n${gtNote}` : '')
@@ -2334,9 +2453,11 @@ async function start() {
     rebuildInteractiveGt,
     setMode: (m) => { $('viewMode').value = m; emaResetNeeded = true; froxResetNeeded = true; statusDirty = true; },
     setRegime: (r) => { applyRegime(r); gtDirty = true; emaResetNeeded = true; froxResetNeeded = true; statusDirty = true; },
+    setCam: (pos, yaw, pitch) => { cam.pos = [...pos]; cam.yaw = yaw; cam.pitch = pitch; gtDirty = true; emaResetNeeded = true; froxResetNeeded = true; statusDirty = true; },
     setPaused: (v) => { $('playAnim').checked = !v; },
     setSimTime: (t) => { simTime = t; gtDirty = true; emaResetNeeded = true; froxResetNeeded = true; },
     getStatus: () => $('stats').textContent,
+    getConeWeights: () => defaultConeWeightsMode,
     isGtReady: () => !gtDirty && gtBuiltSpp >= 256,
   };
 

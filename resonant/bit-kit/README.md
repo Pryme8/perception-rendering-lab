@@ -33,7 +33,7 @@ const bitVol = await BitMipVolumetrics.create(device, {
   ...bounds,
   volDim: [128, 64, 128],
   hgG: 0.65,
-  bounces: 8,
+  bounces: 3,
 });
 
 // Voxelize ANY standard indexed (or non-indexed) triangle mesh once on load
@@ -114,6 +114,66 @@ In the surface shader add `BitSurfelGI.wgslMediumSnippet(1, 3)`, bind `bitGI.get
 - `multiBounceFeedback` defaults to `1.0` (with an internal `min(alb, 0.92)` bounce-albedo cap to prevent runaway feedback on unit-albedo meshes). Pass a smaller value only if you want damped bounces.
 - `emaAlpha` defaults to `0.02`: light is blended over about 50 frames. Opening a wall drops the old light at once; a change of sun, sky, `bounceGain` or number of boxes blends it out quickly; moving boxes keep it. `raysPerSurfel: 16` is steadier still. `dropHistoryOnChange: true` restores the old rule, which flickers around moving boxes.
 - Checked against known answers with sky light only: exact on an open floor, zero in a sealed room with 0.4 m walls, 1% to 5% low in an open pit (3% to 4% low in an albedo-0.8 white pit at default `multiBounceFeedback: 1.0`), 17% low half a metre from a tall wall.
+
+---
+
+### 5. Moving Objects
+
+The baked light texture belongs to the fixed scene. A surface that moves through open air should read the light there instead:
+
+```js
+const module = device.createShaderModule({ code: BitSurfelGI.wgslAirSnippet(1, 7) + yourShader });
+// entries: ...bitGI.getAirBindGroupEntries(7)
+```
+
+`sampleBitSurfelAir(worldPos, normal)` returns irradiance, like `sampleBitSurfelGI`.
+
+### 6. Shapes That Push the Smoke (`smoke-flow.js`)
+
+```js
+import { SmokeFlow, supportPoint } from './smoke-flow.js';
+const flow = await SmokeFlow.create(device, { boundsMin, boundsMax });
+bitVol.connectFlow(flow);
+
+// each frame, before bitVol.stepLighting()
+flow.setShapes([{ id: 'ball', kind: 'ellipsoid', center, axes, halfExtents: [1, 1, 1] }], dt);
+flow.step(enc, { dt, time, presetId: bitVol.presetId });
+bitVol.stepLighting(enc, { ...volOpts, bendSmoke: true });
+```
+
+- Kinds: `ellipsoid`, `box`, `capsule`, `cylinder`, `cone`, `octahedron`, with `round` and a blend between two kinds (`blendTo`, `blend`). At most 16 shapes. Keep the `id` of a shape the same from frame to frame: its speed comes from its last position.
+- The smoke stays a formula. A 64 x 32 x 64 grid of air movement says how far each bit of it has been carried from where the formula puts it, and how much a shape has cleared away. Both fade back over `heal` seconds (3 by default).
+- With no shapes and nothing left to fade, the pass is skipped and the picture is the same as without it.
+- Cost measured on one RTX 5080: 0.06 ms with 12 pressure rounds, 0.03 ms without them; 5.8 MB.
+- Limits: walls of the scene do not stop the moving air, the air grid's cells are 37.5 cm, so shapes under about half a metre hardly register, and the carried distance is capped at 4 m. It is a look, not a checked fluid simulation.
+
+---
+
+## Checked Against a Reference
+
+`reference.js` follows light paths through the scene's real triangles and the same smoke field, with no grid and no cones. In a closed test with a known answer of 1 it averages 0.9997. Run it from the page's console:
+
+```js
+await bitKitDebug.score({ cams: ['hero', 'breach'], paths: 1536 })
+```
+
+RTX 5080, 320 x 200, one instant, plain diffuse colours. Brightness is the ratio of totals (1 is right); error is relative RMS.
+
+| Bounced light on surfaces, no smoke | Before: brightness / error | Now |
+|---|---:|---:|
+| Courtyard from above | 0.70 / 0.41 | 0.97 / 0.12 |
+| Inside the cloister | 0.52 / 0.56 | 0.97 / 0.14 |
+
+| With smoke, both modules | Surfaces: from above / cloister | Smoke: from above / cloister |
+|---|---:|---:|
+| Mist | 0.96 / 1.00 | 1.00 / 1.32 |
+| Clouds | 1.00 / 0.95 | 0.95 / none in view |
+| Torch | 0.89 / 0.88 | 0.89 / 1.03 |
+| Volcanic | 0.97 / 1.25 | 0.97 / 1.37 |
+
+(Brightness only.) Known faults: smoke seen from inside the cloister is up to 37% too bright, dark smoke just above flames up to twice too bright, thin red lines where walls meet the floor. The fire rows are noisy, so read them as rough.
+
+What the light grid needs from you: closed meshes. It drops surface samples that lie inside solid geometry and spends them on visible surfaces, and it can only tell inside from outside on closed shapes.
 
 ---
 
@@ -201,7 +261,7 @@ engine.onEndFrameObservable.add(() => {
 | `setStaticMesh(positions, indices, colorsOrFn)` | Area-weighted deterministic eval-surfel scatter + `128×64×96` 2-level 64-bit occupancy voxelizer + `12 B/surfel` cache. Accepts indexed or non-indexed meshes, per-vertex RGB, per-triangle RGB, or `(pos, nor, triIdx) => [r,g,b]`. |
 | `setBreachSpheres(spheres)` | Up to 8 spherical breaches (`{ center, radius }` or `[x,y,z,r]`). Carves the `96 KB` 64-bit occupancy bitfield on the GPU with zero BVH rebuild. |
 | `setDynamicBoxes(boxes)` | Up to 12 oriented boxes (`{ center, halfExtents, axes?, yaw?, pitch?, roll?, color, emissive? }`). Injected into occupancy + `1,152` dynamic `RGB9E5` micro-surfels. |
-| `step(commandEncoder, opts)` | Runs `csBitUpdateDyn` → `csBitRelight` (+ `csBitRelightDyn`) → `csBitGiTrace` → `csProbeBake`, updating `this.probeTex` (`rgba16float`, `[PX, PY, PZ * 6]`). Options: `sunDir`, `sunColor`, `skyColor`, `skyBottom`, `bounceGain`, `raysPerSurfel`, `frameIndex`, `emaAlpha`, `multiBounceFeedback`. |
+| `step(commandEncoder, opts)` | Runs `csBitUpdateDyn` → `csBitRelight` (+ `csBitRelightDyn`) → `csBitGiTrace` → `csProbeBake`, updating `this.probeTex` (`rgba16float`, `[PX, PY, PZ * 6]`). Options: `relightTurns` (default `4`: a quarter of the surface pieces re-lit a frame, all of them when a wall changes), `wallSpan` (default `1.6`: how fast old light goes when a wall opens; larger is steadier and slower), `sunDir`, `sunColor`, `skyColor`, `skyBottom`, `bounceGain`, `raysPerSurfel`, `frameIndex`, `emaAlpha`, `multiBounceFeedback`. |
 | `getBindGroupEntries(baseBinding)` | Returns 3 `GPUBindGroupEntry` items (`probeView`, `probeSampler`, `sampleUBuf`) matching `WGSL_SAMPLE_SNIPPET`. |
 | `BitSurfelGI.WGSL_SAMPLE_SNIPPET` | 15-line WGSL helper defining `sampleBitSurfelGI(worldPos: vec3f, worldNormal: vec3f) -> vec3f` at `@group(1) @binding(0..2)`. Use `wgslSampleSnippet(group, baseBinding)` to relocate. |
 | `getStats()` | Exact tracked VRAM (`bitOccupancyKB`, `bitMetaTotalKB`, `surfelCacheMB`, `probeGridMB`, `totalVramMB`, `activeSurfels`, `cacheSurfels`, `occupiedCells`). |
@@ -211,7 +271,7 @@ engine.onEndFrameObservable.add(() => {
 
 | Member | Signature / Purpose |
 |---|---|
-| `BitMipVolumetrics.create(device, options)` | Async factory. Options: `boundsMin`, `boundsMax`, `volDim` (fixed `[128,64,128]`), `hgG` (default `0.65`), `bounces` (`1..12`, default `8`). Computes exact Voronoi 14-cone HG weights for any `hgG`. |
+| `BitMipVolumetrics.create(device, options)` | Async factory. Options: `boundsMin`, `boundsMax`, `volDim` (fixed `[128,64,128]`), `hgG` (default `0.65`), `bounces` (default `3`, always odd; scattering carries on from the last frame, so many rounds a frame are not needed), `carryLight` (default on). Computes exact Voronoi 14-cone HG weights for any `hgG`. |
 | `setPreset(name)` | Switches live procedural preset: `'torch_smoke_plume'`, `'sunlit_clouds'`, `'volcanic_fire_ash'`, or `'courtyard_mist'`. Throws on unknown name. |
 | `stepAndComposite(commandEncoder, opts)` | Runs clear → volume generate + `16.25 KB` bitmask → 26-neighbor dilation → bitmask `sunTrans` (`sqrt(tSun)`) → 4-level 6-face directional pyramid × `bounces` 14-cone HG passes → depth-aware primary raymarch composited onto `outputColorTex` (`rgba16float` storage texture). Accepts `camera` with `position` + either `invViewProj` or `(forward, right, up, fovY, near, far)`. |
 | `getStats()` | Exact tracked VRAM (`bitmaskKB`, `dilatedMaskKB`, `volFieldMB`, `pyramidMB`, `totalVramMB`, `preset`, `bounces`, `hgG`). |
@@ -229,7 +289,7 @@ Measured in headless Chromium (Dawn WebGPU, hardware `timestamp-query`, 3 interl
 |---|---:|---:|---:|---:|
 | `direct_tris_only` (baseline raster + `2048²` shadow) | `0.066` | — | `0.131` | — |
 | `tris_plus_bit_gi` (`+ BitSurfelGI`) | `0.524` | **`+0.458`** (`0.426` GI) | `0.590` | **`+0.459`** (`0.393` GI) |
-| `tris_plus_bit_vol` (`+ BitMipVolumetrics`, 8 bounces) | `1.114` | **`+1.048`** (`1.049` Vol) | `1.376` | **`+1.245`** (`1.245` Vol) |
+| `tris_plus_bit_vol` (`+ BitMipVolumetrics`, 8 bounces, older setting) | `1.114` | **`+1.048`** (`1.049` Vol) | `1.376` | **`+1.245`** (`1.245` Vol) |
 | `tris_plus_both_modules` (both, lighting each other) | **`2.359`** | **`+2.293`** | **`2.621`** | **`+2.490`** |
 
 These rows are one later run in the app's browser pane with the modules connected (timer steps of about 0.066 ms).
@@ -261,7 +321,7 @@ These rows are one later run in the app's browser pane with the modules connecte
 | `giVsDirectRms` | `0.1923` | `BitSurfelGI` produces a strong, visible lighting lift over direct-only triangles. |
 | `volVsDirectRms` | `0.2503` | `BitMipVolumetrics` visibly composites fire & smoke over the triangle frame. |
 | `bothVsDirectRms` | `0.2799` | Combined stack visibly changes both shadowed architecture and air volume. |
-| `mbVsSingleScatterRms` | `0.0925` | 8× 14-cone Voronoi HG multi-bounce measurably differs from single scattering. |
+| `mbVsSingleScatterRms` | `0.0925` | 8× (older setting) 14-cone Voronoi HG multi-bounce measurably differs from single scattering. |
 | `breachGiLiftPct` | **`+39.7%`** | Blasting 4 wall breaches raises shadowed West Cloister GI luminance from `0.265` → `0.370` (after 160 frames) with zero BVH rebuild. |
 | `crateColorBounceDelta` | `0.0457` RMS | Toggling the 6 dynamic colored crates injects measurable live color bleed into the GI buffer. |
 

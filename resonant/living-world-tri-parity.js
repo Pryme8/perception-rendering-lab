@@ -24,18 +24,40 @@ import {
   LIMB_SUPPORT_WGSL,
   NUM_LIMBS,
   NUM_RIGS,
+  NUM_SPH,
   NUM_WP32,
   CAUSTIC_RES,
   NUM_PHOTONS,
   DENS_X, DENS_Y, DENS_Z,
+  FINE_CELLS,
+  FBRICK_COUNT,
 } from './living-world-shaders.js';
 
-// ============================================================ 0. Constants & 5th Off-Screen Camera Preset
+// ============================================================ 0. Constants & Camera Presets (5 Seen + 5 Unseen)
 export const OFFSCREEN_BREAK_PRESET = {
   pos: [-5.25, 1.78, -1.65],
   yaw: 0.60,
   pitch: -0.24,
 };
+
+// 5 distinct unseen views covering opposite angles, grazing water, pool floor caustics, and east off-screen wet reflections
+export const UNSEEN_PRESETS = {
+  unseen_north_overview: { pos: [ 0.35, 3.05,  3.45], yaw:  3.04, pitch: -0.32 },
+  unseen_water_graze:    { pos: [ 3.25, 1.48,  0.35], yaw: -1.65, pitch: -0.14 },
+  unseen_caustic_pool:   { pos: [ 1.55, 3.65, -2.65], yaw: -0.36, pitch: -0.78 },
+  unseen_east_wet_refl:  { pos: [ 5.15, 1.75,  1.25], yaw: -2.42, pitch: -0.24 },
+  unseen_northwest_low:  { pos: [-3.20, 1.68,  3.55], yaw:  2.55, pitch: -0.20 },
+};
+
+export const SEEN_VIEW_NAMES = ['overview', 'wading', 'crystal_wet', 'breach_vault', 'offscreen_break'];
+export const UNSEEN_VIEW_NAMES = Object.keys(UNSEEN_PRESETS);
+export const ALL_10_VIEW_NAMES = [...SEEN_VIEW_NAMES, ...UNSEEN_VIEW_NAMES];
+
+// Neutral 2x-per-axis particle-to-grid reference fluid dimensions (belongs to neither Home B-spline nor Tri MC!)
+const REF_DENS_X = DENS_X * 2; // 192
+const REF_DENS_Y = DENS_Y * 2; // 96
+const REF_DENS_Z = DENS_Z * 2; // 192
+const REF_DENS_VOX = REF_DENS_X * REF_DENS_Y * REF_DENS_Z; // 3,538,944 voxels
 
 const DDGI_PX = 16;
 const DDGI_PY = 8;
@@ -767,7 +789,7 @@ fn csTriCausticPhotons(@builtin(global_invocation_id) id: vec3u) {
     o = targetP + sunD * tSky;
     if (abs(o.x) > 2.78 || o.z < -1.38 || o.z > 2.38) { return; }
     let diskArea = PI * c.rot0Bound.w * c.rot0Bound.w;
-    flux = sunCol * channelColor(ch) * (diskArea * 1.45 / perCrys);
+    flux = sunCol * channelColor(ch) * (diskArea / perCrys);
     isCrysTarget = true;
   } else {
     return;
@@ -836,7 +858,7 @@ fn csTriCausticPhotons(@builtin(global_invocation_id) id: vec3u) {
           let thru = clamp((1.0 - fresIn) * (1.0 - fresOut) * exp(-0.08 * pathLen), 0.0, 1.0);
           curO = pOut + nOut * 0.004;
           curD = normalize(dOut);
-          curFlux *= thru * 1.55;
+          curFlux *= thru;
           refracted = true;
         } else {
           return;
@@ -849,47 +871,59 @@ fn csTriCausticPhotons(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  // 2) Rasterized Light-Space Marching Cubes Water Surface Refraction (9-tap macro-wave smooth, rejects side-walls & particle lumps!)
+  // 2) Rasterized Light-Space Marching Cubes Water Surface Refraction (true MC hit & untuned surface normal!)
   if (waterOn && curD.y < -0.05) {
-    let tW = (WATER_EQUIL_Y - curO.y) / curD.y;
-    if (tW > 0.0 && tW < 10.0) {
-      var pW = curO + curD * tW;
-      if (pW.x > -3.55 && pW.x < 3.55 && pW.z > -2.35 && pW.z < 2.35) {
-        let luvW = worldToLightUv(pW, halfExt);
-        var wn = vec3f(0.0, 1.0, 0.0);
-        if (all(luvW > vec2f(0.012)) && all(luvW < vec2f(0.988))) {
-          let dt = 4.0 / 512.0;
-          var nAcc = vec3f(0.0);
-          var wCnt = 0.0;
-          let ws0 = sampleLightMapBilin(waterLightTex, luvW);
-          if (ws0.w > 0.0005 && ws0.y > 0.45) { nAcc += ws0.xyz * 2.0; wCnt += 2.0; }
-          var offs = array<vec2f, 8>(
-            vec2f( dt, 0.0), vec2f(-dt, 0.0), vec2f(0.0,  dt), vec2f(0.0, -dt),
-            vec2f( dt,  dt), vec2f(-dt,  dt), vec2f( dt, -dt), vec2f(-dt, -dt)
-          );
-          for (var k = 0; k < 8; k++) {
-            let ws = sampleLightMapBilin(waterLightTex, luvW + offs[k]);
-            if (ws.w > 0.0005 && ws.y > 0.45) { nAcc += ws.xyz; wCnt += 1.0; }
-          }
-          if (wCnt > 0.5) {
-            let nAvg = safeNorm(nAcc / wCnt, vec3f(0.0, 1.0, 0.0));
-            let nSlope = safeNorm(vec3f(nAvg.x * 1.85, max(nAvg.y, 0.55), nAvg.z * 1.35), vec3f(0.0, 1.0, 0.0));
-            wn = safeNorm(mix(nSlope, vec3f(0.0, 1.0, 0.0), 0.28), vec3f(0.0, 1.0, 0.0));
-            if (!isCrysTarget && ws0.w > 0.0005 && ws0.y > 0.45) {
-              let pSurf = lightUvToWorld(luvW, ws0.w, halfExt);
-              pW = mix(pW, pSurf, 0.65);
-            }
+    var luvW = vec2f(-1.0);
+    var pW = vec3f(0.0);
+    var haveSurf = false;
+    if (!isCrysTarget) {
+      // Direct sun photon parallel to -sunD -> exact orthographic light-space lookup on rasterized MC water surface!
+      luvW = worldToLightUv(curO, halfExt);
+      if (all(luvW > vec2f(0.012)) && all(luvW < vec2f(0.988))) {
+        let ws0 = sampleLightMapBilin(waterLightTex, luvW);
+        if (ws0.w > 0.0005 && ws0.w < 0.999 && ws0.y > 0.25) {
+          pW = lightUvToWorld(luvW, ws0.w, halfExt);
+          haveSurf = (pW.y > 0.24 && pW.x > -3.56 && pW.x < 3.56 && pW.z > -2.36 && pW.z < 2.36);
+        }
+      }
+    } else {
+      // Crystal-refracted photon (bent away from -sunD) -> approximate entry plane to query light-space water map
+      let tW = (WATER_EQUIL_Y - curO.y) / curD.y;
+      if (tW > 0.0 && tW < 10.0) {
+        pW = curO + curD * tW;
+        if (pW.x > -3.56 && pW.x < 3.56 && pW.z > -2.36 && pW.z < 2.36) {
+          luvW = worldToLightUv(pW, halfExt);
+          if (all(luvW > vec2f(0.012)) && all(luvW < vec2f(0.988))) {
+            let ws0 = sampleLightMapBilin(waterLightTex, luvW);
+            haveSurf = (ws0.w > 0.0005 && ws0.w < 0.999 && ws0.y > 0.25);
           }
         }
-        let iorW = waterIorForCh(ch);
-        let dRef = refract(curD, wn, 1.0 / iorW);
-        if (dot(dRef, dRef) > 0.01) {
-          let fres = fresnelDielectric(dot(-curD, wn), 1.0, iorW);
-          curO = pW + dRef * 0.02;
-          curD = normalize(dRef);
-          curFlux *= (1.0 - fres) * vec3f(0.82, 0.98, 0.96);
-          refracted = true;
-        }
+      }
+    }
+    if (haveSurf) {
+      let dt = 2.0 / 512.0;
+      var nAcc = vec3f(0.0);
+      var wCnt = 0.0;
+      let ws0 = sampleLightMapBilin(waterLightTex, luvW);
+      if (ws0.w > 0.0005 && ws0.y > 0.25) { nAcc += ws0.xyz * 2.0; wCnt += 2.0; }
+      var offs = array<vec2f, 4>(
+        vec2f( dt, 0.0), vec2f(-dt, 0.0), vec2f(0.0,  dt), vec2f(0.0, -dt)
+      );
+      for (var k = 0; k < 4; k++) {
+        let ws = sampleLightMapBilin(waterLightTex, luvW + offs[k]);
+        if (ws.w > 0.0005 && ws.y > 0.25) { nAcc += ws.xyz; wCnt += 1.0; }
+      }
+      var wn = select(vec3f(0.0, 1.0, 0.0), safeNorm(nAcc / wCnt, vec3f(0.0, 1.0, 0.0)), (wCnt > 0.5));
+      let ndr = dot(curD, wn);
+      if (ndr > -0.02) { wn = safeNorm(wn - curD * (ndr + 0.04), vec3f(0.0, 1.0, 0.0)); }
+      let iorW = waterIorForCh(ch);
+      let dRef = refract(curD, wn, 1.0 / iorW);
+      if (dot(dRef, dRef) > 0.01) {
+        let fres = fresnelDielectric(dot(-curD, wn), 1.0, iorW);
+        curO = pW + dRef * 0.02;
+        curD = normalize(dRef);
+        curFlux *= (1.0 - fres) * vec3f(0.82, 0.98, 0.96);
+        refracted = true;
       }
     }
   }
@@ -2273,10 +2307,10 @@ fn hEvalBsp3D(p: vec3f, bMinG: vec3f, invSpanG: vec3f) -> f32 {
 }
 
 fn hEvalBspNormal(p: vec3f, bMinG: vec3f, invSpanG: vec3f, cellSz: vec3f) -> vec3f {
-  let e = cellSz * 0.28;
-  let gx = hEvalBsp3D(p + vec3f(e.x, 0.0, 0.0), bMinG, invSpanG) - hEvalBsp3D(p - vec3f(e.x, 0.0, 0.0), bMinG, invSpanG);
-  let gy = hEvalBsp3D(p + vec3f(0.0, e.y, 0.0), bMinG, invSpanG) - hEvalBsp3D(p - vec3f(0.0, e.y, 0.0), bMinG, invSpanG);
-  let gz = hEvalBsp3D(p + vec3f(0.0, 0.0, e.z), bMinG, invSpanG) - hEvalBsp3D(p - vec3f(0.0, 0.0, e.z), bMinG, invSpanG);
+  let e = max(cellSz * 0.28, vec3f(1e-4));
+  let gx = (hEvalBsp3D(p + vec3f(e.x, 0.0, 0.0), bMinG, invSpanG) - hEvalBsp3D(p - vec3f(e.x, 0.0, 0.0), bMinG, invSpanG)) / e.x;
+  let gy = (hEvalBsp3D(p + vec3f(0.0, e.y, 0.0), bMinG, invSpanG) - hEvalBsp3D(p - vec3f(0.0, e.y, 0.0), bMinG, invSpanG)) / e.y;
+  let gz = (hEvalBsp3D(p + vec3f(0.0, 0.0, e.z), bMinG, invSpanG) - hEvalBsp3D(p - vec3f(0.0, 0.0, e.z), bMinG, invSpanG)) / e.z;
   return safeNorm(vec3f(-gx, -gy, -gz), vec3f(0.0, 1.0, 0.0));
 }
 
@@ -2419,39 +2453,38 @@ fn hEvalBspNormal(p: vec3f, bMinG: vec3f, invSpanG: vec3f, cellSz: vec3f) -> vec
   let reflD = reflect(rd, wn);
   var reflCol = skyRadiance(reflD, sunD) * 0.65;
   if (tp.flags1.x >= 2u) {
-    // VCT pyramid is active -> use Home VCT cone water reflections!
+    // VCT pyramid is active -> use Home VCT cone water reflections (or off-screen fallback for roughness-split!)
     reflCol = traceVctConeH(hp + wn * 0.05, reflD, 0.07, sunD);
-  } else {
-    // Triangle reflection stack active -> SSR + DDGI/volGrid/sky fallback (pure water swap isolation!)
-    if (tp.flags0.w != 0u) {
-      let vgPosW = vec3f(hp.x + reflD.x * 0.6, max(hp.y + reflD.y * 0.6, 1.35), hp.z + reflD.z * 0.6);
-      let pEnv = select(
-        evalDdgiIrr(&ddgiIrr, &ddgiDist, hp, reflD, rd) * 0.85,
-        min(sampleVolGrid(&volGrid, vgPosW).rgb * (su.params0.y * 0.40), vec3f(2.0)),
-        (tp.flags0.x != 0u)
-      );
-      reflCol = mix(pEnv, skyRadiance(reflD, sunD) * 0.72, smoothstep(0.2, 0.8, reflD.y) * 0.55);
-    }
-    if (tp.flags1.x != 0u && dot(reflD, su.camFwd.xyz) > -0.5) {
-      var tS = 0.12;
-      for (var s = 0; s < 24; s++) {
-        let p = hp + wn * 0.04 + reflD * tS;
-        let vz = dot(p - ro, su.camFwd.xyz);
-        if (vz <= su.camPos.w * 1.1) { break; }
-        let cl = su.vp * vec4f(p, 1.0);
-        if (cl.w <= 1e-4) { break; }
-        let uv = vec2f(cl.x / cl.w * 0.5 + 0.5, 0.5 - cl.y / cl.w * 0.5);
-        if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) { break; }
-        let sx = clamp(i32(uv.x * su.viewDim.x), 0, w - 1);
-        let sy = clamp(i32(uv.y * su.viewDim.y), 0, h - 1);
-        let bz = linearizeDepth(textureLoad(opaqueDepth, vec2i(sx, sy), 0), su);
-        if (vz > bz + 0.02 && vz < bz + 0.38) {
-          let edgeF = smoothstep(0.0, 0.08, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
-          reflCol = mix(reflCol, textureLoad(hdrIn, vec2i(sx, sy), 0).rgb, edgeF);
-          break;
-        }
-        tS += 0.14 + f32(s) * 0.018;
+  } else if (tp.flags0.w != 0u) {
+    // Triangle reflection stack active -> DDGI/volGrid/sky fallback (pure water swap isolation!)
+    let vgPosW = vec3f(hp.x + reflD.x * 0.6, max(hp.y + reflD.y * 0.6, 1.35), hp.z + reflD.z * 0.6);
+    let pEnv = select(
+      evalDdgiIrr(&ddgiIrr, &ddgiDist, hp, reflD, rd) * 0.85,
+      min(sampleVolGrid(&volGrid, vgPosW).rgb * (su.params0.y * 0.40), vec3f(2.0)),
+      (tp.flags0.x != 0u)
+    );
+    reflCol = mix(pEnv, skyRadiance(reflD, sunD) * 0.72, smoothstep(0.2, 0.8, reflD.y) * 0.55);
+  }
+  // Sharp SSR on mirror-smooth water when Tri SSR (1u) OR Roughness-Split (3u) is active (VCT/DDGI remains off-screen fallback!)
+  if ((tp.flags1.x == 1u || tp.flags1.x == 3u) && dot(reflD, su.camFwd.xyz) > -0.5) {
+    var tS = 0.12;
+    for (var s = 0; s < 24; s++) {
+      let p = hp + wn * 0.04 + reflD * tS;
+      let vz = dot(p - ro, su.camFwd.xyz);
+      if (vz <= su.camPos.w * 1.1) { break; }
+      let cl = su.vp * vec4f(p, 1.0);
+      if (cl.w <= 1e-4) { break; }
+      let uv = vec2f(cl.x / cl.w * 0.5 + 0.5, 0.5 - cl.y / cl.w * 0.5);
+      if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) { break; }
+      let sx = clamp(i32(uv.x * su.viewDim.x), 0, w - 1);
+      let sy = clamp(i32(uv.y * su.viewDim.y), 0, h - 1);
+      let bz = linearizeDepth(textureLoad(opaqueDepth, vec2i(sx, sy), 0), su);
+      if (vz > bz + 0.02 && vz < bz + 0.38) {
+        let edgeF = smoothstep(0.0, 0.08, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+        reflCol = mix(reflCol, textureLoad(hdrIn, vec2i(sx, sy), 0).rgb, edgeF);
+        break;
       }
+      tS += 0.14 + f32(s) * 0.018;
     }
   }
 
@@ -2525,8 +2558,156 @@ fn csBakeVolGridFromDdgi(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
-// ============================================================ 5. Per-Pixel >=64-spp Split-Half Path-Traced Reference
-// 5.1 2.1M-Photon Analytical Caustic Reference (16 passes x 131,072 photons with jittered seeds -> low-variance reference caustics!)
+// ============================================================ 5. Neutral 2x-Per-Axis (192x96x192) Particle-to-Grid Reference Fluid + >=64-spp Split-Half Path-Traced Reference
+// 5.0 Neutral 192x96x192 Direct SPH Poly6 Particle-to-Grid Field (belongs to neither Home 96x48x96 B-spline nor Tri 96x48x96 Marching Cubes!)
+// Allocated & dispatched ONLY lazily inside ensurePtPipelines() -> ZERO impact on default load or ?bench=1!
+const SHADER_REF_FLUID_2X = LIVING_COMMON_WGSL + /* wgsl */`
+const REF_DENS_X: i32 = 192;
+const REF_DENS_Y: i32 = 96;
+const REF_DENS_Z: i32 = 192;
+
+fn refDensIdx(x: i32, y: i32, z: i32) -> u32 {
+  return u32((z * REF_DENS_Y + y) * REF_DENS_X + x);
+}
+fn refFbrickIdx(bx: i32, by: i32, bz: i32) -> u32 {
+  return u32((bz * FBRICK_Y + by) * FBRICK_X + bx);
+}
+
+@group(0) @binding(0) var<uniform> su: SceneU;
+@group(0) @binding(1) var<storage, read> sphPos: array<vec4f>;
+@group(0) @binding(2) var<storage, read> fluidGrid: FluidGrid;
+@group(0) @binding(3) var<storage, read_write> refDensU32: array<atomic<u32>>;
+
+// Direct Poly6 kernel evaluation (exact same physical R = 0.185 m and q^3 kernel as SPH!) on 2x finer 192x96x192 lattice
+@compute @workgroup_size(64)
+fn csRefFluidSplat(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= su.counts0.y) { return; }
+  let p = sphPos[i].xyz;
+  let bMin = fluidGrid.bMin.xyz;
+  let span = fluidGrid.bMax.xyz - bMin;
+  let cell = span / vec3f(f32(REF_DENS_X), f32(REF_DENS_Y), f32(REF_DENS_Z));
+  let invD = vec3f(1.0) / max(cell, vec3f(1e-5));
+  let rel = p - bMin;
+  let R = 0.185;
+  let R2 = R * R;
+  let invR2 = 1.0 / R2;
+
+  let vz0 = max(0, i32(floor((rel.z - R) * invD.z)));
+  let vz1 = min(REF_DENS_Z - 1, i32(floor((rel.z + R) * invD.z)));
+  for (var vz = vz0; vz <= vz1; vz++) {
+    let dz = (bMin.z + (f32(vz) + 0.5) * cell.z) - p.z;
+    let remZ = R2 - dz * dz;
+    if (remZ <= 0.0) { continue; }
+    let rY = sqrt(remZ);
+    let vy0 = max(0, i32(floor((rel.y - rY) * invD.y)));
+    let vy1 = min(REF_DENS_Y - 1, i32(floor((rel.y + rY) * invD.y)));
+    for (var vy = vy0; vy <= vy1; vy++) {
+      let dy = (bMin.y + (f32(vy) + 0.5) * cell.y) - p.y;
+      let remYZ = remZ - dy * dy;
+      if (remYZ <= 0.0) { continue; }
+      let rX = sqrt(remYZ);
+      let vx0 = max(0, i32(floor((rel.x - rX) * invD.x)));
+      let vx1 = min(REF_DENS_X - 1, i32(floor((rel.x + rX) * invD.x)));
+      for (var vx = vx0; vx <= vx1; vx++) {
+        let dx = (bMin.x + (f32(vx) + 0.5) * cell.x) - p.x;
+        let q = (remYZ - dx * dx) * invR2;
+        if (q > 0.0) {
+          let wu = u32(q * q * q * 4096.0 + 0.5);
+          if (wu > 0u) { atomicAdd(&refDensU32[refDensIdx(vx, vy, vz)], wu); }
+        }
+      }
+    }
+  }
+}
+
+@group(0) @binding(4) var refDensTex3D: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(5) var<storage, read_write> refBrickMask: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> refFluidStats: array<atomic<u32>>;
+
+// Resolve 192x96x192 atomic density -> rgba16float 3D texture, build independent 12x6x12 brick mask, clear atomics
+@compute @workgroup_size(64)
+fn csRefFluidResolve(@builtin(global_invocation_id) id: vec3u) {
+  let cid = id.x;
+  if (cid >= FINE_CELLS) { return; }
+  let fz = i32(cid / u32(FINE_X * FINE_Y));
+  let rem = cid - u32(fz * FINE_X * FINE_Y);
+  let fy = i32(rem / u32(FINE_X));
+  let fx = i32(rem - u32(fy * FINE_X));
+
+  let x0 = fx * 4; let y0 = fy * 4; let z0 = fz * 4;
+  var mx = 0.0;
+  var occ = 0u;
+  for (var dz = 0; dz < 4; dz++) {
+    for (var dy = 0; dy < 4; dy++) {
+      for (var dx = 0; dx < 4; dx++) {
+        let vx = x0 + dx; let vy = y0 + dy; let vz = z0 + dz;
+        let vid = refDensIdx(vx, vy, vz);
+        let du = atomicExchange(&refDensU32[vid], 0u);
+        let d = f32(du) * (1.0 / 4096.0);
+        textureStore(refDensTex3D, vec3i(vx, vy, vz), vec4f(d, 0.0, 0.0, 0.0));
+        mx = max(mx, d);
+        if (d >= 1.65) { occ += 1u; }
+      }
+    }
+  }
+  if (mx >= 0.04) {
+    let brId = refFbrickIdx(fx >> 2, fy >> 2, fz >> 2);
+    let bit = u32(fx & 3) | (u32(fy & 3) << 2u) | (u32(fz & 1) << 4u);
+    let word = u32(fz & 3) >> 1u;
+    atomicOr(&refBrickMask[brId * 2u + word], 1u << bit);
+  }
+  if (occ > 0u) {
+    atomicAdd(&refFluidStats[0], occ);
+  }
+}
+
+@group(1) @binding(0) var refDensReadTex: texture_3d<f32>;
+@group(1) @binding(1) var<storage, read> coarseDensRaw: array<f32>;
+
+// Neutrality check: compare fluid volume fraction & mean column surface height between 192x96x192 neutral and 96x48x96 coarse grid
+@compute @workgroup_size(8, 8)
+fn csRefFluidStats(@builtin(global_invocation_id) id: vec3u) {
+  let x = i32(id.x);
+  let z = i32(id.y);
+  let bMinY = fluidGrid.bMin.y;
+  let spanY = fluidGrid.bMax.y - bMinY;
+  if (x < REF_DENS_X && z < REF_DENS_Z) {
+    var topY = -1.0;
+    for (var y = REF_DENS_Y - 1; y >= 0; y--) {
+      let d = textureLoad(refDensReadTex, vec3i(x, y, z), 0).r;
+      if (d >= 1.65) {
+        topY = bMinY + (f32(y) + 0.5) * (spanY / f32(REF_DENS_Y));
+        break;
+      }
+    }
+    if (topY > 0.0) {
+      atomicAdd(&refFluidStats[1], 1u);
+      atomicAdd(&refFluidStats[2], u32(clamp(topY * 1000.0 + 0.5, 0.0, 10000.0)));
+    }
+  }
+  if (x < DENS_X && z < DENS_Z) {
+    var cOcc = 0u;
+    var cTopY = -1.0;
+    for (var y = DENS_Y - 1; y >= 0; y--) {
+      let d = coarseDensRaw[u32((z * DENS_Y + y) * DENS_X + x)];
+      if (d >= 1.65) {
+        cOcc += 1u;
+        if (cTopY < 0.0) {
+          cTopY = bMinY + (f32(y) + 0.5) * (spanY / f32(DENS_Y));
+        }
+      }
+    }
+    if (cOcc > 0u) { atomicAdd(&refFluidStats[3], cOcc); }
+    if (cTopY > 0.0) {
+      atomicAdd(&refFluidStats[4], 1u);
+      atomicAdd(&refFluidStats[5], u32(clamp(cTopY * 1000.0 + 0.5, 0.0, 10000.0)));
+    }
+  }
+}
+`;
+
+// 5.1 2.1M-Photon Neutral Caustic Reference (16 passes x 131,072 photons traced through real 192x96x192 3D iso-surface, unit gain 1.0, NO 1.45/1.55, NO flat plane, NO 25% up-mix!)
 const SHADER_PT_REF_CAUSTICS = LIVING_COMMON_WGSL + /* wgsl */`
 struct RefCaustU { passIdx: u32, nPasses: u32, waterOn: u32, crysOn: u32 };
 @group(0) @binding(0) var<uniform> su: SceneU;
@@ -2534,23 +2715,80 @@ struct RefCaustU { passIdx: u32, nPasses: u32, waterOn: u32, crysOn: u32 };
 @group(0) @binding(2) var<storage, read> bitMeta: array<u32>;
 @group(0) @binding(3) var<storage, read> bitStaticFine: array<u32>;
 @group(0) @binding(4) var<storage, read> fluidGrid: FluidGrid;
-@group(0) @binding(5) var fluidDensTex: texture_3d<f32>;
+@group(0) @binding(5) var refDensTex: texture_3d<f32>;
 @group(0) @binding(6) var linSmp: sampler;
 @group(0) @binding(7) var<storage, read_write> refCaustMap: array<atomic<u32>>;
 
-fn sampleWaterGradRef(p: vec3f) -> vec3f {
+fn sampleNeutralWaterNormal(p: vec3f) -> vec3f {
   let uvw = (p - fluidGrid.bMin.xyz) * fluidGrid.invSpan.xyz;
-  if (any(uvw <= vec3f(0.01)) || any(uvw >= vec3f(0.99))) { return vec3f(0.0, 1.0, 0.0); }
-  let eps = vec3f(1.0 / f32(DENS_X), 1.0 / f32(DENS_Y), 1.0 / f32(DENS_Z)) * 1.25;
-  let gx = textureSampleLevel(fluidDensTex, linSmp, uvw + vec3f(eps.x, 0.0, 0.0), 0.0).g -
-           textureSampleLevel(fluidDensTex, linSmp, uvw - vec3f(eps.x, 0.0, 0.0), 0.0).g;
-  let gy = textureSampleLevel(fluidDensTex, linSmp, uvw + vec3f(0.0, eps.y, 0.0), 0.0).g -
-           textureSampleLevel(fluidDensTex, linSmp, uvw - vec3f(0.0, eps.y, 0.0), 0.0).g;
-  let gz = textureSampleLevel(fluidDensTex, linSmp, uvw + vec3f(0.0, 0.0, eps.z), 0.0).g -
-           textureSampleLevel(fluidDensTex, linSmp, uvw - vec3f(0.0, 0.0, eps.z), 0.0).g;
+  if (any(uvw <= vec3f(0.006)) || any(uvw >= vec3f(0.994))) { return vec3f(0.0, 1.0, 0.0); }
+  // True isotropic world-space central difference on 2x finer 192x96x192 field (NO anisotropic stretch, NO 25% up-mix!)
+  let eW = 0.028;
+  let ex = eW * fluidGrid.invSpan.x;
+  let ey = eW * fluidGrid.invSpan.y;
+  let ez = eW * fluidGrid.invSpan.z;
+  let gx = textureSampleLevel(refDensTex, linSmp, uvw + vec3f(ex, 0.0, 0.0), 0.0).r -
+           textureSampleLevel(refDensTex, linSmp, uvw - vec3f(ex, 0.0, 0.0), 0.0).r;
+  let gy = textureSampleLevel(refDensTex, linSmp, uvw + vec3f(0.0, ey, 0.0), 0.0).r -
+           textureSampleLevel(refDensTex, linSmp, uvw - vec3f(0.0, ey, 0.0), 0.0).r;
+  let gz = textureSampleLevel(refDensTex, linSmp, uvw + vec3f(0.0, 0.0, ez), 0.0).r -
+           textureSampleLevel(refDensTex, linSmp, uvw - vec3f(0.0, 0.0, ez), 0.0).r;
   let g = vec3f(-gx, -gy, -gz);
-  if (length(g) < 0.02) { return vec3f(0.0, 1.0, 0.0); }
-  return normalize(mix(normalize(g), vec3f(0.0, 1.0, 0.0), 0.25));
+  let gl = length(g);
+  if (gl < 1e-4) { return vec3f(0.0, 1.0, 0.0); }
+  return g / gl;
+}
+
+// Trace real 3D iso-surface (iso = 1.65) of the neutral 192x96x192 density field along photon ray (NO flat plane at WATER_EQUIL_Y!)
+fn traceNeutralWaterCausticHit(ro: vec3f, rd: vec3f) -> vec4f {
+  let bMinG = fluidGrid.bMin.xyz;
+  let bMaxG = fluidGrid.bMax.xyz;
+  let invSpanG = fluidGrid.invSpan.xyz;
+  let invD = vec3f(
+    select(1.0 / rd.x, 1e9, (abs(rd.x) < 1e-6)),
+    select(1.0 / rd.y, 1e9, (abs(rd.y) < 1e-6)),
+    select(1.0 / rd.z, 1e9, (abs(rd.z) < 1e-6))
+  );
+  let t0v = (bMinG - ro) * invD;
+  let t1v = (bMaxG - ro) * invD;
+  let tEntry = max(max(min(t0v.x, t1v.x), min(t0v.y, t1v.y)), max(min(t0v.z, t1v.z), 0.01));
+  let tEnd = min(min(max(t0v.x, t1v.x), max(t0v.y, t1v.y)), min(max(t0v.z, t1v.z), 10.0));
+  if (tEntry >= tEnd) { return vec4f(-1.0, 0.0, 1.0, 0.0); }
+
+  let iso = 1.65;
+  var t = tEntry;
+  var prevT = tEntry;
+  var prevD = textureSampleLevel(refDensTex, linSmp, (ro + rd * t - bMinG) * invSpanG, 0.0).r;
+  var hit = false;
+  var tLo = tEntry;
+  var tHi = tEntry;
+  for (var st = 0; st < 96; st++) {
+    let dt = select(0.024, 0.044, (prevD < 0.15));
+    t += dt;
+    if (t > tEnd) { break; }
+    let p = ro + rd * t;
+    let d = textureSampleLevel(refDensTex, linSmp, (p - bMinG) * invSpanG, 0.0).r;
+    if (d >= iso && prevD < iso) {
+      tLo = prevT; tHi = t; hit = true; break;
+    }
+    prevT = t; prevD = d;
+  }
+  if (!hit) { return vec4f(-1.0, 0.0, 1.0, 0.0); }
+  var a = tLo; var b = tHi;
+  for (var k = 0; k < 5; k++) {
+    let mid = 0.5 * (a + b);
+    let dm = textureSampleLevel(refDensTex, linSmp, (ro + rd * mid - bMinG) * invSpanG, 0.0).r;
+    if (dm < iso) { a = mid; } else { b = mid; }
+  }
+  let tHit = 0.5 * (a + b);
+  let pSurf = ro + rd * tHit;
+  if (pSurf.y <= 0.24 || pSurf.x <= -3.56 || pSurf.x >= 3.56 || pSurf.z <= -2.36 || pSurf.z >= 2.36) {
+    return vec4f(-1.0, 0.0, 1.0, 0.0);
+  }
+  var wn = sampleNeutralWaterNormal(pSurf);
+  let ndr = dot(rd, wn);
+  if (ndr > -0.02) { wn = safeNorm(wn - rd * (ndr + 0.04), vec3f(0.0, 1.0, 0.0)); }
+  return vec4f(tHit, wn);
 }
 
 fn splatRefCaust(xz: vec2f, irrad: vec3f) {
@@ -2616,7 +2854,7 @@ fn csPtRefCaustics(@builtin(global_invocation_id) id: vec3u) {
     let tSky = (5.86 - targetP.y) / max(0.15, sunD.y);
     o = targetP + sunD * tSky;
     if (abs(o.x) > 2.78 || o.z < -1.38 || o.z > 2.38) { return; }
-    flux = sunCol * channelColor(ch) * (PI * c.rot0Bound.w * c.rot0Bound.w * 1.45 / perCrys) * invPasses;
+    flux = sunCol * channelColor(ch) * (PI * c.rot0Bound.w * c.rot0Bound.w / perCrys) * invPasses;
     isCrysTarget = true;
   } else {
     return;
@@ -2631,23 +2869,21 @@ fn csPtRefCaustics(@builtin(global_invocation_id) id: vec3u) {
     let cr = traceCrystalDoubleRefract(su, curO, curD, 12.0, crystalIorForCh(ch));
     if (cr.hit) {
       if (!isCrysTarget) { return; }
-      curO = cr.pOut; curD = cr.dOut; curFlux *= cr.thru * 1.55; refracted = true;
+      curO = cr.pOut; curD = cr.dOut; curFlux *= cr.thru; refracted = true;
     } else if (isCrysTarget) { return; }
   }
   if (rcu.waterOn != 0u && curD.y < -0.05) {
-    let tW = (WATER_EQUIL_Y - curO.y) / curD.y;
-    if (tW > 0.0 && tW < 10.0) {
-      let pW = curO + curD * tW;
-      if (pW.x > -3.55 && pW.x < 3.55 && pW.z > -2.35 && pW.z < 2.35) {
-        let wn = sampleWaterGradRef(pW);
-        let iorW = waterIorForCh(ch);
-        let dRef = refract(curD, wn, 1.0 / iorW);
-        if (dot(dRef, dRef) > 0.01) {
-          let fres = fresnelDielectric(dot(-curD, wn), 1.0, iorW);
-          curO = pW + dRef * 0.02; curD = normalize(dRef);
-          curFlux *= (1.0 - fres) * vec3f(0.82, 0.98, 0.96);
-          refracted = true;
-        }
+    let wh = traceNeutralWaterCausticHit(curO, curD);
+    if (wh.x > 0.0) {
+      let pW = curO + curD * wh.x;
+      let wn = wh.yzw;
+      let iorW = waterIorForCh(ch);
+      let dRef = refract(curD, wn, 1.0 / iorW);
+      if (dot(dRef, dRef) > 0.01) {
+        let fres = fresnelDielectric(dot(-curD, wn), 1.0, iorW);
+        curO = pW + dRef * 0.02; curD = normalize(dRef);
+        curFlux *= (1.0 - fres) * vec3f(0.82, 0.98, 0.96);
+        refracted = true;
       }
     }
   }
@@ -2662,7 +2898,7 @@ fn csPtRefCaustics(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
-// 5.2 Per-Pixel >=64-spp Path-Traced Reference Shader (8 storage buffers <= 8, 0 storage textures!)
+// 5.2 Per-Pixel >=64-spp Path-Traced Reference Shader (Neutral 192x96x192 Trilinear Fluid Field, 8 storage buffers <= 8!)
 const SHADER_PT_REFERENCE = LIVING_COMMON_WGSL + LIMB_SUPPORT_WGSL + /* wgsl */`
 struct PtParams {
   dims: vec4u,  // x: w, y: h, z: sppStart, w: sppCount
@@ -2680,11 +2916,11 @@ struct SancBox {
 @group(0) @binding(2) var<storage, read> boxes: array<SancBox>;
 @group(0) @binding(3) var<storage, read> boneLimbs: array<BoneLimb>;
 @group(0) @binding(4) var<storage, read> fluidGrid: FluidGrid;
-@group(0) @binding(5) var<storage, read> fluidBrickMask: array<vec2u>;
+@group(0) @binding(5) var<storage, read> refBrickMask: array<vec2u>;
 @group(0) @binding(6) var<storage, read> bitMeta: array<u32>;
 @group(0) @binding(7) var<storage, read> bitStaticFine: array<u32>;
 
-@group(1) @binding(0) var fluidDensTex: texture_3d<f32>;
+@group(1) @binding(0) var refDensTex: texture_3d<f32>;
 @group(1) @binding(1) var refCausticTex: texture_2d<f32>;
 @group(1) @binding(2) var linSmp: sampler;
 @group(1) @binding(3) var<storage, read_write> ptAccum: array<vec4f>;
@@ -2703,40 +2939,17 @@ struct PtHit {
   isRig: bool,
 };
 
-fn ptEvalBsp3D(p: vec3f, bMinG: vec3f, invSpanG: vec3f) -> f32 {
-  let dims = vec3f(f32(DENS_X), f32(DENS_Y), f32(DENS_Z));
-  let tc = (p - bMinG) * invSpanG * dims - vec3f(0.5);
-  let i0 = floor(tc);
-  let f = tc - i0;
-  let f2 = f * f; let f3 = f2 * f;
-  let omf = vec3f(1.0) - f;
-  let w0 = (1.0 / 6.0) * omf * omf * omf;
-  let w1 = (2.0 / 3.0) - 0.5 * f2 * (2.0 - f);
-  let w2 = (2.0 / 3.0) - 0.5 * omf * omf * (1.0 + f);
-  let w3 = (1.0 / 6.0) * f3;
-  let g0 = w0 + w1; let g1 = w2 + w3;
-  let h0 = (w1 / max(g0, vec3f(1e-6))) - 0.5;
-  let h1 = (w3 / max(g1, vec3f(1e-6))) + 1.5;
-  let invD = vec3f(1.0) / dims;
-  let u0 = (i0 + h0) * invD; let u1 = (i0 + h1) * invD;
-  let c000 = textureSampleLevel(fluidDensTex, linSmp, vec3f(u0.x, u0.y, u0.z), 0.0).r;
-  let c100 = textureSampleLevel(fluidDensTex, linSmp, vec3f(u1.x, u0.y, u0.z), 0.0).r;
-  let c010 = textureSampleLevel(fluidDensTex, linSmp, vec3f(u0.x, u1.y, u0.z), 0.0).r;
-  let c110 = textureSampleLevel(fluidDensTex, linSmp, vec3f(u1.x, u1.y, u0.z), 0.0).r;
-  let c001 = textureSampleLevel(fluidDensTex, linSmp, vec3f(u0.x, u0.y, u1.z), 0.0).r;
-  let c101 = textureSampleLevel(fluidDensTex, linSmp, vec3f(u1.x, u0.y, u1.z), 0.0).r;
-  let c011 = textureSampleLevel(fluidDensTex, linSmp, vec3f(u0.x, u1.y, u1.z), 0.0).r;
-  let c111 = textureSampleLevel(fluidDensTex, linSmp, vec3f(u1.x, u1.y, u1.z), 0.0).r;
-  let z0 = mix(mix(c000, c100, g1.x), mix(c010, c110, g1.x), g1.y);
-  let z1 = mix(mix(c001, c101, g1.x), mix(c011, c111, g1.x), g1.y);
-  return mix(z0, z1, g1.z);
+// Pure trilinear evaluation on the neutral 2x-per-axis 192x96x192 SPH density field (NO B-spline, NO Marching Cubes!)
+fn ptEvalRefDens(p: vec3f, bMinG: vec3f, invSpanG: vec3f) -> f32 {
+  return textureSampleLevel(refDensTex, linSmp, (p - bMinG) * invSpanG, 0.0).r;
 }
 
-fn ptEvalBspNormal(p: vec3f, bMinG: vec3f, invSpanG: vec3f, cellSz: vec3f) -> vec3f {
-  let e = cellSz * 0.28;
-  let gx = ptEvalBsp3D(p + vec3f(e.x, 0.0, 0.0), bMinG, invSpanG) - ptEvalBsp3D(p - vec3f(e.x, 0.0, 0.0), bMinG, invSpanG);
-  let gy = ptEvalBsp3D(p + vec3f(0.0, e.y, 0.0), bMinG, invSpanG) - ptEvalBsp3D(p - vec3f(0.0, e.y, 0.0), bMinG, invSpanG);
-  let gz = ptEvalBsp3D(p + vec3f(0.0, 0.0, e.z), bMinG, invSpanG) - ptEvalBsp3D(p - vec3f(0.0, 0.0, e.z), bMinG, invSpanG);
+// True isotropic world-space central-difference gradient normal on the neutral 192x96x192 field
+fn ptEvalRefNormal(p: vec3f, bMinG: vec3f, invSpanG: vec3f) -> vec3f {
+  let eW = 0.026;
+  let gx = ptEvalRefDens(p + vec3f(eW, 0.0, 0.0), bMinG, invSpanG) - ptEvalRefDens(p - vec3f(eW, 0.0, 0.0), bMinG, invSpanG);
+  let gy = ptEvalRefDens(p + vec3f(0.0, eW, 0.0), bMinG, invSpanG) - ptEvalRefDens(p - vec3f(0.0, eW, 0.0), bMinG, invSpanG);
+  let gz = ptEvalRefDens(p + vec3f(0.0, 0.0, eW), bMinG, invSpanG) - ptEvalRefDens(p - vec3f(0.0, 0.0, eW), bMinG, invSpanG);
   return safeNorm(vec3f(-gx, -gy, -gz), vec3f(0.0, 1.0, 0.0));
 }
 
@@ -2771,44 +2984,44 @@ fn traceWaterPt(ro: vec3f, rd: vec3f, tMax: f32) -> vec4f {
   var tLo = tEntry;
   var tHi = tEntry;
 
-  for (var st = 0; st < 160; st++) {
+  for (var st = 0; st < 240; st++) {
     if (t > tEnd) { break; }
     let p = ro + rd * t;
-    let dRaw = textureSampleLevel(fluidDensTex, linSmp, (p - bMinG) * invSpanG, 0.0).g;
-    if (dRaw < 0.03 && prevD < 0.03) {
+    let dRaw = ptEvalRefDens(p, bMinG, invSpanG);
+    if (dRaw < 0.025 && prevD < 0.025) {
       prevD = 0.0; prevT = t;
       let fc = clamp(vec3i(floor((p - bMinG) * fineScale)), vec3i(0), vec3i(FINE_X - 1, FINE_Y - 1, FINE_Z - 1));
       let br = vec3i(fc.x >> 2, fc.y >> 2, fc.z >> 2);
-      let bm = fluidBrickMask[ptFbrickIdx(br.x, br.y, br.z)];
+      let bm = refBrickMask[ptFbrickIdx(br.x, br.y, br.z)];
       if ((bm.x | bm.y) == 0u) {
         let bMin = bMinG + vec3f(br) * brickSz;
         let bExit = (select(bMin, bMin + brickSz, posStep) - ro) * invD;
-        t = max(t + 0.02, min(bExit.x, min(bExit.y, bExit.z)) + 0.002);
+        t = max(t + 0.016, min(bExit.x, min(bExit.y, bExit.z)) + 0.002);
         continue;
       }
-      t += 0.04;
+      t += 0.032;
       continue;
     }
     if (dRaw >= iso) { tLo = prevT; tHi = t; hit = true; break; }
     prevD = dRaw; prevT = t;
-    t += select(0.018, 0.028, (dRaw < 0.45));
+    t += select(0.012, 0.020, (dRaw < 0.45));
   }
   if (!hit) { return vec4f(-1.0, 0.0, 1.0, 0.0); }
-  var a = max(tEntry, tLo - 0.025);
-  var fa = iso - ptEvalBsp3D(ro + rd * a, bMinG, invSpanG);
+  var a = max(tEntry, tLo);
+  var fa = iso - ptEvalRefDens(ro + rd * a, bMinG, invSpanG);
   var b = tHi;
-  var fb = iso - ptEvalBsp3D(ro + rd * b, bMinG, invSpanG);
+  var fb = iso - ptEvalRefDens(ro + rd * b, bMinG, invSpanG);
   var tHit = 0.5 * (a + b);
   if (fa > 0.0 && fb <= 0.0) {
-    for (var rk = 0; rk < 4; rk++) {
-      let tc = a + (b - a) * clamp(fa / max(fa - fb, 1e-5), 0.12, 0.88);
-      let fc = iso - ptEvalBsp3D(ro + rd * tc, bMinG, invSpanG);
+    for (var rk = 0; rk < 5; rk++) {
+      let tc = a + (b - a) * clamp(fa / max(fa - fb, 1e-5), 0.15, 0.85);
+      let fc = iso - ptEvalRefDens(ro + rd * tc, bMinG, invSpanG);
       if (fc > 0.0) { a = tc; fa = fc; } else { b = tc; fb = fc; }
     }
     tHit = 0.5 * (a + b);
   }
   if (tHit >= tMax) { return vec4f(-1.0, 0.0, 1.0, 0.0); }
-  let wn = ptEvalBspNormal(ro + rd * tHit, bMinG, invSpanG, fluidGrid.densCell.xyz);
+  let wn = ptEvalRefNormal(ro + rd * tHit, bMinG, invSpanG);
   return vec4f(tHit, wn);
 }
 
@@ -3048,7 +3261,9 @@ fn csPtTrace(@builtin(global_invocation_id) id: vec3u) {
   let scaleX = su.viewDim.x / f32(w);
   let scaleY = su.viewDim.y / f32(h);
 
-  var acc = select(ptAccum[pixIdx].rgb, vec3f(0.0), (pt.dims.z == 0u));
+  let prevAcc = ptAccum[pixIdx];
+  var acc = select(prevAcc.rgb, vec3f(0.0), (pt.dims.z == 0u));
+  var maskBits: u32 = select((u32(prevAcc.w + 0.5) >> 12u) & 3u, 0u, (pt.dims.z == 0u));
   var firstViewZ = su.camFwd.w;
 
   for (var s = 0u; s < pt.dims.w; s++) {
@@ -3105,13 +3320,20 @@ fn csPtTrace(@builtin(global_invocation_id) id: vec3u) {
       let uHit = traceOpaquePt(hp + dRefr * 0.02, dRefr, 12.0, true, 6);
       let waterDepth = clamp(select(opT - hitT, uHit.t, uHit.hit), 0.05, 4.2);
       var bgCol = select(skyRadiance(dRefr, sunD), ptDirectAndCaust(uHit, dRefr, sunD) + uHit.alb * (1.0 - uHit.metal * 0.75) * ptBounceGi(uHit, sunD, seed + 307u), uHit.hit);
+      var subCaustPeak = 0.0;
       if (pt.flags.y != 0u) {
         let floorT = max(0.0, (0.20 - hp.y) / min(dRefr.y, -0.15));
         let pFl = hp + dRefr * min(floorT, 2.5);
         let cUv = (pFl.xz - CAUSTIC_MIN) / CAUSTIC_SPAN;
         if (cUv.x > 0.005 && cUv.x < 0.995 && cUv.y > 0.005 && cUv.y < 0.995) {
-          bgCol += textureSampleLevel(refCausticTex, linSmp, cUv, 0.0).rgb * (su.params0.x * 0.36);
+          let cSub = textureSampleLevel(refCausticTex, linSmp, cUv, 0.0).rgb;
+          subCaustPeak = max(cSub.r, max(cSub.g, cSub.b));
+          bgCol += cSub * (su.params0.x * 0.36);
         }
+      }
+      if (s == 0u && pt.dims.z == 0u) {
+        maskBits |= 1u; // neutral 2x water pixel
+        if (subCaustPeak > 0.06) { maskBits |= 2u; } // submerged pool-floor caustic pixel
       }
       let absorb = exp(-waterDepth * vec3f(0.84, 0.20, 0.16));
       let inScatter = vec3f(0.02, 0.26, 0.28) * (1.0 - absorb.r) * 0.42;
@@ -3126,6 +3348,14 @@ fn csPtTrace(@builtin(global_invocation_id) id: vec3u) {
     } else if (opH.hit) {
       let diffW = 1.0 - opH.metal * 0.75;
       var baseCol = ptDirectAndCaust(opH, rd, sunD) + opH.alb * diffW * ptBounceGi(opH, sunD, seed + 503u);
+      if (s == 0u && pt.dims.z == 0u && pt.flags.y != 0u && opH.p.y < 1.65) {
+        let cUvO = (opH.p.xz - CAUSTIC_MIN) / CAUSTIC_SPAN;
+        if (cUvO.x > 0.005 && cUvO.x < 0.995 && cUvO.y > 0.005 && cUvO.y < 0.995) {
+          let cO = textureSampleLevel(refCausticTex, linSmp, cUvO, 0.0).rgb;
+          let upMaskO = clamp(opH.n.y * 0.75 + 0.35, 0.0, 1.0) * smoothstep(1.65, 1.15, opH.p.y);
+          if (max(cO.r, max(cO.g, cO.b)) * upMaskO > 0.06) { maskBits |= 2u; } // floor/walkway caustic pixel
+        }
+      }
 
       // World-space glossy reflections on wet travertine floor, bronze, and glossy rigs!
       let isWetFloor = (!opH.isRig && opH.matId == 2 && opH.n.y > 0.70 && opH.rough <= 0.35);
@@ -3158,7 +3388,7 @@ fn csPtTrace(@builtin(global_invocation_id) id: vec3u) {
     if (s == 0u && pt.dims.z == 0u) { firstViewZ = hitT * cosCam; }
   }
 
-  ptAccum[pixIdx] = vec4f(acc, f32(pt.dims.z + pt.dims.w));
+  ptAccum[pixIdx] = vec4f(acc, f32((pt.dims.z + pt.dims.w) + (maskBits << 12u)));
   if (pt.opts.w != 0u && pt.dims.z == 0u) {
     ptDepthOut[pixIdx] = firstViewZ;
   }
@@ -3272,15 +3502,18 @@ fn csPackSrgb(@builtin(global_invocation_id) id: vec3u) {
     hdr = textureLoad(hdrTex, vec2i(id.xy), 0).rgb;
   } else if (pu.srcMode == 1u) {
     let v = ptBuf[idx];
-    hdr = v.rgb / max(v.w, 1.0);
+    let spp = max(f32(u32(v.w + 0.5) & 4095u), 1.0);
+    hdr = v.rgb / spp;
   } else {
     let va = ptBuf[idx];
     let vb = ptBufB[idx];
-    hdr = 0.5 * (va.rgb / max(va.w, 1.0) + vb.rgb / max(vb.w, 1.0));
+    let sppA = max(f32(u32(va.w + 0.5) & 4095u), 1.0);
+    let sppB = max(f32(u32(vb.w + 0.5) & 4095u), 1.0);
+    hdr = 0.5 * (va.rgb / sppA + vb.rgb / sppB);
   }
   let srgb = linToSrgb(acesTonemap(max(hdr, vec3f(0.0)) * expo));
 
-  // Optical mask in .w: bit 0 (1.0) = wet-floor glossy reflection pixel, bit 1 (2.0) = crystal prism pixel
+  // Optical mask in .w: bit 0 (1) = wet-floor glossy, bit 1 (2) = crystal prism, bit 2 (4) = neutral 2x water, bit 3 (8) = neutral 2x caustic floor
   let nm = textureLoad(gbNormMat, vec2i(id.xy), 0);
   let ar = textureLoad(gbAlbRough, vec2i(id.xy), 0);
   let isRig = nm.w >= -0.5;
@@ -3288,7 +3521,8 @@ fn csPackSrgb(@builtin(global_invocation_id) id: vec3u) {
   let isWetFloor = (!isRig && matId == 2 && nm.y > 0.70 && ar.a <= 0.35);
   let bk = textureLoad(crysBackTex, vec2i(id.xy), 0);
   let isCrys = bk.w > 0.01;
-  let maskVal = select(0.0, 1.0, isWetFloor) + select(0.0, 2.0, isCrys);
+  let ptMask = (u32(ptBuf[idx].w + 0.5) >> 12u) & 3u;
+  let maskVal = select(0.0, 1.0, isWetFloor) + select(0.0, 2.0, isCrys) + f32(ptMask << 2u);
   outSrgb[idx] = vec4f(srgb, maskVal);
 }
 `;
@@ -3308,11 +3542,14 @@ fn csPtBufToTex(@builtin(global_invocation_id) id: vec3u) {
   var hdr = vec3f(0.0);
   if (cu.mode == 0u) {
     let v = ptBuf[idx];
-    hdr = v.rgb / max(v.w, 1.0);
+    let spp = max(f32(u32(v.w + 0.5) & 4095u), 1.0);
+    hdr = v.rgb / spp;
   } else {
     let va = ptBuf[idx];
     let vb = ptBufB[idx];
-    hdr = 0.5 * (va.rgb / max(va.w, 1.0) + vb.rgb / max(vb.w, 1.0));
+    let sppA = max(f32(u32(va.w + 0.5) & 4095u), 1.0);
+    let sppB = max(f32(u32(vb.w + 0.5) & 4095u), 1.0);
+    hdr = 0.5 * (va.rgb / sppA + vb.rgb / sppB);
   }
   textureStore(dstTex, vec2u(id.xy), vec4f(hdr, 1.0));
 }
@@ -3353,7 +3590,7 @@ export async function createTriParityRunner(ctxObj) {
     // Shared buffers & textures from living-world.html
     sceneUBuf, chamberVboBuf, bitStaticFineBuf, bitMetaBuf, dirtyBrickBuf,
     surfelGeomBuf, surfelStateBuf, surfelCausticBuf, volGridBuf,
-    boneLimbsBuf, fluidGridBuf, densRawF32Buf, fluidDensTex3D, fluidBrickMaskBuf,
+    boneLimbsBuf, sphPosBuf, sphVelBuf, fluidGridBuf, densRawF32Buf, fluidDensTex3D, fluidBrickMaskBuf,
     wpPktsBuf, shadowTex, shadowSmp, linSmp,
     causticTex, causticMapBuf,
     // Shared pipelines & bind groups
@@ -3373,7 +3610,7 @@ export async function createTriParityRunner(ctxObj) {
     sharedBufBytes,
     // Helpers
     configureCanvas, buildScreenTargets, buildScreenBindGroups,
-    uploadSceneU, encodeLivingFrame, encodeSharedSimOnly,
+    uploadSceneU, encodeLivingFrame, encodeSharedSimOnly, encodeRebuildFromCurrentSph,
     readTimestampMs, applyPreset, cam, PRESETS, getScreen,
     getVramBuckets, getSimState, setSimState, setRafPaused, getUiValues, setUiValues,
   } = ctxObj;
@@ -3612,6 +3849,7 @@ export async function createTriParityRunner(ctxObj) {
     roughSpl: mkMod(SHADER_HYBRID_ROUGH_SPLIT, 'roughSplit'),
     hybWater: mkMod(SHADER_HYBRID_C2_WATER, 'hybC2Water'),
     hybTrans: mkMod(SHADER_HYBRID_TRANS_PREP, 'hybTransPrep'),
+    refFluid: mkMod(SHADER_REF_FLUID_2X, 'refFluid2x'),
     ptCaust:  mkMod(SHADER_PT_REF_CAUSTICS, 'ptRefCaust'),
     ptRef:    mkMod(SHADER_PT_REFERENCE, 'ptRef'),
     ptTrans:  mkMod(SHADER_PT_TRANS_RASTER, 'ptTransRaster'),
@@ -3674,32 +3912,136 @@ export async function createTriParityRunner(ctxObj) {
     rPipe({ vertex: { module: mods.present, entryPoint: 'vsParityPresent' }, fragment: { module: mods.present, entryPoint: 'fsParityPresent', targets: [{ format: presentFmt }] } }),
   ]);
 
-  // Lazy PT Reference pipelines (compiled ONLY when runParityBenchmark runs -> instant interactive ?triParity=1&view=12 boot!)
+  // Lazy Neutral 2x Fluid & PT Reference pipelines + resources (allocated ONLY when benchmarking runs -> ZERO overhead on default load / ?bench=1!)
+  let pRefFluidSplat = null, pRefFluidRes = null, pRefFluidStats = null;
   let pPtCaust = null, pPtTrace = null, pPtTransDraw = null, pPtBufToTex = null, pPackSrgb = null;
+  let refDensU32Buf = null, refDensTex3D = null, refBrickMaskBuf = null, refFluidStatsBuf = null, refFluidStatsReadBuf = null;
+  let momentSnaps = null;
+  let bgRefFluidSplat = null, bgRefFluidRes = null, bgRefFluidStats0 = null, bgRefFluidStats1 = null;
   let bgRefCaustClr = null, bgRefCaustPh = null, bgRefCaustRes = null, bgPtTrace0 = null, bgPtTrace1A = null, bgPtTrace1B = null, bgPtTransDraw = null;
+
   async function ensurePtPipelines() {
     if (pPtTrace) return;
-    [pPtCaust, pPtTrace, pPtTransDraw, pPtBufToTex, pPackSrgb] = await Promise.all([
+    // Lazily allocate neutral 192x96x192 particle-to-grid field + moment snapshot buffers (under __ref__, never in Home/Tri VRAM!)
+    refDensU32Buf = mkBuf('__ref__', REF_DENS_VOX * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'refDensU32_2x');
+    refDensTex3D = device.createTexture({
+      size: [REF_DENS_X, REF_DENS_Y, REF_DENS_Z], dimension: '3d', format: 'rgba16float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    refBrickMaskBuf = mkBuf('__ref__', FBRICK_COUNT * 8, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'refBrickMask_2x');
+    refFluidStatsBuf = mkBuf('__ref__', 32, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, 'refFluidStats');
+    refFluidStatsReadBuf = mkBuf('__ref__', 32, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ, 'refFluidStatsRead');
+    momentSnaps = [0, 1, 2].map(m => ({
+      sphPos: mkBuf('__ref__', NUM_SPH * 16, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, `snapSphPos_${m}`),
+      sphVel: mkBuf('__ref__', NUM_SPH * 16, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, `snapSphVel_${m}`),
+      wpPkts: mkBuf('__ref__', world.wpInit.byteLength, GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC, `snapWpPkts_${m}`),
+    }));
+
+    [pRefFluidSplat, pRefFluidRes, pRefFluidStats, pPtCaust, pPtTrace, pPtTransDraw, pPtBufToTex, pPackSrgb] = await Promise.all([
+      cPipe(mods.refFluid, 'csRefFluidSplat'),
+      cPipe(mods.refFluid, 'csRefFluidResolve'),
+      cPipe(mods.refFluid, 'csRefFluidStats'),
       cPipe(mods.ptCaust, 'csPtRefCaustics'),
       cPipe(mods.ptRef, 'csPtTrace'),
       rPipe({ vertex: { module: mods.ptTrans, entryPoint: 'vsPtTransQuad' }, fragment: { module: mods.ptTrans, entryPoint: 'fsPtTransQuad', targets: [{ format: 'rgba16float', blend: alphaBlend }] }, primitive: { cullMode: 'none' } }),
       cPipe(mods.ptToTex, 'csPtBufToTex'),
       cPipe(mods.packSrgb, 'csPackSrgb'),
     ]);
+
+    bgRefFluidSplat = mkBG(pRefFluidSplat, 0, [
+      [0, sceneUBuf], [1, sphPosBuf], [2, fluidGridBuf], [3, refDensU32Buf],
+    ]);
+    bgRefFluidRes = mkBG(pRefFluidRes, 0, [
+      [3, refDensU32Buf], [4, refDensTex3D.createView()], [5, refBrickMaskBuf], [6, refFluidStatsBuf],
+    ]);
+    bgRefFluidStats0 = mkBG(pRefFluidStats, 0, [[2, fluidGridBuf], [6, refFluidStatsBuf]]);
+    bgRefFluidStats1 = mkBG(pRefFluidStats, 1, [[0, refDensTex3D.createView()], [1, densRawF32Buf]]);
+
     bgRefCaustClr = mkBG(pCaustClr, 0, [[0, refCaustMapBuf]]);
     bgRefCaustPh  = mkBG(pPtCaust, 0, [
       [0, sceneUBuf], [1, refCaustUBuf], [2, bitMetaBuf], [3, bitStaticFineBuf],
-      [4, fluidGridBuf], [5, fluidDensTex3D.createView()], [6, linSmp], [7, refCaustMapBuf],
+      [4, fluidGridBuf], [5, refDensTex3D.createView()], [6, linSmp], [7, refCaustMapBuf],
     ]);
     bgRefCaustRes = mkBG(pCaustRes, 0, [[0, refCaustMapBuf], [1, refCaustTex.createView()]]);
     bgPtTrace0 = mkBG(pPtTrace, 0, [
       [0, sceneUBuf], [1, ptParamsUBuf], [2, sancBoxesBuf], [3, boneLimbsBuf],
-      [4, fluidGridBuf], [5, fluidBrickMaskBuf], [6, bitMetaBuf], [7, bitStaticFineBuf],
+      [4, fluidGridBuf], [5, refBrickMaskBuf], [6, bitMetaBuf], [7, bitStaticFineBuf],
     ]);
-    bgPtTrace1A = mkBG(pPtTrace, 1, [[0, fluidDensTex3D.createView()], [1, refCaustTex.createView()], [2, linSmp], [3, ptHalfABuf], [4, ptDepthBuf]]);
-    bgPtTrace1B = mkBG(pPtTrace, 1, [[0, fluidDensTex3D.createView()], [1, refCaustTex.createView()], [2, linSmp], [3, ptHalfBBuf], [4, ptDepthBuf]]);
+    bgPtTrace1A = mkBG(pPtTrace, 1, [[0, refDensTex3D.createView()], [1, refCaustTex.createView()], [2, linSmp], [3, ptHalfABuf], [4, ptDepthBuf]]);
+    bgPtTrace1B = mkBG(pPtTrace, 1, [[0, refDensTex3D.createView()], [1, refCaustTex.createView()], [2, linSmp], [3, ptHalfBBuf], [4, ptDepthBuf]]);
     bgPtTransDraw = mkBG(pPtTransDraw, 0, [[0, sceneUBuf], [1, ptTransUBuf], [2, triWpVisBuf], [3, sortValsABuf], [4, ptDepthBuf]]);
     buildTriScreenBindGroups();
+  }
+
+  // Build neutral 192x96x192 particle-to-grid density field directly from current sphPosBuf (independent of Home B-spline & Tri MC!)
+  async function buildNeutralRefFluid(measureStats = false) {
+    await ensurePtPipelines();
+    const enc = device.createCommandEncoder();
+    enc.clearBuffer(refBrickMaskBuf, 0, FBRICK_COUNT * 8);
+    enc.clearBuffer(refFluidStatsBuf, 0, 32);
+    {
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pRefFluidSplat); cp.setBindGroup(0, bgRefFluidSplat);
+      cp.dispatchWorkgroups(NUM_SPH / 64);
+      cp.setPipeline(pRefFluidRes); cp.setBindGroup(0, bgRefFluidRes);
+      cp.dispatchWorkgroups(FINE_CELLS / 64);
+      cp.end();
+    }
+    if (measureStats) {
+      const cp2 = enc.beginComputePass();
+      cp2.setPipeline(pRefFluidStats);
+      cp2.setBindGroup(0, bgRefFluidStats0);
+      cp2.setBindGroup(1, bgRefFluidStats1);
+      cp2.dispatchWorkgroups(Math.ceil(REF_DENS_X / 8), Math.ceil(REF_DENS_Z / 8));
+      cp2.end();
+      enc.copyBufferToBuffer(refFluidStatsBuf, 0, refFluidStatsReadBuf, 0, 32);
+    }
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    if (!measureStats) return null;
+    await refFluidStatsReadBuf.mapAsync(GPUMapMode.READ, 0, 32);
+    const st = new Uint32Array(refFluidStatsReadBuf.getMappedRange(0, 32).slice(0));
+    refFluidStatsReadBuf.unmap();
+    const refVolFrac = st[0] / REF_DENS_VOX;
+    const refMeanH = st[1] > 0 ? (st[2] / (st[1] * 1000.0)) : 0;
+    const coarseVolFrac = st[3] / (DENS_X * DENS_Y * DENS_Z);
+    const coarseMeanH = st[4] > 0 ? (st[5] / (st[4] * 1000.0)) : 0;
+    return {
+      ref192_volFrac: r5(refVolFrac),
+      coarse96_volFrac: r5(coarseVolFrac),
+      volRatio_refOverCoarse: r4(coarseVolFrac > 0 ? refVolFrac / coarseVolFrac : 1.0),
+      ref192_meanTopY_m: r4(refMeanH),
+      coarse96_meanTopY_m: r4(coarseMeanH),
+      meanTopY_diff_mm: r3((refMeanH - coarseMeanH) * 1000.0),
+    };
+  }
+
+  // Bake neutral 2.1M-photon caustic map once per frozen moment (16x131,072 photons through neutral 192x96x192 iso-surface, unit gain 1.0!)
+  async function bakeNeutralRefCaustics(waterCausticsOn = true, crysCausticsOn = true) {
+    const nPasses = 16;
+    let enc = device.createCommandEncoder();
+    let cp = enc.beginComputePass();
+    cp.setPipeline(pCaustClr); cp.setBindGroup(0, bgRefCaustClr);
+    cp.dispatchWorkgroups(Math.ceil((CAUSTIC_RES * CAUSTIC_RES * 3) / 64));
+    cp.end();
+    device.queue.submit([enc.finish()]);
+
+    for (let p = 0; p < nPasses; p++) {
+      device.queue.writeBuffer(refCaustUBuf, 0, new Uint32Array([p, nPasses, waterCausticsOn ? 1 : 0, crysCausticsOn ? 1 : 0]));
+      enc = device.createCommandEncoder();
+      cp = enc.beginComputePass();
+      cp.setPipeline(pPtCaust); cp.setBindGroup(0, bgRefCaustPh);
+      cp.dispatchWorkgroups(NUM_PHOTONS / 64);
+      cp.end();
+      device.queue.submit([enc.finish()]);
+    }
+    enc = device.createCommandEncoder();
+    cp = enc.beginComputePass();
+    cp.setPipeline(pCaustRes); cp.setBindGroup(0, bgRefCaustRes);
+    cp.dispatchWorkgroups(CAUSTIC_RES / 8, CAUSTIC_RES / 8);
+    cp.end();
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
   }
 
   // ---- Static Bind Groups
@@ -4322,38 +4664,20 @@ export async function createTriParityRunner(ctxObj) {
     return out;
   }
 
-  // ---- Render >= 64-spp (72 = 36+36 exact 3-channel balanced) Split-Half Path-Traced Reference from Current Live Frame State!
+  // ---- Render >= 64-spp (72 = 36+36 exact 3-channel balanced) Split-Half Path-Traced Reference on Neutral 192x96x192 Field!
   async function renderPtReference(w, h, cfg, totalSpp = 72) {
     const halfSpp = Math.max(36, Math.ceil((totalSpp >> 1) / 12) * 12);
     const chunkSpp = 4; // 4 spp per GPU dispatch -> zero TDR risk!
     const expo = getUiValues().expo;
 
-    // 1. If caustics enabled, bake 16x131,072 = 2,097,152 analytical reference photons
-    if (cfg.causticsOn) {
-      const nPasses = 16;
-      let enc = device.createCommandEncoder();
-      let cp = enc.beginComputePass();
-      cp.setPipeline(pCaustClr); cp.setBindGroup(0, bgRefCaustClr);
-      cp.dispatchWorkgroups(Math.ceil((CAUSTIC_RES * CAUSTIC_RES * 3) / 64));
-      cp.end();
-      device.queue.submit([enc.finish()]);
+    // 0. Build neutral 192x96x192 particle-to-grid density field directly from sphPosBuf (unless already built for this frozen moment!)
+    if (!cfg.skipRefFluidBuild && (cfg.waterOn || (cfg.causticsOn && cfg.waterCausticsOn !== false))) {
+      await buildNeutralRefFluid(false);
+    }
 
-      for (let p = 0; p < nPasses; p++) {
-        device.queue.writeBuffer(refCaustUBuf, 0, new Uint32Array([p, nPasses, cfg.waterCausticsOn !== false ? 1 : 0, 1]));
-        enc = device.createCommandEncoder();
-        cp = enc.beginComputePass();
-        cp.setPipeline(pPtCaust); cp.setBindGroup(0, bgRefCaustPh);
-        cp.dispatchWorkgroups(NUM_PHOTONS / 64);
-        cp.end();
-        device.queue.submit([enc.finish()]);
-      }
-      enc = device.createCommandEncoder();
-      cp = enc.beginComputePass();
-      cp.setPipeline(pCaustRes); cp.setBindGroup(0, bgRefCaustRes);
-      cp.dispatchWorkgroups(CAUSTIC_RES / 8, CAUSTIC_RES / 8);
-      cp.end();
-      device.queue.submit([enc.finish()]);
-      await device.queue.onSubmittedWorkDone();
+    // 1. If caustics enabled, bake 16x131,072 = 2,097,152 neutral reference photons (unless already baked for this frozen moment!)
+    if (cfg.causticsOn && !cfg.skipCausticBake) {
+      await bakeNeutralRefCaustics(cfg.waterCausticsOn !== false, true);
     }
 
     // 2. Trace Half A (halfSpp) and Half B (halfSpp) with independent seeds
@@ -5315,7 +5639,7 @@ export async function createTriParityRunner(ctxObj) {
       brief: 'resonant/LIVING_PARITY_BRIEF.md — Full Shippable Triangle Renderer Parity (Stage 1 + Stage 2 + Flicker)',
       headlineSentence,
       referenceGeometryCaveat:
-        'The >=64-spp (32+32 split-half) per-pixel path-traced reference evaluates the home method\'s analytical support-function limbs, analytical crystals, and C^2 B-spline fluid field directly (with a 2.1M-photon analytical caustic reference pass to avoid unidirectional SDS variance). Shape error therefore favours the home side; two triangle densities (tri_low and tri_high) plus a tri_with_home_gi control row are reported so readers can interpolate and separate geometry from lighting.',
+        'The 72-spp (36+36 split-half) per-pixel path-traced reference evaluates water and caustics through a neutral 2x-per-axis (192x96x192) direct SPH Poly6 particle-to-grid field (trilinear iso-surface + isotropic central-difference gradient normals, 2.1M photons with unit gain 1.0, no flat-plane shortcut, no 25% up-mix — belonging to neither Home 96x48x96 B-spline nor Tri 96x48x96 Marching Cubes). Opaque guardian rigs and crystal prisms still evaluate the analytical support functions; two triangle densities (tri_low and tri_high) plus tri_with_home_gi bracket shape vs lighting error.',
       meshDensities: {
         tri_low: {
           trisPerLimb: rigLow.trisPerLimb,
@@ -5433,10 +5757,11 @@ export async function createTriParityRunner(ctxObj) {
     return r3(bytes / MB);
   }
 
-  async function runSwapStudy(onProgress) {
+  async function runSwapStudy(onProgress, opts = {}) {
     if (setRafPaused) setRafPaused(true);
     const log = m => { if (onProgress) onProgress(m); };
-    log('Swap Study: Compiling 72-spp Path-Traced Reference pipelines…');
+    const numMoments = Math.max(1, Math.min(3, opts.numMoments || 3));
+    log(`Swap Study (Neutral 192×96×192 Reference, 10 views × ${numMoments} moments): Compiling PT Reference pipelines…`);
     await ensurePtPipelines();
 
     const savedCam = { pos: [...cam.pos], yaw: cam.yaw, pitch: cam.pitch };
@@ -5444,7 +5769,7 @@ export async function createTriParityRunner(ctxObj) {
     const savedSim = getSimState();
     const savedW = getScreen().w, savedH = getScreen().h;
 
-    const VIEW_NAMES = ['overview', 'wading', 'crystal_wet', 'breach_vault', 'offscreen_break'];
+    const VIEW_NAMES = ALL_10_VIEW_NAMES;
     const ALL5_HOME_FL = { sysRigs: 1, sysWater: 1, sysCausticsGi: 1, sysFuzzyOit: 1, sysWetRefl: 1, breaches: 3, viewMode: 0 };
     const BASE_TRI_CFG = {
       density: 'high', useHomeCaustics: false, useHomeRefl: 0, useHomeGi: false, useHomeWater: false, useHomeTrans: false,
@@ -5455,7 +5780,7 @@ export async function createTriParityRunner(ctxObj) {
 
     const SINGLE_SPECS = [
       { key: 'base_tri_high',         label: 'Full Triangle Stack High (All 5 Triangle Systems)', isHome: false, cfg: { ...BASE_TRI_CFG } },
-      { key: 'swap_caustics',         label: 'Tri High + Home Analytical Chromatic Caustics',     isHome: false, cfg: { ...BASE_TRI_CFG, useHomeCaustics: true } },
+      { key: 'swap_caustics',         label: 'Tri High + Home 3D-Iso Chromatic Caustics (1.0x)',  isHome: false, cfg: { ...BASE_TRI_CFG, useHomeCaustics: true } },
       { key: 'swap_reflections',      label: 'Tri High + Home Wet-Floor VCT Cone Reflections',    isHome: false, cfg: { ...BASE_TRI_CFG, useHomeRefl: 1 } },
       { key: 'swap_gi',               label: 'Tri High + Home 96 KB Bit-Surfel GI',               isHome: false, cfg: { ...BASE_TRI_CFG, useHomeGi: true } },
       { key: 'swap_water',            label: 'Tri High + Home C^2 Cubic B-Spline Water',          isHome: false, cfg: { ...BASE_TRI_CFG, useHomeWater: true } },
@@ -5464,11 +5789,16 @@ export async function createTriParityRunner(ctxObj) {
       { key: 'home_all5',             label: 'Full Home Stack (All 5 Home Systems)',               isHome: true,  cfg: null },
     ];
 
-    // Warm up simulation & both GI caches cleanly (20 frames; clear surfelCausticBuf first!)
-    log('Swap Study: Warming up shared simulation + Home & DDGI GI caches…');
+    // Reset simulation cleanly so Moment 0 (t ≈ 1.65s), Moment 1 (t ≈ 3.50s), Moment 2 (t ≈ 5.50s) are 100% deterministic!
+    log('Swap Study: Resetting & warming up shared simulation to Moment 0 (t ≈ 1.65 s)…');
+    device.queue.writeBuffer(sphPosBuf, 0, world.sphPosInit);
+    device.queue.writeBuffer(sphVelBuf, 0, world.sphVelInit);
+    device.queue.writeBuffer(wpPktsBuf, 0, world.wpInit);
+    setSimState({ simTime: 1.41, frameIdx: 0 });
     if (surfelCausticBuf) {
       const encC = device.createCommandEncoder();
       encC.clearBuffer(surfelCausticBuf, 0, world.nSurfels * 12);
+      encC.clearBuffer(surfelStateBuf, 0, world.nSurfels * 8);
       device.queue.submit([encC.finish()]);
       await device.queue.onSubmittedWorkDone();
     }
@@ -5509,7 +5839,6 @@ export async function createTriParityRunner(ctxObj) {
           const nSamp = w > 1280 ? 5 : 7;
           const order = (round & 1) === 0 ? specs : [...specs].reverse();
 
-          // Measure shared simulation time from home_all5 (or explicitly if home_all5 isn't in this batch)
           if (!specs.some(s => s.isHome)) {
             const simSamples = [];
             for (let i = 0; i < nWarm + nSamp; i++) {
@@ -5603,166 +5932,271 @@ export async function createTriParityRunner(ctxObj) {
       return out;
     }
 
-    // ---- Step 1: 5-View 72-spp Linear-HDR PT Reference Accuracy + ON/OFF Reflection Check!
+    // ---- Step 1: 10 Views (5 Seen + 5 Unseen) × 3 Simulation Moments vs Neutral 192×96×192 72-spp PT Reference!
     const SCORE_W = 480, SCORE_H = 300;
-    log(`Swap Study [1/4]: Scoring 8 stacks across 5 views at ${SCORE_W}×${SCORE_H} vs 72-spp linear-HDR PT Reference…`);
+    const MOMENT_ADV_STEPS = [0, 154, 167]; // t ≈ 1.65s (early splash), 3.50s (mid-motion), 5.50s (late wading)
     ensureSize(SCORE_W, SCORE_H);
 
-    // Freeze shared sim state & settle both Home Bit-GI and Tri DDGI cleanly (16 iterations)
-    {
-      const st = getSimState();
-      setSimState({ frameIdx: st.frameIdx + 1 });
-      uploadSceneU(0.012, ALL5_HOME_FL);
-      const enc = device.createCommandEncoder();
-      encodeSharedSimOnly(enc, ALL5_HOME_FL);
-      device.queue.submit([enc.finish()]);
-      await device.queue.onSubmittedWorkDone();
-    }
-    applyPreset('overview');
-    for (let i = 0; i < 16; i++) {
-      const st = getSimState();
-      setSimState({ frameIdx: st.frameIdx + 1 });
-      uploadSceneU(0.012, ALL5_HOME_FL);
-      uploadTriParams({ ...BASE_TRI_CFG, giReset: i === 0 });
-      const enc = device.createCommandEncoder();
-      encodeLivingFrame(enc, ALL5_HOME_FL, { recordTs: false, present: false, skipSim: true });
-      encodeTriangleFrame(enc, BASE_TRI_CFG, { recordTs: false });
-      device.queue.submit([enc.finish()]);
-    }
-    await device.queue.onSubmittedWorkDone();
-
-    // Save steady-state DDGI buffers so swap_caustics can settle DDGI with Home caustics independently if needed!
-    const accViews = {};
-    for (const sp of SINGLE_SPECS) accViews[sp.key] = {};
-    const ptRefByView = {};
+    // accData[stackKey][momentIdx][viewName] = { rgbRmse, waterMaskRmse, causticMaskRmse, wetFloorRmse, crystalPrismRmse, optCombinedRmse }
+    const accData = {};
+    for (const sp of SINGLE_SPECS) accData[sp.key] = [];
+    const ptRefByMoment = []; // saved srgbMean + floor stats so best_hybrid_mix scores against exact same 30 neutral refs!
+    const momentTimes = [];
+    const momentExact = [];
+    const neutralFluidChecks = [];
     const onOffRefl = {};
 
-    for (const vName of VIEW_NAMES) {
-      log(`Swap Study [2/5]: Scoring view "${vName}" vs 72-spp PT Reference…`);
-      applyPreset(vName);
-      uploadSceneU(0.012, ALL5_HOME_FL);
-
-      // Capture all 8 stacks on exact same frozen scene state
-      const imgs = {};
-      for (const sp of SINGLE_SPECS) {
-        if (sp.isHome) {
-          const enc = device.createCommandEncoder();
-          encodeLivingFrame(enc, ALL5_HOME_FL, { recordTs: false, present: false, skipSim: true });
-          device.queue.submit([enc.finish()]);
-          await device.queue.onSubmittedWorkDone();
-          imgs[sp.key] = await captureSrgb('home', SCORE_W, SCORE_H, expo);
-        } else {
-          uploadTriParams({ ...sp.cfg, giReset: false });
-          const enc = device.createCommandEncoder();
-          encodeTriangleFrame(enc, sp.cfg, { recordTs: false, skipDdgiUpdate: true });
-          device.queue.submit([enc.finish()]);
-          await device.queue.onSubmittedWorkDone();
-          imgs[sp.key] = await captureSrgb('tri', SCORE_W, SCORE_H, expo);
-        }
-      }
-
-      // Also capture Reflections OFF for both Home & Tri (with-GI ON/OFF reflection check!)
-      uploadSceneU(0.012, { ...ALL5_HOME_FL, sysWetRefl: 0 });
-      {
+    const settleGiOnCurrentFrozenState = async () => {
+      applyPreset('overview');
+      for (let i = 0; i < 16; i++) {
+        const st = getSimState();
+        setSimState({ frameIdx: st.frameIdx + 1 });
+        uploadSceneU(0.012, ALL5_HOME_FL);
+        uploadTriParams({ ...BASE_TRI_CFG, giReset: i === 0 });
         const enc = device.createCommandEncoder();
-        encodeLivingFrame(enc, { ...ALL5_HOME_FL, sysWetRefl: 0 }, { recordTs: false, present: false, skipSim: true });
+        encodeLivingFrame(enc, ALL5_HOME_FL, { recordTs: false, present: false, skipSim: true });
+        encodeTriangleFrame(enc, BASE_TRI_CFG, { recordTs: false });
         device.queue.submit([enc.finish()]);
-        await device.queue.onSubmittedWorkDone();
       }
-      const homeNoReflImg = await captureSrgb('home', SCORE_W, SCORE_H, expo);
-      uploadSceneU(0.012, ALL5_HOME_FL);
-
-      const triNoReflCfg = { ...BASE_TRI_CFG, reflOn: false };
-      uploadTriParams({ ...triNoReflCfg, giReset: false });
-      {
-        const enc = device.createCommandEncoder();
-        encodeTriangleFrame(enc, triNoReflCfg, { recordTs: false, skipDdgiUpdate: true });
-        device.queue.submit([enc.finish()]);
-        await device.queue.onSubmittedWorkDone();
-      }
-      const triNoReflImg = await captureSrgb('tri', SCORE_W, SCORE_H, expo);
-
-      // Restore base_tri_high crystal mask before PT ref
-      uploadTriParams({ ...BASE_TRI_CFG, giReset: false });
-      {
-        const enc = device.createCommandEncoder();
-        encodeTriangleFrame(enc, BASE_TRI_CFG, { recordTs: false, skipDdgiUpdate: true });
-        device.queue.submit([enc.finish()]);
-        await device.queue.onSubmittedWorkDone();
-      }
-
-      // Render 72-spp (36+36) linear-HDR PT reference ONCE per view!
-      const ref = await renderPtReference(SCORE_W, SCORE_H, PT_FULL_CFG, 72);
-      ptRefByView[vName] = ref;
-
-      for (const sp of SINGLE_SPECS) {
-        const allR = computeRmse(imgs[sp.key], ref.srgbMean, 0);
-        const entry = { rgbRmse: r5(allR.rmse) };
-        if (vName === 'offscreen_break') {
-          const optC = computeRmse(imgs[sp.key], ref.srgbMean, 3);
-          const optW = computeRmse(imgs[sp.key], ref.srgbMean, 1);
-          const optP = computeRmse(imgs[sp.key], ref.srgbMean, 2);
-          entry.optMask = {
-            combinedRmse: r5(optC.rmse),
-            wetFloorRmse: r5(optW.rmse),
-            crystalPrismRmse: r5(optP.rmse),
-          };
-        }
-        accViews[sp.key][vName] = entry;
-      }
-
-      const hOnAll = computeRmse(imgs.home_all5, ref.srgbMean, 0).rmse;
-      const hOffAll = computeRmse(homeNoReflImg, ref.srgbMean, 0).rmse;
-      const tOnAll = computeRmse(imgs.base_tri_high, ref.srgbMean, 0).rmse;
-      const tOffAll = computeRmse(triNoReflImg, ref.srgbMean, 0).rmse;
-      const hOnW = computeRmse(imgs.home_all5, ref.srgbMean, 1).rmse;
-      const hOffW = computeRmse(homeNoReflImg, ref.srgbMean, 1).rmse;
-      const tOnW = computeRmse(imgs.base_tri_high, ref.srgbMean, 1).rmse;
-      const tOffW = computeRmse(triNoReflImg, ref.srgbMean, 1).rmse;
-      const swReflW = computeRmse(imgs.swap_reflections, ref.srgbMean, 1).rmse;
-      const rsReflW = computeRmse(imgs.hybrid_roughness_split, ref.srgbMean, 1).rmse;
-      onOffRefl[vName] = {
-        full: {
-          homeOn: r5(hOnAll), homeOff: r5(hOffAll), homeDelta: r5(hOnAll - hOffAll),
-          triOn: r5(tOnAll), triOff: r5(tOffAll), triDelta: r5(tOnAll - tOffAll),
-        },
-        wetMask: {
-          homeOn: r5(hOnW), homeOff: r5(hOffW), homeDelta: r5(hOnW - hOffW),
-          triOn: r5(tOnW), triOff: r5(tOffW), triDelta: r5(tOnW - tOffW),
-          swapReflOn: r5(swReflW), roughSplitOn: r5(rsReflW),
-        },
-      };
-    }
-
-    const refHalfFloor = {
-      rmse5View: r5(VIEW_NAMES.reduce((a, v) => a + computeRmse(ptRefByView[v].srgbA, ptRefByView[v].srgbB, 0).rmse, 0) / VIEW_NAMES.length),
-      offscreenOptMask: r5(computeRmse(ptRefByView.offscreen_break.srgbA, ptRefByView.offscreen_break.srgbB, 3).rmse),
-      offscreenWetFloor: r5(computeRmse(ptRefByView.offscreen_break.srgbA, ptRefByView.offscreen_break.srgbB, 1).rmse),
-      offscreenCrystalPrism: r5(computeRmse(ptRefByView.offscreen_break.srgbA, ptRefByView.offscreen_break.srgbB, 2).rmse),
+      await device.queue.onSubmittedWorkDone();
     };
 
-    // ---- Step 4: Objectively Assemble `best_hybrid_mix` from Measured 1-at-a-Time Swap-In Deltas!
-    const mean5Of = key => VIEW_NAMES.reduce((a, v) => a + accViews[key][v].rgbRmse, 0) / VIEW_NAMES.length;
-    const baseRmse5 = mean5Of('base_tri_high');
-    const baseOffOpt = accViews.base_tri_high.offscreen_break.optMask.combinedRmse;
-    const baseOffWet = accViews.base_tri_high.offscreen_break.optMask.wetFloorRmse;
+    for (let m = 0; m < numMoments; m++) {
+      const adv = MOMENT_ADV_STEPS[m] || 0;
+      if (adv > 0) {
+        log(`Swap Study [1/4]: Advancing shared simulation ${adv} steps to Moment ${m}…`);
+        for (let s = 0; s < adv; s++) {
+          const st = getSimState();
+          setSimState({ simTime: st.simTime + 0.012, frameIdx: st.frameIdx + 1 });
+          uploadSceneU(0.012, ALL5_HOME_FL);
+          const enc = device.createCommandEncoder();
+          encodeSharedSimOnly(enc, ALL5_HOME_FL);
+          device.queue.submit([enc.finish()]);
+          if ((s & 31) === 31) await device.queue.onSubmittedWorkDone();
+        }
+        await device.queue.onSubmittedWorkDone();
+      }
+      const curSt = getSimState();
+      const mTime = r3(curSt.simTime);
+      momentTimes.push(mTime);
+      momentExact.push({ simTime: curSt.simTime, frameIdx: curSt.frameIdx });
 
-    const dCaust = mean5Of('swap_caustics') - baseRmse5;
-    const dRefl  = mean5Of('swap_reflections') - baseRmse5;
-    const dRough = mean5Of('hybrid_roughness_split') - baseRmse5;
-    const dGi    = mean5Of('swap_gi') - baseRmse5;
-    const dWater = mean5Of('swap_water') - baseRmse5;
-    const dTrans = mean5Of('swap_translucent') - baseRmse5;
+      // Snapshot exact SPH + spray particle state so best_hybrid_mix replays this exact moment bit-identically!
+      {
+        const encS = device.createCommandEncoder();
+        encS.copyBufferToBuffer(sphPosBuf, 0, momentSnaps[m].sphPos, 0, NUM_SPH * 16);
+        encS.copyBufferToBuffer(sphVelBuf, 0, momentSnaps[m].sphVel, 0, NUM_SPH * 16);
+        encS.copyBufferToBuffer(wpPktsBuf, 0, momentSnaps[m].wpPkts, 0, world.wpInit.byteLength);
+        device.queue.submit([encS.finish()]);
+        await device.queue.onSubmittedWorkDone();
+      }
 
-    const dReflOffWet  = accViews.swap_reflections.offscreen_break.optMask.wetFloorRmse - baseOffWet;
-    const dRoughOffWet = accViews.hybrid_roughness_split.offscreen_break.optMask.wetFloorRmse - baseOffWet;
+      // Settle Home Bit-GI and Tri DDGI cleanly on this frozen moment
+      await settleGiOnCurrentFrozenState();
 
+      // Build neutral 192×96×192 direct SPH field ONCE + measure volume/height neutrality vs 96×48×96!
+      log(`Swap Study [1/4]: Moment ${m} (t=${mTime}s) — building neutral 192×96×192 field & 2.1M neutral caustics…`);
+      uploadSceneU(0.012, ALL5_HOME_FL);
+      const fluidStats = await buildNeutralRefFluid(true);
+      neutralFluidChecks.push({ moment: m, simTimeSec: mTime, ...fluidStats });
+      await bakeNeutralRefCaustics(true, true);
+
+      for (const sp of SINGLE_SPECS) accData[sp.key].push({});
+      const refMap = {};
+      ptRefByMoment.push(refMap);
+
+      for (let vi = 0; vi < VIEW_NAMES.length; vi++) {
+        const vName = VIEW_NAMES[vi];
+        log(`Swap Study [1/4]: Moment ${m + 1}/${numMoments} (t=${mTime}s), View ${vi + 1}/${VIEW_NAMES.length} "${vName}" vs neutral 192×96×192 72-spp PT…`);
+        applyPreset(vName);
+        uploadSceneU(0.012, ALL5_HOME_FL);
+
+        const imgs = {};
+        for (const sp of SINGLE_SPECS) {
+          if (sp.isHome) {
+            const enc = device.createCommandEncoder();
+            encodeLivingFrame(enc, ALL5_HOME_FL, { recordTs: false, present: false, skipSim: true });
+            device.queue.submit([enc.finish()]);
+            await device.queue.onSubmittedWorkDone();
+            imgs[sp.key] = await captureSrgb('home', SCORE_W, SCORE_H, expo);
+          } else {
+            uploadTriParams({ ...sp.cfg, giReset: false });
+            const enc = device.createCommandEncoder();
+            encodeTriangleFrame(enc, sp.cfg, { recordTs: false, skipDdgiUpdate: true });
+            device.queue.submit([enc.finish()]);
+            await device.queue.onSubmittedWorkDone();
+            imgs[sp.key] = await captureSrgb('tri', SCORE_W, SCORE_H, expo);
+          }
+        }
+
+        // With-GI reflections ON/OFF diagnostic on Moment 0 across seen 5 views
+        let homeNoReflImg = null, triNoReflImg = null;
+        if (m === 0 && vi < 5) {
+          uploadSceneU(0.012, { ...ALL5_HOME_FL, sysWetRefl: 0 });
+          {
+            const enc = device.createCommandEncoder();
+            encodeLivingFrame(enc, { ...ALL5_HOME_FL, sysWetRefl: 0 }, { recordTs: false, present: false, skipSim: true });
+            device.queue.submit([enc.finish()]);
+            await device.queue.onSubmittedWorkDone();
+          }
+          homeNoReflImg = await captureSrgb('home', SCORE_W, SCORE_H, expo);
+          uploadSceneU(0.012, ALL5_HOME_FL);
+
+          const triNoReflCfg = { ...BASE_TRI_CFG, reflOn: false };
+          uploadTriParams({ ...triNoReflCfg, giReset: false });
+          {
+            const enc = device.createCommandEncoder();
+            encodeTriangleFrame(enc, triNoReflCfg, { recordTs: false, skipDdgiUpdate: true });
+            device.queue.submit([enc.finish()]);
+            await device.queue.onSubmittedWorkDone();
+          }
+          triNoReflImg = await captureSrgb('tri', SCORE_W, SCORE_H, expo);
+        }
+
+        // Restore base_tri_high G-buffer & crystal back-face mask before PT reference captures mask bits!
+        uploadTriParams({ ...BASE_TRI_CFG, giReset: false });
+        {
+          const enc = device.createCommandEncoder();
+          encodeTriangleFrame(enc, BASE_TRI_CFG, { recordTs: false, skipDdgiUpdate: true });
+          device.queue.submit([enc.finish()]);
+          await device.queue.onSubmittedWorkDone();
+        }
+
+        // Render neutral 192×96×192 72-spp (36+36) PT reference (reusing this moment's neutral field & caustic map!)
+        const ref = await renderPtReference(SCORE_W, SCORE_H, { ...PT_FULL_CFG, skipRefFluidBuild: true, skipCausticBake: true }, 72);
+        const floorAll = computeRmse(ref.srgbA, ref.srgbB, 0);
+        const floorWat = computeRmse(ref.srgbA, ref.srgbB, 4);
+        const floorCst = computeRmse(ref.srgbA, ref.srgbB, 8);
+        const floorWet = computeRmse(ref.srgbA, ref.srgbB, 1);
+        const floorCrs = computeRmse(ref.srgbA, ref.srgbB, 2);
+        const floorOpt = computeRmse(ref.srgbA, ref.srgbB, 3);
+        refMap[vName] = {
+          srgbMean: ref.srgbMean,
+          floorAll: floorAll.rmse,
+          floorWater: floorWat.rmse,
+          floorCaustic: floorCst.rmse,
+          floorWet: floorWet.rmse,
+          floorCrystal: floorCrs.rmse,
+          floorOpt: floorOpt.rmse,
+          waterPix: floorWat.pixels,
+          waterFrac: floorWat.frac,
+          causticPix: floorCst.pixels,
+          causticFrac: floorCst.frac,
+          wetPix: floorWet.pixels,
+        };
+
+        for (const sp of SINGLE_SPECS) {
+          const allR = computeRmse(imgs[sp.key], ref.srgbMean, 0);
+          const watR = computeRmse(imgs[sp.key], ref.srgbMean, 4);
+          const cstR = computeRmse(imgs[sp.key], ref.srgbMean, 8);
+          const wetR = computeRmse(imgs[sp.key], ref.srgbMean, 1);
+          const crsR = computeRmse(imgs[sp.key], ref.srgbMean, 2);
+          const optR = computeRmse(imgs[sp.key], ref.srgbMean, 3);
+          accData[sp.key][m][vName] = {
+            rgbRmse: r5(allR.rmse),
+            waterMaskRmse: watR.pixels > 0 ? r5(watR.rmse) : null,
+            causticMaskRmse: cstR.pixels > 0 ? r5(cstR.rmse) : null,
+            wetFloorRmse: wetR.pixels > 0 ? r5(wetR.rmse) : null,
+            crystalPrismRmse: crsR.pixels > 0 ? r5(crsR.rmse) : null,
+            optCombinedRmse: optR.pixels > 0 ? r5(optR.rmse) : null,
+          };
+        }
+
+        if (m === 0 && vi < 5 && homeNoReflImg && triNoReflImg) {
+          const hOnAll = computeRmse(imgs.home_all5, ref.srgbMean, 0).rmse;
+          const hOffAll = computeRmse(homeNoReflImg, ref.srgbMean, 0).rmse;
+          const tOnAll = computeRmse(imgs.base_tri_high, ref.srgbMean, 0).rmse;
+          const tOffAll = computeRmse(triNoReflImg, ref.srgbMean, 0).rmse;
+          const hOnW = computeRmse(imgs.home_all5, ref.srgbMean, 1).rmse;
+          const hOffW = computeRmse(homeNoReflImg, ref.srgbMean, 1).rmse;
+          const tOnW = computeRmse(imgs.base_tri_high, ref.srgbMean, 1).rmse;
+          const tOffW = computeRmse(triNoReflImg, ref.srgbMean, 1).rmse;
+          const swReflW = computeRmse(imgs.swap_reflections, ref.srgbMean, 1).rmse;
+          const rsReflW = computeRmse(imgs.hybrid_roughness_split, ref.srgbMean, 1).rmse;
+          onOffRefl[vName] = {
+            full: {
+              homeOn: r5(hOnAll), homeOff: r5(hOffAll), homeDelta: r5(hOnAll - hOffAll),
+              triOn: r5(tOnAll), triOff: r5(tOffAll), triDelta: r5(tOnAll - tOffAll),
+            },
+            wetMask: {
+              homeOn: r5(hOnW), homeOff: r5(hOffW), homeDelta: r5(hOnW - hOffW),
+              triOn: r5(tOnW), triOff: r5(tOffW), triDelta: r5(tOnW - tOffW),
+              swapReflOn: r5(swReflW), roughSplitOn: r5(rsReflW),
+            },
+          };
+        }
+      }
+    }
+
+    // ---- Aggregation Helpers across 10 Views × numMoments (30 samples!)
+    const avgVals = arr => {
+      const f = arr.filter(v => v !== null && v !== undefined && Number.isFinite(v));
+      return f.length ? f.reduce((a, b) => a + b, 0) / f.length : 0;
+    };
+    const metricMean = (key, field, vList = VIEW_NAMES) => {
+      const vals = [];
+      for (let m = 0; m < numMoments; m++) {
+        for (const v of vList) vals.push(accData[key][m][v][field]);
+      }
+      return avgVals(vals);
+    };
+    const momentMeanOf = (key, m, field = 'rgbRmse', vList = VIEW_NAMES) =>
+      avgVals(vList.map(v => accData[key][m][v][field]));
+
+    const refFloorMean = (field, vList = VIEW_NAMES) => {
+      const vals = [];
+      for (let m = 0; m < numMoments; m++) {
+        for (const v of vList) {
+          if (field === 'floorWater' && ptRefByMoment[m][v].waterPix === 0) continue;
+          if (field === 'floorCaustic' && ptRefByMoment[m][v].causticPix === 0) continue;
+          if (field === 'floorWet' && ptRefByMoment[m][v].wetPix === 0) continue;
+          vals.push(ptRefByMoment[m][v][field]);
+        }
+      }
+      return avgVals(vals);
+    };
+
+    const refHalfFloor = {
+      grandMean30: r5(refFloorMean('floorAll', VIEW_NAMES)),
+      seen5Mean: r5(refFloorMean('floorAll', SEEN_VIEW_NAMES)),
+      unseen5Mean: r5(refFloorMean('floorAll', UNSEEN_VIEW_NAMES)),
+      byMoment: Array.from({ length: numMoments }, (_, m) => r5(avgVals(VIEW_NAMES.map(v => ptRefByMoment[m][v].floorAll)))),
+      waterMaskRmse: r5(refFloorMean('floorWater', VIEW_NAMES)),
+      causticFloorMaskRmse: r5(refFloorMean('floorCaustic', VIEW_NAMES)),
+      meanWaterScreenFrac: r4(avgVals(Array.from({ length: numMoments }, (_, m) => avgVals(VIEW_NAMES.map(v => ptRefByMoment[m][v].waterFrac))))),
+      meanCausticScreenFrac: r4(avgVals(Array.from({ length: numMoments }, (_, m) => avgVals(VIEW_NAMES.map(v => ptRefByMoment[m][v].causticFrac))))),
+      offscreenOptMask: r5(refFloorMean('floorOpt', ['offscreen_break'])),
+      offscreenWetFloor: r5(refFloorMean('floorWet', ['offscreen_break'])),
+      unseenEastWetFloor: r5(refFloorMean('floorWet', ['unseen_east_wet_refl'])),
+      offscreenCrystalPrism: r5(refFloorMean('floorCrystal', ['offscreen_break'])),
+      // Legacy alias for backward compatibility with formatParitySummaryTable
+      rmse5View: r5(refFloorMean('floorAll', SEEN_VIEW_NAMES)),
+    };
+
+    // ---- Step 2: Strictly Objective `best_hybrid_mix` Selection under Neutral 192×96×192 Reference!
+    const baseGrand30 = metricMean('base_tri_high', 'rgbRmse', VIEW_NAMES);
+    const baseOffOpt = metricMean('base_tri_high', 'optCombinedRmse', ['offscreen_break']);
+    const baseOffWet = metricMean('base_tri_high', 'wetFloorRmse', ['offscreen_break']);
+    const baseWaterMask = metricMean('base_tri_high', 'waterMaskRmse', VIEW_NAMES);
+    const baseCaustMask = metricMean('base_tri_high', 'causticMaskRmse', VIEW_NAMES);
+
+    const dCaust = metricMean('swap_caustics', 'rgbRmse') - baseGrand30;
+    const dRefl  = metricMean('swap_reflections', 'rgbRmse') - baseGrand30;
+    const dRough = metricMean('hybrid_roughness_split', 'rgbRmse') - baseGrand30;
+    const dGi    = metricMean('swap_gi', 'rgbRmse') - baseGrand30;
+    const dWater = metricMean('swap_water', 'rgbRmse') - baseGrand30;
+    const dTrans = metricMean('swap_translucent', 'rgbRmse') - baseGrand30;
+
+    const dWaterOnWater = metricMean('swap_water', 'waterMaskRmse') - baseWaterMask;
+    const dCaustOnCaust = metricMean('swap_caustics', 'causticMaskRmse') - baseCaustMask;
+    const dReflOffWet  = metricMean('swap_reflections', 'wetFloorRmse', ['offscreen_break']) - baseOffWet;
+    const dRoughOffWet = metricMean('hybrid_roughness_split', 'wetFloorRmse', ['offscreen_break']) - baseOffWet;
+
+    // Include ONLY parts that genuinely lower 30-sample neutral grand mean RMSE!
     const pickGi    = dGi    < -0.0010;
     const pickWater = dWater < -0.0010;
     const pickTrans = dTrans < -0.0010;
-    // Include home_caustics if it improves RMSE directly OR if paired with home_c2_water (eliminating Marching Cubes saves ~0.03 ms & 21 MB VRAM!)
-    const pickCaust = dCaust < -0.0005 || (pickWater && dCaust <= 0.0002);
-    // Choose best reflection mode: roughSplit (2), home VCT (1), or Tri SSR (0)
+    const pickCaust = dCaust < -0.0005;
     let pickReflMode = 0;
     if (dRough < -0.0005 && dRough <= dRefl) pickReflMode = 2;
     else if (dRefl < -0.0005 || (dRefl <= 0.0015 && dReflOffWet < -0.008)) pickReflMode = 1;
@@ -5791,28 +6225,57 @@ export async function createTriParityRunner(ctxObj) {
       cfg: { ...bestHybridCfg },
     };
 
-    // Score best_hybrid_mix on exact same 5 views (against ALREADY computed 72-spp PT refs!)
-    log(`Swap Study [2/4]: Scoring best_hybrid_mix [${selectedHomeSubsystems.join(', ') || 'none'}]…`);
-    accViews.best_hybrid_mix = {};
-    for (const vName of VIEW_NAMES) {
-      applyPreset(vName);
+    // Replay all snapshotted moments bit-exactly and score best_hybrid_mix against the ALREADY-COMPUTED 30 neutral PT refs!
+    log(`Swap Study [2/4]: Scoring best_hybrid_mix [${selectedHomeSubsystems.join(', ') || 'none'}] across 10 views × ${numMoments} moments…`);
+    accData.best_hybrid_mix = [];
+    for (let m = 0; m < numMoments; m++) {
+      accData.best_hybrid_mix.push({});
+      setSimState({ simTime: momentExact[m].simTime, frameIdx: momentExact[m].frameIdx });
       uploadSceneU(0.012, ALL5_HOME_FL);
-      uploadTriParams({ ...BEST_SPEC.cfg, giReset: false });
-      const enc = device.createCommandEncoder();
-      encodeTriangleFrame(enc, BEST_SPEC.cfg, { recordTs: false, skipDdgiUpdate: true });
-      device.queue.submit([enc.finish()]);
-      await device.queue.onSubmittedWorkDone();
-      const bImg = await captureSrgb('tri', SCORE_W, SCORE_H, expo);
-      const ref = ptRefByView[vName];
-      const entry = { rgbRmse: r5(computeRmse(bImg, ref.srgbMean, 0).rmse) };
-      if (vName === 'offscreen_break') {
-        entry.optMask = {
-          combinedRmse: r5(computeRmse(bImg, ref.srgbMean, 3).rmse),
-          wetFloorRmse: r5(computeRmse(bImg, ref.srgbMean, 1).rmse),
-          crystalPrismRmse: r5(computeRmse(bImg, ref.srgbMean, 2).rmse),
+      {
+        const encR = device.createCommandEncoder();
+        if (m === 0 && surfelCausticBuf) {
+          encR.clearBuffer(surfelCausticBuf, 0, world.nSurfels * 12);
+          encR.clearBuffer(surfelStateBuf, 0, world.nSurfels * 8);
+        }
+        encR.copyBufferToBuffer(momentSnaps[m].sphPos, 0, sphPosBuf, 0, NUM_SPH * 16);
+        encR.copyBufferToBuffer(momentSnaps[m].sphVel, 0, sphVelBuf, 0, NUM_SPH * 16);
+        encR.copyBufferToBuffer(momentSnaps[m].wpPkts, 0, wpPktsBuf, 0, world.wpInit.byteLength);
+        encodeRebuildFromCurrentSph(encR, ALL5_HOME_FL);
+        device.queue.submit([encR.finish()]);
+        await device.queue.onSubmittedWorkDone();
+      }
+      await settleGiOnCurrentFrozenState();
+
+      for (const vName of VIEW_NAMES) {
+        applyPreset(vName);
+        uploadSceneU(0.012, ALL5_HOME_FL);
+        uploadTriParams({ ...BEST_SPEC.cfg, giReset: false });
+        const enc = device.createCommandEncoder();
+        encodeTriangleFrame(enc, BEST_SPEC.cfg, { recordTs: false, skipDdgiUpdate: true });
+        device.queue.submit([enc.finish()]);
+        await device.queue.onSubmittedWorkDone();
+        const bImg = await captureSrgb('tri', SCORE_W, SCORE_H, expo);
+        const refM = ptRefByMoment[m][vName];
+        const allR = computeRmse(bImg, refM.srgbMean, 0);
+        const watR = computeRmse(bImg, refM.srgbMean, 4);
+        const cstR = computeRmse(bImg, refM.srgbMean, 8);
+        const wetR = computeRmse(bImg, refM.srgbMean, 1);
+        const crsR = computeRmse(bImg, refM.srgbMean, 2);
+        const optR = computeRmse(bImg, refM.srgbMean, 3);
+        accData.best_hybrid_mix[m][vName] = {
+          rgbRmse: r5(allR.rmse),
+          waterMaskRmse: watR.pixels > 0 ? r5(watR.rmse) : null,
+          causticMaskRmse: cstR.pixels > 0 ? r5(cstR.rmse) : null,
+          wetFloorRmse: wetR.pixels > 0 ? r5(wetR.rmse) : null,
+          crystalPrismRmse: crsR.pixels > 0 ? r5(crsR.rmse) : null,
+          optCombinedRmse: optR.pixels > 0 ? r5(optR.rmse) : null,
         };
       }
-      accViews.best_hybrid_mix[vName] = entry;
+    }
+    // Release saved CPU Float32Arrays early to keep memory clean!
+    for (let m = 0; m < numMoments; m++) {
+      for (const vName of VIEW_NAMES) ptRefByMoment[m][vName].srgbMean = null;
     }
 
     // ---- Step 3: Interleaved 3-Round GPU Timing + Exact VRAM for ALL 9 Stacks Together!
@@ -5828,17 +6291,17 @@ export async function createTriParityRunner(ctxObj) {
     ensureSize(1280, 800);
     for (const sp of ALL_SPECS) vramBySpec[sp.key].total800pMB = computeHybridVramMB(sp.cfg, 1280, 800, sp.isHome);
 
-    // ---- Step 4: 32-Frame Moving-Scene & Frozen-Camera-Turn Flicker Suite for ALL 9 Stacks!
+    // ---- Step 4: 32-Frame Moving-Scene & Frozen-Camera-Turn Flicker Suite for ALL 9 Stacks vs Neutral 192×96×192 PT Reference!
     const FLK_W = 320, FLK_H = 200, FLK_FRAMES = 32, FLK_SKIP = 6;
     ensureSize(FLK_W, FLK_H);
 
     async function runSwapFlicker(motionKind) {
-      log(`Swap Study [4/5] Flicker [${motionKind}]: 32 frames × 9 stacks vs 72-spp PT Reference…`);
+      log(`Swap Study [4/4] Flicker [${motionKind}]: 32 frames × 9 stacks vs neutral 192×96×192 72-spp PT Reference…`);
       applyPreset('overview');
       const frameMap = Object.fromEntries(ALL_SPECS.map(s => [s.key, []]));
       const framesRefMean = [], framesRefA = [], framesRefB = [];
 
-      // Lock initial state once for camera_turn
+      // Lock initial state once for camera_turn (and pre-build neutral fluid & caustics ONCE for frozen scene!)
       {
         const st = getSimState();
         setSimState({ frameIdx: st.frameIdx + 1 });
@@ -5847,6 +6310,10 @@ export async function createTriParityRunner(ctxObj) {
         encodeSharedSimOnly(enc, ALL5_HOME_FL);
         device.queue.submit([enc.finish()]);
         await device.queue.onSubmittedWorkDone();
+      }
+      if (motionKind === 'camera_turn') {
+        await buildNeutralRefFluid(false);
+        await bakeNeutralRefCaustics(true, true);
       }
 
       for (let f = 0; f < FLK_FRAMES; f++) {
@@ -5865,7 +6332,7 @@ export async function createTriParityRunner(ctxObj) {
           await device.queue.onSubmittedWorkDone();
         }
 
-        // 1) Home All-5 live (updates Home bit-surfel GI ONCE for this frame!)
+        // 1) Home All-5 live
         {
           const enc = device.createCommandEncoder();
           encodeLivingFrame(enc, ALL5_HOME_FL, { recordTs: false, present: false, skipSim: true });
@@ -5874,7 +6341,7 @@ export async function createTriParityRunner(ctxObj) {
         }
         frameMap.home_all5.push(await captureSrgb('home', FLK_W, FLK_H, expo));
 
-        // 2) Base Tri High live (updates DDGI ONCE for this frame -> shared by DDGI-based swap-ins without double-updating!)
+        // 2) Base Tri High live (updates DDGI ONCE for this frame)
         uploadTriParams({ ...BASE_TRI_CFG, giReset: false });
         {
           const enc = device.createCommandEncoder();
@@ -5884,7 +6351,7 @@ export async function createTriParityRunner(ctxObj) {
         }
         frameMap.base_tri_high.push(await captureSrgb('tri', FLK_W, FLK_H, expo));
 
-        // 3) All other swap-in rows (reuse the single-updated DDGI or Home Bit-GI for this frame -> zero double-update!)
+        // 3) All other swap-in rows (reuse single-updated DDGI or Home Bit-GI)
         for (const sp of ALL_SPECS) {
           if (sp.key === 'home_all5' || sp.key === 'base_tri_high') continue;
           uploadTriParams({ ...sp.cfg, giReset: false });
@@ -5895,8 +6362,12 @@ export async function createTriParityRunner(ctxObj) {
           frameMap[sp.key].push(await captureSrgb('tri', FLK_W, FLK_H, expo));
         }
 
-        // 4) 72-spp PT Reference for THIS exact frame!
-        const ref = await renderPtReference(FLK_W, FLK_H, PT_FULL_CFG, 72);
+        // 4) Neutral 192×96×192 72-spp PT Reference for THIS exact frame!
+        const ref = await renderPtReference(FLK_W, FLK_H, {
+          ...PT_FULL_CFG,
+          skipRefFluidBuild: motionKind === 'camera_turn',
+          skipCausticBake: motionKind === 'camera_turn',
+        }, 72);
         framesRefMean.push(ref.srgbMean);
         framesRefA.push(ref.srgbA);
         framesRefB.push(ref.srgbB);
@@ -5928,22 +6399,44 @@ export async function createTriParityRunner(ctxObj) {
       const k = sp.key;
       const t8 = allTimings[k]['1280x800'];
       const t10 = allTimings[k]['1920x1080'];
-      const mRmse = r5(mean5Of(k));
-      const offM = accViews[k].offscreen_break.optMask;
+      const g30 = r5(metricMean(k, 'rgbRmse', VIEW_NAMES));
+      const seen5 = r5(metricMean(k, 'rgbRmse', SEEN_VIEW_NAMES));
+      const unseen5 = r5(metricMean(k, 'rgbRmse', UNSEEN_VIEW_NAMES));
+      const byMom = Array.from({ length: numMoments }, (_, m) => r5(momentMeanOf(k, m, 'rgbRmse', VIEW_NAMES)));
+      const watMask = r5(metricMean(k, 'waterMaskRmse', VIEW_NAMES));
+      const cstMask = r5(metricMean(k, 'causticMaskRmse', VIEW_NAMES));
+      const offWet = r5(metricMean(k, 'wetFloorRmse', ['offscreen_break']));
+      const offOpt = r5(metricMean(k, 'optCombinedRmse', ['offscreen_break']));
+      const offCrs = r5(metricMean(k, 'crystalPrismRmse', ['offscreen_break']));
+      const eastWet = r5(metricMean(k, 'wetFloorRmse', ['unseen_east_wet_refl']));
       const flM = flkMoving[k];
       const flT = flkTurn[k];
       rows[k] = {
         label: sp.label,
         timing800p: t8,
         timing1080p: t10,
+        accuracyNeutral: {
+          grandMean30: g30,
+          seen5Mean: seen5,
+          unseen5Mean: unseen5,
+          byMoment: byMom,
+          waterMaskRmse: watMask,
+          causticFloorMaskRmse: cstMask,
+          offscreenWetFloorRmse: offWet,
+          unseenEastWetFloorRmse: eastWet,
+          offscreenOptCombinedRmse: offOpt,
+          offscreenCrystalPrismRmse: offCrs,
+          byViewMeanAcrossMoments: Object.fromEntries(VIEW_NAMES.map(v => [v, r5(metricMean(k, 'rgbRmse', [v]))])),
+        },
+        // Keep accuracy5View alias so any existing consumer still works cleanly
         accuracy5View: {
-          meanRgbRmse: mRmse,
-          refSplitHalfFloor: refHalfFloor.rmse5View,
-          byView: Object.fromEntries(VIEW_NAMES.map(v => [v, accViews[k][v].rgbRmse])),
+          meanRgbRmse: seen5,
+          refSplitHalfFloor: refHalfFloor.seen5Mean,
+          byView: Object.fromEntries(SEEN_VIEW_NAMES.map(v => [v, r5(metricMean(k, 'rgbRmse', [v]))])),
           offscreen_break_optMask: {
-            combinedRmse: offM.combinedRmse,
-            wetFloorRmse: offM.wetFloorRmse,
-            crystalPrismRmse: offM.crystalPrismRmse,
+            combinedRmse: offOpt,
+            wetFloorRmse: offWet,
+            crystalPrismRmse: offCrs,
             refCombinedFloor: refHalfFloor.offscreenOptMask,
             refWetFloor: refHalfFloor.offscreenWetFloor,
             refPrismFloor: refHalfFloor.offscreenCrystalPrism,
@@ -5957,9 +6450,12 @@ export async function createTriParityRunner(ctxObj) {
         deltaVsBaseTriHigh: {
           deltaMs800p: r3(t8.totalMs - baseT800),
           deltaMs1080p: r3(t10.totalMs - baseT1080),
-          deltaRmse5View: r5(mRmse - baseRmse5),
-          deltaOffscreenOptRmse: r5(offM.combinedRmse - baseOffOpt),
-          deltaOffscreenWetRmse: r5(offM.wetFloorRmse - baseOffWet),
+          deltaGrandMean30: r5(g30 - baseGrand30),
+          deltaRmse5View: r5(seen5 - metricMean('base_tri_high', 'rgbRmse', SEEN_VIEW_NAMES)),
+          deltaWaterMaskRmse: r5(watMask - baseWaterMask),
+          deltaCausticMaskRmse: r5(cstMask - baseCaustMask),
+          deltaOffscreenOptRmse: r5(offOpt - baseOffOpt),
+          deltaOffscreenWetRmse: r5(offWet - baseOffWet),
           deltaFlicker8x8: r5(flM.flickerPooled8x8 - baseFlkM),
           deltaFlicker8x8Turn: r5(flT.flickerPooled8x8 - baseFlkT),
           deltaVram800pMB: r3(vramBySpec[k].total800pMB - baseVram800),
@@ -5981,20 +6477,31 @@ export async function createTriParityRunner(ctxObj) {
     }
 
     return {
-      study: 'Fable Audit 72 Priority 2 — 1-at-a-Time Hybrid Swap-In Study',
+      study: 'Fable Audit 74 Follow-Up — Neutral 192×96×192 Water & Caustic Reference (10 Views × 3 Moments, Unit Gain 1.0)',
+      neutralReferenceSpec: {
+        fluidGridDims: `${REF_DENS_X}x${REF_DENS_Y}x${REF_DENS_Z} (2x per axis direct SPH Poly6 splat, R=0.185m, iso=1.65)`,
+        waterEvaluation: 'pure trilinear sampling + 5-step root-find + isotropic world-space central-difference gradient (no B-spline, no Marching Cubes)',
+        causticEvaluation: '2,097,152 photons (16x131,072) traced through real 3D 192x96x192 iso-surface, unit crystal gain 1.0 (1.45 & 1.55 removed from Home, Tri, and Ref), no flat plane, no 25% up-mix',
+        views: { seen5: SEEN_VIEW_NAMES, unseen5: UNSEEN_VIEW_NAMES, totalViews: VIEW_NAMES.length },
+        moments: { count: numMoments, simTimesSec: momentTimes },
+        totalSamplesPerRow: VIEW_NAMES.length * numMoments,
+        neutralFluidChecks,
+      },
       rowOrder: ALL_SPECS.map(s => s.key),
       refHalfFloor,
       bestHybridSelection: {
         selectedHomeSubsystems,
         singleSwapDeltas: {
-          swap_caustics_deltaRmse: r5(dCaust),
-          swap_reflections_deltaRmse: r5(dRefl),
+          swap_caustics_deltaGrand30: r5(dCaust),
+          swap_caustics_deltaCausticMask: r5(dCaustOnCaust),
+          swap_reflections_deltaGrand30: r5(dRefl),
           swap_reflections_deltaOffscreenWet: r5(dReflOffWet),
-          hybrid_roughness_split_deltaRmse: r5(dRough),
+          hybrid_roughness_split_deltaGrand30: r5(dRough),
           hybrid_roughness_split_deltaOffscreenWet: r5(dRoughOffWet),
-          swap_gi_deltaRmse: r5(dGi),
-          swap_water_deltaRmse: r5(dWater),
-          swap_translucent_deltaRmse: r5(dTrans),
+          swap_gi_deltaGrand30: r5(dGi),
+          swap_water_deltaGrand30: r5(dWater),
+          swap_water_deltaWaterMask: r5(dWaterOnWater),
+          swap_translucent_deltaGrand30: r5(dTrans),
         },
         config: bestHybridCfg,
       },
@@ -6004,10 +6511,13 @@ export async function createTriParityRunner(ctxObj) {
     };
   }
 
-  // ---- Clean Snapshot Renderer for Visual Verification (1280x800 directly to canvas!)
+  // ---- Clean Snapshot Renderer for Visual Verification (directly to canvas, including Neutral 192×96×192 PT Reference!)
   async function renderSnapshotToCanvas(modeKey, presetName = 'overview', w = 1280, h = 800) {
     if (setRafPaused) setRafPaused(true);
-    ensureSize(w, h);
+    const isPtRef = modeKey === 'pt_ref_neutral';
+    const rw = isPtRef ? Math.min(w, 640) : w;
+    const rh = isPtRef ? Math.min(h, 400) : h;
+    ensureSize(rw, rh);
     applyPreset(presetName);
     const ALL5_HOME_FL = { sysRigs: 1, sysWater: 1, sysCausticsGi: 1, sysFuzzyOit: 1, sysWetRefl: 1, breaches: 3, viewMode: 0 };
     const BASE_TRI_CFG = {
@@ -6033,6 +6543,25 @@ export async function createTriParityRunner(ctxObj) {
       ddgiInitialized = true;
     }
 
+    if (isPtRef) {
+      await ensurePtPipelines();
+      uploadSceneU(0.0, ALL5_HOME_FL);
+      await renderPtReference(rw, rh, { giOn: true, causticsOn: true, reflOn: true, waterOn: true, crystalsOn: true, transOn: true, waterCausticsOn: true }, 72);
+      uploadSceneU(0.0, { ...ALL5_HOME_FL, viewMode: 10 });
+      const bgPtPres = mkBG(pParityPresent, 0, [[0, sceneUBuf], [1, triScreen.ptWorkTex.createView()], [2, triScreen.ptWorkTex.createView()]]);
+      const enc = device.createCommandEncoder();
+      const rp = enc.beginRenderPass({
+        colorAttachments: [{ view: canvasCtx.getCurrentTexture().createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'store' }],
+      });
+      rp.setPipeline(pParityPresent);
+      rp.setBindGroup(0, bgPtPres);
+      rp.draw(3, 1, 0, 0);
+      rp.end();
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      return { ok: true, modeKey, presetName, w: rw, h: rh };
+    }
+
     const enc = device.createCommandEncoder();
     if (modeKey === 'home_all5') {
       uploadSceneU(0.0, ALL5_HOME_FL);
@@ -6041,6 +6570,24 @@ export async function createTriParityRunner(ctxObj) {
       uploadSceneU(0.0, { ...ALL5_HOME_FL, viewMode: 10 });
       uploadTriParams({ ...BASE_TRI_CFG, giReset: false, splitMode: 0 });
       encodeTriangleFrame(enc, BASE_TRI_CFG, { recordTs: false, skipDdgiUpdate: true });
+      encodeParityPresent(enc);
+    } else if (modeKey === 'swap_water') {
+      const cfgW = { ...BASE_TRI_CFG, useHomeWater: true };
+      uploadSceneU(0.0, { ...ALL5_HOME_FL, viewMode: 10 });
+      uploadTriParams({ ...cfgW, giReset: false, splitMode: 0 });
+      encodeTriangleFrame(enc, cfgW, { recordTs: false, skipDdgiUpdate: true });
+      encodeParityPresent(enc);
+    } else if (modeKey === 'swap_caustics') {
+      const cfgC = { ...BASE_TRI_CFG, useHomeCaustics: true };
+      uploadSceneU(0.0, { ...ALL5_HOME_FL, viewMode: 10 });
+      uploadTriParams({ ...cfgC, giReset: false, splitMode: 0 });
+      encodeTriangleFrame(enc, cfgC, { recordTs: false, skipDdgiUpdate: true });
+      encodeParityPresent(enc);
+    } else if (modeKey === 'hybrid_roughness_split') {
+      const cfgR = { ...BASE_TRI_CFG, useHomeRefl: 2 };
+      uploadSceneU(0.0, { ...ALL5_HOME_FL, viewMode: 10 });
+      uploadTriParams({ ...cfgR, giReset: false, splitMode: 0 });
+      encodeTriangleFrame(enc, cfgR, { recordTs: false, skipDdgiUpdate: true });
       encodeParityPresent(enc);
     } else if (modeKey === 'best_hybrid_mix') {
       uploadSceneU(0.0, { ...ALL5_HOME_FL, viewMode: 14 });
@@ -6061,7 +6608,41 @@ export async function createTriParityRunner(ctxObj) {
     }
     device.queue.submit([enc.finish()]);
     await device.queue.onSubmittedWorkDone();
-    return { ok: true, modeKey, presetName };
+    return { ok: true, modeKey, presetName, w: rw, h: rh };
+  }
+
+  function formatSwapStudyTable(rep) {
+    const f2 = v => (Number.isFinite(v) ? v : 0).toFixed(2);
+    const f4 = v => (Number.isFinite(v) ? v : 0).toFixed(4);
+    const f5 = v => (Number.isFinite(v) ? v : 0).toFixed(5);
+    const sgn = (v, n) => (v >= 0 ? '+' : '') + (Number.isFinite(v) ? v : 0).toFixed(n);
+    const spec = rep.neutralReferenceSpec;
+    const fl = rep.refHalfFloor;
+    const lines = [
+      '=== NEUTRAL 192x96x192 SWAP-IN STUDY (10 VIEWS x 3 MOMENTS, UNIT CAUSTIC GAIN 1.0) ===',
+      `Neutral Fluid: ${spec?.fluidGridDims || '192x96x192'} | Moments: [${(spec?.moments?.simTimesSec || []).join(', ')} s] | Best Mix: [${(rep.bestHybridSelection?.selectedHomeSubsystems || []).join(', ') || 'base_tri_high'}]`,
+      '',
+      '  Config                 | Grand30 (d30)    | Seen5  | Unsn5  | m0/m1/m2             | WatMsk | CstMsk | OffWet | FlkM8x8 / FlkT8x8 | 800p / 1080p ms | VRAM 800p',
+    ];
+    for (const k of rep.rowOrder) {
+      const r = rep.rows[k];
+      const a = r.accuracyNeutral;
+      const d = r.deltaVsBaseTriHigh;
+      const mStr = (a.byMoment || []).map(x => f4(x)).join('/');
+      lines.push(
+        `  ${k.padEnd(22)} | ${f4(a.grandMean30)} (${sgn(d.deltaGrandMean30, 4).padStart(7)}) | ${f4(a.seen5Mean)} | ${f4(a.unseen5Mean)} | ${mStr.padEnd(20)} | ` +
+        `${f4(a.waterMaskRmse)} | ${f4(a.causticFloorMaskRmse)} | ${f4(a.offscreenWetFloorRmse)} | ` +
+        `${f5(r.flicker32Frame.scene_moving.flickerPooled8x8)} / ${f5(r.flicker32Frame.camera_turn.flickerPooled8x8)} | ` +
+        `${f2(r.timing800p.totalMs).padStart(5)} / ${f2(r.timing1080p.totalMs).padStart(5)} ms | ${r.vram.total800pMB.toFixed(1)} MB`
+      );
+    }
+    const fmStr = (fl.byMoment || []).map(x => f4(x)).join('/');
+    lines.push(
+      `  ${'refHalfFloor'.padEnd(22)} | ${f4(fl.grandMean30)} (   -   ) | ${f4(fl.seen5Mean)} | ${f4(fl.unseen5Mean)} | ${fmStr.padEnd(20)} | ` +
+      `${f4(fl.waterMaskRmse)} | ${f4(fl.causticFloorMaskRmse)} | ${f4(fl.offscreenWetFloor)} | ` +
+      `${f5(fl.flickerMoving?.flickerPooled8x8)} / ${f5(fl.flickerCameraTurn?.flickerPooled8x8)} |       - /       - | -`
+    );
+    return lines.join('\n');
   }
 
   function formatParitySummaryTable(rep) {
@@ -6102,18 +6683,7 @@ export async function createTriParityRunner(ctxObj) {
       `  ref_72spp_floor   |       - |        - | ${f4(m.refSplitHalfFloor).padStart(11)} | ${f4(off.opticalMaskReflAndRefr.refMaskSplitHalfFloor).padStart(18)} | ${f5(flM.refHalfFloor.flickerPerPixel).padStart(14)} | ${f5(flM.refHalfFloor.flickerPooled8x8).padStart(15)} | -`,
     );
     if (rep.swapStudy?.rows) {
-      lines.push('', '--- 1-at-a-Time Hybrid Swap-In Study (vs base_tri_high) ---',
-        '  Config                 | 800p ms (dMs)    | 1080p ms (dMs)   | 5-View RMSE (dRmse)  | OffScr Opt | Flk8x8 Mov (dFlk)   | VRAM 800p');
-      for (const k of rep.swapStudy.rowOrder) {
-        const r = rep.swapStudy.rows[k];
-        const d = r.deltaVsBaseTriHigh;
-        const sgn = (v, n) => (v >= 0 ? '+' : '') + v.toFixed(n);
-        lines.push(
-          `  ${k.padEnd(22)} | ${f2(r.timing800p.totalMs).padStart(5)} (${sgn(d.deltaMs800p, 2).padStart(6)}) | ${f2(r.timing1080p.totalMs).padStart(5)} (${sgn(d.deltaMs1080p, 2).padStart(6)}) | ` +
-          `${f4(r.accuracy5View.meanRgbRmse)} (${sgn(d.deltaRmse5View, 4).padStart(7)}) | ${f4(r.accuracy5View.offscreen_break_optMask.combinedRmse).padStart(10)} | ` +
-          `${f5(r.flicker32Frame.scene_moving.flickerPooled8x8)} (${sgn(d.deltaFlicker8x8, 5).padStart(8)}) | ${r.vram.total800pMB.toFixed(1)} MB`
-        );
-      }
+      lines.push('', formatSwapStudyTable(rep.swapStudy));
     }
     return lines.join('\n');
   }
@@ -6321,6 +6891,7 @@ export async function createTriParityRunner(ctxObj) {
     runSwapStudy,
     renderSnapshotToCanvas,
     formatParitySummaryTable,
+    formatSwapStudyTable,
     runOpticsDiag,
     readCausticMaps,
   };

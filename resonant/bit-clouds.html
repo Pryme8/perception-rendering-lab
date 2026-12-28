@@ -359,7 +359,7 @@ async function start() {
   });
   const bgSunTrans = device.createBindGroup({
     layout: pSunTrans.bgl,
-    entries: [uEntry, { binding: 1, resource: volFieldView }, { binding: 2, resource: linSamp }, { binding: 3, resource: { buffer: brickMaskBuf } }, { binding: 4, resource: { buffer: coarseMaskBuf } }, { binding: 5, resource: sunTransView }],
+    entries: [uEntry, { binding: 1, resource: volFieldView }, { binding: 2, resource: linSamp }, { binding: 3, resource: { buffer: dilatedMaskBuf } }, { binding: 4, resource: { buffer: coarseMaskBuf } }, { binding: 5, resource: sunTransView }],
   });
 
   function mkDirectBg(pyr, fg) {
@@ -463,7 +463,7 @@ async function start() {
         { binding: 3, resource: pyrA.fullViews[0] }, { binding: 4, resource: pyrA.fullViews[1] },
         { binding: 5, resource: pyrA.fullViews[2] }, { binding: 6, resource: pyrA.fullViews[3] },
         { binding: 7, resource: pyrA.fullViews[4] }, { binding: 8, resource: pyrA.fullViews[5] },
-        { binding: 9, resource: linSamp }, { binding: 10, resource: { buffer: brickMaskBuf } },
+        { binding: 9, resource: linSamp }, { binding: 10, resource: { buffer: dilatedMaskBuf } },
         { binding: 11, resource: { buffer: coarseMaskBuf } }, { binding: 12, resource: vBit }, { binding: 13, resource: vAux },
         { binding: 14, resource: pyrB.fullViews[3] },
       ],
@@ -1475,6 +1475,7 @@ async function start() {
     rebuildInteractiveGt,
     setMode: (m) => { $('viewMode').value = m; emaResetNeeded = true; statusDirty = true; },
     setPreset: (p) => { applyPreset(p); gtDirty = true; emaResetNeeded = true; statusDirty = true; },
+    setCam: (pos, yaw, pitch) => { cam.pos = [...pos]; cam.yaw = yaw; cam.pitch = pitch; gtDirty = true; emaResetNeeded = true; statusDirty = true; },
     setPaused: (v) => { $('playAnim').checked = !v; },
     setSimTime: (t) => { simTime = t; gtDirty = true; emaResetNeeded = true; },
     getStatus: () => $('stats').textContent,

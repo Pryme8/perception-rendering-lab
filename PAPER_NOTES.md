@@ -2408,3 +2408,74 @@ Memory 29.1 to 29.9 MB. Flicker with everything frozen, of 255 levels: torch 0.0
 - **References.** All were found in OpenAlex, on the course pages or in other catalogues, except that Radiance Cascades is a work-in-progress manuscript, not an ExileCon talk (fixed), and the Horizon clouds talk was not separately confirmed.
 
 Not checked: compiling with TeX (none installed), the figure scripts, prior art on either combination. No email address or local path is in the text or metadata of either PDF.
+
+## Kilometre grid at half the frame time, 2026-12-27 (orchestrator)
+
+`resonant/clipmap-world.html`: bounced light is traced once per block of 4 by 4 pixels, blended over frames and spread back to full size along edges (`resonant/clipmap-gi-lowres.js`). RTX 5080; error is RGB RMSE against 256 paths a pixel, 12 views at 1280 by 800.
+
+| | Full resolution | Nested probe grids | One trace per 4x4 block (now the default) |
+|---|---:|---:|---:|
+| Mean error, 12 views (no bounced light: about 0.24) | 0.0347 | 0.0406 | 0.0343 |
+| Courtyard, 1280 by 800, ms | 4.58 | 2.10 | 2.22 |
+| Valley, 1280 by 800 | 5.08 | 2.23 | 2.41 |
+| Courtyard, 1080p | 8.86 | 3.82 | 4.14 |
+| Valley, 1080p | 10.02 | 4.05 | 4.46 |
+| Error in flight at 60 m/s | 0.0332 | 0.0345 | 0.0305 |
+| Change of error between frames in flight | 0.0252 | 0.0209 | 0.0210 |
+
+- The tracing step falls from 2.63 to 0.28 ms in the courtyard. The whole frame costs 6% to 10% more than the probe grids, where it used to cost about twice as much; the probe grids are still slightly more accurate on two of the twelve views.
+- With a still camera the picture changes by 0.0021 a frame, was 0.0105. At most 0.11% of pixels find no neighbour to borrow from and trace for themselves.
+- Also fixed: banded sun shadows, caused by bounding boxes counted as occluders.
+- Read with care: neither the probe grids nor the full-resolution path blends over frames; the probe grids are scored with 160 settled rays, which favours them; frame times leave out the scrolling of the grids and differ from earlier sessions. Not measured: how fast light settles after a wall opens. Tracing fewer pixels and spreading them along edges is established practice, not new.
+
+## The drop-in kit against an exact simulation, 2026-12-27 (orchestrator)
+
+`resonant/bit-kit/reference.js` follows light paths through the scene's real triangles and the same smoke, with no grid and no cones. Closed test with a known answer of 1: 0.9997. All scores at 320 by 200, one scene, one instant, plain diffuse colours. "Brightness" is the ratio of totals, "error" the relative RMS.
+
+Bounced light on surfaces without smoke, after each fix in turn:
+
+| | From above: brightness / error | Inside the cloister |
+|---|---:|---:|
+| Before | 0.697 / 0.405 | 0.52 / 0.56 |
+| Samples buried inside walls dropped (2,194 of 8,192) | 0.831 / 0.271 | 0.748 / 0.372 |
+| Surface pieces know how much of their cell they cover | 0.933 / 0.18 | 0.903 / 0.289 |
+| Sun shadows from the exact pieces | 0.959 / 0.154 | 0.92 / 0.286 |
+| Moving boxes read the light of the open air | 0.974 / 0.118 | 0.969 / 0.137 |
+
+With smoke, final code, 1,536 paths:
+
+| | Surfaces, from above | Surfaces, cloister | Smoke, from above | Smoke, cloister |
+|---|---:|---:|---:|---:|
+| Torch | 0.886 / 1.08 | 0.876 / 0.33 | 0.893 / 1.13 | 1.03 / 0.22 |
+| Volcanic | 0.973 / 2.93 | 1.251 / 0.64 | 0.970 / 0.98 | 1.367 / 0.75 |
+| Mist | 0.958 / 0.18 | 0.998 / 0.15 | 1.003 / 0.24 | 1.316 / 0.50 |
+| Clouds | 0.998 / 0.11 | 0.951 / 0.17 | 0.949 / 0.14 | none in view |
+
+- Clouds were 0.71 / 0.35 before scattering was carried from one frame to the next, which also cut the smoke step (torch, 1280 by 800) from 1.23 to 0.78 ms and the frame from 2.33 to 1.88 ms.
+- After a wall opens, the flash at a far hole in the first frame falls from 0.152 to 0.061; near the hole the light settles at about the same speed as before (0.029 against 0.033 away from its final picture after 32 frames).
+- Still wrong: smoke seen from inside the cloister is up to 37% too bright; dark smoke just above flames up to twice too bright; thin red lines where walls meet the floor. The fire rows carry reference noise of 0.14 to 0.20 and more on single pixels, so read them as rough.
+
+### Shapes that push the smoke
+
+`resonant/bit-kit/smoke-flow.js`, at the owner's suggestion. A ball, a cube or a shape that changes into cone, cube and octahedron moves through the smoke, by itself or after the pointer. One support function describes each shape and is used both to draw it and to push the air. The smoke stays a formula; a 64 by 32 by 64 grid stores how far each part has been carried and how much was cleared away.
+
+- 0.063 ms a frame for the air (batch of 400 steps), 0.07 to 0.16 ms by timestamps in the live page, 5.8 MB. With no shape and nothing left to settle the step is skipped.
+- Stable over 30 s of simulated time in all four effects.
+- Limits: the scene's walls do not stop the air; cells are 37.5 cm; the carried distance is capped at 4 m; the air does not push back on the shapes; nothing here is checked against a real fluid simulation. Grid fluids pushed by moving objects are established; no search was made on doing it through support functions.
+
+## Audit of hand-offs 78 to 81, 2026-12-27 (second agent; each re-run once by the orchestrator, plus two temporary variants)
+
+- **80, openings tested per ray in a fixed building** (native): rebuilt from source, every error figure identical, times within a few percent. The ray-tracing hardware is cheaper than the light grid at every number of openings (0 to 60) and every ray budget (58,000 to 1.87 million), at about a fifth of its error: one opening, 58,000 rays, 0.057 ms (0.096 with the top level rebuilt) against 0.142. The shader was read: same rays, same openings, shadow rays included. So the grid's lead when geometry changes holds only for changes that force the hardware to rebuild or refit; an opening that can be written as a formula is not one. The code is not committed yet, because the second agent is extending the same files for shattered geometry (82).
+- **78, all-systems scene against a finer water reference**: moment 0 (10 views) reproduces to every digit; the other two moments were not re-run. The reference uses twice the grid but the same smoothing kernel as the simulation, so two variants with another kernel of equal mass were run (temporary copies). Change of error against the triangle renderer:
+
+| Our part in the triangle renderer | Kernel as handed off | Wider kernel | Narrower kernel |
+|---|---:|---:|---:|
+| Water | -0.0029 | +0.0008 | -0.0032 |
+| Caustics | -0.0009 | -0.0009 | -0.0008 |
+| Reflections split by roughness | -0.0038 | -0.0038 | -0.0038 |
+| Best mix found | -0.0067 | -0.0048 | -0.0068 |
+| Bounced light | +0.0108 | +0.0108 | +0.0106 |
+
+  The gain from the reflections holds under every reference, the gain from the caustics too but is under 1%, and the gain from the water depends on how the reference turns particles into a surface: no claim for the water. Best mix 1.18 / 1.64 ms against 1.05 / 1.44 ms for triangles, error 5% to 7% lower. Water and triangle surface are both made from the same simulated particles.
+- **81, corrected cone weights** in the cloud method: all twelve rows reproduce. Errors move by -0.0001 to +0.0008, time not at all. The clouds paper's figures stand with the old weights.
+- **79, grid walk without tears** on the cloud pages: the `?ablate=1` table reproduces; the 192-view tear test was not re-run.

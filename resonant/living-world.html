@@ -412,7 +412,7 @@ async function main() {
   const waterFlowTex = createTrackedTex('fluidGrid', { size: [SPH_GX, SPH_GY, SPH_GZ], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }, 8);
 
   // System 4: 24,576 Wave Packets (32 B ProjPkt32 + 16x16 Hi-Z + Tile Refs)
-  const wpPktsBuf      = createTrackedBuf('wp32Oit', world.wpInit.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'wpPkts');
+  const wpPktsBuf      = createTrackedBuf('wp32Oit', world.wpInit.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST, 'wpPkts');
   device.queue.writeBuffer(wpPktsBuf, 0, world.wpInit);
   const projPktsBuf    = createTrackedBuf('wp32Oit', NUM_WP32 * 32, GPUBufferUsage.STORAGE, 'projPkts32');
   const maxTiles       = Math.ceil(1920 / 16) * Math.ceil(1080 / 16); // 8,160 tiles max
@@ -770,7 +770,7 @@ async function main() {
 
   // ---- Smoothing over time. 0 turns a part off; everything at 0 is the page as first built.
   const SMOOTH_ON = { caustics: 0.5, light: 0.07, picture: 0.15, water: 0.25, adapt: 0.4, clip: 0.75, viscosity: 0.3, photons: 2, follow: 7 }, SMOOTH_OFF = { caustics: 0, light: 0, picture: 0, water: 0, adapt: 0, clip: 1.25, viscosity: 0, photons: 0, follow: 0 };
-  let smoothing = qs.get('smooth') === '0' || qs.get('triParity') === '1' || qs.get('swapStudy') === '1' || qs.get('bench') === '1' ? SMOOTH_OFF : SMOOTH_ON;
+  let smoothing = qs.get('smooth') === '0' || qs.get('triParity') === '1' || qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1' || qs.get('bench') === '1' ? SMOOTH_OFF : SMOOTH_ON;
   let settleFrames = 0, lastBreaches = -1, vpNow = null, vpOld = null, crystalsNow = null, crystalsOld = null, waterFrozen = false;
   $('smoothOn').checked = smoothing === SMOOTH_ON; $('smoothOn').addEventListener('change', e => { smoothing = e.target.checked ? SMOOTH_ON : SMOOTH_OFF; });
   const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
@@ -926,6 +926,37 @@ async function main() {
       if (fl.sysFuzzyOit) {
         cp.setPipeline(pSpray); cp.setBindGroup(0, bgSpray); cp.dispatchWorkgroups(NUM_SPRAY / 64);
       }
+      cp.end();
+    }
+  }
+
+  // ---- Rebuild derived fluid grid + rig pose + bitfield from current sphPosBuf WITHOUT advancing SPH (exact moment replay for neutral swap study!)
+  function encodeRebuildFromCurrentSph(enc, fl) {
+    if (fl.sysRigs) {
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pRigAnim); cp.setBindGroup(0, bgRigAnim); cp.dispatchWorkgroups(1);
+      cp.end();
+    }
+    if (fl.sysWater) {
+      enc.clearBuffer(zPreCntBuf, 0, 16);
+      enc.clearBuffer(fluidBrickMaskBuf, 0, FBRICK_COUNT * 8);
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pAabbInit);  cp.setBindGroup(0, bgAabbInit); cp.dispatchWorkgroups(1);
+      cp.setPipeline(pAabbRed);   cp.setBindGroup(0, bgAabbRed);  cp.dispatchWorkgroups(NUM_SPH / 64);
+      cp.setPipeline(pAabbFin);   cp.setBindGroup(0, bgAabbFin);  cp.dispatchWorkgroups(1);
+      cp.setPipeline(pFluidSplat);cp.setBindGroup(0, bgFSplat);   cp.dispatchWorkgroups(NUM_SPH / 64);
+      cp.setPipeline(pFluidNorm); cp.setBindGroup(0, bgFNorm);    cp.dispatchWorkgroups(FINE_CELLS / 64);
+      cp.setPipeline(pBspX);      cp.setBindGroup(0, bgBspX);     cp.dispatchWorkgroups((DENS_Y * DENS_Z) / 64);
+      cp.setPipeline(pBspY);      cp.setBindGroup(0, bgBspY);     cp.dispatchWorkgroups((DENS_X * DENS_Z) / 64);
+      cp.setPipeline(pBspZ);      cp.setBindGroup(0, bgBspZ);     cp.dispatchWorkgroups((DENS_X * DENS_Y) / 64);
+      cp.setPipeline(pFClassify); cp.setBindGroup(0, bgFClass);   cp.dispatchWorkgroups(FINE_CELLS / 64);
+      cp.setPipeline(pFWriteInd); cp.setBindGroup(0, bgFInd);     cp.dispatchWorkgroups(1);
+      cp.end();
+    }
+    {
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pBitDyn);    cp.setBindGroup(0, bgBitDyn);    cp.dispatchWorkgroups(NUM_BRICKS / 64);
+      cp.setPipeline(pBitCoarse); cp.setBindGroup(0, bgBitCoarse); cp.dispatchWorkgroups(384 / 64);
       cp.end();
     }
   }
@@ -1507,15 +1538,16 @@ async function main() {
 
   $('benchBtn').addEventListener('click', () => { runFullBench(); });
 
-  // ---- Optional Opt-In Triangle Parity / Swap-Study Module (LOADED ONLY when ?triParity=1 or ?swapStudy=1 -> ZERO impact on default path / ?bench=1!)
+  // ---- Optional Opt-In Triangle Parity / Swap-Study Module (LOADED ONLY when ?triParity=1, ?swapStudy=1, or ?neutralStudy=1 -> ZERO impact on default path / ?bench=1!)
   let parityRunner = null;
-  if (qs.get('triParity') === '1' || qs.get('swapStudy') === '1') {
+  if (qs.get('triParity') === '1' || qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1') {
     const mod = await import('./living-world-tri-parity.js');
     PRESETS.offscreen_break = mod.OFFSCREEN_BREAK_PRESET;
+    if (mod.UNSEEN_PRESETS) Object.assign(PRESETS, mod.UNSEEN_PRESETS);
     const optP = document.createElement('option');
     optP.value = 'offscreen_break'; optP.textContent = 'Off-Screen Break (SSR/SSRefr Test)';
     $('preset').appendChild(optP);
-    if (qs.get('preset') === 'offscreen_break') applyPreset('offscreen_break');
+    if (qs.get('preset') && qs.get('preset') in PRESETS) applyPreset(qs.get('preset'));
 
     for (const [val, txt] of [
       ['10', 'Triangle Stack (High Density)'],
@@ -1534,7 +1566,7 @@ async function main() {
       device, hasTs, presentFmt, canvasCtx: ctx, world,
       sceneUBuf, chamberVboBuf, bitStaticFineBuf, bitMetaBuf, dirtyBrickBuf,
       surfelGeomBuf, surfelStateBuf, surfelCausticBuf, volGridBuf,
-      boneLimbsBuf, fluidGridBuf, densRawF32Buf, fluidDensTex3D, fluidBrickMaskBuf,
+      boneLimbsBuf, sphPosBuf, sphVelBuf, fluidGridBuf, densRawF32Buf, fluidDensTex3D, fluidBrickMaskBuf,
       wpPktsBuf, shadowTex, shadowSmp, linSmp,
       causticTex, causticMapBuf,
       pChGbuf, pChShadow, bgChGbuf, bgChShad,
@@ -1560,7 +1592,7 @@ async function main() {
         wp32Oit: vramBuckets.wp32Oit - world.wpInit.byteLength,
       },
       configureCanvas, buildScreenTargets, buildScreenBindGroups,
-      uploadSceneU, encodeLivingFrame, encodeSharedSimOnly,
+      uploadSceneU, encodeLivingFrame, encodeSharedSimOnly, encodeRebuildFromCurrentSph,
       readTimestampMs, applyPreset, cam, PRESETS,
       getScreen: () => screen,
       getVramBuckets: () => vramBuckets,
@@ -1580,7 +1612,7 @@ async function main() {
       const outEl = $('benchOut');
       outEl.style.display = 'block';
       outEl.dataset.done = '0';
-      outEl.textContent = 'Running Living World Triangle Renderer Parity Benchmark (Stage 1 + Stage 2 + 72-spp PT Reference + Flicker + Swap Study)…';
+      outEl.textContent = 'Running Living World Triangle Renderer Parity Benchmark (Stage 1 + Stage 2 + Neutral 2x 72-spp PT Reference + Flicker + Swap Study)…';
       const rep = await parityRunner.runParityBenchmark(msg => { outEl.textContent = msg; });
       window.__LIVING_PARITY__ = rep;
       window.__benchReport = rep;
@@ -1593,11 +1625,12 @@ async function main() {
       const outEl = $('benchOut');
       outEl.style.display = 'block';
       outEl.dataset.done = '0';
-      outEl.textContent = 'Running 1-at-a-Time Hybrid Swap-In Study (800p & 1080p, 5-view 72-spp PT ref, 32-frame flicker, VRAM)…';
-      const rep = await parityRunner.runSwapStudy(msg => { outEl.textContent = msg; });
+      const nMoments = Math.max(1, Math.min(3, parseInt(qs.get('moments') || '3', 10) || 3));
+      outEl.textContent = `Running Neutral 2x-Field 1-at-a-Time Hybrid Swap-In Study (10 views × ${nMoments} moments, 800p & 1080p, 32-frame flicker, VRAM)…`;
+      const rep = await parityRunner.runSwapStudy(msg => { outEl.textContent = msg; }, { numMoments: nMoments });
       window.__SWAP_STUDY__ = rep;
       window.__benchReport = rep;
-      outEl.textContent = JSON.stringify(rep, null, 2);
+      outEl.textContent = (parityRunner.formatSwapStudyTable ? parityRunner.formatSwapStudyTable(rep) + '\n\n' : '') + JSON.stringify(rep, null, 2);
       outEl.dataset.done = '1';
     };
     const pBtn = document.createElement('button');
@@ -1678,7 +1711,7 @@ async function main() {
   }
 
   window.addEventListener('resize', () => {
-    if (rafPaused || qs.get('bench') === '1' || ((qs.get('triParity') === '1' || qs.get('swapStudy') === '1') && !qs.has('view') && qs.get('interactive') !== '1')) return;
+    if (rafPaused || qs.get('bench') === '1' || ((qs.get('triParity') === '1' || qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1') && !qs.has('view') && qs.get('interactive') !== '1')) return;
     const nw = Math.max(320, Math.min(window.innerWidth, 1920));
     const nh = Math.max(240, Math.min(window.innerHeight, 1080));
     if (nw !== curW || nh !== curH) {
@@ -1689,7 +1722,7 @@ async function main() {
     }
   });
 
-  if (parityRunner && qs.get('swapStudy') === '1' && !qs.has('view') && qs.get('interactive') !== '1') {
+  if (parityRunner && (qs.get('swapStudy') === '1' || qs.get('neutralStudy') === '1') && !qs.has('view') && qs.get('interactive') !== '1') {
     await window.__runSwapStudy();
   } else if (parityRunner && (qs.get('bench') === '1' || (!qs.has('view') && qs.get('interactive') !== '1'))) {
     await window.__runTriParityBench();

@@ -835,6 +835,12 @@ Limits. The probe grid is the second agent's own implementation, traced against 
 outside is compared: no triangle scene, screen-space method or hardware rays. Camera-centred nested grids with wrap-around addressing are established (clipmaps for textures
 and terrain, cascaded voxel lighting and distance-field cascades in games; from memory, not searched).
 
+Later the same day the bounced light was traced once per block of 4 by 4 pixels, blended over frames and spread
+back along edges. Over twelve views the error is 0.0343 (0.0347 when every pixel traces, 0.0406 for nested probe
+grids) and the frame takes 2.22 ms in the courtyard and 2.41 ms in the valley at 1280 by 800, against 4.58 and 5.08
+before and 2.10 and 2.23 for the probe grids. The probe grids do not blend over frames, and how fast the light
+settles after a wall opens was not measured. Tracing fewer pixels this way is established practice.
+
 ### 3.4 Other grids: a fluid surface, clouds, caustics (added 2026-12-27)
 
 Three more pages by the second agent use grids and no packets. Each was re-run once by the main session.

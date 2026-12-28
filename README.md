@@ -447,15 +447,16 @@ One run each on one machine unless the notes say otherwise; details and settings
 - **The light grid beside a game engine** (`native/godot_baseline/`, orchestrator): the same Sponza scene in Godot 4.8 on the same GPU. Godot's two real-time bounced-light methods add 0.31 to 0.46 ms a frame (SDFGI) and 0.06 to 0.38 ms (VoxelGI); our grid adds 0.20 ms in the browser and 0.13 ms natively, and whole frames are level (0.79 against 0.61 to 0.92 ms at 1280 by 800). No speed advantage. VoxelGI needs a 1.4 s re-bake when fixed geometry changes; the grid updates in under 0.02 ms. Accuracy is not compared.
 - **Light grid over a kilometre** ([`resonant/clipmap-world.html`](resonant/clipmap-world.html), second agent,
   audited): four nested grids around the camera (cells from 12.5 cm to 8 m, 12 MB in all) give bounced light
-  over a 1 km world of analytic shapes at 3.6 ms a frame at 1280 by 800 and 6.7 ms at 1080p, with an error of
-  0.044 and 0.025 on two views against a path-traced reference where no bounced light scores 0.20 to 0.27. On ten
-  unseen views it averages 0.027, against 0.036 for four nested probe grids with the same number of rays; the
-  probe grids cost about half as much a frame. Nested camera-centred grids are an established idea.
+  over a 1 km world of analytic shapes at 2.2 to 2.4 ms a frame at 1280 by 800 and 4.1 to 4.5 ms at 1080p. Over
+  twelve views the error against a path-traced reference is 0.034, where no bounced light scores about 0.24 and four
+  nested probe grids score 0.041 at 6% to 10% less time a frame. Light is traced once per 4 by 4 pixels, blended over
+  frames and spread along edges. Nested camera-centred grids and reduced-resolution tracing are established ideas.
 - **Drop-in light and smoke modules** ([`resonant/bit-kit/`](resonant/bit-kit/), second agent, audited): the
-  light grid and the cloud method as two JavaScript files for any WebGPU triangle renderer, adding 1.2 / 1.4 ms
-  together and using 27 MB. In simple rooms with known answers the light is 1% to 5% low (17% low half a metre
-  from a wall) and does not leak through walls; pass `multiBounceFeedback: 1`, because the default darkens
-  bright rooms by about a quarter.
+  light grid and the cloud method as JavaScript files for any WebGPU triangle renderer, lighting each other, at about
+  1.8 ms together with a torch burning and 30 MB. Against a path-traced reference of the same courtyard (one scene,
+  one instant) bounced light on surfaces has 97% of the right brightness and 12% to 14% relative error; clouds 95%.
+  Smoke seen from inside the cloister is up to 37% too bright. A ball, cube or changing shape can be steered through
+  the smoke and pushes it aside for about 0.1 ms; that part is a look, not a checked simulation.
 - **Tearing cloth** ([`wild/soft-tear.html`](wild/soft-tear.html), second agent, audited): a tie on time with
   triangle cloth that splits its vertices (0.82 / 1.44 ms); triangles match the collider far better (0.04
   against 12 mm), the bit-mask version needs no vertex pool.

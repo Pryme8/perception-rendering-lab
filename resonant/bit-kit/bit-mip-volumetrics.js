@@ -119,7 +119,7 @@ struct VolParams {
   u1: vec4u,    // mipSrcW, mipSrcH, mipSrcD, flags (bit0=isFinalMs)
   invVP: mat4x4f,
   sunVP: mat4x4f, // world -> the scene's sun shadow map
-  link: vec4f,    // x: 1 = scene shadow map bound, y: its depth bias, z: 1 = light from surfaces bound, w: 0
+  link: vec4f,    // x: 1 = scene shadow map bound, y: its depth bias, z: 1 = light from surfaces bound, w: 1 = smoke bent by SmokeFlow
 };
 
 fn ign(px: u32, py: u32) -> f32 {
@@ -282,6 +282,8 @@ const SHADER_VOL_GENERATE = WGSL_VOL_COMMON + /* wgsl */`
 @group(0) @binding(1) var volFieldOut: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(2) var<storage, read_write> brickMaskAtomic: array<atomic<u32>>;
 @group(0) @binding(3) var<storage, read_write> coarseMaskAtomic: array<atomic<u32>>;
+@group(0) @binding(4) var bendTex: texture_3d<f32>; // from SmokeFlow: how shapes have pushed the smoke about
+@group(0) @binding(5) var bendSamp: sampler;
 
 var<workgroup> wgLo: atomic<u32>;
 var<workgroup> wgHi: atomic<u32>;
@@ -352,7 +354,13 @@ fn main(
 
   // Normalized volume coordinates u in [0, 1]^3 -> canonical 64x32x64 artistic design space
   let u = (vec3f(gid) + vec3f(0.5)) / vec3f(128.0, 64.0, 128.0);
-  let p = vec3f((u.x - 0.5) * 64.0, u.y * 32.0, (u.z - 0.5) * 64.0);
+  var p = vec3f((u.x - 0.5) * 64.0, u.y * 32.0, (u.z - 0.5) * 64.0);
+  var left = 1.0;
+  if (params.link.w > 0.5) {
+    let bend = textureSampleLevel(bendTex, bendSamp, u, 0.0);
+    p += bend.xyz * params.v9.xyz * vec3f(64.0, 32.0, 64.0);
+    left = 1.0 - smoothstep(0.05, 0.85, bend.w);
+  }
   let edgeU = min(u, vec3f(1.0) - u);
   let boxFade = smoothstep(0.015, 0.065, min(edgeU.x, min(edgeU.y, edgeU.z)));
 
@@ -494,12 +502,12 @@ fn main(
   }
 
   // Convert normalized canonical densities into world-space extinction coefficients
-  let sigmaCloudW = sigmaCloud * densScale * invScale * 0.72;
-  let sigmaSmokeW = sigmaSmoke * densScale * invScale * 0.72;
+  let sigmaCloudW = sigmaCloud * densScale * invScale * 0.72 * left;
+  let sigmaSmokeW = sigmaSmoke * densScale * invScale * 0.72 * left;
   // Fade the thinnest smoke to exactly zero, so that a cell the mask leaves out is really empty
   let sigmaRaw = clamp(sigmaCloudW + sigmaSmokeW, 0.0, 10.0 * invScale);
   let sigmaT = sigmaRaw * smoothstep(0.0005, 0.005, sigmaRaw * cellScale);
-  let fireRaw = fireEmit * invScale * 0.72;
+  let fireRaw = fireEmit * invScale * 0.72 * left;
   let fireEmitW = fireRaw * smoothstep(0.0005, 0.005, fireRaw * cellScale);
 
   var albedo = 0.96;
@@ -1505,15 +1513,17 @@ export class BitMipVolumetrics {
         { binding: 2, resource: { buffer: this._dilatedMaskBuf } },
       ],
     });
-    this._bgGenerate = d.createBindGroup({
+    this._bgGenerate = (this._flow ? this._flow.bend : [this._sunTransView]).map(bend => d.createBindGroup({
       layout: this._pipeGenerate.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: this._paramBinding(0) },
         { binding: 1, resource: this._volFieldView },
         { binding: 2, resource: { buffer: this._brickMaskBuf } },
         { binding: 3, resource: { buffer: this._coarseMaskBuf } },
+        { binding: 4, resource: bend },
+        { binding: 5, resource: this._linSamp },
       ],
-    });
+    }));
     this._bgDilate = d.createBindGroup({
       layout: this._pipeDilate.getBindGroupLayout(0),
       entries: [
@@ -1701,6 +1711,12 @@ export class BitMipVolumetrics {
     };
   }
 
+  /** Lets shapes push the smoke about. Pass a SmokeFlow (smoke-flow.js), or null. */
+  connectFlow(flow) {
+    this._flow = flow;
+    this._buildStaticBindGroups();
+  }
+  get presetId() { return this._presetId; }
   /** Call when no smoke is stepped this frame, so surfaces stop seeing the last one. */
   clearMedium() {
     this.device.queue.writeBuffer(this._mediumBuf, 12, new Float32Array([0]));
@@ -1775,7 +1791,7 @@ export class BitMipVolumetrics {
         for (let k = 0; k < 16; k++) f[64 + k] = invVP[k];
       }
       if (sunVP) for (let k = 0; k < 16; k++) f[80 + k] = sunVP[k];
-      f[96] = sunVP ? 1 : 0; f[97] = shadowBias; f[98] = surfaceLight ? 1 : 0;
+      f[96] = sunVP ? 1 : 0; f[97] = shadowBias; f[98] = surfaceLight ? 1 : 0; f[99] = this._flow && this._flow.active && opts.bendSmoke !== false ? 1 : 0;
     };
 
     writeSlot(0, 0, 64, 32, 64, 0);
@@ -1814,7 +1830,7 @@ export class BitMipVolumetrics {
     {
       const pass = commandEncoder.beginComputePass();
       pass.setPipeline(this._pipeGenerate);
-      pass.setBindGroup(0, this._bgGenerate);
+      pass.setBindGroup(0, this._bgGenerate[this._flow ? this._flow.turn : 0]);
       pass.dispatchWorkgroups(32, 16, 32);
       pass.end();
     }

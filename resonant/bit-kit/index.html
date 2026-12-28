@@ -131,6 +131,15 @@
         <option value="courtyard_mist">Courtyard Mist</option>
       </select>
     </div>
+    <div class="row">
+      <select id="selThing" title="A shape that pushes, swirls and blocks the smoke">
+        <option value="ball">In the smoke: a ball</option>
+        <option value="cube">In the smoke: a spinning cube</option>
+        <option value="morph">In the smoke: a shape that changes</option>
+        <option value="none">In the smoke: nothing</option>
+      </select>
+      <button id="btnSteer">Steer it with the pointer: OFF</button>
+    </div>
     <div class="slider-row">
       <label>Sun Elevation</label>
       <input id="slSunElev" type="range" min="15" max="78" step="1" value="40" />
@@ -193,6 +202,7 @@
 <script type="module">
 import { BitSurfelGI } from './bit-surfel-gi.js';
 import { BitMipVolumetrics } from './bit-mip-volumetrics.js';
+import { SmokeFlow, supportPoint } from './smoke-flow.js';
 
 const QS = new URLSearchParams(location.search);
 const IS_BENCH = QS.get('bench') === '1';
@@ -582,7 +592,8 @@ function computeDynamicCrates(t, enabled) {
 }
 
 // Build dynamic crate VBO (6 boxes * 12 tris * 3 verts * 10 floats = 2160 floats)
-const DYN_CRATE_MAX_VERTS = CRATE_SPECS.length * 36;
+const THING_RINGS = 24, THING_SIDES = 40;
+const DYN_CRATE_MAX_VERTS = CRATE_SPECS.length * 36 + THING_RINGS * THING_SIDES * 6;
 const dynCrateVboData = new Float32Array(DYN_CRATE_MAX_VERTS * 10);
 
 function updateDynamicCrateVbo(crates) {
@@ -626,6 +637,54 @@ function updateDynamicCrateVbo(crates) {
     crateIdx++;
   }
   return crates.length * 36;
+}
+
+// The shape in the smoke. It is described by its support function alone: the flow pushes with it, and the
+// triangles here are the same function read in a grid of directions.
+function theThing(t) {
+  if (state.thing === 'none') return null;
+  const a = t * 0.8;
+  const mist = state.preset === 'courtyard_mist', high = state.preset === 'sunlit_clouds';
+  const auto = high ? [5.5 * Math.sin(a), 8.6 + 0.5 * Math.sin(a * 1.7), 3 * Math.cos(a * 0.9)]
+    : mist ? [4.2 * Math.sin(a), 1.5 + 0.4 * Math.sin(a * 1.9), 3.4 * Math.cos(a)]
+    : [4.4 * Math.sin(a), 4.6 + 1.3 * Math.sin(a * 0.6), 1.6 * Math.cos(a)];
+  const center = state.steerAt ? state.steerAt.slice() : auto;
+  const cube = state.thing === 'cube', spin = cube ? t * 1.6 : t * 0.5;
+  const step = Math.floor(t * 0.9 / (2 * Math.PI)) % 3, r = cube ? 0.85 : 1.1;
+  return {
+    id: 'thing', center, axes: eulerBasis(spin, spin * 0.6, 0.3 * Math.sin(t)), halfExtents: [r, r, r],
+    kind: cube ? 'box' : 'ellipsoid',
+    ...(state.thing === 'morph' ? { blendTo: ['box', 'cone', 'octahedron'][step], blend: 0.5 - 0.5 * Math.cos(t * 0.9) } : {}),
+    round: cube ? 0.06 : 0, color: [0.92, 0.90, 0.86],
+  };
+}
+function addThing(s, vert) {
+  let o = vert * 10;
+  const P = [], N = [], world = v => [0, 1, 2].map(a => s.axes[0][a] * v[0] + s.axes[1][a] * v[1] + s.axes[2][a] * v[2]);
+  for (let i = 0; i <= THING_RINGS; i++) for (let j = 0; j <= THING_SIDES; j++) {
+    const th = Math.PI * (i + 0.5 * Math.sin(2 * Math.PI * i / THING_RINGS)) / THING_RINGS, ph = 2 * Math.PI * (j + 0.5) / THING_SIDES;
+    const n = [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)];
+    const p = world(supportPoint(s, n));
+    P.push([p[0] + s.center[0], p[1] + s.center[1], p[2] + s.center[2]]); N.push(world(n));
+  }
+  // Straight up and down a flat end has no single farthest point: take the middle of them
+  for (const row of [0, THING_RINGS]) {
+    const at = P.slice(row * (THING_SIDES + 1), row * (THING_SIDES + 1) + THING_SIDES), m = [0, 1, 2].map(a => at.reduce((t, p) => t + p[a], 0) / THING_SIDES);
+    for (let j = 0; j <= THING_SIDES; j++) P[row * (THING_SIDES + 1) + j] = m;
+  }
+  const put = (k, n) => { dynCrateVboData.set([...P[k], ...n, ...s.color, -(1 + 8 * 7)], o); o += 10; };
+  for (let i = 0; i < THING_RINGS; i++) for (let j = 0; j < THING_SIDES; j++) {
+    const a = i * (THING_SIDES + 1) + j, b = a + 1, c = a + THING_SIDES + 1, d = c + 1;
+    // Cut along the longer diagonal: where three corners meet in one square, the other cut would lose the face
+    const ad = Math.hypot(...sub3(P[a], P[d])), bc = Math.hypot(...sub3(P[b], P[c]));
+    for (const t of ad >= bc ? [[a, b, d], [a, d, c]] : [[a, b, c], [b, d, c]]) {
+      const g = cross3(sub3(P[t[1]], P[t[0]]), sub3(P[t[2]], P[t[0]])), l = Math.hypot(...g);
+      const turned = l > 0 && dot3(g, N[t[0]]) < 0;
+      const flat = l > 0.06 ? g.map(v => (turned ? -v : v) / l) : null; // a face of its own, not a piece of a curve
+      for (const k of turned ? [t[0], t[2], t[1]] : t) put(k, flat || N[k]);
+    }
+  }
+  return vert + THING_RINGS * THING_SIDES * 6;
 }
 
 // ============================================================================
@@ -981,6 +1040,8 @@ const state = {
   fireIntensity: 1.15,
   giGain: 1.0,
   sunColGain: 1, skyGain: 1, feedback: undefined, carry: true, // for scoring only
+  thing: QS.get('thing') || 'ball', steer: false, steerAt: null, steerTo: null, // the shape in the smoke
+  react: true, // shapes push the smoke
   splitX: 0.5,
   time: 0,
   frameIdx: 0,
@@ -1126,6 +1187,9 @@ async function boot() {
   ]);
   const built = bitGI.setStaticMesh(mesh.positions, mesh.indices, mesh.colors);
   bitVol.setPreset(state.preset);
+  const flow = await SmokeFlow.create(device, { boundsMin: BOUNDS_MIN, boundsMax: BOUNDS_MAX });
+  bitVol.connectFlow(flow);
+  let lastFlowT = null;
 
   // ---- 3. Standard Triangle Pipelines + Shadow Map + Render Targets ----
   const sceneUBuf = device.createBuffer({ size: 22 * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -1255,7 +1319,7 @@ async function boot() {
   }
 
   // GPU Timestamp Query Infrastructure (slots 0..1: Shadow+Tri, 2..3: BitSurfelGI, 4..5: BitMipVol, 6..7: Display)
-  const TS_COUNT = 12; // 8..9: smoke drawn over the scene, 10: end of the shadow map, 11: start of the scene pass
+  const TS_COUNT = 14; // 12..13: shapes pushing the smoke, 8..9: smoke drawn over the scene, 10: end of the shadow map, 11: start of the scene pass
   const tsQuerySet = hasTimestamp ? device.createQuerySet({ type: 'timestamp', count: TS_COUNT }) : null;
   const tsResolveBuf = hasTimestamp ? device.createBuffer({ size: TS_COUNT * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) : null;
   const tsReadBuf = hasTimestamp ? device.createBuffer({ size: TS_COUNT * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }) : null;
@@ -1268,12 +1332,17 @@ async function boot() {
     const cam = getCameraState(curW, curH);
     const sun = getSunState();
     const crates = computeDynamicCrates(state.time, state.cratesOn);
-    const dynVerts = updateDynamicCrateVbo(crates);
+    let dynVerts = updateDynamicCrateVbo(crates);
+    const thing = theThing(state.time);
+    if (thing) dynVerts = addThing(thing, dynVerts);
     if (dynVerts > 0) device.queue.writeBuffer(dynVbo, 0, dynCrateVboData, 0, dynVerts * 10);
 
     // Sync dynamic topology to BitSurfelGI
     bitGI.setBreachSpheres(state.breaches);
-    bitGI.setDynamicBoxes(crates);
+    // The light grid knows boxes only: the shape goes in as a box of about the same volume
+    bitGI.setDynamicBoxes(thing ? [...crates, { ...thing, halfExtents: thing.halfExtents.map(e => e * (thing.kind === 'box' ? 1 : 0.8)) }] : crates);
+    const flowDt = lastFlowT === null ? 0 : Math.max(0, state.time - lastFlowT);
+    lastFlowT = state.time;
 
     // Upload SceneU
     const sf = new Float32Array(22 * 4);
@@ -1337,7 +1406,12 @@ async function boot() {
 
     // ---- Smoke lighting: after the shadow map (shafts), before the light grid (fire, smoke shadow) ----
     if (lightVol) {
+      if (state.react) {
+        flow.setShapes([...crates.map((c, i) => ({ ...c, id: i, kind: 'box' })), ...(thing ? [thing] : [])], flowDt);
+        flow.step(enc, { dt: flowDt, time: state.time, presetId: bitVol.presetId, heal: [3, 6, 3, 9][bitVol.presetId], timestampWrites: captureTs ? { querySet: tsQuerySet, beginningOfPassWriteIndex: 12, endOfPassWriteIndex: 13 } : undefined });
+      }
       bitVol.stepLighting(enc, {
+        bendSmoke: state.react,
         width: curW,
         height: curH,
         camera: cam,
@@ -1465,7 +1539,8 @@ async function boot() {
     const giMs = runGi ? dt(arr[2], arr[3]) : 0;
     const volMs = runVol ? dt(arr[4], arr[5]) + dt(arr[8], arr[9]) : 0;
     const dispMs = dt(arr[6], arr[7]);
-    return { triMs, giMs, volMs, dispMs, totalMs: triMs + giMs + volMs + dispMs };
+    const flowMs = runVol && state.react && flow.active ? dt(arr[12], arr[13]) : 0;
+    return { triMs, giMs, volMs, flowMs, dispMs, totalMs: triMs + giMs + volMs + flowMs + dispMs };
   }
 
   // Readback helper for GPU ablation RMS & breach/crate GI measurements (copies inside same frame encoder!)
@@ -1553,6 +1628,26 @@ async function boot() {
     }
     syncUi();
   };
+  const selThing = document.getElementById('selThing'), btnSteer = document.getElementById('btnSteer');
+  selThing.value = state.thing;
+  selThing.onchange = () => { state.thing = selThing.value; };
+  btnSteer.onclick = () => {
+    state.steer = !state.steer; state.steerTo = null; state.steerAt = null;
+    btnSteer.classList.toggle('on', state.steer);
+    btnSteer.textContent = `Steer it with the pointer: ${state.steer ? 'ON' : 'OFF'}`;
+  };
+  // Where the pointer meets the upright plane through the middle of the courtyard that faces the camera
+  canvas.addEventListener('pointermove', (e) => {
+    if (!state.steer || e.buttons) return;
+    const cam = getCameraState(curW, curH), box = canvas.getBoundingClientRect(), th = Math.tan(cam.fovY * 0.5);
+    const x = ((e.clientX - box.left) / box.width * 2 - 1) * cam.aspect * th, y = (1 - (e.clientY - box.top) / box.height * 2) * th;
+    const d = [0, 1, 2].map(a => cam.forward[a] + cam.right[a] * x + cam.up[a] * y);
+    const f = norm3([cam.forward[0], 0, cam.forward[2]]);
+    const along = -(cam.position[0] * f[0] + cam.position[2] * f[2]) / Math.max(d[0] * f[0] + d[2] * f[2], 1e-3);
+    const at = d.map((v, a) => cam.position[a] + v * along);
+    state.steerTo = [Math.max(-10, Math.min(10, at[0])), Math.max(1.2, Math.min(10.5, at[1])), Math.max(-10, Math.min(10, at[2]))];
+    if (!state.steerAt) state.steerAt = theThing(state.time)?.center || state.steerTo.slice();
+  });
   btnResetBreach.onclick = () => { state.breaches = []; state.curatedIdx = 0; syncUi(); };
   document.querySelectorAll('.vm').forEach(b => {
     b.onclick = () => {
@@ -1665,7 +1760,7 @@ async function boot() {
   window.bitKitDebug = {
     state,
     bitGI,
-    bitVol,
+    bitVol, flow,
     setState(patch) {
       Object.assign(state, patch);
       if (patch.preset) bitVol.setPreset(patch.preset);
@@ -1681,6 +1776,7 @@ async function boot() {
       if (!p) return;
       state.camYaw = p.yaw; state.camPitch = p.pitch; state.camDist = p.dist; state.camTarget = p.target.slice();
     },
+    pause(on = true) { scoring = on; }, // stops the live loop, so stepFrames() alone moves time
     async stepFrames(n = 12, dt = 0.016) {
       for (let i = 0; i < n; i++) {
         state.time += dt;
@@ -1714,7 +1810,7 @@ async function boot() {
       try {
         ensureSize(w, h);
         for (const preset of presets) for (const camName of cams) {
-          Object.assign(state, saved, { preset, time, cratesOn: true, giOn: true, volOn: smoke, mbOn: true, linkOn: true, giGain: gain, breaches: saved.breaches, viewMode: 4 });
+          Object.assign(state, saved, { preset, time, cratesOn: true, thing: 'none', react: false, giOn: true, volOn: smoke, mbOn: true, linkOn: true, giGain: gain, breaches: saved.breaches, viewMode: 4 });
           bitVol.setPreset(preset);
           window.bitKitDebug.setCamPreset(camName);
           Object.assign(state, set);
@@ -1776,7 +1872,7 @@ async function boot() {
       scoring = true;
       try {
         ensureSize(w, h);
-        Object.assign(state, { volOn: false, giOn: true, giGain: 1, viewMode: 3, breaches: [] }, set);
+        Object.assign(state, { thing: 'none', volOn: false, giOn: true, giGain: 1, viewMode: 3, breaches: [] }, set);
         window.bitKitDebug.setCamPreset(camName); state.viewMode = 3;
         const run = async n => { for (let i = 0; i < n; i++) renderFrame({ captureTs: false }); await device.queue.onSubmittedWorkDone(); return R.readTexture(sceneColorView, w, h); };
         const before = await run(300);
@@ -2017,6 +2113,10 @@ async function boot() {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastT) * 0.001));
     lastT = now;
     state.time += dt;
+    if (state.steer && state.steerTo) { // follows the pointer, at 9 m/s at most
+      const d = sub3(state.steerTo, state.steerAt), l = Math.hypot(...d), m = Math.min(l * (1 - Math.exp(-dt * 9)), 9 * dt);
+      if (l > 1e-4) state.steerAt = state.steerAt.map((v, a) => v + d[a] / l * m);
+    }
 
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const w = Math.floor(window.innerWidth * dpr);

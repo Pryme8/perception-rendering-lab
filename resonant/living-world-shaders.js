@@ -865,8 +865,9 @@ fn hash11(x: u32) -> f32 {
 }
 
 fn r2Seq(n: u32) -> vec2f {
-  let fnVal = f32(n + 1u);
-  return fract(vec2f(fnVal * 0.7548776662466927, fnVal * 0.5698402909980532));
+  // Exact 32-bit modular R2 low-discrepancy sequence (zero f32 precision collapse at large n!)
+  let k = n + 1u;
+  return vec2f(f32((k * 3242174889u) >> 8u), f32((k * 2447445413u) >> 8u)) * (1.0 / 16777216.0);
 }
 
 fn safeNorm(v: vec3f, fb: vec3f) -> vec3f {
@@ -2814,31 +2815,77 @@ export const SHADER_CAUSTIC_PHOTONS = LIVING_COMMON_WGSL + /* wgsl */`
 @group(0) @binding(6) var<storage, read_write> causticMap: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read_write> surfelCaustic: array<atomic<u32>>;
 
-fn sampleWaterNormalApprox(p: vec3f) -> vec3f {
+fn sampleWaterIsoNormal(p: vec3f) -> vec3f {
   let uvw = (p - fluidGrid.bMin.xyz) * fluidGrid.invSpan.xyz;
   if (any(uvw <= vec3f(0.01)) || any(uvw >= vec3f(0.99))) {
-    // Fallback analytic ripple normal if outside water AABB
-    let t = su.sunCol.w;
-    let hx = 0.055 * cos(p.x * 3.1 + t * 2.4) * cos(p.z * 2.7 - t * 1.9);
-    let hz = -0.055 * sin(p.x * 3.1 + t * 2.4) * sin(p.z * 2.7 - t * 1.9);
-    return normalize(vec3f(-hx, 1.0, -hz));
+    return vec3f(0.0, 1.0, 0.0);
   }
-  let eps = vec3f(1.0 / f32(DENS_X), 1.0 / f32(DENS_Y), 1.0 / f32(DENS_Z)) * 1.5;
-  let gx = textureSampleLevel(fluidDensTex, fluidSmp, uvw + vec3f(eps.x, 0.0, 0.0), 0.0).g -
-           textureSampleLevel(fluidDensTex, fluidSmp, uvw - vec3f(eps.x, 0.0, 0.0), 0.0).g;
-  let gy = textureSampleLevel(fluidDensTex, fluidSmp, uvw + vec3f(0.0, eps.y, 0.0), 0.0).g -
-           textureSampleLevel(fluidDensTex, fluidSmp, uvw - vec3f(0.0, eps.y, 0.0), 0.0).g;
-  let gz = textureSampleLevel(fluidDensTex, fluidSmp, uvw + vec3f(0.0, 0.0, eps.z), 0.0).g -
-           textureSampleLevel(fluidDensTex, fluidSmp, uvw - vec3f(0.0, 0.0, eps.z), 0.0).g;
+  // True isotropic world-space central difference (no anisotropic cell stretch, no 25% up-mix!)
+  let eW = 0.055;
+  let ex = eW * fluidGrid.invSpan.x;
+  let ey = eW * fluidGrid.invSpan.y;
+  let ez = eW * fluidGrid.invSpan.z;
+  let gx = textureSampleLevel(fluidDensTex, fluidSmp, uvw + vec3f(ex, 0.0, 0.0), 0.0).g -
+           textureSampleLevel(fluidDensTex, fluidSmp, uvw - vec3f(ex, 0.0, 0.0), 0.0).g;
+  let gy = textureSampleLevel(fluidDensTex, fluidSmp, uvw + vec3f(0.0, ey, 0.0), 0.0).g -
+           textureSampleLevel(fluidDensTex, fluidSmp, uvw - vec3f(0.0, ey, 0.0), 0.0).g;
+  let gz = textureSampleLevel(fluidDensTex, fluidSmp, uvw + vec3f(0.0, 0.0, ez), 0.0).g -
+           textureSampleLevel(fluidDensTex, fluidSmp, uvw - vec3f(0.0, 0.0, ez), 0.0).g;
   let g = vec3f(-gx, -gy, -gz);
   let gl = length(g);
-  if (gl < 0.02) {
-    let t = su.sunCol.w;
-    let hx = 0.06 * cos(p.x * 3.2 + t * 2.3);
-    let hz = 0.06 * sin(p.z * 2.8 - t * 2.1);
-    return normalize(vec3f(-hx, 1.0, -hz));
+  if (gl < 1e-4) { return vec3f(0.0, 1.0, 0.0); }
+  return g / gl;
+}
+
+fn traceWaterCausticHit(ro: vec3f, rd: vec3f) -> vec4f {
+  let bMinG = fluidGrid.bMin.xyz;
+  let bMaxG = fluidGrid.bMax.xyz;
+  let invSpanG = fluidGrid.invSpan.xyz;
+  let invD = vec3f(
+    select(1.0 / rd.x, 1e9, (abs(rd.x) < 1e-6)),
+    select(1.0 / rd.y, 1e9, (abs(rd.y) < 1e-6)),
+    select(1.0 / rd.z, 1e9, (abs(rd.z) < 1e-6))
+  );
+  let t0v = (bMinG - ro) * invD;
+  let t1v = (bMaxG - ro) * invD;
+  let tEntry = max(max(min(t0v.x, t1v.x), min(t0v.y, t1v.y)), max(min(t0v.z, t1v.z), 0.01));
+  let tEnd = min(min(max(t0v.x, t1v.x), max(t0v.y, t1v.y)), min(max(t0v.z, t1v.z), 10.0));
+  if (tEntry >= tEnd) { return vec4f(-1.0, 0.0, 1.0, 0.0); }
+
+  let iso = 1.65;
+  var t = tEntry;
+  var prevT = tEntry;
+  var prevD = textureSampleLevel(fluidDensTex, fluidSmp, (ro + rd * t - bMinG) * invSpanG, 0.0).g;
+  var hit = false;
+  var tLo = tEntry;
+  var tHi = tEntry;
+  for (var st = 0; st < 48; st++) {
+    let dt = select(0.045, 0.075, (prevD < 0.15));
+    t += dt;
+    if (t > tEnd) { break; }
+    let p = ro + rd * t;
+    let d = textureSampleLevel(fluidDensTex, fluidSmp, (p - bMinG) * invSpanG, 0.0).g;
+    if (d >= iso && prevD < iso) {
+      tLo = prevT; tHi = t; hit = true; break;
+    }
+    prevT = t; prevD = d;
   }
-  return normalize(mix(g / gl, vec3f(0.0, 1.0, 0.0), 0.25));
+  if (!hit) { return vec4f(-1.0, 0.0, 1.0, 0.0); }
+  var a = tLo; var b = tHi;
+  for (var k = 0; k < 4; k++) {
+    let mid = 0.5 * (a + b);
+    let dm = textureSampleLevel(fluidDensTex, fluidSmp, (ro + rd * mid - bMinG) * invSpanG, 0.0).g;
+    if (dm < iso) { a = mid; } else { b = mid; }
+  }
+  let tHit = 0.5 * (a + b);
+  let pSurf = ro + rd * tHit;
+  if (pSurf.y <= 0.24 || pSurf.x <= -3.56 || pSurf.x >= 3.56 || pSurf.z <= -2.36 || pSurf.z >= 2.36) {
+    return vec4f(-1.0, 0.0, 1.0, 0.0);
+  }
+  var wn = sampleWaterIsoNormal(pSurf);
+  let ndr = dot(rd, wn);
+  if (ndr > -0.02) { wn = safeNorm(wn - rd * (ndr + 0.04), vec3f(0.0, 1.0, 0.0)); }
+  return vec4f(tHit, wn);
 }
 
 fn splatCaustic(xz: vec2f, irrad: vec3f) {
@@ -2921,7 +2968,7 @@ fn csCausticPhotons(@builtin(global_invocation_id) id: vec3u) {
     // Physically gate crystal photons by the skylight aperture (no light cheating through solid roof!)
     if (abs(o.x) > 2.78 || o.z < -1.38 || o.z > 2.38) { return; }
     let diskArea = PI * c.rot0Bound.w * c.rot0Bound.w;
-    flux = sunCol * channelColor(ch) * (diskArea * 1.45 / perCrys);
+    flux = sunCol * channelColor(ch) * (diskArea / perCrys);
     isCrysTarget = true;
   } else {
     return;
@@ -2932,7 +2979,7 @@ fn csCausticPhotons(@builtin(global_invocation_id) id: vec3u) {
   var curD = d;
   var curFlux = flux;
 
-  // 1) Chromatic double refraction through the 4 floating Support-Map crystal prisms!
+  // 1) Chromatic double refraction through the 4 floating Support-Map crystal prisms (unit physical gain 1.0)
   if (rigsOn) {
     let iorC = crystalIorForCh(ch);
     let cr = traceCrystalDoubleRefract(su, curO, curD, 12.0, iorC);
@@ -2940,29 +2987,27 @@ fn csCausticPhotons(@builtin(global_invocation_id) id: vec3u) {
       if (!isCrysTarget) { return; } // Avoid double-counting skylight photons already targeted at crystals
       curO = cr.pOut;
       curD = cr.dOut;
-      curFlux *= cr.thru * 1.55;
+      curFlux *= cr.thru;
       refracted = true;
     } else if (isCrysTarget) {
       return;
     }
   }
 
-  // 2) Chromatic refraction through the live C^2 B-Spline SPH water surface!
+  // 2) Chromatic refraction through the real 3D SPH water iso-surface (iso = 1.65, no flat plane, no up-mix!)
   if (waterOn && curD.y < -0.05) {
-    let tW = (WATER_EQUIL_Y - curO.y) / curD.y;
-    if (tW > 0.0 && tW < 10.0) {
-      let pW = curO + curD * tW;
-      if (pW.x > -3.55 && pW.x < 3.55 && pW.z > -2.35 && pW.z < 2.35) {
-        let wn = sampleWaterNormalApprox(pW);
-        let iorW = waterIorForCh(ch);
-        let dRef = refract(curD, wn, 1.0 / iorW);
-        if (dot(dRef, dRef) > 0.01) {
-          let fres = fresnelDielectric(dot(-curD, wn), 1.0, iorW);
-          curO = pW + dRef * 0.02;
-          curD = normalize(dRef);
-          curFlux *= (1.0 - fres) * vec3f(0.82, 0.98, 0.96);
-          refracted = true;
-        }
+    let wh = traceWaterCausticHit(curO, curD);
+    if (wh.x > 0.0) {
+      let pW = curO + curD * wh.x;
+      let wn = wh.yzw;
+      let iorW = waterIorForCh(ch);
+      let dRef = refract(curD, wn, 1.0 / iorW);
+      if (dot(dRef, dRef) > 0.01) {
+        let fres = fresnelDielectric(dot(-curD, wn), 1.0, iorW);
+        curO = pW + dRef * 0.02;
+        curD = normalize(dRef);
+        curFlux *= (1.0 - fres) * vec3f(0.82, 0.98, 0.96);
+        refracted = true;
       }
     }
   }
@@ -3820,12 +3865,12 @@ fn evalBsp3D(p: vec3f, bMinG: vec3f, invSpanG: vec3f) -> f32 {
   return mix(z0, z1, g1.z);
 }
 
-// Smooth C^2 analytical gradient normal (via tight central B-spline difference)
+// Smooth C^2 analytical gradient normal (true isotropic world-space central B-spline difference)
 fn evalBspNormal(p: vec3f, bMinG: vec3f, invSpanG: vec3f, cellSz: vec3f) -> vec3f {
-  let e = cellSz * 0.28;
-  let gx = evalBsp3D(p + vec3f(e.x, 0.0, 0.0), bMinG, invSpanG) - evalBsp3D(p - vec3f(e.x, 0.0, 0.0), bMinG, invSpanG);
-  let gy = evalBsp3D(p + vec3f(0.0, e.y, 0.0), bMinG, invSpanG) - evalBsp3D(p - vec3f(0.0, e.y, 0.0), bMinG, invSpanG);
-  let gz = evalBsp3D(p + vec3f(0.0, 0.0, e.z), bMinG, invSpanG) - evalBsp3D(p - vec3f(0.0, 0.0, e.z), bMinG, invSpanG);
+  let e = max(cellSz * 0.28, vec3f(1e-4));
+  let gx = (evalBsp3D(p + vec3f(e.x, 0.0, 0.0), bMinG, invSpanG) - evalBsp3D(p - vec3f(e.x, 0.0, 0.0), bMinG, invSpanG)) / e.x;
+  let gy = (evalBsp3D(p + vec3f(0.0, e.y, 0.0), bMinG, invSpanG) - evalBsp3D(p - vec3f(0.0, e.y, 0.0), bMinG, invSpanG)) / e.y;
+  let gz = (evalBsp3D(p + vec3f(0.0, 0.0, e.z), bMinG, invSpanG) - evalBsp3D(p - vec3f(0.0, 0.0, e.z), bMinG, invSpanG)) / e.z;
   return safeNorm(vec3f(-gx, -gy, -gz), vec3f(0.0, 1.0, 0.0));
 }
 
