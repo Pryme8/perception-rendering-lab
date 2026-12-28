@@ -1,0 +1,2343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Moving Smoke Grids — Grid-Free Particles + Compact Integer-Snapped Multi-Bounce Volumes</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: rgba(14, 18, 26, 0.88);
+    --border: rgba(148, 163, 184, 0.24);
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #f59e0b;
+    --cyan: #38bdf8;
+    --green: #4ade80;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: var(--bg); color: var(--text);
+    font: 13px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  #canvas {
+    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    cursor: grab;
+  }
+  #canvas:active { cursor: grabbing; }
+  #ui {
+    position: fixed; top: 12px; left: 12px; width: 320px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(10px);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45); z-index: 10;
+  }
+  #ui h1 {
+    margin: 0 0 2px; font-size: 14px; font-weight: 700; letter-spacing: 0.01em;
+    color: #f8fafc;
+  }
+  #ui .sub {
+    font-size: 11px; color: var(--muted); margin-bottom: 10px;
+  }
+  .row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; margin-bottom: 7px;
+  }
+  .row label { font-size: 12px; color: #cbd5e1; white-space: nowrap; }
+  select, button, input[type="range"] {
+    font: inherit; color: var(--text);
+  }
+  select {
+    flex: 1; background: #131926; border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 7px; font-size: 12px;
+  }
+  input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .btns { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+  button {
+    background: #172033; border: 1px solid var(--border); border-radius: 6px;
+    padding: 4px 9px; font-size: 12px; cursor: pointer;
+  }
+  button:hover { background: #1e2a42; border-color: rgba(245, 158, 11, 0.5); }
+  button.active { background: rgba(245, 158, 11, 0.22); border-color: var(--accent); color: #fef3c7; }
+  .chk {
+    display: flex; align-items: center; gap: 7px; font-size: 12px;
+    margin-bottom: 7px; cursor: pointer; user-select: none;
+  }
+  .chk input { accent-color: var(--cyan); }
+  .val { width: 42px; text-align: right; font-variant-numeric: tabular-nums; color: #fde68a; font-size: 11px; }
+  #hud {
+    position: fixed; top: 12px; right: 12px; width: 310px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 13px; backdrop-filter: blur(10px);
+    font-size: 12px; font-variant-numeric: tabular-nums; z-index: 10;
+  }
+  #hud .title { font-weight: 700; color: #f8fafc; margin-bottom: 6px; font-size: 12px; }
+  .kv { display: flex; justify-content: space-between; margin: 2px 0; color: #cbd5e1; }
+  .kv span:last-child { color: #f8fafc; font-weight: 600; }
+  .kv.dim span:last-child { color: var(--muted); font-weight: 400; }
+  .sep { border-top: 1px solid var(--border); margin: 6px 0; }
+  #splitLabels {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    display: none; gap: 24px; pointer-events: none; z-index: 10;
+  }
+  .pill {
+    background: rgba(11, 14, 20, 0.84); border: 1px solid var(--border);
+    padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  }
+  #status {
+    margin-top: 6px; font-size: 11px; color: var(--cyan); min-height: 15px;
+  }
+  #benchOut {
+    position: fixed; inset: 16px; background: rgba(8, 11, 17, 0.96);
+    border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+    overflow: auto; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+    color: #e2e8f0; display: none; z-index: 50; white-space: pre-wrap;
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<div id="ui">
+  <h1>Moving Smoke Grids</h1>
+  <div class="sub">32,768 Grid-Free Particles &rarr; 3&times;64&sup3; Snapped (16cm) vs Fixed 128&times;64&times;128 (50cm)</div>
+
+  <div class="row">
+    <label for="modeSel">Method</label>
+    <select id="modeSel">
+      <option value="snapped_moving_grids">Snapped Moving Grids (3&times;64&sup3;, 16cm)</option>
+      <option value="unsnapped_moving_grids">Unsnapped Moving Grids (shimmer ablation)</option>
+      <option value="fixed_big_grid">Fixed World Grid (128&times;64&times;128, 50cm)</option>
+      <option value="single_scatter_moving">Single Scatter (Moving Grids)</option>
+      <option value="split_moving_fixed">Split: Moving Grids | Fixed World Grid</option>
+      <option value="split_moving_single">Split: Moving Grids | Single Scatter</option>
+      <option value="vol_pt_gt">Neutral 0.08m PT GT (Progressive)</option>
+      <option value="split_moving_gt">Split: Moving Grids | Neutral PT GT</option>
+    </select>
+  </div>
+
+  <div class="row">
+    <label for="camSel">View</label>
+    <select id="camSel">
+      <option value="valley_overview">Valley Overview (3 Moving Plumes)</option>
+      <option value="hero_closeup">Hero Plume Close-Up (16cm vs 50cm)</option>
+      <option value="crossing_plumes">Crossing Plumes (Overlap Test)</option>
+    </select>
+  </div>
+
+  <div class="btns">
+    <button id="playBtn" class="active">Pause</button>
+    <button id="resetBtn">Reset Pose</button>
+    <button id="benchBtn">Run ?bench=1</button>
+  </div>
+
+  <label class="chk">
+    <input type="checkbox" id="showBoxes" checked>
+    <span>Wireframe Moving Grid Boxes Overlay</span>
+  </label>
+
+  <div class="row">
+    <label for="speedSlider">Speed</label>
+    <input type="range" id="speedSlider" min="0" max="2" step="0.05" value="1.0">
+    <span class="val" id="speedVal">1.00x</span>
+  </div>
+
+  <div class="row">
+    <label for="splitSlider">Split</label>
+    <input type="range" id="splitSlider" min="0.05" max="0.95" step="0.01" value="0.50">
+    <span class="val" id="splitVal">50%</span>
+  </div>
+
+  <div class="row">
+    <label for="expoSlider">Exposure</label>
+    <input type="range" id="expoSlider" min="0.30" max="1.60" step="0.02" value="0.78">
+    <span class="val" id="expoVal">0.78</span>
+  </div>
+
+  <div id="status">Initializing WebGPU…</div>
+</div>
+
+<div id="hud">
+  <div class="title" id="hudMethod">Snapped Moving Grids (3&times;64&sup3;, 16cm)</div>
+  <div class="kv"><span>GPU Frame Total</span><span id="hudTotal">—</span></div>
+  <div class="kv dim"><span>Sim / Splat+Mask</span><span id="hudSimSplat">—</span></div>
+  <div class="kv dim"><span>SunTrans / MB8 / Primary</span><span id="hudLightPrim">—</span></div>
+  <div class="sep"></div>
+  <div class="kv"><span>Volume VRAM (Persistent / +Scratch)</span><span id="hudVram">—</span></div>
+  <div class="kv"><span>Active-Voxel Fill</span><span id="hudFill">—</span></div>
+  <div class="kv"><span>Particles Captured (3 Boxes)</span><span id="hudCap">—</span></div>
+  <div class="kv dim"><span>Sim Time / Resolution</span><span id="hudTimeRes">—</span></div>
+</div>
+
+<div id="splitLabels">
+  <span class="pill" id="splitLeftLbl" style="color:#fde68a">Snapped Moving Grids (16cm)</span>
+  <span class="pill" id="splitRightLbl" style="color:#7dd3fc">Fixed World Grid (50cm)</span>
+</div>
+
+<pre id="benchOut" data-done="0"></pre>
+
+<script type="module">
+import {
+  NUM_PARTICLES, NUM_BOXES,
+  LOC_W, LOC_H, LOC_D, LOC_MIP0_W, LOC_MIP0_H, LOC_MIP0_D,
+  LOC_BRICKS_PER_BOX, LOC_COARSE_PER_BOX, LOC_CELL_SZ, LOC_SPAN,
+  BIG_W, BIG_H, BIG_D, BIG_MIP0_W, BIG_MIP0_H, BIG_MIP0_D,
+  BIG_NUM_BRICKS, BIG_NUM_COARSE,
+  GT_VOL_W, GT_VOL_H, GT_VOL_D, GT_CELL_SZ,
+  HG_G, HG14_EXACT32M, computeSunFacePhases,
+  SHADER_PARTICLE_INIT, SHADER_PARTICLE_ADVECT,
+  SHADER_BOUNDS_CLEAR, SHADER_BOUNDS_REDUCE, SHADER_BOUNDS_FINALIZE,
+  SHADER_CLEAR_SPLAT, SHADER_PARTICLE_SPLAT,
+  SHADER_CLEAR_LOC_MASKS, SHADER_RESOLVE_LOCAL_VOL, SHADER_DILATE_LOC_MASK,
+  SHADER_CLEAR_BIG_MASKS, SHADER_RESOLVE_BIG_VOL, SHADER_DILATE_BIG_MASK,
+  SHADER_RESOLVE_GT_VOL,
+  SHADER_SUN_TRANS_LOCAL, SHADER_SUN_TRANS_BIG,
+  SHADER_DIRECT_MIP0, SHADER_MIP_BUILD, SHADER_MULTI_BOUNCE,
+  SHADER_PRIMARY_MOVING, SHADER_PRIMARY_BIG,
+  SHADER_VOL_PT_GT, SHADER_PRESENT, SHADER_COPY_TEX_TO_BUF,
+} from './moving-smoke-grids-shaders.js';
+
+const $ = (id) => document.getElementById(id);
+const qs = new URLSearchParams(location.search);
+const isBenchUrl = qs.get('bench') === '1';
+
+const canvas = $('canvas');
+const setStatus = (msg) => { $('status').textContent = msg; };
+
+// ============================================================ Camera Presets
+const CAMERA_PRESETS = {
+  valley_overview: {
+    label: 'Valley Overview (3 Moving Plumes)',
+    simTime: 4.0,
+    pos: [0.5, 16.5, -26.0],
+    target: [0.0, 3.8, 3.5],
+    fovRad: 0.90,
+  },
+  hero_closeup: {
+    label: 'Hero Plume Close-Up (16cm vs 50cm)',
+    simTime: 4.0,
+    pos: [-14.2, 4.8, -14.8],
+    target: [-7.4, 3.9, -5.8],
+    fovRad: 0.78,
+  },
+  crossing_plumes: {
+    label: 'Crossing Plumes (Overlap Test)',
+    simTime: 8.35,
+    pos: [1.2, 5.2, -11.4],
+    target: [0.4, 3.6, 0.5],
+    fovRad: 0.80,
+  },
+};
+
+const METHOD_LABELS = {
+  snapped_moving_grids: 'Snapped Moving Grids (3×64³, 16cm)',
+  unsnapped_moving_grids: 'Unsnapped Moving Grids (shimmer ablation)',
+  fixed_big_grid: 'Fixed World Grid (128×64×128, 50cm)',
+  single_scatter_moving: 'Single Scatter (Moving Grids)',
+  split_moving_fixed: 'Split: Moving Grids | Fixed World Grid',
+  split_moving_single: 'Split: Moving Grids | Single Scatter',
+  vol_pt_gt: 'Neutral 0.08m PT GT (Progressive)',
+  split_moving_gt: 'Split: Moving Grids | Neutral PT GT',
+};
+
+const SUN_DIR = (() => {
+  const x = 0.62, y = 0.54, z = -0.57;
+  const l = Math.hypot(x, y, z);
+  return [x / l, y / l, z / l];
+})();
+const SUN_COL = [5.6, 4.9, 3.9];
+const SUN_FACE_PHASES = computeSunFacePhases(SUN_DIR, HG_G);
+
+function normalize3(v) {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+function cross3(a, b) {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+function basisFromLookAt(pos, target, fovRad) {
+  const fwd = normalize3([target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]]);
+  const right = normalize3(cross3(fwd, [0, 1, 0]));
+  const up = normalize3(cross3(right, fwd));
+  return { pos: pos.slice(), fwd, right, up, tanHalfFov: Math.tan(fovRad * 0.5) };
+}
+
+// Orbit state
+let currentPreset = qs.get('cam') && CAMERA_PRESETS[qs.get('cam')] ? qs.get('cam') : 'valley_overview';
+let camTarget = [0, 4, 0];
+let camYaw = 0, camPitch = 0.25, camDist = 28, camFov = 0.92;
+
+function applyCameraPreset(key) {
+  currentPreset = key;
+  $('camSel').value = key;
+  const p = CAMERA_PRESETS[key];
+  camTarget = p.target.slice();
+  camFov = p.fovRad;
+  const dx = p.pos[0] - p.target[0];
+  const dy = p.pos[1] - p.target[1];
+  const dz = p.pos[2] - p.target[2];
+  camDist = Math.hypot(dx, dy, dz);
+  camYaw = Math.atan2(dx, dz);
+  camPitch = Math.asin(Math.max(-0.98, Math.min(0.98, dy / Math.max(1e-4, camDist))));
+}
+
+function getInteractiveBasis() {
+  const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+  const pos = [
+    camTarget[0] + Math.sin(camYaw) * cp * camDist,
+    camTarget[1] + sp * camDist,
+    camTarget[2] + Math.cos(camYaw) * cp * camDist,
+  ];
+  return basisFromLookAt(pos, camTarget, camFov);
+}
+
+// ACES CPU tonemap matching WGSL exactly
+function acesCpu(x) {
+  const v = Math.max(0, x);
+  const tm = Math.min(1, Math.max(0, (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14)));
+  return tm <= 0.0031308 ? tm * 12.92 : 1.055 * Math.pow(tm, 1.0 / 2.4) - 0.055;
+}
+
+const median = (arr) => {
+  const s = arr.slice().sort((a, b) => a - b);
+  return s[s.length >> 1];
+};
+const spread = (arr) => Math.max(...arr) - Math.min(...arr);
+
+// ============================================================ VRAM Accounting (Exact Tracked Bytes)
+function computeVramReport(w, h) {
+  const MB = 1024 * 1024;
+  const particlesBytes = NUM_PARTICLES * 64; // 2.00 MB (shared across all methods)
+
+  // Local 3 moving boxes (64^3 density + 32^3 4-mip 6-face pyramid)
+  const locVolField = LOC_W * LOC_H * (LOC_D * NUM_BOXES) * 8; // 6.00 MB
+  const locSunTrans = LOC_MIP0_W * LOC_MIP0_H * (LOC_MIP0_D * NUM_BOXES) * 8; // 0.75 MB
+  let locPyrVox = 0;
+  for (let m = 0, pw = 32, ph = 32, pd = 96; m < 4; m++, pw >>= 1, ph >>= 1, pd >>= 1) {
+    locPyrVox += pw * ph * pd;
+  }
+  const locPyrPair = locPyrVox * 6 * 8 * 2; // 10.28 MB (2 ping-pong 6-face 4-mip pyramids)
+  const locMasks = (LOC_BRICKS_PER_BOX * NUM_BOXES * 8 * 2) + (LOC_COARSE_PER_BOX * NUM_BOXES * 8); // 24.19 KB
+  const locSplatScratch = LOC_W * LOC_H * LOC_D * 16; // 4.00 MB (1 box scratch reused sequentially)
+
+  // Fixed big world grid (128x64x128 density + 64x32x64 4-mip 6-face pyramid)
+  const bigVolField = BIG_W * BIG_H * BIG_D * 8; // 8.00 MB
+  const bigSunTrans = BIG_MIP0_W * BIG_MIP0_H * BIG_MIP0_D * 8; // 1.00 MB
+  let bigPyrVox = 0;
+  for (let m = 0, pw = 64, ph = 32, pd = 64; m < 4; m++, pw >>= 1, ph >>= 1, pd >>= 1) {
+    bigPyrVox += pw * ph * pd;
+  }
+  const bigPyrPair = bigPyrVox * 6 * 8 * 2; // 13.71 MB
+  const bigMasks = (BIG_NUM_BRICKS * 8 * 2) + (BIG_NUM_COARSE * 8); // 32.25 KB
+  const bigSplatScratch = BIG_W * BIG_H * BIG_D * 16; // 16.00 MB
+
+  const hdr2d = w * h * 8;
+
+  const locPersistent = locVolField + locSunTrans + locPyrPair + locMasks;
+  const bigPersistent = bigVolField + bigSunTrans + bigPyrPair + bigMasks;
+  const singlePersistent = locVolField + locSunTrans + locMasks;
+
+  return {
+    sharedParticlesMB: +(particlesBytes / MB).toFixed(2),
+    snapped_moving_grids: {
+      volumePersistentMB: +(locPersistent / MB).toFixed(2),
+      splatScratchMB: +(locSplatScratch / MB).toFixed(2),
+      screenTargetsMB: +((hdr2d * 2) / MB).toFixed(2),
+      totalWithScratchAndScreenMB: +((locPersistent + locSplatScratch + hdr2d * 2) / MB).toFixed(2),
+      bitmaskKB: +((LOC_BRICKS_PER_BOX * NUM_BOXES * 8 + LOC_COARSE_PER_BOX * NUM_BOXES * 8) / 1024).toFixed(2),
+      bitmaskPerBoxKB: +((LOC_BRICKS_PER_BOX * 8 + LOC_COARSE_PER_BOX * 8) / 1024).toFixed(2),
+    },
+    unsnapped_moving_grids: {
+      volumePersistentMB: +(locPersistent / MB).toFixed(2),
+      splatScratchMB: +(locSplatScratch / MB).toFixed(2),
+      screenTargetsMB: +((hdr2d * 2) / MB).toFixed(2),
+      totalWithScratchAndScreenMB: +((locPersistent + locSplatScratch + hdr2d * 2) / MB).toFixed(2),
+    },
+    fixed_big_grid: {
+      volumePersistentMB: +(bigPersistent / MB).toFixed(2),
+      splatScratchMB: +(bigSplatScratch / MB).toFixed(2),
+      screenTargetsMB: +((hdr2d * 2) / MB).toFixed(2),
+      totalWithScratchAndScreenMB: +((bigPersistent + bigSplatScratch + hdr2d * 2) / MB).toFixed(2),
+      bitmaskKB: +((BIG_NUM_BRICKS * 8 + BIG_NUM_COARSE * 8) / 1024).toFixed(2),
+    },
+    single_scatter_moving: {
+      volumePersistentMB: +(singlePersistent / MB).toFixed(2),
+      splatScratchMB: +(locSplatScratch / MB).toFixed(2),
+      screenTargetsMB: +((hdr2d * 2) / MB).toFixed(2),
+      totalWithScratchAndScreenMB: +((singlePersistent + locSplatScratch + hdr2d * 2) / MB).toFixed(2),
+    },
+  };
+}
+
+// ============================================================ Main WebGPU Init
+async function main() {
+  if (!navigator.gpu) {
+    setStatus('WebGPU not supported in this browser.');
+    return;
+  }
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) {
+    setStatus('Failed to obtain WebGPU adapter.');
+    return;
+  }
+  const hasTs = adapter.features.has('timestamp-query');
+  const reqFeatures = hasTs ? ['timestamp-query'] : [];
+  const device = await adapter.requestDevice({
+    requiredFeatures: reqFeatures,
+    requiredLimits: {
+      maxStorageBufferBindingSize: Math.min(adapter.limits.maxStorageBufferBindingSize, 64 * 1024 * 1024),
+    },
+  });
+
+  device.addEventListener('uncapturederror', (ev) => {
+    console.error('[WebGPU Uncaptured Error]', ev.error.message || ev.error);
+    setStatus('WebGPU error: ' + ev.error.message);
+  });
+
+  const ctx = canvas.getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: 'opaque' });
+
+  // ============================================================ Compile Pipelines (Explicit Layouts w/ Dynamic Uniform Offsets)
+  const ENTRY_SPEC = {
+    u:  { buffer: { type: 'uniform', hasDynamicOffset: true } },
+    sr: { buffer: { type: 'read-only-storage' } },
+    sw: { buffer: { type: 'storage' } },
+    t3: { texture: { viewDimension: '3d' } },
+    t2: { texture: { viewDimension: '2d' } },
+    s3: { storageTexture: { access: 'write-only', format: 'rgba16float', viewDimension: '3d' } },
+    s2: { storageTexture: { access: 'write-only', format: 'rgba16float', viewDimension: '2d' } },
+    sm: { sampler: { type: 'filtering' } },
+  };
+  const mkCompute = (code, label, spec) => {
+    const bgl = device.createBindGroupLayout({
+      label: label + '_bgl',
+      entries: spec.map((k, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, ...ENTRY_SPEC[k] })),
+    });
+    const mod = device.createShaderModule({ code, label });
+    return device.createComputePipeline({
+      label,
+      layout: device.createPipelineLayout({ bindGroupLayouts: [bgl] }),
+      compute: { module: mod, entryPoint: 'main' },
+    });
+  };
+
+  const pParticleInit   = mkCompute(SHADER_PARTICLE_INIT,    'csParticleInit',   ['u', 'sw']);
+  const pParticleAdvect = mkCompute(SHADER_PARTICLE_ADVECT,  'csParticleAdvect', ['u', 'sw']);
+  const pBoundsClear    = mkCompute(SHADER_BOUNDS_CLEAR,     'csBoundsClear',    ['sw']);
+  const pBoundsReduce   = mkCompute(SHADER_BOUNDS_REDUCE,    'csBoundsReduce',   ['u', 'sr', 'sw']);
+  const pBoundsFinalize = mkCompute(SHADER_BOUNDS_FINALIZE,  'csBoundsFinalize', ['u', 'sr', 'sw']);
+  const pClearSplat     = mkCompute(SHADER_CLEAR_SPLAT,      'csClearSplat',     ['u', 'sw']);
+  const pParticleSplat  = mkCompute(SHADER_PARTICLE_SPLAT,   'csParticleSplat',  ['u', 'sr', 'sr', 'sw', 'sw']);
+
+  const pClearLocMasks  = mkCompute(SHADER_CLEAR_LOC_MASKS,  'csClearLocMasks',  ['sw', 'sw', 'sw']);
+  const pResolveLocVol  = mkCompute(SHADER_RESOLVE_LOCAL_VOL,'csResolveLocVol',  ['u', 'sr', 's3', 'sw', 'sw', 'sw']);
+  const pDilateLocMask  = mkCompute(SHADER_DILATE_LOC_MASK,  'csDilateLocMask',  ['sr', 'sw']);
+
+  const pClearBigMasks  = mkCompute(SHADER_CLEAR_BIG_MASKS,  'csClearBigMasks',  ['sw', 'sw', 'sw', 'sw']);
+  const pResolveBigVol  = mkCompute(SHADER_RESOLVE_BIG_VOL,  'csResolveBigVol',  ['u', 'sr', 's3', 'sw', 'sw', 'sw']);
+  const pDilateBigMask  = mkCompute(SHADER_DILATE_BIG_MASK,  'csDilateBigMask',  ['sr', 'sw']);
+
+  const pResolveGtVol   = mkCompute(SHADER_RESOLVE_GT_VOL,   'csResolveGtVol',   ['u', 'sr', 's3']);
+
+  const pSunTransLoc    = mkCompute(SHADER_SUN_TRANS_LOCAL,  'csSunTransLoc',    ['u', 't3', 'sm', 'sr', 'sr', 's3']);
+  const pSunTransBig    = mkCompute(SHADER_SUN_TRANS_BIG,    'csSunTransBig',    ['u', 't3', 'sm', 'sr', 's3']);
+  const pDirectMip0     = mkCompute(SHADER_DIRECT_MIP0,      'csDirectMip0',     ['u', 't3', 't3', 'sm', 'sr', 'sr', 's3', 's3', 's3']);
+  const pMipBuild       = mkCompute(SHADER_MIP_BUILD,        'csMipBuild',       ['u', 't3', 't3', 't3', 's3', 's3', 's3']);
+  const pMultiBounce    = mkCompute(SHADER_MULTI_BOUNCE,     'csMultiBounce',    ['u', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 'sm', 'sr', 'sr', 's3', 's3', 's3']);
+
+  const pPrimaryMoving  = mkCompute(SHADER_PRIMARY_MOVING,   'csPrimaryMoving',  ['u', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 'sm', 'sr', 'sr', 's2', 's2']);
+  const pPrimaryBig     = mkCompute(SHADER_PRIMARY_BIG,      'csPrimaryBig',     ['u', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 'sm', 'sr', 's2', 's2']);
+  const pVolPtGt        = mkCompute(SHADER_VOL_PT_GT,        'csVolPtGt',        ['u', 't3', 'sm', 'sr', 'sw', 'sw', 's2']);
+  const pCopyTex        = mkCompute(SHADER_COPY_TEX_TO_BUF,  'csCopyTex',        ['t2', 'sw']);
+
+  const presentBgl = device.createBindGroupLayout({
+    label: 'present_bgl',
+    entries: ['u', 't2', 't2', 'sm', 'sr'].map((k, binding) => ({ binding, visibility: GPUShaderStage.FRAGMENT, ...ENTRY_SPEC[k] })),
+  });
+  const presentMod = device.createShaderModule({ code: SHADER_PRESENT, label: 'present' });
+  const pPresent = device.createRenderPipeline({
+    label: 'presentPipe',
+    layout: device.createPipelineLayout({ bindGroupLayouts: [presentBgl] }),
+    vertex: { module: presentMod, entryPoint: 'vsMain' },
+    fragment: { module: presentMod, entryPoint: 'fsMain', targets: [{ format }] },
+    primitive: { topology: 'triangle-list' },
+  });
+
+  const linSamp = device.createSampler({
+    magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
+    addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge',
+  });
+
+  // ============================================================ Dynamic Params Uniform Ring
+  const SLOT_STRIDE = 256;
+  const MAX_SLOTS = 320;
+  const paramsBuf = device.createBuffer({
+    size: SLOT_STRIDE * MAX_SLOTS,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+  const paramsAB = new ArrayBuffer(SLOT_STRIDE * MAX_SLOTS);
+  const paramsF32 = new Float32Array(paramsAB);
+  const paramsU32 = new Uint32Array(paramsAB);
+  const paramsU8  = new Uint8Array(paramsAB);
+
+  function writeSlot(slot, cfg) {
+    const o = (slot * SLOT_STRIDE) >> 2;
+    const b = cfg.basis;
+    paramsF32[o + 0] = b.pos[0]; paramsF32[o + 1] = b.pos[1]; paramsF32[o + 2] = b.pos[2]; paramsF32[o + 3] = cfg.simTime;
+    paramsF32[o + 4] = b.fwd[0]; paramsF32[o + 5] = b.fwd[1]; paramsF32[o + 6] = b.fwd[2]; paramsF32[o + 7] = b.tanHalfFov;
+    paramsF32[o + 8] = b.right[0]; paramsF32[o + 9] = b.right[1]; paramsF32[o + 10] = b.right[2]; paramsF32[o + 11] = cfg.aspect;
+    paramsF32[o + 12] = b.up[0]; paramsF32[o + 13] = b.up[1]; paramsF32[o + 14] = b.up[2]; paramsF32[o + 15] = cfg.exposure;
+    paramsF32[o + 16] = SUN_DIR[0]; paramsF32[o + 17] = SUN_DIR[1]; paramsF32[o + 18] = SUN_DIR[2]; paramsF32[o + 19] = cfg.dt;
+    paramsF32[o + 20] = SUN_COL[0]; paramsF32[o + 21] = SUN_COL[1]; paramsF32[o + 22] = SUN_COL[2]; paramsF32[o + 23] = cfg.mbOn ? 1.0 : 0.0;
+    paramsF32[o + 24] = SUN_FACE_PHASES[0]; paramsF32[o + 25] = SUN_FACE_PHASES[1]; paramsF32[o + 26] = SUN_FACE_PHASES[2]; paramsF32[o + 27] = SUN_FACE_PHASES[3];
+    paramsF32[o + 28] = SUN_FACE_PHASES[4]; paramsF32[o + 29] = SUN_FACE_PHASES[5]; paramsF32[o + 30] = cfg.splitPos; paramsF32[o + 31] = cfg.showBoxes ? 1.0 : 0.0;
+
+    paramsU32[o + 32] = cfg.width; paramsU32[o + 33] = cfg.height; paramsU32[o + 34] = cfg.frameIdx; paramsU32[o + 35] = cfg.passIdx || 0;
+    paramsU32[o + 36] = cfg.spp || 16; paramsU32[o + 37] = cfg.maxBounces || 12; paramsU32[o + 38] = cfg.faceGroup || 0; paramsU32[o + 39] = cfg.modeFlags || 0;
+    paramsU32[o + 40] = cfg.mipSrcW || 32; paramsU32[o + 41] = cfg.mipSrcH || 32; paramsU32[o + 42] = cfg.mipSrcD || 96; paramsU32[o + 43] = cfg.boxIdx ?? 0;
+    paramsU32[o + 44] = cfg.gtPassIdx || 0; paramsU32[o + 45] = cfg.gtTotalPasses || 64; paramsU32[o + 46] = cfg.viewModeId || 0; paramsU32[o + 47] = 0;
+
+    // v8.x = 2.0 => snapStep = 2 * 0.16m = 0.32m (locks both 64^3 16cm density AND 32^3 32cm lighting lattices!)
+    paramsF32[o + 48] = cfg.snapStepMult ?? 2.0;
+    paramsF32[o + 49] = 0; paramsF32[o + 50] = 0; paramsF32[o + 51] = 0;
+  }
+
+  const dynParamsBinding = { buffer: paramsBuf, offset: 0, size: SLOT_STRIDE };
+
+  // ============================================================ GPU Buffers & 3D Textures
+  const particleBuf = device.createBuffer({
+    size: NUM_PARTICLES * 64,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  });
+
+  const boundsAccumBuf = device.createBuffer({
+    size: 48 * 4,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+  });
+  const boundsReadBuf = device.createBuffer({
+    size: 48 * 4,
+    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+  });
+
+  const boxesBuf = device.createBuffer({
+    size: NUM_BOXES * 64,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+  });
+  const boxesReadBuf = device.createBuffer({
+    size: NUM_BOXES * 64,
+    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+  });
+
+  const gtBoxesBuf = device.createBuffer({
+    size: NUM_BOXES * 64,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+  });
+
+  // Splat scratch buffers (4 MB local 64^3; 16 MB big 128x64x128; 32 MB lazy GT 128^3)
+  const locSplatBuf = device.createBuffer({
+    size: LOC_W * LOC_H * LOC_D * 16,
+    usage: GPUBufferUsage.STORAGE,
+  });
+  const bigSplatBuf = device.createBuffer({
+    size: BIG_W * BIG_H * BIG_D * 16,
+    usage: GPUBufferUsage.STORAGE,
+  });
+  let gtSplatBuf = null;
+  let gtVolTex = null;
+  let gtVolView = null;
+  let gtVolStorageView = null;
+
+  function ensureGtVolumeResources() {
+    if (gtVolTex) return;
+    gtSplatBuf = device.createBuffer({
+      size: GT_VOL_W * GT_VOL_H * GT_VOL_D * 16, // 32 MB
+      usage: GPUBufferUsage.STORAGE,
+    });
+    gtVolTex = device.createTexture({
+      size: [GT_VOL_W, GT_VOL_H, GT_VOL_D * NUM_BOXES], // 128 x 128 x 384 (48 MB)
+      dimension: '3d',
+      format: 'rgba16float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    gtVolView = gtVolTex.createView();
+    gtVolStorageView = gtVolTex.createView();
+  }
+
+  // Local moving grids (3 stacked boxes along Z)
+  const locVolTex = device.createTexture({
+    size: [LOC_W, LOC_H, LOC_D * NUM_BOXES], // 64 x 64 x 192
+    dimension: '3d', format: 'rgba16float',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const locSunTex = device.createTexture({
+    size: [LOC_MIP0_W, LOC_MIP0_H, LOC_MIP0_D * NUM_BOXES], // 32 x 32 x 96
+    dimension: '3d', format: 'rgba16float',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const locBrickBuf   = device.createBuffer({ size: LOC_BRICKS_PER_BOX * NUM_BOXES * 8, usage: GPUBufferUsage.STORAGE });
+  const locDilatedBuf = device.createBuffer({ size: LOC_BRICKS_PER_BOX * NUM_BOXES * 8, usage: GPUBufferUsage.STORAGE });
+  const locCoarseBuf  = device.createBuffer({ size: LOC_COARSE_PER_BOX * NUM_BOXES * 8, usage: GPUBufferUsage.STORAGE });
+
+  // Fixed big world grid (128 x 64 x 128)
+  const bigVolTex = device.createTexture({
+    size: [BIG_W, BIG_H, BIG_D],
+    dimension: '3d', format: 'rgba16float',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const bigSunTex = device.createTexture({
+    size: [BIG_MIP0_W, BIG_MIP0_H, BIG_MIP0_D],
+    dimension: '3d', format: 'rgba16float',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const bigBrickBuf   = device.createBuffer({ size: BIG_NUM_BRICKS * 8, usage: GPUBufferUsage.STORAGE });
+  const bigDilatedBuf = device.createBuffer({ size: BIG_NUM_BRICKS * 8, usage: GPUBufferUsage.STORAGE });
+  const bigCoarseBuf  = device.createBuffer({ size: BIG_NUM_COARSE * 8, usage: GPUBufferUsage.STORAGE });
+
+  // Helper to create a 6-face 4-mip ping-pong pyramid pair + prebuilt bind groups
+  function createPyramidSystem(w, h, d, volTex, sunTex, brickBuf, dilatedBuf, isMoving) {
+    const mkSet = () => {
+      const texs = [], viewsAll = [], viewsMip = [[], [], [], []];
+      for (let f = 0; f < 6; f++) {
+        const tex = device.createTexture({
+          size: [w, h, d], dimension: '3d', format: 'rgba16float', mipLevelCount: 4,
+          usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+        });
+        texs.push(tex);
+        viewsAll.push(tex.createView());
+        for (let m = 0; m < 4; m++) {
+          viewsMip[m].push(tex.createView({ baseMipLevel: m, mipLevelCount: 1 }));
+        }
+      }
+      return { texs, viewsAll, viewsMip };
+    };
+    const A = mkSet();
+    const B = mkSet();
+
+    const mkDirectBg = (dst, fg) => device.createBindGroup({
+      layout: pDirectMip0.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: dynParamsBinding },
+        { binding: 1, resource: volTex.createView() },
+        { binding: 2, resource: sunTex.createView() },
+        { binding: 3, resource: linSamp },
+        { binding: 4, resource: { buffer: brickBuf } },
+        { binding: 5, resource: { buffer: boxesBuf } },
+        { binding: 6, resource: dst.viewsMip[0][fg * 3 + 0] },
+        { binding: 7, resource: dst.viewsMip[0][fg * 3 + 1] },
+        { binding: 8, resource: dst.viewsMip[0][fg * 3 + 2] },
+      ],
+    });
+
+    const mkMipBg = (set, srcMip, fg) => device.createBindGroup({
+      layout: pMipBuild.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: dynParamsBinding },
+        { binding: 1, resource: set.viewsMip[srcMip][fg * 3 + 0] },
+        { binding: 2, resource: set.viewsMip[srcMip][fg * 3 + 1] },
+        { binding: 3, resource: set.viewsMip[srcMip][fg * 3 + 2] },
+        { binding: 4, resource: set.viewsMip[srcMip + 1][fg * 3 + 0] },
+        { binding: 5, resource: set.viewsMip[srcMip + 1][fg * 3 + 1] },
+        { binding: 6, resource: set.viewsMip[srcMip + 1][fg * 3 + 2] },
+      ],
+    });
+
+    const mkMbBg = (src, dst, maskBuf, fg) => device.createBindGroup({
+      layout: pMultiBounce.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: dynParamsBinding },
+        { binding: 1, resource: volTex.createView() },
+        { binding: 2, resource: sunTex.createView() },
+        { binding: 3, resource: src.viewsAll[0] },
+        { binding: 4, resource: src.viewsAll[1] },
+        { binding: 5, resource: src.viewsAll[2] },
+        { binding: 6, resource: src.viewsAll[3] },
+        { binding: 7, resource: src.viewsAll[4] },
+        { binding: 8, resource: src.viewsAll[5] },
+        { binding: 9, resource: linSamp },
+        { binding: 10, resource: { buffer: maskBuf } },
+        { binding: 11, resource: { buffer: boxesBuf } },
+        { binding: 12, resource: dst.viewsMip[0][fg * 3 + 0] },
+        { binding: 13, resource: dst.viewsMip[0][fg * 3 + 1] },
+        { binding: 14, resource: dst.viewsMip[0][fg * 3 + 2] },
+      ],
+    });
+
+    return {
+      w, h, d, isMoving, A, B,
+      directA: [mkDirectBg(A, 0), mkDirectBg(A, 1)],
+      mipA: [0, 1, 2].map(m => [mkMipBg(A, m, 0), mkMipBg(A, m, 1)]),
+      mipB: [0, 1, 2].map(m => [mkMipBg(B, m, 0), mkMipBg(B, m, 1)]),
+      mbAtoB: [mkMbBg(A, B, brickBuf, 0), mkMbBg(A, B, brickBuf, 1)],
+      mbBtoA: [mkMbBg(B, A, brickBuf, 0), mkMbBg(B, A, brickBuf, 1)],
+      mbFinalAtoB: [mkMbBg(A, B, dilatedBuf, 0), mkMbBg(A, B, dilatedBuf, 1)],
+      mbFinalBtoA: [mkMbBg(B, A, dilatedBuf, 0), mkMbBg(B, A, dilatedBuf, 1)],
+    };
+  }
+
+  const locPyr = createPyramidSystem(LOC_MIP0_W, LOC_MIP0_H, LOC_MIP0_D * NUM_BOXES, locVolTex, locSunTex, locBrickBuf, locDilatedBuf, true);
+  const bigPyr = createPyramidSystem(BIG_MIP0_W, BIG_MIP0_H, BIG_MIP0_D, bigVolTex, bigSunTex, bigBrickBuf, bigDilatedBuf, false);
+
+  // ============================================================ Static Bind Groups
+  const bgParticleInit = device.createBindGroup({
+    layout: pParticleInit.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: particleBuf } },
+    ],
+  });
+  const bgParticleAdvect = device.createBindGroup({
+    layout: pParticleAdvect.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: particleBuf } },
+    ],
+  });
+  const bgBoundsClear = device.createBindGroup({
+    layout: pBoundsClear.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: boundsAccumBuf } }],
+  });
+  const bgBoundsReduce = device.createBindGroup({
+    layout: pBoundsReduce.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: particleBuf } },
+      { binding: 2, resource: { buffer: boundsAccumBuf } },
+    ],
+  });
+  const bgBoundsFinMoving = device.createBindGroup({
+    layout: pBoundsFinalize.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: boundsAccumBuf } },
+      { binding: 2, resource: { buffer: boxesBuf } },
+    ],
+  });
+  const bgBoundsFinGt = device.createBindGroup({
+    layout: pBoundsFinalize.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: boundsAccumBuf } },
+      { binding: 2, resource: { buffer: gtBoxesBuf } },
+    ],
+  });
+
+  const bgClearLocSplat = device.createBindGroup({
+    layout: pClearSplat.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: locSplatBuf } },
+    ],
+  });
+  const bgClearBigSplat = device.createBindGroup({
+    layout: pClearSplat.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: bigSplatBuf } },
+    ],
+  });
+  const bgSplatLoc = device.createBindGroup({
+    layout: pParticleSplat.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: particleBuf } },
+      { binding: 2, resource: { buffer: boxesBuf } },
+      { binding: 3, resource: { buffer: locSplatBuf } },
+      { binding: 4, resource: { buffer: boundsAccumBuf } },
+    ],
+  });
+  const bgSplatBig = device.createBindGroup({
+    layout: pParticleSplat.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: particleBuf } },
+      { binding: 2, resource: { buffer: boxesBuf } },
+      { binding: 3, resource: { buffer: bigSplatBuf } },
+      { binding: 4, resource: { buffer: boundsAccumBuf } },
+    ],
+  });
+
+  const bgClearLocMasks = device.createBindGroup({
+    layout: pClearLocMasks.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: locBrickBuf } },
+      { binding: 1, resource: { buffer: locDilatedBuf } },
+      { binding: 2, resource: { buffer: locCoarseBuf } },
+    ],
+  });
+  const bgResolveLocVol = device.createBindGroup({
+    layout: pResolveLocVol.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: locSplatBuf } },
+      { binding: 2, resource: locVolTex.createView() },
+      { binding: 3, resource: { buffer: locBrickBuf } },
+      { binding: 4, resource: { buffer: locCoarseBuf } },
+      { binding: 5, resource: { buffer: boundsAccumBuf } },
+    ],
+  });
+  const bgDilateLocMask = device.createBindGroup({
+    layout: pDilateLocMask.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: locBrickBuf } },
+      { binding: 1, resource: { buffer: locDilatedBuf } },
+    ],
+  });
+
+  const bgClearBigMasks = device.createBindGroup({
+    layout: pClearBigMasks.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: bigBrickBuf } },
+      { binding: 1, resource: { buffer: bigDilatedBuf } },
+      { binding: 2, resource: { buffer: bigCoarseBuf } },
+      { binding: 3, resource: { buffer: boundsAccumBuf } },
+    ],
+  });
+  const bgResolveBigVol = device.createBindGroup({
+    layout: pResolveBigVol.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: { buffer: bigSplatBuf } },
+      { binding: 2, resource: bigVolTex.createView() },
+      { binding: 3, resource: { buffer: bigBrickBuf } },
+      { binding: 4, resource: { buffer: bigCoarseBuf } },
+      { binding: 5, resource: { buffer: boundsAccumBuf } },
+    ],
+  });
+  const bgDilateBigMask = device.createBindGroup({
+    layout: pDilateBigMask.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: bigBrickBuf } },
+      { binding: 1, resource: { buffer: bigDilatedBuf } },
+    ],
+  });
+
+  const bgSunTransLoc = device.createBindGroup({
+    layout: pSunTransLoc.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: locVolTex.createView() },
+      { binding: 2, resource: linSamp },
+      { binding: 3, resource: { buffer: locDilatedBuf } },
+      { binding: 4, resource: { buffer: boxesBuf } },
+      { binding: 5, resource: locSunTex.createView() },
+    ],
+  });
+  const bgSunTransBig = device.createBindGroup({
+    layout: pSunTransBig.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: dynParamsBinding },
+      { binding: 1, resource: bigVolTex.createView() },
+      { binding: 2, resource: linSamp },
+      { binding: 3, resource: { buffer: bigDilatedBuf } },
+      { binding: 4, resource: bigSunTex.createView() },
+    ],
+  });
+
+  // ============================================================ 2D Screen Target Sets
+  function createScreenSet(w, h, withGtAccum = false) {
+    const mk2d = () => device.createTexture({
+      size: [w, h], format: 'rgba16float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const hdrA = mk2d(), hdrB = mk2d(), aux = mk2d();
+    const vA = hdrA.createView(), vB = hdrB.createView(), vAux = aux.createView();
+
+    // Final multi-bounce (8 passes: direct->A, b1..b8 ping-pong => bounce 8 writes to A, final ms writes to B!)
+    // Let's verify parity:
+    //   Direct -> A
+    //   b=0: A -> B; b=1: B -> A; b=2: A -> B; b=3: B -> A;
+    //   b=4: A -> B; b=5: B -> A; b=6: A -> B; b=7: B -> A;
+    //   Final isFinalMs (dilated mask): A -> B!
+    // So final incoming multi-bounce radiance ALWAYS lands in pyr.B!
+    const mkPrimaryMovingBg = (outView) => device.createBindGroup({
+      layout: pPrimaryMoving.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: dynParamsBinding },
+        { binding: 1, resource: locVolTex.createView() },
+        { binding: 2, resource: locSunTex.createView() },
+        { binding: 3, resource: locPyr.B.viewsAll[0] },
+        { binding: 4, resource: locPyr.B.viewsAll[1] },
+        { binding: 5, resource: locPyr.B.viewsAll[2] },
+        { binding: 6, resource: locPyr.B.viewsAll[3] },
+        { binding: 7, resource: locPyr.B.viewsAll[4] },
+        { binding: 8, resource: locPyr.B.viewsAll[5] },
+        { binding: 9, resource: linSamp },
+        // 1-cell dilated bitmask prevents hard cell-face bands on trilinear plume edges
+        { binding: 10, resource: { buffer: locDilatedBuf } },
+        { binding: 11, resource: { buffer: boxesBuf } },
+        { binding: 12, resource: outView },
+        { binding: 13, resource: vAux },
+      ],
+    });
+    const mkPrimaryBigBg = (outView) => device.createBindGroup({
+      layout: pPrimaryBig.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: dynParamsBinding },
+        { binding: 1, resource: bigVolTex.createView() },
+        { binding: 2, resource: bigSunTex.createView() },
+        { binding: 3, resource: bigPyr.B.viewsAll[0] },
+        { binding: 4, resource: bigPyr.B.viewsAll[1] },
+        { binding: 5, resource: bigPyr.B.viewsAll[2] },
+        { binding: 6, resource: bigPyr.B.viewsAll[3] },
+        { binding: 7, resource: bigPyr.B.viewsAll[4] },
+        { binding: 8, resource: bigPyr.B.viewsAll[5] },
+        { binding: 9, resource: linSamp },
+        // 1-cell dilated bitmask prevents hard cell-face bands on trilinear plume edges
+        { binding: 10, resource: { buffer: bigDilatedBuf } },
+        { binding: 11, resource: outView },
+        { binding: 12, resource: vAux },
+      ],
+    });
+    const bgPresent = device.createBindGroup({
+      layout: pPresent.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: dynParamsBinding },
+        { binding: 1, resource: vA },
+        { binding: 2, resource: vB },
+        { binding: 3, resource: linSamp },
+        { binding: 4, resource: { buffer: boxesBuf } },
+      ],
+    });
+
+    let gtAccumA = null, gtAccumB = null, bgVolPtGtA = null, bgVolPtGtB = null;
+    if (withGtAccum) {
+      ensureGtVolumeResources();
+      const bytes = w * h * 16;
+      gtAccumA = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+      gtAccumB = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+      const mkGtBg = (outView) => device.createBindGroup({
+        layout: pVolPtGt.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: dynParamsBinding },
+          { binding: 1, resource: gtVolView },
+          { binding: 2, resource: linSamp },
+          { binding: 3, resource: { buffer: gtBoxesBuf } },
+          { binding: 4, resource: { buffer: gtAccumA } },
+          { binding: 5, resource: { buffer: gtAccumB } },
+          { binding: 6, resource: outView },
+        ],
+      });
+      bgVolPtGtA = mkGtBg(vA);
+      bgVolPtGtB = mkGtBg(vB);
+    }
+
+    return {
+      w, h, hdrA, hdrB, aux, vA, vB, vAux,
+      bgPrimMovA: mkPrimaryMovingBg(vA),
+      bgPrimMovB: mkPrimaryMovingBg(vB),
+      bgPrimBigA: mkPrimaryBigBg(vA),
+      bgPrimBigB: mkPrimaryBigBg(vB),
+      bgPresent,
+      gtAccumA, gtAccumB, bgVolPtGtA, bgVolPtGtB,
+      destroy() {
+        hdrA.destroy(); hdrB.destroy(); aux.destroy();
+        if (gtAccumA) gtAccumA.destroy();
+        if (gtAccumB) gtAccumB.destroy();
+      },
+    };
+  }
+
+  // Lazy GT splat bind groups (created once GT volume is allocated)
+  let bgClearGtSplat = null, bgSplatGt = null, bgResolveGtVol = null;
+  function ensureGtSplatBindGroups() {
+    ensureGtVolumeResources();
+    if (bgClearGtSplat) return;
+    bgClearGtSplat = device.createBindGroup({
+      layout: pClearSplat.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: dynParamsBinding },
+        { binding: 1, resource: { buffer: gtSplatBuf } },
+      ],
+    });
+    bgSplatGt = device.createBindGroup({
+      layout: pParticleSplat.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: dynParamsBinding },
+        { binding: 1, resource: { buffer: particleBuf } },
+        { binding: 2, resource: { buffer: gtBoxesBuf } },
+        { binding: 3, resource: { buffer: gtSplatBuf } },
+        { binding: 4, resource: { buffer: boundsAccumBuf } },
+      ],
+    });
+    bgResolveGtVol = device.createBindGroup({
+      layout: pResolveGtVol.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: dynParamsBinding },
+        { binding: 1, resource: { buffer: gtSplatBuf } },
+        { binding: 2, resource: gtVolStorageView },
+      ],
+    });
+  }
+
+  // ============================================================ Timestamp Query Set (10 slots = 5 timed spans)
+  // Span 0 (0,1): particleSim
+  // Span 1 (2,3): splat+mask
+  // Span 2 (4,5): sunTrans
+  // Span 3 (6,7): multiBounce8
+  // Span 4 (8,9): primary
+  const NUM_TS = 10;
+  const tsQuerySet = hasTs ? device.createQuerySet({ type: 'timestamp', count: NUM_TS }) : null;
+  const tsResolveBuf = hasTs ? device.createBuffer({ size: NUM_TS * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) : null;
+  const tsReadBuf = hasTs ? device.createBuffer({ size: NUM_TS * 8, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) : null;
+
+  function tsWrites(idxStart, idxEnd, useTs) {
+    if (!hasTs || !useTs) return undefined;
+    return { querySet: tsQuerySet, beginningOfPassWriteIndex: idxStart, endOfPassWriteIndex: idxEnd };
+  }
+
+  async function readTimestampsMs() {
+    if (!hasTs) return [0, 0, 0, 0, 0];
+    await tsReadBuf.mapAsync(GPUMapMode.READ);
+    const big = new BigUint64Array(tsReadBuf.getMappedRange().slice(0));
+    tsReadBuf.unmap();
+    const ms = [];
+    for (let i = 0; i < 5; i++) {
+      const a = big[i * 2], b = big[i * 2 + 1];
+      ms.push(b > a ? Number(b - a) * 1e-6 : 0);
+    }
+    return ms;
+  }
+
+  // ============================================================ Compute Pass Encoders
+  function encodeParticleAdvect(enc, cfg, slot, useTs) {
+    writeSlot(slot, cfg);
+    const cp = enc.beginComputePass({ timestampWrites: tsWrites(0, 1, useTs) });
+    cp.setPipeline(pParticleAdvect);
+    cp.setBindGroup(0, bgParticleAdvect, [slot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+    cp.end();
+    return slot + 1;
+  }
+
+  function encodeBuildLocalGrids(enc, cfg, slot, unsnapped, useTs) {
+    const modeFlags = (unsnapped ? 4 : 0) | 8;
+    const baseSlot = slot;
+    writeSlot(slot++, { ...cfg, modeFlags, mipSrcW: LOC_W, mipSrcH: LOC_H, mipSrcD: LOC_D, boxIdx: 0 });
+    const boxSlots = [];
+    for (let e = 0; e < 3; e++) {
+      boxSlots.push(slot);
+      writeSlot(slot++, { ...cfg, modeFlags, mipSrcW: LOC_W, mipSrcH: LOC_H, mipSrcD: LOC_D, boxIdx: e });
+    }
+
+    const cp = enc.beginComputePass({ timestampWrites: tsWrites(2, 3, useTs) });
+    // Bounds reduction + finalize boxes
+    cp.setPipeline(pBoundsClear);
+    cp.setBindGroup(0, bgBoundsClear);
+    cp.dispatchWorkgroups(1);
+
+    cp.setPipeline(pBoundsReduce);
+    cp.setBindGroup(0, bgBoundsReduce, [baseSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+
+    cp.setPipeline(pBoundsFinalize);
+    cp.setBindGroup(0, bgBoundsFinMoving, [baseSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(1);
+
+    // Clear 3-box brick masks
+    cp.setPipeline(pClearLocMasks);
+    cp.setBindGroup(0, bgClearLocMasks);
+    cp.dispatchWorkgroups(Math.ceil((LOC_BRICKS_PER_BOX * NUM_BOXES) / 64));
+
+    // Splat + resolve each of the 3 local 64^3 boxes sequentially reusing the 4 MB scratch buffer
+    const splatWork = Math.ceil((LOC_W * LOC_H * LOC_D) / 256);
+    for (let e = 0; e < 3; e++) {
+      const off = boxSlots[e] * SLOT_STRIDE;
+      cp.setPipeline(pClearSplat);
+      cp.setBindGroup(0, bgClearLocSplat, [off]);
+      cp.dispatchWorkgroups(splatWork);
+
+      cp.setPipeline(pParticleSplat);
+      cp.setBindGroup(0, bgSplatLoc, [off]);
+      cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+
+      cp.setPipeline(pResolveLocVol);
+      cp.setBindGroup(0, bgResolveLocVol, [off]);
+      cp.dispatchWorkgroups(LOC_W / 4, LOC_H / 4, LOC_D / 4);
+    }
+
+    // 1-cell 26-neighbor dilated mask
+    cp.setPipeline(pDilateLocMask);
+    cp.setBindGroup(0, bgDilateLocMask);
+    cp.dispatchWorkgroups(Math.ceil((LOC_BRICKS_PER_BOX * NUM_BOXES) / 64));
+    cp.end();
+    return slot;
+  }
+
+  function encodeBuildBigGrid(enc, cfg, slot, useTs) {
+    const sIdx = slot++;
+    writeSlot(sIdx, { ...cfg, modeFlags: 0, mipSrcW: BIG_W, mipSrcH: BIG_H, mipSrcD: BIG_D, boxIdx: 99 });
+    const off = sIdx * SLOT_STRIDE;
+
+    const cp = enc.beginComputePass({ timestampWrites: tsWrites(2, 3, useTs) });
+    cp.setPipeline(pClearBigMasks);
+    cp.setBindGroup(0, bgClearBigMasks);
+    cp.dispatchWorkgroups(Math.ceil(BIG_NUM_BRICKS / 64));
+
+    cp.setPipeline(pClearSplat);
+    cp.setBindGroup(0, bgClearBigSplat, [off]);
+    cp.dispatchWorkgroups(Math.ceil((BIG_W * BIG_H * BIG_D) / 256));
+
+    cp.setPipeline(pParticleSplat);
+    cp.setBindGroup(0, bgSplatBig, [off]);
+    cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+
+    cp.setPipeline(pResolveBigVol);
+    cp.setBindGroup(0, bgResolveBigVol, [off]);
+    cp.dispatchWorkgroups(BIG_W / 4, BIG_H / 4, BIG_D / 4);
+
+    cp.setPipeline(pDilateBigMask);
+    cp.setBindGroup(0, bgDilateBigMask);
+    cp.dispatchWorkgroups(Math.ceil(BIG_NUM_BRICKS / 64));
+    cp.end();
+    return slot;
+  }
+
+  function encodeBuildGtVolumes(enc, cfg, slot) {
+    ensureGtSplatBindGroups();
+    const baseSlot = slot++;
+    writeSlot(baseSlot, { ...cfg, modeFlags: 16, mipSrcW: GT_VOL_W, mipSrcH: GT_VOL_H, mipSrcD: GT_VOL_D, boxIdx: 0 });
+    const boxSlots = [];
+    for (let e = 0; e < 3; e++) {
+      boxSlots.push(slot);
+      writeSlot(slot++, { ...cfg, modeFlags: 16, mipSrcW: GT_VOL_W, mipSrcH: GT_VOL_H, mipSrcD: GT_VOL_D, boxIdx: e });
+    }
+
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pBoundsClear);
+    cp.setBindGroup(0, bgBoundsClear);
+    cp.dispatchWorkgroups(1);
+
+    cp.setPipeline(pBoundsReduce);
+    cp.setBindGroup(0, bgBoundsReduce, [baseSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+
+    cp.setPipeline(pBoundsFinalize);
+    cp.setBindGroup(0, bgBoundsFinGt, [baseSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(1);
+
+    const clearWork = Math.ceil((GT_VOL_W * GT_VOL_H * GT_VOL_D) / 256);
+    for (let e = 0; e < 3; e++) {
+      const off = boxSlots[e] * SLOT_STRIDE;
+      cp.setPipeline(pClearSplat);
+      cp.setBindGroup(0, bgClearGtSplat, [off]);
+      cp.dispatchWorkgroups(clearWork);
+
+      cp.setPipeline(pParticleSplat);
+      cp.setBindGroup(0, bgSplatGt, [off]);
+      cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+
+      cp.setPipeline(pResolveGtVol);
+      cp.setBindGroup(0, bgResolveGtVol, [off]);
+      cp.dispatchWorkgroups(GT_VOL_W / 4, GT_VOL_H / 4, GT_VOL_D / 4);
+    }
+    cp.end();
+    return slot;
+  }
+
+  function encodeSunTrans(enc, cfg, slot, isMoving, useTs) {
+    const sIdx = slot++;
+    writeSlot(sIdx, { ...cfg, modeFlags: isMoving ? 8 : 0 });
+    const cp = enc.beginComputePass({ timestampWrites: tsWrites(4, 5, useTs) });
+    if (isMoving) {
+      cp.setPipeline(pSunTransLoc);
+      cp.setBindGroup(0, bgSunTransLoc, [sIdx * SLOT_STRIDE]);
+      cp.dispatchWorkgroups(LOC_MIP0_W / 4, LOC_MIP0_H / 4, (LOC_MIP0_D * NUM_BOXES) / 4);
+    } else {
+      cp.setPipeline(pSunTransBig);
+      cp.setBindGroup(0, bgSunTransBig, [sIdx * SLOT_STRIDE]);
+      cp.dispatchWorkgroups(BIG_MIP0_W / 4, BIG_MIP0_H / 4, BIG_MIP0_D / 4);
+    }
+    cp.end();
+    return slot;
+  }
+
+  function encodeMultiBounce8(enc, cfg, slot, pyr, useTs) {
+    const isMov = pyr.isMoving ? 8 : 0;
+    const W = pyr.w, H = pyr.h, D = pyr.d;
+
+    // Pre-write slots for faceGroup 0 & 1 for direct, mip0->1, mip1->2, mip2->3, bounce, finalMs
+    const sDirect0 = slot++; writeSlot(sDirect0, { ...cfg, faceGroup: 0, modeFlags: isMov });
+    const sDirect1 = slot++; writeSlot(sDirect1, { ...cfg, faceGroup: 1, modeFlags: isMov });
+
+    const sMip = [0, 1, 2].map(m => {
+      const mw = W >> m, mh = H >> m, md = D >> m;
+      const a = slot++; writeSlot(a, { ...cfg, faceGroup: 0, modeFlags: isMov, mipSrcW: mw, mipSrcH: mh, mipSrcD: md });
+      const b = slot++; writeSlot(b, { ...cfg, faceGroup: 1, modeFlags: isMov, mipSrcW: mw, mipSrcH: mh, mipSrcD: md });
+      return [a, b];
+    });
+
+    const sFinal0 = slot++; writeSlot(sFinal0, { ...cfg, faceGroup: 0, modeFlags: isMov | 1 });
+    const sFinal1 = slot++; writeSlot(sFinal1, { ...cfg, faceGroup: 1, modeFlags: isMov | 1 });
+
+    const cp = enc.beginComputePass({ timestampWrites: tsWrites(6, 7, useTs) });
+
+    // Direct radiance into A (mip 0)
+    cp.setPipeline(pDirectMip0);
+    cp.setBindGroup(0, pyr.directA[0], [sDirect0 * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(W / 4, H / 4, D / 4);
+    cp.setBindGroup(0, pyr.directA[1], [sDirect1 * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(W / 4, H / 4, D / 4);
+
+    const buildMips = (mipBgs) => {
+      cp.setPipeline(pMipBuild);
+      for (let m = 0; m < 3; m++) {
+        const dw = Math.max(1, (W >> (m + 1)) / 4);
+        const dh = Math.max(1, (H >> (m + 1)) / 4);
+        const dd = Math.max(1, (D >> (m + 1)) / 4);
+        cp.setBindGroup(0, mipBgs[m][0], [sMip[m][0] * SLOT_STRIDE]);
+        cp.dispatchWorkgroups(dw, dh, dd);
+        cp.setBindGroup(0, mipBgs[m][1], [sMip[m][1] * SLOT_STRIDE]);
+        cp.dispatchWorkgroups(dw, dh, dd);
+      }
+    };
+
+    // 8 iterative multi-bounce passes (A->B, B->A, ..., B->A => result after pass 7 in A)
+    for (let b = 0; b < 8; b++) {
+      const fromA = (b & 1) === 0;
+      buildMips(fromA ? pyr.mipA : pyr.mipB);
+      const mbBgs = fromA ? pyr.mbAtoB : pyr.mbBtoA;
+      cp.setPipeline(pMultiBounce);
+      cp.setBindGroup(0, mbBgs[0], [sDirect0 * SLOT_STRIDE]);
+      cp.dispatchWorkgroups(W / 4, H / 4, D / 4);
+      cp.setBindGroup(0, mbBgs[1], [sDirect1 * SLOT_STRIDE]);
+      cp.dispatchWorkgroups(W / 4, H / 4, D / 4);
+    }
+
+    // Final incoming multi-bounce radiance pass (dilated mask, A -> B!)
+    buildMips(pyr.mipA);
+    cp.setPipeline(pMultiBounce);
+    cp.setBindGroup(0, pyr.mbFinalAtoB[0], [sFinal0 * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(W / 4, H / 4, D / 4);
+    cp.setBindGroup(0, pyr.mbFinalAtoB[1], [sFinal1 * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(W / 4, H / 4, D / 4);
+
+    cp.end();
+    return slot;
+  }
+
+  function encodePrimary(enc, screenSet, cfg, slot, isMoving, writeToB, useTs) {
+    const sIdx = slot++;
+    writeSlot(sIdx, cfg);
+    const cp = enc.beginComputePass({ timestampWrites: tsWrites(8, 9, useTs) });
+    if (isMoving) {
+      cp.setPipeline(pPrimaryMoving);
+      cp.setBindGroup(0, writeToB ? screenSet.bgPrimMovB : screenSet.bgPrimMovA, [sIdx * SLOT_STRIDE]);
+    } else {
+      cp.setPipeline(pPrimaryBig);
+      cp.setBindGroup(0, writeToB ? screenSet.bgPrimBigB : screenSet.bgPrimBigA, [sIdx * SLOT_STRIDE]);
+    }
+    cp.dispatchWorkgroups(Math.ceil(screenSet.w / 8), Math.ceil(screenSet.h / 8));
+    cp.end();
+    return slot;
+  }
+
+  // Deterministic warm-start of all 32,768 particles to exact simulation time `targetTime`
+  async function warmStartParticlesTo(targetTime) {
+    const steps = 100;
+    const dt = 1.0 / 30.0;
+    const tStart = targetTime - steps * dt;
+    const basis = getInteractiveBasis();
+    const baseCfg = {
+      basis, simTime: tStart, aspect: 1.6, exposure: 0.78, dt, mbOn: true,
+      splitPos: 0.5, showBoxes: false, width: 320, height: 200, frameIdx: 0,
+    };
+
+    // Pass 1: init at tStart
+    {
+      writeSlot(0, baseCfg);
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, SLOT_STRIDE);
+      const enc = device.createCommandEncoder();
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pParticleInit);
+      cp.setBindGroup(0, bgParticleInit, [0]);
+      cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+      cp.end();
+      device.queue.submit([enc.finish()]);
+    }
+    // Pass 2: 100 deterministic fixed-dt advection steps
+    {
+      const enc = device.createCommandEncoder();
+      for (let s = 0; s < steps; s++) {
+        writeSlot(s, { ...baseCfg, simTime: tStart + (s + 1) * dt, frameIdx: s + 1 });
+      }
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, steps * SLOT_STRIDE);
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pParticleAdvect);
+      for (let s = 0; s < steps; s++) {
+        cp.setBindGroup(0, bgParticleAdvect, [s * SLOT_STRIDE]);
+        cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+      }
+      cp.end();
+      device.queue.submit([enc.finish()]);
+    }
+    await device.queue.onSubmittedWorkDone();
+  }
+
+  async function stepParticlesOnce(nextTime, dt) {
+    const basis = getInteractiveBasis();
+    writeSlot(0, {
+      basis, simTime: nextTime, aspect: 1.6, exposure: 0.78, dt, mbOn: true,
+      splitPos: 0.5, showBoxes: false, width: 320, height: 200, frameIdx: 0,
+    });
+    device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, SLOT_STRIDE);
+    const enc = device.createCommandEncoder();
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pParticleAdvect);
+    cp.setBindGroup(0, bgParticleAdvect, [0]);
+    cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+    cp.end();
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+  }
+
+  async function readBoundsStats() {
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(boundsAccumBuf, 0, boundsReadBuf, 0, 48 * 4);
+    enc.copyBufferToBuffer(boxesBuf, 0, boxesReadBuf, 0, NUM_BOXES * 64);
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    await boundsReadBuf.mapAsync(GPUMapMode.READ);
+    const u = new Uint32Array(boundsReadBuf.getMappedRange().slice(0));
+    boundsReadBuf.unmap();
+    await boxesReadBuf.mapAsync(GPUMapMode.READ);
+    const bf = new Float32Array(boxesReadBuf.getMappedRange().slice(0));
+    boxesReadBuf.unmap();
+
+    let totAct = 0, totCap = 0, totGtCap = 0;
+    const perEmitter = [];
+    for (let e = 0; e < 3; e++) {
+      const cnt = u[e * 12 + 3];
+      const cap = u[e * 12 + 10];
+      const gtCap = u[e * 12 + 11];
+      totAct += cnt;
+      totCap += cap;
+      totGtCap += gtCap;
+      const o = e * 16;
+      perEmitter.push({
+        emitterId: e,
+        activeParticles: cnt,
+        capturedParticles: cap,
+        capturePct: cnt > 0 ? +((100 * cap) / cnt).toFixed(2) : 0,
+        bMin: [+bf[o + 0].toFixed(4), +bf[o + 1].toFixed(4), +bf[o + 2].toFixed(4)],
+        bMax: [+bf[o + 4].toFixed(4), +bf[o + 5].toFixed(4), +bf[o + 6].toFixed(4)],
+        cellSz: [+bf[o + 8].toFixed(4), +bf[o + 9].toFixed(4), +bf[o + 10].toFixed(4)],
+      });
+    }
+    const activeLocVoxels = u[36];
+    const activeBigVoxels = u[37];
+    return {
+      totalActiveParticles: totAct,
+      capturedParticles: totCap,
+      capturePct: totAct > 0 ? +((100 * totCap) / totAct).toFixed(2) : 0,
+      gtCapturedParticles: totGtCap,
+      gtCapturePct: totAct > 0 ? +((100 * totGtCap) / totAct).toFixed(2) : 0,
+      activeLocVoxels,
+      locVoxelFillPct: +((100 * activeLocVoxels) / (LOC_W * LOC_H * LOC_D * NUM_BOXES)).toFixed(2),
+      activeBigVoxels,
+      bigVoxelFillPct: +((100 * activeBigVoxels) / (BIG_W * BIG_H * BIG_D)).toFixed(2),
+      perEmitter,
+    };
+  }
+
+  // ============================================================ Evaluation / Readback Helpers (320x200)
+  const EVAL_W = 320, EVAL_H = 200;
+  const evalBytes = EVAL_W * EVAL_H * 16;
+  const evalSet = createScreenSet(EVAL_W, EVAL_H, true);
+  const copyDstBuf = device.createBuffer({ size: evalBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const evalReadBuf = device.createBuffer({ size: evalBytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+
+  const bgCopyEvalA = device.createBindGroup({
+    layout: pCopyTex.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: evalSet.vA }, { binding: 1, resource: { buffer: copyDstBuf } }],
+  });
+  const bgCopyEvalAux = device.createBindGroup({
+    layout: pCopyTex.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: evalSet.vAux }, { binding: 1, resource: { buffer: copyDstBuf } }],
+  });
+
+  async function readEvalTex(copyBg) {
+    const enc = device.createCommandEncoder();
+    const cp = enc.beginComputePass();
+    cp.setPipeline(pCopyTex);
+    cp.setBindGroup(0, copyBg);
+    cp.dispatchWorkgroups(Math.ceil(EVAL_W / 8), Math.ceil(EVAL_H / 8));
+    cp.end();
+    enc.copyBufferToBuffer(copyDstBuf, 0, evalReadBuf, 0, evalBytes);
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    await evalReadBuf.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(evalReadBuf.getMappedRange().slice(0));
+    evalReadBuf.unmap();
+    return out;
+  }
+
+  async function readGtAccum(buf) {
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(buf, 0, evalReadBuf, 0, evalBytes);
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    await evalReadBuf.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(evalReadBuf.getMappedRange().slice(0));
+    evalReadBuf.unmap();
+    return out;
+  }
+
+  function hdrToSrgb(rgba, expo) {
+    const n = EVAL_W * EVAL_H;
+    const out = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const o4 = i * 4, o3 = i * 3;
+      out[o3 + 0] = acesCpu(rgba[o4 + 0] * expo);
+      out[o3 + 1] = acesCpu(rgba[o4 + 1] * expo);
+      out[o3 + 2] = acesCpu(rgba[o4 + 2] * expo);
+    }
+    return out;
+  }
+
+  function computeGtSplitStats(aBuf, bBuf, expo, totalPasses) {
+    const n = EVAL_W * EVAL_H;
+    const gtSrgb = new Float32Array(n * 3);
+    const sA = new Float32Array(n * 3);
+    const sB = new Float32Array(n * 3);
+    const gtPlumeMask = new Uint8Array(n);
+    const gtFireMask = new Uint8Array(n);
+    const cA = Math.max(1, Math.ceil(totalPasses / 2));
+    const cB = Math.max(1, Math.floor(totalPasses / 2));
+    const invT = 1.0 / (cA + cB);
+    let halfDiffSq = 0, splitErrSq = 0;
+    for (let i = 0; i < n; i++) {
+      const o4 = i * 4, o3 = i * 3;
+      const plumeProb = aBuf[o4 + 3] / cA;
+      const fireLum = bBuf[o4 + 3] / cB;
+      if (plumeProb > 0.08) gtPlumeMask[i] = 1;
+      if (fireLum > 0.15) gtFireMask[i] = 1;
+      for (let c = 0; c < 3; c++) {
+        const va = acesCpu((aBuf[o4 + c] / cA) * expo);
+        const vb = acesCpu((bBuf[o4 + c] / cB) * expo);
+        const vc = acesCpu(((aBuf[o4 + c] + bBuf[o4 + c]) * invT) * expo);
+        sA[o3 + c] = va;
+        sB[o3 + c] = vb;
+        gtSrgb[o3 + c] = vc;
+        const d = va - vb;
+        halfDiffSq += d * d;
+        splitErrSq += (0.5 * d) * (0.5 * d);
+      }
+    }
+    return {
+      gtSrgb, sA, sB, gtPlumeMask, gtFireMask,
+      halfToHalfRms: Math.sqrt(halfDiffSq / (n * 3)),
+      splitHalfNoiseRms: Math.sqrt(splitErrSq / (n * 3)),
+    };
+  }
+
+  function scoreVsGt(methodSrgb, gtSrgb, plumeMask, fireMask) {
+    const n = EVAL_W * EVAL_H;
+    let sumAll = 0, sumPlume = 0, cntPlume = 0, sumFire = 0, cntFire = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * 3;
+      const dr = methodSrgb[o + 0] - gtSrgb[o + 0];
+      const dg = methodSrgb[o + 1] - gtSrgb[o + 1];
+      const db = methodSrgb[o + 2] - gtSrgb[o + 2];
+      const sq = (dr * dr + dg * dg + db * db) / 3.0;
+      sumAll += sq;
+      if (plumeMask[i]) { sumPlume += sq; cntPlume++; }
+      if (fireMask[i])  { sumFire  += sq; cntFire++;  }
+    }
+    const mse = sumAll / n;
+    return {
+      psnrDb: +(mse > 1e-10 ? -10.0 * Math.log10(mse) : 99.0).toFixed(2),
+      rgbRmse: +Math.sqrt(mse).toFixed(5),
+      plumeMaskRmse: cntPlume > 0 ? +Math.sqrt(sumPlume / cntPlume).toFixed(5) : null,
+      fireCoreRmse: cntFire > 0 ? +Math.sqrt(sumFire / cntFire).toFixed(5) : null,
+      maskCounts: { plume: cntPlume, fire: cntFire },
+    };
+  }
+
+  function pool8x8(srgb, w, h) {
+    const bw = Math.floor(w / 8), bh = Math.floor(h / 8);
+    const out = new Float32Array(bw * bh * 3);
+    for (let by = 0; by < bh; by++) {
+      for (let bx = 0; bx < bw; bx++) {
+        let r = 0, g = 0, b = 0;
+        for (let dy = 0; dy < 8; dy++) {
+          for (let dx = 0; dx < 8; dx++) {
+            const o = ((by * 8 + dy) * w + (bx * 8 + dx)) * 3;
+            r += srgb[o]; g += srgb[o + 1]; b += srgb[o + 2];
+          }
+        }
+        const bo = (by * bw + bx) * 3;
+        out[bo] = r / 64; out[bo + 1] = g / 64; out[bo + 2] = b / 64;
+      }
+    }
+    return out;
+  }
+
+  async function renderConvergedGtAt320(cfg, totalSpp, maxBounces = 12, seedFrame = 100) {
+    // 1) Build neutral 2x-finer 0.08m 3x160^3 (12.80m span) GT grids directly from current particle buffer
+    {
+      const enc = device.createCommandEncoder();
+      const usedSlots = encodeBuildGtVolumes(enc, cfg, 0);
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, usedSlots * SLOT_STRIDE);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
+    const gtBoundsStats = await readBoundsStats();
+    // 2) Accumulate split-half A/B passes (16 spp per pass, always even totalPasses)
+    const sppPerPass = 16;
+    const totalPasses = Math.max(2, Math.round(totalSpp / sppPerPass) & ~1);
+    for (let pass = 0; pass < totalPasses; pass++) {
+      writeSlot(0, {
+        ...cfg,
+        width: EVAL_W, height: EVAL_H,
+        frameIdx: seedFrame,
+        spp: sppPerPass, maxBounces,
+        gtPassIdx: pass, gtTotalPasses: totalPasses,
+      });
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, SLOT_STRIDE);
+      const enc = device.createCommandEncoder();
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pVolPtGt);
+      cp.setBindGroup(0, evalSet.bgVolPtGtA, [0]);
+      cp.dispatchWorkgroups(Math.ceil(EVAL_W / 8), Math.ceil(EVAL_H / 8));
+      cp.end();
+      device.queue.submit([enc.finish()]);
+      if ((pass & 3) === 3) await device.queue.onSubmittedWorkDone();
+    }
+    await device.queue.onSubmittedWorkDone();
+    return { totalPasses, gtCapturePct: gtBoundsStats.gtCapturePct, gtCapturedParticles: gtBoundsStats.gtCapturedParticles };
+  }
+
+  async function evalMethodAt320(method, cfg) {
+    const enc = device.createCommandEncoder();
+    let slot = 0;
+    const mCfg = { ...cfg, width: EVAL_W, height: EVAL_H, showBoxes: false };
+    if (method === 'snapped_moving_grids') {
+      slot = encodeBuildLocalGrids(enc, mCfg, slot, false, false);
+      slot = encodeSunTrans(enc, mCfg, slot, true, false);
+      slot = encodeMultiBounce8(enc, mCfg, slot, locPyr, false);
+      slot = encodePrimary(enc, evalSet, { ...mCfg, mbOn: true }, slot, true, false, false);
+    } else if (method === 'unsnapped_moving_grids') {
+      slot = encodeBuildLocalGrids(enc, mCfg, slot, true, false);
+      slot = encodeSunTrans(enc, mCfg, slot, true, false);
+      slot = encodeMultiBounce8(enc, mCfg, slot, locPyr, false);
+      slot = encodePrimary(enc, evalSet, { ...mCfg, mbOn: true }, slot, true, false, false);
+    } else if (method === 'fixed_big_grid') {
+      slot = encodeBuildBigGrid(enc, mCfg, slot, false);
+      slot = encodeSunTrans(enc, mCfg, slot, false, false);
+      slot = encodeMultiBounce8(enc, mCfg, slot, bigPyr, false);
+      slot = encodePrimary(enc, evalSet, { ...mCfg, mbOn: true }, slot, false, false, false);
+    } else { // single_scatter_moving
+      slot = encodeBuildLocalGrids(enc, mCfg, slot, false, false);
+      slot = encodeSunTrans(enc, mCfg, slot, true, false);
+      slot = encodePrimary(enc, evalSet, { ...mCfg, mbOn: false }, slot, true, false, false);
+    }
+    device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, slot * SLOT_STRIDE);
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    const hdr = await readEvalTex(bgCopyEvalA);
+    const aux = await readEvalTex(bgCopyEvalAux);
+    return { hdr, aux, srgb: hdrToSrgb(hdr, cfg.exposure) };
+  }
+
+  // ============================================================ Full Automated Benchmark (?bench=1)
+  let benchRunning = false;
+  let rafId = 0;
+
+  async function runFullBenchmark() {
+    if (benchRunning) return;
+    benchRunning = true;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    await device.queue.onSubmittedWorkDone();
+
+    const outEl = $('benchOut');
+    outEl.style.display = 'block';
+    outEl.dataset.done = '0';
+    outEl.textContent = 'Running Moving Smoke Grids Benchmark (?bench=1)…\n';
+    const logProg = (s) => { outEl.textContent += s + '\n'; setStatus(s); };
+
+    const expo = 0.78;
+    const methods = ['snapped_moving_grids', 'unsnapped_moving_grids', 'fixed_big_grid', 'single_scatter_moving'];
+    const views = [
+      { key: 'valley_overview', gtSpp: 1024 },
+      { key: 'hero_closeup',    gtSpp: 1280 },
+      { key: 'crossing_plumes', gtSpp: 1280 },
+    ];
+
+    const result = {
+      benchmark: 'Moving Smoke Grids — Grid-Free Particles + Compact Integer-Snapped Moving Multi-Bounce Grids',
+      utcTimestamp: new Date().toISOString(),
+      adapter: adapter.info ? {
+        vendor: adapter.info.vendor, architecture: adapter.info.architecture,
+        device: adapter.info.device, description: adapter.info.description,
+      } : {},
+      hasTimestampQuery: hasTs,
+      numParticles: NUM_PARTICLES,
+      hgG: HG_G,
+      coneWeights14Exact32M: HG14_EXACT32M,
+      gridSpecs: {
+        snapped_moving_grids: { boxes: 3, densityDims: [64, 64, 64], pyramidDims: [32, 32, 32], cellSzM: 0.16, snapStepM: 0.32, boxSpanM: 10.24 },
+        unsnapped_moving_grids: { boxes: 3, densityDims: [64, 64, 64], pyramidDims: [32, 32, 32], cellSzM: 'continuous auto-resizing', boxSpanM: '4.8..16.0' },
+        fixed_big_grid: { boxes: 1, densityDims: [128, 64, 128], pyramidDims: [64, 32, 64], cellSzM: [0.5, 0.375, 0.5], boxSpanM: [64, 24, 64] },
+        neutral_pt_gt: { boxes: 3, densityDims: [160, 160, 160], cellSzM: 0.08, boxSpanM: 12.80, maxBounces: 12 },
+      },
+      vramMB_800p: computeVramReport(1280, 800),
+      vramMB_1080p: computeVramReport(1920, 1080),
+      occupancyAndCapture: {},
+      gpuTimings: {},
+      staticAccuracy: {},
+      temporalShimmer12Frames: {},
+      gridPlaneTearSanity: {},
+    };
+
+    // ------------------------------------------------------------
+    // 1. GPU Timings (1280x800 & 1920x1080, 3 interleaved rounds) + Occupancy & Capture %
+    // ------------------------------------------------------------
+    await warmStartParticlesTo(CAMERA_PRESETS.valley_overview.simTime);
+    const overviewBasis = basisFromLookAt(CAMERA_PRESETS.valley_overview.pos, CAMERA_PRESETS.valley_overview.target, CAMERA_PRESETS.valley_overview.fovRad);
+
+    // Measure occupancy & capture % cleanly on valley_overview (t=4.0) and crossing_plumes (t=8.0)
+    for (const vKey of ['valley_overview', 'crossing_plumes']) {
+      const vp = CAMERA_PRESETS[vKey];
+      await warmStartParticlesTo(vp.simTime);
+      const bCfg = {
+        basis: basisFromLookAt(vp.pos, vp.target, vp.fovRad),
+        simTime: vp.simTime, aspect: 1.6, exposure: expo, dt: 1 / 60, mbOn: true,
+        splitPos: 0.5, showBoxes: false, width: 1280, height: 800, frameIdx: 0,
+      };
+      // Build snapped moving grids & read stats
+      let enc = device.createCommandEncoder();
+      let s = encodeBuildLocalGrids(enc, bCfg, 0, false, false);
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, s * SLOT_STRIDE);
+      device.queue.submit([enc.finish()]);
+      const stLoc = await readBoundsStats();
+
+      // Build fixed big grid & read stats
+      enc = device.createCommandEncoder();
+      s = encodeBuildBigGrid(enc, bCfg, 0, false);
+      device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, s * SLOT_STRIDE);
+      device.queue.submit([enc.finish()]);
+      const stBig = await readBoundsStats();
+
+      result.occupancyAndCapture[vKey] = {
+        simTime: vp.simTime,
+        snappedMovingGrids: {
+          activeVoxels: stLoc.activeLocVoxels,
+          totalVoxels: LOC_W * LOC_H * LOC_D * NUM_BOXES,
+          activeVoxelFillPct: stLoc.locVoxelFillPct,
+          particleCapturePct: stLoc.capturePct,
+          capturedParticles: stLoc.capturedParticles,
+          totalActiveParticles: stLoc.totalActiveParticles,
+          perEmitter: stLoc.perEmitter,
+        },
+        fixedBigGrid: {
+          activeVoxels: stBig.activeBigVoxels,
+          totalVoxels: BIG_W * BIG_H * BIG_D,
+          activeVoxelFillPct: stBig.bigVoxelFillPct,
+        },
+      };
+    }
+
+    // Re-warm to valley_overview for GPU timing
+    await warmStartParticlesTo(CAMERA_PRESETS.valley_overview.simTime);
+    const tSet800 = createScreenSet(1280, 800, false);
+    const tSet1080 = createScreenSet(1920, 1080, false);
+    const timingSets = [
+      ['800p', 1280, 800, tSet800],
+      ['1080p', 1920, 1080, tSet1080],
+    ];
+
+    for (const [resName, rw, rh, tSet] of timingSets) {
+      logProg(`[Timing ${resName} (${rw}×${rh})] Running 3 interleaved rounds…`);
+      const rounds = {};
+      for (const m of methods) {
+        rounds[m] = { particleSim: [], splatMask: [], sunTrans: [], multiBounce8: [], primary: [], total: [] };
+      }
+
+      const runOneTimed = async (m, stepIdx) => {
+        const cfg = {
+          basis: overviewBasis,
+          simTime: CAMERA_PRESETS.valley_overview.simTime + stepIdx * (1 / 60),
+          aspect: rw / rh, exposure: expo, dt: 1 / 60, mbOn: m !== 'single_scatter_moving',
+          splitPos: 0.5, showBoxes: false, width: rw, height: rh, frameIdx: stepIdx,
+        };
+        const enc = device.createCommandEncoder();
+        let slot = encodeParticleAdvect(enc, cfg, 0, true);
+        if (m === 'snapped_moving_grids') {
+          slot = encodeBuildLocalGrids(enc, cfg, slot, false, true);
+          slot = encodeSunTrans(enc, cfg, slot, true, true);
+          slot = encodeMultiBounce8(enc, cfg, slot, locPyr, true);
+          slot = encodePrimary(enc, tSet, { ...cfg, mbOn: true }, slot, true, false, true);
+        } else if (m === 'unsnapped_moving_grids') {
+          slot = encodeBuildLocalGrids(enc, cfg, slot, true, true);
+          slot = encodeSunTrans(enc, cfg, slot, true, true);
+          slot = encodeMultiBounce8(enc, cfg, slot, locPyr, true);
+          slot = encodePrimary(enc, tSet, { ...cfg, mbOn: true }, slot, true, false, true);
+        } else if (m === 'fixed_big_grid') {
+          slot = encodeBuildBigGrid(enc, cfg, slot, true);
+          slot = encodeSunTrans(enc, cfg, slot, false, true);
+          slot = encodeMultiBounce8(enc, cfg, slot, bigPyr, true);
+          slot = encodePrimary(enc, tSet, { ...cfg, mbOn: true }, slot, false, false, true);
+        } else {
+          slot = encodeBuildLocalGrids(enc, cfg, slot, false, true);
+          slot = encodeSunTrans(enc, cfg, slot, true, true);
+          slot = encodePrimary(enc, tSet, { ...cfg, mbOn: false }, slot, true, false, true);
+        }
+        if (hasTs) {
+          enc.resolveQuerySet(tsQuerySet, 0, NUM_TS, tsResolveBuf, 0);
+          enc.copyBufferToBuffer(tsResolveBuf, 0, tsReadBuf, 0, NUM_TS * 8);
+        }
+        device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, slot * SLOT_STRIDE);
+        const t0 = performance.now();
+        device.queue.submit([enc.finish()]);
+        await device.queue.onSubmittedWorkDone();
+        const cpuMs = performance.now() - t0;
+        const ts = await readTimestampsMs();
+        const particleSim = hasTs ? ts[0] : 0;
+        const splatMask   = hasTs ? ts[1] : 0;
+        const sunTrans    = hasTs ? ts[2] : 0;
+        const multiBounce8 = (hasTs && m !== 'single_scatter_moving') ? ts[3] : 0;
+        const primary     = hasTs ? ts[4] : cpuMs;
+        const total = particleSim + splatMask + sunTrans + multiBounce8 + primary;
+        return { particleSim, splatMask, sunTrans, multiBounce8, primary, total };
+      };
+
+      // Warm-up
+      for (const m of methods) await runOneTimed(m, 0);
+
+      // 3 interleaved rounds (steady-clock warm-up + measured dispatch per method)
+      for (let r = 0; r < 3; r++) {
+        for (const m of methods) {
+          await runOneTimed(m, r * 2 + 1);
+          const t = await runOneTimed(m, r * 2 + 2);
+          rounds[m].particleSim.push(t.particleSim);
+          rounds[m].splatMask.push(t.splatMask);
+          rounds[m].sunTrans.push(t.sunTrans);
+          rounds[m].multiBounce8.push(t.multiBounce8);
+          rounds[m].primary.push(t.primary);
+          rounds[m].total.push(t.total);
+        }
+      }
+
+      const vramTbl = resName === '800p' ? result.vramMB_800p : result.vramMB_1080p;
+      const summary = {};
+      for (const m of methods) {
+        summary[m] = {
+          particleSimMs: +median(rounds[m].particleSim).toFixed(3),
+          splatMaskMs: +median(rounds[m].splatMask).toFixed(3),
+          sunTransMs: +median(rounds[m].sunTrans).toFixed(3),
+          multiBounce8Ms: +median(rounds[m].multiBounce8).toFixed(3),
+          primaryMs: +median(rounds[m].primary).toFixed(3),
+          totalMs: +median(rounds[m].total).toFixed(3),
+          spreadMs: +spread(rounds[m].total).toFixed(3),
+          roundTotalsMs: rounds[m].total.map(x => +x.toFixed(3)),
+          vramPersistentMB: vramTbl[m].volumePersistentMB,
+          vramTotalMB: vramTbl[m].totalWithScratchAndScreenMB,
+        };
+      }
+      result.gpuTimings[resName] = summary;
+    }
+    tSet800.destroy();
+    tSet1080.destroy();
+
+    // ------------------------------------------------------------
+    // 2. Static Accuracy (320x200 vs Neutral 0.08m 12-Bounce HG PT GT) on ALL 3 Views
+    // ------------------------------------------------------------
+    let totalNan = 0, totalInf = 0, totalNeg = 0;
+    for (const v of views) {
+      const vp = CAMERA_PRESETS[v.key];
+      logProg(`[Static Accuracy · ${v.key}] Warm-starting particles to t=${vp.simTime}s & tracing ${v.gtSpp}-spp neutral 0.08m PT GT…`);
+      await warmStartParticlesTo(vp.simTime);
+      const basis = basisFromLookAt(vp.pos, vp.target, vp.fovRad);
+      const cfg = {
+        basis, simTime: vp.simTime, aspect: EVAL_W / EVAL_H, exposure: expo, dt: 1 / 30,
+        mbOn: true, splitPos: 0.5, showBoxes: false, width: EVAL_W, height: EVAL_H, frameIdx: 0,
+      };
+
+      const gtRun = await renderConvergedGtAt320(cfg, v.gtSpp, 12, 100);
+      const aBuf = await readGtAccum(evalSet.gtAccumA);
+      const bBuf = await readGtAccum(evalSet.gtAccumB);
+      const gtStats = computeGtSplitStats(aBuf, bBuf, expo, gtRun.totalPasses);
+
+      // Evaluate all 4 real-time methods on the EXACT same 32,768 particle buffer
+      const evals = {};
+      for (const m of methods) {
+        evals[m] = await evalMethodAt320(m, cfg);
+        const h = evals[m].hdr;
+        for (let i = 0; i < h.length; i += 4) {
+          for (let c = 0; c < 3; c++) {
+            const val = h[i + c];
+            if (Number.isNaN(val)) totalNan++;
+            else if (!Number.isFinite(val)) totalInf++;
+            else if (val < -1e-5) totalNeg++;
+          }
+        }
+      }
+
+      // Neutral plume & fire masks built directly from the 0.08m PT GT volume (zero circularity!)
+      const plumeMask = gtStats.gtPlumeMask;
+      const fireMask = gtStats.gtFireMask;
+
+      const methodScores = {};
+      for (const m of methods) {
+        methodScores[m] = scoreVsGt(evals[m].srgb, gtStats.gtSrgb, plumeMask, fireMask);
+      }
+
+      result.staticAccuracy[v.key] = {
+        simTime: vp.simTime,
+        gtSpp: v.gtSpp,
+        gtParticleCapturePct: gtRun.gtCapturePct,
+        gtSplitHalfNoiseRms: +gtStats.splitHalfNoiseRms.toFixed(5),
+        gtHalfToHalfRms: +gtStats.halfToHalfRms.toFixed(5),
+        methods: methodScores,
+      };
+    }
+
+    // ------------------------------------------------------------
+    // 3. Moving-Plume Temporal Shimmer Test (12 consecutive frames vs per-frame 512-spp neutral PT GT, hero_closeup)
+    // ------------------------------------------------------------
+    logProg('[Temporal Shimmer · hero_closeup] Running 12 consecutive motion frames vs per-frame 512-spp neutral PT GT…');
+    const shimmerMethods = ['snapped_moving_grids', 'unsnapped_moving_grids', 'fixed_big_grid'];
+    const numFrames = 12;
+    const t0Shim = 3.70;
+    const dtShim = 0.05; // 12 frames = 0.60s => ~1.4m plume travel crossing multiple 16cm & 32cm cell boundaries!
+    const heroVp = CAMERA_PRESETS.hero_closeup;
+    const heroBasis = basisFromLookAt(heroVp.pos, heroVp.target, heroVp.fovRad);
+
+    await warmStartParticlesTo(t0Shim);
+    const gtFrames = [], gtHalfA = [], gtHalfB = [], plumeMasks = [];
+    const mFrames = { snapped_moving_grids: [], unsnapped_moving_grids: [], fixed_big_grid: [] };
+    const boxTrace = { snapped: [], unsnapped: [] };
+
+    for (let k = 0; k < numFrames; k++) {
+      const tk = t0Shim + k * dtShim;
+      if (k > 0) await stepParticlesOnce(tk, dtShim);
+
+      const cfgK = {
+        basis: heroBasis, simTime: tk, aspect: EVAL_W / EVAL_H, exposure: expo, dt: dtShim,
+        mbOn: true, splitPos: 0.5, showBoxes: false, width: EVAL_W, height: EVAL_H, frameIdx: k,
+      };
+
+      // Per-frame 512-spp neutral 0.08m PT GT with Common Random Numbers (seedFrame=777)
+      const gtK = await renderConvergedGtAt320(cfgK, 512, 12, 777);
+      const hA = await readGtAccum(evalSet.gtAccumA);
+      const hB = await readGtAccum(evalSet.gtAccumB);
+      const stK = computeGtSplitStats(hA, hB, expo, gtK.totalPasses);
+      gtFrames.push(stK.gtSrgb);
+      gtHalfA.push(stK.sA);
+      gtHalfB.push(stK.sB);
+      plumeMasks.push(stK.gtPlumeMask);
+
+      for (const m of shimmerMethods) {
+        const res = await evalMethodAt320(m, cfgK);
+        mFrames[m].push(res.srgb);
+        if (m === 'snapped_moving_grids') {
+          const st = await readBoundsStats();
+          boxTrace.snapped.push({ frame: k, t: +tk.toFixed(2), e0Min: st.perEmitter[0].bMin, e0Cell: st.perEmitter[0].cellSz });
+        } else if (m === 'unsnapped_moving_grids') {
+          const st = await readBoundsStats();
+          boxTrace.unsnapped.push({ frame: k, t: +tk.toFixed(2), e0Min: st.perEmitter[0].bMin, e0Cell: st.perEmitter[0].cellSz });
+        }
+      }
+      logProg(`  Shimmer frame ${k + 1}/${numFrames} (t=${tk.toFixed(2)}s) done`);
+    }
+
+    const nPix = EVAL_W * EVAL_H;
+    const gtPool = gtFrames.map(f => pool8x8(f, EVAL_W, EVAL_H));
+    const gtAPool = gtHalfA.map(f => pool8x8(f, EVAL_W, EVAL_H));
+    const gtBPool = gtHalfB.map(f => pool8x8(f, EVAL_W, EVAL_H));
+    const nPool = gtPool[0].length;
+
+    const calcTemporalMetrics = (frames, pooled) => {
+      let d1All = 0, d1Plume = 0, c1Plume = 0, d1Pool = 0;
+      for (let k = 0; k < numFrames - 1; k++) {
+        const m0 = frames[k], m1 = frames[k + 1], g0 = gtFrames[k], g1 = gtFrames[k + 1];
+        const pm0 = plumeMasks[k], pm1 = plumeMasks[k + 1];
+        for (let p = 0; p < nPix; p++) {
+          const o = p * 3;
+          let sq = 0;
+          for (let c = 0; c < 3; c++) {
+            const de = (m1[o + c] - g1[o + c]) - (m0[o + c] - g0[o + c]);
+            sq += de * de;
+          }
+          d1All += sq;
+          if (pm0[p] || pm1[p]) { d1Plume += sq; c1Plume++; }
+        }
+        const mp0 = pooled[k], mp1 = pooled[k + 1], gp0 = gtPool[k], gp1 = gtPool[k + 1];
+        for (let i = 0; i < nPool; i++) {
+          const de = (mp1[i] - gp1[i]) - (mp0[i] - gp0[i]);
+          d1Pool += de * de;
+        }
+      }
+
+      let d2All = 0, d2Plume = 0, c2Plume = 0, d2Pool = 0;
+      for (let k = 1; k < numFrames - 1; k++) {
+        const m0 = frames[k - 1], m1 = frames[k], m2 = frames[k + 1];
+        const g0 = gtFrames[k - 1], g1 = gtFrames[k], g2 = gtFrames[k + 1];
+        const pm0 = plumeMasks[k - 1], pm1 = plumeMasks[k], pm2 = plumeMasks[k + 1];
+        for (let p = 0; p < nPix; p++) {
+          const o = p * 3;
+          let sq = 0;
+          for (let c = 0; c < 3; c++) {
+            const dm = m2[o + c] - 2 * m1[o + c] + m0[o + c];
+            const dg = g2[o + c] - 2 * g1[o + c] + g0[o + c];
+            const de = dm - dg;
+            sq += de * de;
+          }
+          d2All += sq;
+          if (pm0[p] || pm1[p] || pm2[p]) { d2Plume += sq; c2Plume++; }
+        }
+        const mp0 = pooled[k - 1], mp1 = pooled[k], mp2 = pooled[k + 1];
+        const gp0 = gtPool[k - 1], gp1 = gtPool[k], gp2 = gtPool[k + 1];
+        for (let i = 0; i < nPool; i++) {
+          const de = (mp2[i] - 2 * mp1[i] + mp0[i]) - (gp2[i] - 2 * gp1[i] + gp0[i]);
+          d2Pool += de * de;
+        }
+      }
+
+      // Also mean static RMSE across the 12 moving frames!
+      let meanMse = 0;
+      for (let k = 0; k < numFrames; k++) {
+        const mk = frames[k], gk = gtFrames[k];
+        for (let i = 0; i < nPix * 3; i++) {
+          const d = mk[i] - gk[i];
+          meanMse += d * d;
+        }
+      }
+
+      return {
+        movingDeltaRms_perPixel: +Math.sqrt(d1All / ((numFrames - 1) * nPix * 3)).toFixed(5),
+        movingDeltaRms_plumeOnly: c1Plume > 0 ? +Math.sqrt(d1Plume / (c1Plume * 3)).toFixed(5) : null,
+        movingDeltaRms_pool8x8: +Math.sqrt(d1Pool / ((numFrames - 1) * nPool)).toFixed(5),
+        secondDiffDeltaRms_perPixel: +Math.sqrt(d2All / ((numFrames - 2) * nPix * 3)).toFixed(5),
+        secondDiffDeltaRms_plumeOnly: c2Plume > 0 ? +Math.sqrt(d2Plume / (c2Plume * 3)).toFixed(5) : null,
+        secondDiffDeltaRms_pool8x8: +Math.sqrt(d2Pool / ((numFrames - 2) * nPool)).toFixed(5),
+        meanMovingRgbRmse: +Math.sqrt(meanMse / (numFrames * nPix * 3)).toFixed(5),
+      };
+    };
+
+    // Empirical GT moving split-half noise floors + real scene motion magnitude
+    let gtD1Floor = 0, gtD1PoolFloor = 0, gtD2Floor = 0, gtD2PoolFloor = 0, gtMotionSq = 0;
+    for (let k = 0; k < numFrames - 1; k++) {
+      for (let i = 0; i < nPix * 3; i++) {
+        const nf = 0.5 * (gtHalfA[k + 1][i] - gtHalfB[k + 1][i]) - 0.5 * (gtHalfA[k][i] - gtHalfB[k][i]);
+        gtD1Floor += nf * nf;
+        const dm = gtFrames[k + 1][i] - gtFrames[k][i];
+        gtMotionSq += dm * dm;
+      }
+      for (let i = 0; i < nPool; i++) {
+        const nf = 0.5 * (gtAPool[k + 1][i] - gtBPool[k + 1][i]) - 0.5 * (gtAPool[k][i] - gtBPool[k][i]);
+        gtD1PoolFloor += nf * nf;
+      }
+    }
+    for (let k = 1; k < numFrames - 1; k++) {
+      for (let i = 0; i < nPix * 3; i++) {
+        const e0 = 0.5 * (gtHalfA[k - 1][i] - gtHalfB[k - 1][i]);
+        const e1 = 0.5 * (gtHalfA[k][i] - gtHalfB[k][i]);
+        const e2 = 0.5 * (gtHalfA[k + 1][i] - gtHalfB[k + 1][i]);
+        const nf = e2 - 2 * e1 + e0;
+        gtD2Floor += nf * nf;
+      }
+      for (let i = 0; i < nPool; i++) {
+        const e0 = 0.5 * (gtAPool[k - 1][i] - gtBPool[k - 1][i]);
+        const e1 = 0.5 * (gtAPool[k][i] - gtBPool[k][i]);
+        const e2 = 0.5 * (gtAPool[k + 1][i] - gtBPool[k + 1][i]);
+        const nf = e2 - 2 * e1 + e0;
+        gtD2PoolFloor += nf * nf;
+      }
+    }
+
+    const shimmerSummary = {};
+    for (const m of shimmerMethods) {
+      const pooled = mFrames[m].map(f => pool8x8(f, EVAL_W, EVAL_H));
+      shimmerSummary[m] = calcTemporalMetrics(mFrames[m], pooled);
+    }
+
+    result.temporalShimmer12Frames = {
+      view: 'hero_closeup',
+      numFrames,
+      tStart: t0Shim,
+      dt: dtShim,
+      gtSppPerFrame: 512,
+      gtFrameMotionRms: +Math.sqrt(gtMotionSq / ((numFrames - 1) * nPix * 3)).toFixed(5),
+      gtMovingNoiseFloor_d1_perPixel: +Math.sqrt(gtD1Floor / ((numFrames - 1) * nPix * 3)).toFixed(5),
+      gtMovingNoiseFloor_d1_pool8x8: +Math.sqrt(gtD1PoolFloor / ((numFrames - 1) * nPool)).toFixed(5),
+      gtMovingNoiseFloor_d2_perPixel: +Math.sqrt(gtD2Floor / ((numFrames - 2) * nPix * 3)).toFixed(5),
+      gtMovingNoiseFloor_d2_pool8x8: +Math.sqrt(gtD2PoolFloor / ((numFrames - 2) * nPool)).toFixed(5),
+      methods: shimmerSummary,
+      emitter0BoxTraceSample: {
+        snappedFirst4: boxTrace.snapped.slice(0, 4),
+        snappedLast2: boxTrace.snapped.slice(-2),
+        unsnappedFirst4: boxTrace.unsnapped.slice(0, 4),
+        unsnappedLast2: boxTrace.unsnapped.slice(-2),
+      },
+    };
+
+    // ------------------------------------------------------------
+    // 4. Grid-Plane Tear Sanity Check (Axis-Grazing Probes under stepOutOf: Single-Box, Overlap, & Fixed Big Grid)
+    // ------------------------------------------------------------
+    logProg('[Sanity Check] Running axis-grazing grid-plane tear probes (snapped single, overlap, fixed big)…');
+    let grazeNan = 0, grazeInf = 0, grazeNeg = 0, maxCenterTearJump = 0, tearRows = 0;
+    const probeGraze = async (method, simT, pos, target) => {
+      await warmStartParticlesTo(simT);
+      const grazeCfg = {
+        basis: basisFromLookAt(pos, target, 0.72), simTime: simT,
+        aspect: EVAL_W / EVAL_H, exposure: expo, dt: 1 / 30, mbOn: true,
+        splitPos: 0.5, showBoxes: false, width: EVAL_W, height: EVAL_H, frameIdx: 0,
+      };
+      const grazeRes = await evalMethodAt320(method, grazeCfg);
+      for (let i = 0; i < grazeRes.hdr.length; i += 4) {
+        for (let c = 0; c < 3; c++) {
+          const val = grazeRes.hdr[i + c];
+          if (Number.isNaN(val)) grazeNan++;
+          else if (!Number.isFinite(val)) grazeInf++;
+          else if (val < -1e-5) grazeNeg++;
+        }
+      }
+      const cy = EVAL_H >> 1, cx = EVAL_W >> 1;
+      for (let x = 20; x < EVAL_W - 20; x++) {
+        const s0 = grazeRes.aux[(cy * EVAL_W + x) * 4 + 2];
+        const sU = grazeRes.aux[((cy - 1) * EVAL_W + x) * 4 + 2];
+        const sD = grazeRes.aux[((cy + 1) * EVAL_W + x) * 4 + 2];
+        if (s0 !== sU || s0 !== sD) continue;
+        const o0 = (cy * EVAL_W + x) * 3, oUp = ((cy - 1) * EVAL_W + x) * 3, oDn = ((cy + 1) * EVAL_W + x) * 3;
+        let jump = 0;
+        for (let c = 0; c < 3; c++) {
+          jump = Math.max(jump, Math.abs(grazeRes.srgb[o0 + c] - 0.5 * (grazeRes.srgb[oUp + c] + grazeRes.srgb[oDn + c])));
+        }
+        if (jump > maxCenterTearJump) maxCenterTearJump = jump;
+        if (jump > 0.15) tearRows++;
+      }
+      for (let y = 20; y < EVAL_H - 20; y++) {
+        const s0 = grazeRes.aux[(y * EVAL_W + cx) * 4 + 2];
+        const sL = grazeRes.aux[(y * EVAL_W + (cx - 1)) * 4 + 2];
+        const sR = grazeRes.aux[(y * EVAL_W + (cx + 1)) * 4 + 2];
+        if (s0 !== sL || s0 !== sR) continue;
+        const o0 = (y * EVAL_W + cx) * 3, oL = (y * EVAL_W + (cx - 1)) * 3, oR = (y * EVAL_W + (cx + 1)) * 3;
+        let jump = 0;
+        for (let c = 0; c < 3; c++) {
+          jump = Math.max(jump, Math.abs(grazeRes.srgb[o0 + c] - 0.5 * (grazeRes.srgb[oL + c] + grazeRes.srgb[oR + c])));
+        }
+        if (jump > maxCenterTearJump) maxCenterTearJump = jump;
+        if (jump > 0.15) tearRows++;
+      }
+    };
+    // Probe 1: Snapped single box grazing exact 0.32m planes (y=3.20, z=-6.40) along +X
+    await probeGraze('snapped_moving_grids', CAMERA_PRESETS.hero_closeup.simTime, [-16.0, 3.20, -6.40], [-6.0, 3.20, -6.40]);
+    // Probe 2: Snapped crossing overlap grazing exact 0.32m planes (y=3.20, x=0.0) along +Z
+    await probeGraze('snapped_moving_grids', CAMERA_PRESETS.crossing_plumes.simTime, [0.0, 3.20, -10.0], [0.0, 3.20, 4.0]);
+    // Probe 3: Fixed big grid grazing exact 0.75m/1.0m planes (y=3.00, z=-6.00) along +X
+    await probeGraze('fixed_big_grid', CAMERA_PRESETS.hero_closeup.simTime, [-16.0, 3.00, -6.00], [-6.0, 3.00, -6.00]);
+
+    result.gridPlaneTearSanity = {
+      probes: ['snapped_single_axis_graze', 'snapped_overlap_axis_graze', 'fixed_big_axis_graze'],
+      nanCount: totalNan + grazeNan,
+      infCount: totalInf + grazeInf,
+      negCount: totalNeg + grazeNeg,
+      grazingPlaneTearPixels: tearRows,
+      maxGrazingPlaneDeviationSrgb: +maxCenterTearJump.toFixed(5),
+      passed: (totalNan + grazeNan === 0) && (totalInf + grazeInf === 0) && (totalNeg + grazeNeg === 0) && (tearRows === 0),
+    };
+
+    const jsonStr = JSON.stringify(result, null, 2);
+    window.__MOVING_SMOKE_BENCH__ = result;
+    outEl.textContent = jsonStr;
+    outEl.dataset.done = '1';
+    setStatus('Benchmark complete!');
+    benchRunning = false;
+  }
+
+  // ============================================================ Interactive Render Loop
+  let screenSet = null;
+  let canvasW = 0, canvasH = 0;
+  let simTime = CAMERA_PRESETS[currentPreset].simTime;
+  let isPlaying = qs.get('pause') !== '1';
+  let frameIdx = 0;
+  let lastNow = performance.now();
+  let tsBusy = false;
+  let statsBusy = false;
+  let lastGpuMs = [0, 0, 0, 0, 0];
+  let lastStats = null;
+  let gtDirty = true;
+  let gtPassNext = 0;
+  const GT_INTERACTIVE_SPP = parseInt(qs.get('gtSpp') || '256', 10);
+  const GT_INTERACTIVE_PASSES = Math.max(2, Math.round(GT_INTERACTIVE_SPP / 16));
+
+  function ensureCanvasSize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(64, Math.floor(canvas.clientWidth * dpr));
+    const h = Math.max(64, Math.floor(canvas.clientHeight * dpr));
+    if (w !== canvasW || h !== canvasH || !screenSet) {
+      canvasW = w; canvasH = h;
+      canvas.width = w; canvas.height = h;
+      if (screenSet) screenSet.destroy();
+      screenSet = createScreenSet(w, h, true);
+      gtDirty = true;
+      gtPassNext = 0;
+    }
+  }
+
+  function updateSplitLabels() {
+    const mode = $('modeSel').value;
+    const el = $('splitLabels');
+    if (mode === 'split_moving_fixed') {
+      el.style.display = 'flex';
+      $('splitLeftLbl').textContent = 'Snapped Moving Grids (3×64³, 16cm)';
+      $('splitRightLbl').textContent = 'Fixed World Grid (128×64×128, 50cm)';
+    } else if (mode === 'split_moving_single') {
+      el.style.display = 'flex';
+      $('splitLeftLbl').textContent = 'Snapped Moving Grids (Multi-Bounce)';
+      $('splitRightLbl').textContent = 'Single Scatter (Moving Grids)';
+    } else if (mode === 'split_moving_gt') {
+      el.style.display = 'flex';
+      $('splitLeftLbl').textContent = 'Snapped Moving Grids (16cm, 8-Bounce)';
+      $('splitRightLbl').textContent = `Neutral 0.08m PT GT (${Math.min(gtPassNext * 16, GT_INTERACTIVE_SPP)} spp)`;
+    } else {
+      el.style.display = 'none';
+    }
+  }
+
+  function updateHud() {
+    const mode = $('modeSel').value;
+    $('hudMethod').textContent = METHOD_LABELS[mode] || mode;
+    const tot = lastGpuMs.reduce((a, b) => a + b, 0);
+    $('hudTotal').textContent = hasTs ? `${tot.toFixed(2)} ms` : 'n/a (no ts-query)';
+    $('hudSimSplat').textContent = hasTs ? `${lastGpuMs[0].toFixed(2)} / ${lastGpuMs[1].toFixed(2)} ms` : '—';
+    $('hudLightPrim').textContent = hasTs ? `${lastGpuMs[2].toFixed(2)} / ${lastGpuMs[3].toFixed(2)} / ${lastGpuMs[4].toFixed(2)} ms` : '—';
+
+    const vr = computeVramReport(canvasW, canvasH);
+    const vrKey = mode === 'fixed_big_grid' ? 'fixed_big_grid'
+      : mode === 'single_scatter_moving' ? 'single_scatter_moving'
+      : 'snapped_moving_grids';
+    $('hudVram').textContent = `${vr[vrKey].volumePersistentMB} MB / ${vr[vrKey].totalWithScratchAndScreenMB} MB`;
+
+    if (mode === 'fixed_big_grid') {
+      if (lastStats) $('hudFill').textContent = `${lastStats.bigVoxelFillPct}% (128×64×128)`;
+      $('hudCap').textContent = `100.00% (${NUM_PARTICLES}/${NUM_PARTICLES} · fixed arena)`;
+    } else if (lastStats) {
+      $('hudFill').textContent = `${lastStats.locVoxelFillPct}% (3×64³)`;
+      $('hudCap').textContent = `${lastStats.capturePct}% (${lastStats.capturedParticles}/${lastStats.totalActiveParticles})`;
+    }
+    $('hudTimeRes').textContent = `t=${simTime.toFixed(2)}s · ${canvasW}×${canvasH}`;
+  }
+
+  function renderInteractiveFrame(now) {
+    if (benchRunning) return;
+    ensureCanvasSize();
+    const dtWall = Math.min(0.05, Math.max(0.001, (now - lastNow) * 0.001));
+    lastNow = now;
+    const speed = +$('speedSlider').value;
+    const mode = $('modeSel').value;
+    const isGtMode = (mode === 'vol_pt_gt' || mode === 'split_moving_gt');
+
+    const dtStep = (isPlaying && !isGtMode && speed > 0) ? Math.min(0.033, dtWall * speed) : 0;
+    if (dtStep > 0) {
+      simTime += dtStep;
+      gtDirty = true;
+    }
+
+    const basis = getInteractiveBasis();
+    const cfg = {
+      basis, simTime, aspect: canvasW / canvasH, exposure: +$('expoSlider').value,
+      dt: dtStep > 0 ? dtStep : 1 / 60, mbOn: mode !== 'single_scatter_moving',
+      splitPos: +$('splitSlider').value, showBoxes: $('showBoxes').checked,
+      width: canvasW, height: canvasH, frameIdx,
+    };
+
+    const measureTs = hasTs && !tsBusy && !isGtMode;
+    const enc = device.createCommandEncoder();
+    let slot = 0;
+
+    if (dtStep > 0) {
+      slot = encodeParticleAdvect(enc, cfg, slot, measureTs);
+    } else if (measureTs) {
+      // Zero-dt pass or skip sim timestamp
+      slot = encodeParticleAdvect(enc, { ...cfg, dt: 0.0 }, slot, measureTs);
+    }
+
+    let viewModeId = 0; // 0 = leftTex only, 1 = split left | right
+    if (mode === 'snapped_moving_grids' || mode === 'unsnapped_moving_grids') {
+      const unsnap = mode === 'unsnapped_moving_grids';
+      slot = encodeBuildLocalGrids(enc, cfg, slot, unsnap, measureTs);
+      slot = encodeSunTrans(enc, cfg, slot, true, measureTs);
+      slot = encodeMultiBounce8(enc, cfg, slot, locPyr, measureTs);
+      slot = encodePrimary(enc, screenSet, { ...cfg, mbOn: true }, slot, true, false, measureTs);
+    } else if (mode === 'fixed_big_grid') {
+      slot = encodeBuildBigGrid(enc, cfg, slot, measureTs);
+      slot = encodeSunTrans(enc, cfg, slot, false, measureTs);
+      slot = encodeMultiBounce8(enc, cfg, slot, bigPyr, measureTs);
+      slot = encodePrimary(enc, screenSet, { ...cfg, mbOn: true }, slot, false, false, measureTs);
+    } else if (mode === 'single_scatter_moving') {
+      slot = encodeBuildLocalGrids(enc, cfg, slot, false, measureTs);
+      slot = encodeSunTrans(enc, cfg, slot, true, measureTs);
+      slot = encodePrimary(enc, screenSet, { ...cfg, mbOn: false }, slot, true, false, measureTs);
+    } else if (mode === 'split_moving_fixed') {
+      viewModeId = 1;
+      slot = encodeBuildLocalGrids(enc, cfg, slot, false, measureTs);
+      slot = encodeSunTrans(enc, cfg, slot, true, measureTs);
+      slot = encodeMultiBounce8(enc, cfg, slot, locPyr, measureTs);
+      slot = encodePrimary(enc, screenSet, { ...cfg, mbOn: true }, slot, true, false, measureTs);
+
+      slot = encodeBuildBigGrid(enc, cfg, slot, false);
+      slot = encodeSunTrans(enc, cfg, slot, false, false);
+      slot = encodeMultiBounce8(enc, cfg, slot, bigPyr, false);
+      slot = encodePrimary(enc, screenSet, { ...cfg, mbOn: true }, slot, false, true, false);
+    } else if (mode === 'split_moving_single') {
+      viewModeId = 1;
+      slot = encodeBuildLocalGrids(enc, cfg, slot, false, measureTs);
+      slot = encodeSunTrans(enc, cfg, slot, true, measureTs);
+      slot = encodeMultiBounce8(enc, cfg, slot, locPyr, measureTs);
+      slot = encodePrimary(enc, screenSet, { ...cfg, mbOn: true }, slot, true, false, measureTs);
+      slot = encodePrimary(enc, screenSet, { ...cfg, mbOn: false }, slot, true, true, false);
+    } else if (isGtMode) {
+      if (gtDirty) {
+        slot = encodeBuildGtVolumes(enc, cfg, slot);
+        gtDirty = false;
+        gtPassNext = 0;
+      }
+      if (mode === 'split_moving_gt') {
+        viewModeId = 1;
+        slot = encodeBuildLocalGrids(enc, cfg, slot, false, false);
+        slot = encodeSunTrans(enc, cfg, slot, true, false);
+        slot = encodeMultiBounce8(enc, cfg, slot, locPyr, false);
+        slot = encodePrimary(enc, screenSet, { ...cfg, mbOn: true }, slot, true, false, false);
+      }
+      if (gtPassNext < GT_INTERACTIVE_PASSES) {
+        const gtSlot = slot++;
+        writeSlot(gtSlot, {
+          ...cfg, spp: 16, maxBounces: 12,
+          gtPassIdx: gtPassNext, gtTotalPasses: GT_INTERACTIVE_PASSES, frameIdx: 100,
+        });
+        const cp = enc.beginComputePass();
+        cp.setPipeline(pVolPtGt);
+        cp.setBindGroup(0, mode === 'split_moving_gt' ? screenSet.bgVolPtGtB : screenSet.bgVolPtGtA, [gtSlot * SLOT_STRIDE]);
+        cp.dispatchWorkgroups(Math.ceil(canvasW / 8), Math.ceil(canvasH / 8));
+        cp.end();
+        gtPassNext++;
+        setStatus(`Neutral 0.08m PT GT: ${gtPassNext * 16} / ${GT_INTERACTIVE_SPP} spp`);
+      } else {
+        setStatus(`Neutral 0.08m PT GT converged (${GT_INTERACTIVE_SPP} spp)`);
+        window.__GT_INTERACTIVE_DONE__ = true;
+      }
+    }
+
+    // Present pass (ACES + Split + Optional 3D Wireframe Moving Grid Boxes)
+    const presSlot = slot++;
+    writeSlot(presSlot, { ...cfg, viewModeId });
+    const rp = enc.beginRenderPass({
+      colorAttachments: [{
+        view: ctx.getCurrentTexture().createView(),
+        loadOp: 'clear', storeOp: 'store',
+        clearValue: { r: 0.05, g: 0.07, b: 0.10, a: 1 },
+      }],
+    });
+    rp.setPipeline(pPresent);
+    rp.setBindGroup(0, screenSet.bgPresent, [presSlot * SLOT_STRIDE]);
+    rp.draw(3);
+    rp.end();
+
+    if (measureTs) {
+      enc.resolveQuerySet(tsQuerySet, 0, NUM_TS, tsResolveBuf, 0);
+      enc.copyBufferToBuffer(tsResolveBuf, 0, tsReadBuf, 0, NUM_TS * 8);
+    }
+
+    device.queue.writeBuffer(paramsBuf, 0, paramsU8, 0, slot * SLOT_STRIDE);
+    device.queue.submit([enc.finish()]);
+
+    if (measureTs) {
+      tsBusy = true;
+      readTimestampsMs().then((ms) => {
+        if (mode === 'single_scatter_moving') ms[3] = 0;
+        lastGpuMs = ms;
+        tsBusy = false;
+      }).catch(() => { tsBusy = false; });
+    }
+    if (!statsBusy && (frameIdx % 20 === 0)) {
+      statsBusy = true;
+      readBoundsStats().then((st) => { lastStats = st; statsBusy = false; }).catch(() => { statsBusy = false; });
+    }
+
+    updateSplitLabels();
+    updateHud();
+    frameIdx++;
+    window.__LAST_FRAME_IDX__ = frameIdx;
+    rafId = requestAnimationFrame(renderInteractiveFrame);
+  }
+
+  // ============================================================ UI & Mouse Wiring
+  if (qs.get('mode') && METHOD_LABELS[qs.get('mode')]) $('modeSel').value = qs.get('mode');
+  if (qs.get('boxes') === '0') $('showBoxes').checked = false;
+  if (qs.get('boxes') === '1') $('showBoxes').checked = true;
+  if (qs.get('split')) {
+    $('splitSlider').value = qs.get('split');
+    $('splitVal').textContent = Math.round(+$('splitSlider').value * 100) + '%';
+  }
+  $('playBtn').textContent = isPlaying ? 'Pause' : 'Play';
+  $('playBtn').classList.toggle('active', isPlaying);
+
+  applyCameraPreset(currentPreset);
+
+  $('modeSel').addEventListener('change', () => {
+    gtDirty = true; gtPassNext = 0; window.__GT_INTERACTIVE_DONE__ = false;
+    setStatus(`Mode: ${METHOD_LABELS[$('modeSel').value]}`);
+  });
+  $('camSel').addEventListener('change', async () => {
+    const k = $('camSel').value;
+    applyCameraPreset(k);
+    simTime = CAMERA_PRESETS[k].simTime;
+    await warmStartParticlesTo(simTime);
+    gtDirty = true; gtPassNext = 0; window.__GT_INTERACTIVE_DONE__ = false;
+    setStatus(`View: ${CAMERA_PRESETS[k].label} (t=${simTime.toFixed(1)}s)`);
+  });
+  $('playBtn').addEventListener('click', () => {
+    isPlaying = !isPlaying;
+    $('playBtn').textContent = isPlaying ? 'Pause' : 'Play';
+    $('playBtn').classList.toggle('active', isPlaying);
+  });
+  $('resetBtn').addEventListener('click', async () => {
+    applyCameraPreset(currentPreset);
+    simTime = CAMERA_PRESETS[currentPreset].simTime;
+    await warmStartParticlesTo(simTime);
+    gtDirty = true; gtPassNext = 0; window.__GT_INTERACTIVE_DONE__ = false;
+  });
+  $('benchBtn').addEventListener('click', () => runFullBenchmark());
+  $('speedSlider').addEventListener('input', () => { $('speedVal').textContent = (+$('speedSlider').value).toFixed(2) + 'x'; });
+  $('splitSlider').addEventListener('input', () => { $('splitVal').textContent = Math.round(+$('splitSlider').value * 100) + '%'; });
+  $('expoSlider').addEventListener('input', () => { $('expoVal').textContent = (+$('expoSlider').value).toFixed(2); });
+
+  // Orbit & zoom controls
+  let drag = false, lastX = 0, lastY = 0;
+  canvas.addEventListener('pointerdown', (e) => { drag = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointerup', (e) => { drag = false; try { canvas.releasePointerCapture(e.pointerId); } catch {} });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    camYaw -= (e.clientX - lastX) * 0.006;
+    camPitch = Math.max(-0.2, Math.min(1.42, camPitch + (e.clientY - lastY) * 0.006));
+    lastX = e.clientX; lastY = e.clientY;
+    gtDirty = true; gtPassNext = 0;
+  });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    camDist = Math.max(4.5, Math.min(58, camDist * (1 + e.deltaY * 0.0012)));
+    gtDirty = true; gtPassNext = 0;
+  }, { passive: false });
+
+  // Startup
+  if (isBenchUrl) {
+    $('showBoxes').checked = false;
+    await runFullBenchmark();
+  } else {
+    setStatus('Warm-starting 32,768 grid-free smoke particles…');
+    await warmStartParticlesTo(simTime);
+    setStatus('Ready (drag to orbit, scroll to zoom)');
+    rafId = requestAnimationFrame(renderInteractiveFrame);
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  setStatus('Fatal init error: ' + err.message);
+});
+</script>
+</body>
+</html>

@@ -2618,3 +2618,25 @@ rises 18.6%. Still wrong: ceilings, inner corners and places far from an opening
 - Two of the ten views (back view, looking up) were looked at during the work. The eight later ones were not.
 - Tried and dropped: longer rays, 8 to 64 gather directions (no better than 5), rays starting in the air voxels beside the surface (slightly worse).
 - Diagnosis took a wrong turn worth remembering: the grid's "extra" sunlight indoors was partly the reference's missing sunlight.
+
+## Audit of hand-off 84: smoke in moving grids, 2026-12-28 (orchestrator)
+
+`resonant/moving-smoke-grids.html` (second agent): 32,768 smoke particles from three moving emitters, lit in three 64 by 64 by 64 boxes with 16 cm cells that follow the plumes, their corners rounded to steps of 32 cm. Baseline: one fixed 128 by 64 by 128 grid over the whole 64 by 64 m scene, 50 cm cells. `?bench=1` re-run once: every error figure identical; at 1280 by 800 1.70 ms against 1.48 for the fixed grid.
+
+| | Moving, rounded | Fixed grid |
+|---|---:|---:|
+| RGB RMSE, overview / close-up / crossing plumes | 0.0159 / 0.0438 / 0.0324 | 0.0216 / 0.0717 / 0.0540 |
+| Memory kept between frames | 17.1 MB | 22.7 MB |
+
+**What rounding the box adds.** The handed-off "unrounded" row also resizes its box every frame, so it does not isolate rounding. Control added in a temporary copy: the same 16 cm box, corner not rounded. Its still-picture error is the same (within 1%). Flicker is the second difference of the error picture over 8 by 8 pixel blocks, 48 frames at 20 a second, 512-path reference per frame:
+
+| | Rounded, as handed off | Not rounded | Rounded, with edge fade that follows the smoke | Fixed grid |
+|---|---:|---:|---:|---:|
+| Close-up, from 3 s | 0.00367 | 0.00416 | 0.00363 | 0.00921 |
+| Crossing plumes, from 7.2 s | 0.00645 | 0.00451 | 0.00461 | 0.01157 |
+| Close-up, from 10 s | 0.00161 | 0.00128 | 0.00119 | 0.00202 |
+
+- As handed off, rounding lowers flicker by 12% in the close-up the hand-off tested and raises it by 43% and 26% in the two other cases. Per pixel all differences are 3% or less.
+- Cause: the box cuts off part of a long plume (up to 18% of one plume's particles in the crossing case), and at each 32 cm jump a slab of smoke appears or disappears. With 24 cm cells, where the box is half as large again, the reversal is gone.
+- Fix tested in the copy, not yet in the page: the fade at the box's edge follows the unrounded position. Rounding is then 13% better, 2% worse and 7% better. Cost about 0.05 ms and up to 3% more error (crossing plumes 0.0333).
+- The gain over the fixed grid comes from cells three times finer placed only where there is smoke. Boxes that follow a plume are an established idea (from memory, not searched). Not compared: nested grids around the camera, sparse grids.

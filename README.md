@@ -453,6 +453,10 @@ One run each on one machine unless the notes say otherwise; details and settings
   nested probe grids score 0.030 at 4% to 11% less time a frame (on eight views chosen afterwards 0.026 against 0.043).
   Scores before 2026-12-28 used a faulty reference that was too dark indoors. Light is traced once per 4 by 4 pixels, blended over
   frames and spread along edges. Nested camera-centred grids and reduced-resolution tracing are established ideas.
+- **Smoke in grids that follow it** ([`resonant/moving-smoke-grids.html`](resonant/moving-smoke-grids.html), second agent,
+  audited): 32,768 smoke particles are lit in three small boxes that move with the plumes (16 cm cells) instead of one grid
+  over the whole scene (50 cm cells). Error against a path-traced reference is 26% to 40% lower with 25% less memory, for about
+  0.2 ms more a frame (1.70 against 1.48 ms at 1280 by 800). Known fault: long plumes are cut off at a box's edge and flicker there.
 - **Tesla valve, water and smoke without a grid** ([`flow/index.html`](flow/index.html), [write-up](flow/CONCEPT.md)): the
   same channel shown twice with the same flow in opposite directions, as dyed water or smoke in air. The fluid is
   particles only, with no grid or box around it, and the walls are the shapes' own support functions. With real depth the
