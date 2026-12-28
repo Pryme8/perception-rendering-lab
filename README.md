@@ -166,7 +166,7 @@ run; stills in the [gallery](gallery.html).
 | Triangles, direct light only | 0.13 / 0.20 ms | same |
 
 **Like for like.** With direct light on both sides, packets cost 9 to 10.6 times the triangles in the browser
-(1.46 against 0.15 ms) and 7 to 8 times in native DirectX 12 (1.30 against 0.16 ms). The 2.10 ms figure also carries multi-bounce light, which the triangle figure does not, so dividing
+(1.46 against 0.15 ms) and 5.7 to 6.2 times in native DirectX 12 (0.99 against 0.16 ms). The 2.10 ms figure also carries multi-bounce light, which the triangle figure does not, so dividing
 those two overstates the gap.
 
 **The same lighting on both sides** (`resonant/sponza.html?triParity=1`, built by the second agent, re-run by
@@ -367,11 +367,12 @@ One run each on one machine unless the notes say otherwise; details and settings
   times higher. Shape memory is 4 MB against an 86 MB vertex arena. Below about 16,000 bodies the triangles are
   faster at every tier. The reference is the shapes' own mathematical definition.
 - **Unique morphing bodies in ray-tracing hardware** ([`native/dxr_support/`](native/dxr_support/)): the hardware
-  gets one box a body and the support function answers the hits. With every shape changing every frame and three
-  rays a pixel at 1280 by 800, update and trace together cost 1.45 / 1.19 ms at 65,536 bodies (whole crowd /
-  close), against 1.48 / 2.91 ms for triangles with levels of detail held to one pixel of error. At 16,384 bodies
-  it is 1.21 / 1.03 against 0.87 / 1.89 ms. Support maps update 3 to 12 times faster and trace about 3 times
-  slower, so triangles win with more rays, fewer bodies, or shapes that do not change.
+  gets one box a body and the support function answers the hits. With colliding bodies that all change shape every
+  frame and a camera flying into the pile, update and trace cost 1.35 ms at 65,536 bodies against 1.77 ms for
+  triangles with changing detail held to one pixel of error, 1.08 against 1.12 ms at 16,384 and 1.01 against 0.77 ms
+  at 4,096 (1280 by 800, about 2.4 million rays). Near the pile the lead at 65,536 is 1.8 times. Physics, the same on
+  both sides, takes 6.9 ms there, so the whole frame gains 5%. Memory is 21 against about 500 MB. Shapes that do
+  not change, fewer bodies or more rays favour triangles.
 - **A 32-byte wave packet** ([`native/packet_format/`](native/packet_format/)): Sponza's packets shrink from 176
   to 32 bytes each (61.1 to 11.4 MB) with unchanged scores against the triangle picture on five views, and the
   native renderer reads them directly at the same speed. The triangle mesh, quantised the same way, is still
@@ -420,7 +421,8 @@ One run each on one machine unless the notes say otherwise; details and settings
   budgets (below roughly 0.2 to 1 million rays a frame). In the same program, packets drawn as nearest hard
   discs (no blending) cost 1.2 to 2.0 times native triangle rasterisation, with 5% of pixels more than 10 cm
   off in depth. The real wave-blended packets, which match the browser's picture to 1 cm on 99.999% of pixels,
-  cost 7 to 8 times native triangles with direct light and a sun shadow on both sides.
+  cost 5.7 to 6.2 times native triangles with direct light and a sun shadow on both sides
+  ([`native/wave_fast/`](native/wave_fast/), second agent, audited; 7 to 8 times before its depth pass and packet order).
 - **Clouds, smoke and fire** ([`resonant/bit-clouds.html`](resonant/bit-clouds.html), second agent, audited):
   cone scattering through a radiance pyramid at 1.7 / 2.6 ms, 4 to 5 times lower error than single scattering
   at 1.25 to 1.45 times its cost, and 2.2 to 2.4 times lower error than the usual octave multi-scatter
@@ -452,7 +454,10 @@ One run each on one machine unless the notes say otherwise; details and settings
   against 12 mm), the bit-mask version needs no vertex pool.
 - **All systems in one scene** ([`resonant/living-world.html`](resonant/living-world.html), second agent,
   audited): jointed figures, fluid, caustics, bounced light, reflections and translucent packets together at
-  2.0 / 2.8 ms. A showcase with no baseline.
+  1.9 / 2.8 ms, picture error 0.101 against a path-traced reference. A triangle renderer doing the same jobs
+  (`?triParity=1`: screen-space reflections and refraction, a caustic map, marching cubes, sorted blending, a probe
+  grid) takes 0.9 / 1.4 ms at error 0.104. So triangles draw it in about half the time; ours flickers about a fifth
+  less.
 - **Resonant surfaces, accuracy:** on the moving showcase scene, 0.08% to 0.17% of rays miss the surface and
   surface RMS error is 0.09% of model size, across five animation poses.
 - **Resonant surfaces, files:** the showcase scene is 41.7 KB as a compact `.rsi` file (14-bit positions,

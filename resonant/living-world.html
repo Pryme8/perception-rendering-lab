@@ -728,7 +728,7 @@ async function main() {
       sysFuzzyOit:   override?.sysFuzzyOit   ?? ($('sysFuzzyOit').checked ? 1 : 0),
       sysWetRefl:    override?.sysWetRefl    ?? ($('sysWetRefl').checked ? 1 : 0),
       breaches:      override?.breaches      ?? breachCount,
-      viewMode:      override?.viewMode      ?? parseInt($('viewMode').value, 10),
+      viewMode:      override?.viewMode      ?? (parseInt($('viewMode').value, 10) || 0),
     };
   }
 
@@ -779,7 +779,7 @@ async function main() {
     sceneF32.set([fl.sysRigs, fl.sysWater, fl.sysCausticsGi, fl.sysFuzzyOit], 60);
     const bMask = fl.breaches >= 3 ? 7 : (fl.breaches === 2 ? 3 : (fl.breaches === 1 ? 1 : 0));
     sceneF32.set([fl.sysWetRefl, bMask, splashImpulse, fl.viewMode], 64);
-    sceneF32.set([+$('caustGain').value, +$('giScale').value, +$('expo').value, dt], 68);
+    sceneF32.set([+$('caustGain').value, fl.giScaleOverride ?? +$('giScale').value, +$('expo').value, dt], 68);
     sceneU32.set([world.nSurfels, NUM_SPH, NUM_WP32, MAX_TILE_REFS], 72);
 
     // 3 Active Breach Spheres
@@ -831,10 +831,54 @@ async function main() {
   let lastStageMs = Object.fromEntries(STAGE_NAMES.map(k => [k, 0]));
   let lastTotalMs = 0;
 
+  // ---- Shared Simulation Step Only (used ONLY by ?triParity=1 so both stacks draw identical frame state!)
+  function encodeSharedSimOnly(enc, fl) {
+    if (fl.sysRigs) {
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pRigAnim); cp.setBindGroup(0, bgRigAnim); cp.dispatchWorkgroups(1);
+      cp.end();
+    }
+    if (fl.sysWater) {
+      enc.clearBuffer(sphCellCntBuf, 0, SPH_CELLS * 4);
+      enc.clearBuffer(zPreCntBuf, 0, 16);
+      enc.clearBuffer(fluidBrickMaskBuf, 0, FBRICK_COUNT * 8);
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pSphCount);  cp.setBindGroup(0, bgSphCount); cp.dispatchWorkgroups(NUM_SPH / 64);
+      cp.setPipeline(pScanBlk);   cp.setBindGroup(0, bgScanBlk);  cp.dispatchWorkgroups(Math.ceil(SPH_CELLS / 256));
+      cp.setPipeline(pScanTop);   cp.setBindGroup(0, bgScanTop);  cp.dispatchWorkgroups(1);
+      cp.setPipeline(pScanAdd);   cp.setBindGroup(0, bgScanAdd);  cp.dispatchWorkgroups(Math.ceil(SPH_CELLS / 256));
+      cp.setPipeline(pSphBin);    cp.setBindGroup(0, bgSphBin);   cp.dispatchWorkgroups(NUM_SPH / 64);
+      cp.setPipeline(pSphStep);   cp.setBindGroup(0, bgSphStep);  cp.dispatchWorkgroups(NUM_SPH / 64);
+      cp.setPipeline(pAabbInit);  cp.setBindGroup(0, bgAabbInit); cp.dispatchWorkgroups(1);
+      cp.setPipeline(pAabbRed);   cp.setBindGroup(0, bgAabbRed);  cp.dispatchWorkgroups(NUM_SPH / 64);
+      cp.setPipeline(pAabbFin);   cp.setBindGroup(0, bgAabbFin);  cp.dispatchWorkgroups(1);
+      cp.setPipeline(pFluidSplat);cp.setBindGroup(0, bgFSplat);   cp.dispatchWorkgroups(NUM_SPH / 64);
+      cp.setPipeline(pFluidNorm); cp.setBindGroup(0, bgFNorm);    cp.dispatchWorkgroups(FINE_CELLS / 64);
+      cp.setPipeline(pBspX);      cp.setBindGroup(0, bgBspX);     cp.dispatchWorkgroups((DENS_Y * DENS_Z) / 64);
+      cp.setPipeline(pBspY);      cp.setBindGroup(0, bgBspY);     cp.dispatchWorkgroups((DENS_X * DENS_Z) / 64);
+      cp.setPipeline(pBspZ);      cp.setBindGroup(0, bgBspZ);     cp.dispatchWorkgroups((DENS_X * DENS_Y) / 64);
+      cp.setPipeline(pFClassify); cp.setBindGroup(0, bgFClass);   cp.dispatchWorkgroups(FINE_CELLS / 64);
+      cp.setPipeline(pFWriteInd); cp.setBindGroup(0, bgFInd);     cp.dispatchWorkgroups(1);
+      cp.end();
+    }
+    {
+      const cp = enc.beginComputePass();
+      cp.setPipeline(pBitDyn);    cp.setBindGroup(0, bgBitDyn);    cp.dispatchWorkgroups(NUM_BRICKS / 64);
+      cp.setPipeline(pBitCoarse); cp.setBindGroup(0, bgBitCoarse); cp.dispatchWorkgroups(384 / 64);
+      if (fl.sysFuzzyOit) {
+        cp.setPipeline(pSpray); cp.setBindGroup(0, bgSpray); cp.dispatchWorkgroups(NUM_SPRAY / 64);
+      }
+      cp.end();
+    }
+  }
+
   // ---- Complete Unified Frame Encoder (All 5 Systems Interacting Every Frame!)
   function encodeLivingFrame(enc, fl, opts = {}) {
     const recordTs = !!opts.recordTs && hasTs;
     const present = opts.present !== false;
+    const skipSim = !!opts.skipSim;
+    const causticsOnly = !!opts.causticsOnly;
+    const skipWaterDraw = !!opts.skipWaterDraw;
     const tilesX = Math.ceil(screen.w / 16);
     const tilesY = Math.ceil(screen.h / 16);
     const numTiles = tilesX * tilesY;
@@ -847,7 +891,7 @@ async function main() {
     // ==================== STAGE 0: System 1 — Articulated Support-Map Rig FK + Collision (16 rigs = 224 limbs)
     {
       const cp = enc.beginComputePass({ timestampWrites: tsDesc(0, true, true, recordTs) });
-      if (fl.sysRigs) {
+      if (fl.sysRigs && !skipSim) {
         cp.setPipeline(pRigAnim);
         cp.setBindGroup(0, bgRigAnim);
         cp.dispatchWorkgroups(1);
@@ -856,7 +900,7 @@ async function main() {
     }
 
     // ==================== STAGE 1: System 2 — 32,768 SPH Water Sim + Dynamic Tight-AABB 96x48x96 Unser C^2 B-Spline + 64-bit Brick Mask
-    if (fl.sysWater) {
+    if (fl.sysWater && !skipSim) {
       enc.clearBuffer(sphCellCntBuf, 0, SPH_CELLS * 4);
       enc.clearBuffer(zPreCntBuf, 0, 16);
       enc.clearBuffer(fluidBrickMaskBuf, 0, FBRICK_COUNT * 8);
@@ -888,8 +932,10 @@ async function main() {
     // ==================== STAGE 2: System 3a — Live GPU 96 KB 64-Bit Occupancy Bitfield Breach Carve
     {
       const cp = enc.beginComputePass({ timestampWrites: tsDesc(2, true, true, recordTs) });
-      cp.setPipeline(pBitDyn);    cp.setBindGroup(0, bgBitDyn);    cp.dispatchWorkgroups(NUM_BRICKS / 64);
-      cp.setPipeline(pBitCoarse); cp.setBindGroup(0, bgBitCoarse); cp.dispatchWorkgroups(384 / 64);
+      if (!skipSim) {
+        cp.setPipeline(pBitDyn);    cp.setBindGroup(0, bgBitDyn);    cp.dispatchWorkgroups(NUM_BRICKS / 64);
+        cp.setPipeline(pBitCoarse); cp.setBindGroup(0, bgBitCoarse); cp.dispatchWorkgroups(384 / 64);
+      }
       cp.end();
     }
 
@@ -907,7 +953,7 @@ async function main() {
     // ==================== STAGE 4: System 3c — 12 B/surfel RGB9E5 Multi-Bounce Bit-Surfel GI + Volumetric Mist Grid
     {
       const cp = enc.beginComputePass({ timestampWrites: tsDesc(4, true, true, recordTs) });
-      if (fl.sysCausticsGi) {
+      if (fl.sysCausticsGi && !causticsOnly) {
         const wgS = Math.ceil(world.nSurfels / 64);
         cp.setPipeline(pGiRelight);  cp.setBindGroup(0, bgGiRel);    cp.dispatchWorkgroups(wgS);
         cp.setPipeline(pGiBounce);   cp.setBindGroup(0, bgGiBnc);    cp.dispatchWorkgroups(wgS);
@@ -1004,43 +1050,52 @@ async function main() {
     }
 
     // ==================== STAGE 8: System 2b — Hardware zPre + C^2 Cubic B-Spline Refractive Water + 4 Floating Crystal Prisms
-    {
-      const rp = enc.beginRenderPass({
-        colorAttachments: [],
-        depthStencilAttachment: { view: screen.fluidZMin.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
-        timestampWrites: tsDesc(8, true, false, recordTs),
-      });
-      if (fl.sysWater) {
-        rp.setPipeline(pFZPre);
-        rp.setBindGroup(0, bgFZPre);
-        rp.drawIndirect(zPreIndirectBuf, 0);
+    if (skipWaterDraw && !fl.sysFuzzyOit) {
+      if (recordTs) {
+        const cp8 = enc.beginComputePass({ timestampWrites: tsDesc(8, true, true, recordTs) }); cp8.end();
+        const cp10 = enc.beginComputePass({ timestampWrites: tsDesc(10, true, true, recordTs) }); cp10.end();
       }
-      rp.end();
+    } else {
+      {
+        const rp = enc.beginRenderPass({
+          colorAttachments: [],
+          depthStencilAttachment: { view: screen.fluidZMin.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+          timestampWrites: tsDesc(8, true, false, recordTs),
+        });
+        if (fl.sysWater) {
+          rp.setPipeline(pFZPre);
+          rp.setBindGroup(0, bgFZPre);
+          rp.drawIndirect(zPreIndirectBuf, 0);
+        }
+        rp.end();
 
-      const cp = enc.beginComputePass({ timestampWrites: tsDesc(8, false, true, recordTs) });
-      cp.setPipeline(pWaterLs);
-      cp.setBindGroup(0, sbg.waterLs0);
-      cp.setBindGroup(1, bgVctSampleWater);
-      cp.setBindGroup(2, sbg.waterLs2);
-      cp.dispatchWorkgroups(Math.ceil(screen.w / 8), Math.ceil(screen.h / 8));
-      cp.end();
-    }
-
-    // ==================== STAGE 10: System 4 — 32 B Bit-Packed Fuzzy Moss, Spray & Sunlit Mist OIT (64-bit depth mask + Hi-Z!)
-    {
-      const cp = enc.beginComputePass({ timestampWrites: tsDesc(10, true, true, recordTs) });
-      if (fl.sysFuzzyOit) {
-        cp.setPipeline(pSpray);  cp.setBindGroup(0, bgSpray);  cp.dispatchWorkgroups(NUM_SPRAY / 64);
-        cp.setPipeline(pHiZ);    cp.setBindGroup(0, sbg.hiZ);  cp.dispatchWorkgroups(tilesX, tilesY);
-        cp.setPipeline(pWpProj); cp.setBindGroup(0, bgWpProj); cp.dispatchWorkgroups(NUM_WP32 / 128);
-        cp.setPipeline(pWpScan); cp.setBindGroup(0, bgWpScan); cp.dispatchWorkgroups(1);
-        cp.setPipeline(pWpBin);  cp.setBindGroup(0, bgWpBin);  cp.dispatchWorkgroups(NUM_WP32 / 128);
+        const cp = enc.beginComputePass({ timestampWrites: tsDesc(8, false, true, recordTs) });
+        cp.setPipeline(pWaterLs);
+        cp.setBindGroup(0, sbg.waterLs0);
+        cp.setBindGroup(1, bgVctSampleWater);
+        cp.setBindGroup(2, sbg.waterLs2);
+        cp.dispatchWorkgroups(Math.ceil(screen.w / 8), Math.ceil(screen.h / 8));
+        cp.end();
       }
-      cp.setPipeline(pWpRes);
-      cp.setBindGroup(0, bgWpRes0);
-      cp.setBindGroup(1, sbg.wpRes1);
-      cp.dispatchWorkgroups(tilesX, tilesY);
-      cp.end();
+
+      // ==================== STAGE 10: System 4 — 32 B Bit-Packed Fuzzy Moss, Spray & Sunlit Mist OIT (64-bit depth mask + Hi-Z!)
+      {
+        const cp = enc.beginComputePass({ timestampWrites: tsDesc(10, true, true, recordTs) });
+        if (fl.sysFuzzyOit) {
+          if (!skipSim) {
+            cp.setPipeline(pSpray); cp.setBindGroup(0, bgSpray); cp.dispatchWorkgroups(NUM_SPRAY / 64);
+          }
+          cp.setPipeline(pHiZ);    cp.setBindGroup(0, sbg.hiZ);  cp.dispatchWorkgroups(tilesX, tilesY);
+          cp.setPipeline(pWpProj); cp.setBindGroup(0, bgWpProj); cp.dispatchWorkgroups(NUM_WP32 / 128);
+          cp.setPipeline(pWpScan); cp.setBindGroup(0, bgWpScan); cp.dispatchWorkgroups(1);
+          cp.setPipeline(pWpBin);  cp.setBindGroup(0, bgWpBin);  cp.dispatchWorkgroups(NUM_WP32 / 128);
+        }
+        cp.setPipeline(pWpRes);
+        cp.setBindGroup(0, bgWpRes0);
+        cp.setBindGroup(1, sbg.wpRes1);
+        cp.dispatchWorkgroups(tilesX, tilesY);
+        cp.end();
+      }
     }
 
     if (recordTs) {
@@ -1390,6 +1445,80 @@ async function main() {
 
   $('benchBtn').addEventListener('click', () => { runFullBench(); });
 
+  // ---- Optional Opt-In Triangle Parity Module (LOADED ONLY when ?triParity=1 -> ZERO impact on default path / ?bench=1!)
+  let parityRunner = null;
+  if (qs.get('triParity') === '1') {
+    const mod = await import('./living-world-tri-parity.js');
+    PRESETS.offscreen_break = mod.OFFSCREEN_BREAK_PRESET;
+    const optP = document.createElement('option');
+    optP.value = 'offscreen_break'; optP.textContent = 'Off-Screen Break (SSR/SSRefr Test)';
+    $('preset').appendChild(optP);
+    if (qs.get('preset') === 'offscreen_break') applyPreset('offscreen_break');
+
+    for (const [val, txt] of [
+      ['10', 'Triangle Stack (High Density)'],
+      ['11', 'Triangle Stack (Low Density)'],
+      ['12', 'Split: Home All-5 | Tri Stack (High)'],
+      ['13', 'Triangle Stack + Home GI (Control)'],
+    ]) {
+      const o = document.createElement('option');
+      o.value = val; o.textContent = txt;
+      $('viewMode').appendChild(o);
+    }
+    if (qs.get('view')) $('viewMode').value = qs.get('view');
+
+    parityRunner = await mod.createTriParityRunner({
+      device, hasTs, presentFmt, canvasCtx: ctx, world,
+      sceneUBuf, chamberVboBuf, bitStaticFineBuf, bitMetaBuf, dirtyBrickBuf,
+      surfelGeomBuf, surfelStateBuf, volGridBuf,
+      boneLimbsBuf, fluidGridBuf, densRawF32Buf, fluidDensTex3D, fluidBrickMaskBuf,
+      wpPktsBuf, shadowTex, shadowSmp, linSmp,
+      pChGbuf, pChShadow, bgChGbuf, bgChShad,
+      pScanBlk, pScanTop, pScanAdd,
+      pCaustRes, pCaustClr,
+      pGiRelight, pGiBounce, pGiClrDirty, pVolGrid,
+      bgGiRel, bgGiBnc, bgGiClrD, bgVolGrid, NUM_BRICKS,
+      sharedBufBytes: {
+        chamberVbo: world.chamberVbo.byteLength,
+        shadowTex: 1024 * 1024 * 4,
+        wpPkts: world.wpInit.byteLength,
+        surfelGi: world.surfelGeom.byteLength + world.nSurfels * 20 + NUM_BRICKS * 16,
+      },
+      configureCanvas, buildScreenTargets, buildScreenBindGroups,
+      uploadSceneU, encodeLivingFrame, encodeSharedSimOnly,
+      readTimestampMs, applyPreset, cam, PRESETS,
+      getScreen: () => screen,
+      getVramBuckets: () => vramBuckets,
+      getSimState: () => ({ simTime, frameIdx }),
+      setSimState: st => { if (st.simTime !== undefined) simTime = st.simTime; if (st.frameIdx !== undefined) frameIdx = st.frameIdx; },
+      getUiValues: () => ({ expo: +$('expo').value, caustGain: +$('caustGain').value, giScale: +$('giScale').value }),
+      setUiValues: v => {
+        if (v.expo !== undefined) { $('expo').value = String(v.expo); $('expoV').textContent = (+v.expo).toFixed(2); }
+        if (v.caustGain !== undefined) { $('caustGain').value = String(v.caustGain); $('caustGainV').textContent = (+v.caustGain).toFixed(2); }
+        if (v.giScale !== undefined) { $('giScale').value = String(v.giScale); $('giScaleV').textContent = (+v.giScale).toFixed(2); }
+      },
+    });
+
+    const runParityUi = async () => {
+      rafPaused = true;
+      const outEl = $('benchOut');
+      outEl.style.display = 'block';
+      outEl.dataset.done = '0';
+      outEl.textContent = 'Running Living World Triangle Renderer Parity Benchmark (Stage 1 + Stage 2 + 72-spp PT Reference + Flicker)…';
+      const rep = await parityRunner.runParityBenchmark(msg => { outEl.textContent = msg; });
+      window.__LIVING_PARITY__ = rep;
+      window.__benchReport = rep;
+      outEl.textContent = parityRunner.formatParitySummaryTable(rep) + '\n\n' + JSON.stringify(rep, null, 2);
+      outEl.dataset.done = '1';
+    };
+    const pBtn = document.createElement('button');
+    pBtn.textContent = 'Run Tri Parity Bench';
+    pBtn.className = 'primary';
+    pBtn.addEventListener('click', runParityUi);
+    $('benchBtn').parentElement.appendChild(pBtn);
+    window.__runTriParityBench = runParityUi;
+  }
+
   // ---- Interactive Live Render Loop
   let lastT = performance.now();
   let tsBusy = false;
@@ -1409,7 +1538,16 @@ async function main() {
     frameIdx++;
 
     const fl = getFlags();
-    uploadSceneU(Math.min(dtRaw, 0.014), fl);
+    const dtStep = Math.min(dtRaw, 0.014);
+    uploadSceneU(dtStep, fl);
+
+    if (parityRunner && fl.viewMode >= 10) {
+      parityRunner.ensureSize(screen.w, screen.h);
+      const enc = device.createCommandEncoder();
+      parityRunner.encodeInteractiveParityFrame(enc, fl.viewMode, fl, dtStep);
+      device.queue.submit([enc.finish()]);
+      return;
+    }
 
     const doTs = hasTs && !tsBusy && (frameIdx % 12 === 0);
     const enc = device.createCommandEncoder();
@@ -1439,25 +1577,41 @@ async function main() {
   }
 
   window.addEventListener('resize', () => {
-    if (rafPaused || qs.get('bench') === '1') return;
+    if (rafPaused || qs.get('bench') === '1' || (qs.get('triParity') === '1' && !qs.has('view') && qs.get('interactive') !== '1')) return;
     const nw = Math.max(320, Math.min(window.innerWidth, 1920));
     const nh = Math.max(240, Math.min(window.innerHeight, 1080));
     if (nw !== curW || nh !== curH) {
       configureCanvas(nw, nh);
       buildScreenTargets(nw, nh);
       buildScreenBindGroups();
+      if (parityRunner) parityRunner.ensureSize(nw, nh);
     }
   });
 
-  if (qs.get('bench') === '1') {
+  if (parityRunner && (qs.get('bench') === '1' || (!qs.has('view') && qs.get('interactive') !== '1'))) {
+    await window.__runTriParityBench();
+  } else if (qs.get('bench') === '1') {
     await runFullBench();
   } else {
-    // Render first visible frame immediately
+    // Render first visible frame immediately (warm up DDGI probes cleanly if in parity interactive view!)
     const fl = getFlags();
-    uploadSceneU(0.012, fl);
-    const enc = device.createCommandEncoder();
-    encodeLivingFrame(enc, fl, { recordTs: false, present: true });
-    device.queue.submit([enc.finish()]);
+    if (parityRunner && fl.viewMode >= 10) {
+      parityRunner.ensureSize(screen.w, screen.h);
+      for (let wi = 0; wi < 12; wi++) {
+        frameIdx++;
+        uploadSceneU(0.012, fl);
+        const encW = device.createCommandEncoder();
+        parityRunner.encodeInteractiveParityFrame(encW, fl.viewMode, fl, 0.012);
+        device.queue.submit([encW.finish()]);
+      }
+      await device.queue.onSubmittedWorkDone();
+    } else {
+      uploadSceneU(0.012, fl);
+      const enc = device.createCommandEncoder();
+      encodeLivingFrame(enc, fl, { recordTs: false, present: true });
+      device.queue.submit([enc.finish()]);
+    }
+    window.__livingReady = true;
     requestAnimationFrame(frame);
   }
 }

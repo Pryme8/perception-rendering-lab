@@ -647,6 +647,7 @@ export function buildLivingWorldData() {
     sphPosInit,
     sphVelInit,
     wpInit,
+    boxes,
     buildMs,
   };
 }
@@ -1539,7 +1540,7 @@ fn traceCrystalDoubleRefract(su: SceneU, o: vec3f, d: vec3f, tMax: f32, ior: f32
 `;
 
 // ============================================================ 4. System 1: Articulated log-sum-exp Support-Function Rigs
-const LIMB_SUPPORT_WGSL = /* wgsl */`
+export const LIMB_SUPPORT_WGSL = /* wgsl */`
 struct LimbParams {
   halfLen: f32,
   tau: f32,
@@ -3190,7 +3191,7 @@ fn csVctInjectRigsCrystals(@builtin(global_invocation_id) id: vec3u) {
     let isVisor = rAcc.y > 0.5;
     let lit = select(colM.rgb * (su.sunCol.rgb * 1.15 + vec3f(0.28, 0.34, 0.42)), colM.rgb * 3.8, isVisor);
     injectPointToVct(b.pos_r.xyz, lit, 0.14, vec3f(0.0));
-  } else if (i < NUM_LIMBS + NUM_CRYSTALS) {
+  } else if (i < NUM_LIMBS + NUM_CRYSTALS && su.flags0.x < 1.5) {
     let c = su.crystals[i - NUM_LIMBS];
     // Radiant prismatic crystal signature in the directional mipmap pyramid!
     var tints = array<vec3f, 4>(
@@ -3438,8 +3439,12 @@ fn csDeferredOpaque(@builtin(global_invocation_id) id: vec3u) {
   var giContrib = vec3f(0.0);
   var caustContrib = vec3f(0.0);
   if (su.flags0.z > 0.5) {
-    let giIrr = sampleBitSurfelGi(&bitMeta, &bitStaticFine, &surfelGeom, &surfelState, wp, n);
-    giContrib = alb * diffW * (giIrr * su.params0.y * 0.78);
+    if (su.params0.y > 0.001) {
+      let giIrr = sampleBitSurfelGi(&bitMeta, &bitStaticFine, &surfelGeom, &surfelState, wp, n);
+      giContrib = alb * diffW * (giIrr * su.params0.y * 0.78);
+    } else {
+      giContrib = alb * diffW * vec3f(0.045, 0.052, 0.062);
+    }
 
     // Sample crisp 512x512 chromatic caustic map on pool floor, steps, lower walls & wading legs!
     let cUv = (wp.xz - CAUSTIC_MIN) / CAUSTIC_SPAN;
@@ -3487,22 +3492,24 @@ fn traceNearFieldRigsCrystals(ro: vec3f, rd: vec3f, rough: f32) -> vec4f {
 
   if (su.flags0.x > 0.5) {
     // Check 4 glowing refractive crystals first (iconic rainbow puddle reflections!)
-    var cTints = array<vec3f, 4>(
-      vec3f(1.5, 2.2, 2.7), vec3f(2.4, 1.5, 2.1),
-      vec3f(1.3, 2.4, 2.0), vec3f(2.2, 2.0, 1.3)
-    );
-    for (var ci = 0; ci < 4; ci++) {
-      let c = su.crystals[ci];
-      let oc = c.centerKind.xyz - ro;
-      let t = dot(oc, rd);
-      if (t > 0.15 && t < bestT) {
-        let perp = length(oc - rd * t);
-        let rCone = c.rot0Bound.w * 0.85 + t * coneSlope;
-        if (perp < rCone) {
-          let cov = smoothstep(rCone, rCone * 0.35, perp);
-          bestT = t;
-          hitCol = cTints[ci];
-          hitCov = cov * 0.88;
+    if (su.flags0.x < 1.5) {
+      var cTints = array<vec3f, 4>(
+        vec3f(1.5, 2.2, 2.7), vec3f(2.4, 1.5, 2.1),
+        vec3f(1.3, 2.4, 2.0), vec3f(2.2, 2.0, 1.3)
+      );
+      for (var ci = 0; ci < 4; ci++) {
+        let c = su.crystals[ci];
+        let oc = c.centerKind.xyz - ro;
+        let t = dot(oc, rd);
+        if (t > 0.15 && t < bestT) {
+          let perp = length(oc - rd * t);
+          let rCone = c.rot0Bound.w * 0.85 + t * coneSlope;
+          if (perp < rCone) {
+            let cov = smoothstep(rCone, rCone * 0.35, perp);
+            bestT = t;
+            hitCol = cTints[ci];
+            hitCov = cov * 0.88;
+          }
         }
       }
     }
@@ -3874,7 +3881,7 @@ fn csLevelSetWater(@builtin(global_invocation_id) id: vec3u) {
   }
 
   // ---- Part B: System 1 Floating Live-Morphing Refractive Support-Map Crystal Prisms (4 Crystals!) ----
-  if (su.flags0.x > 0.5) {
+  if (su.flags0.x > 0.5 && su.flags0.x < 1.5) {
     let tLimit = bestViewZ / cosCam;
     let crG = traceCrystalDoubleRefract(su, ro, rd, tLimit, 1.52);
     if (crG.hit && crG.tIn < tLimit) {

@@ -2044,3 +2044,70 @@ What it does not say
   differenced, deflated). The case for them is not storage of a mesh.
 - Limits: one scene, whose packets are round and carry no curvature or wave phase; elongated packets need about 2 more bytes and curved ones more. The
   sizes other than 32 bytes were scored by decoding back to floats, not on the GPU. Colour compared on two views, direct light only.
+
+## Support maps in ray-tracing hardware with physics and a moving camera, 2026-12-27 (orchestrator)
+
+`native/dxr_support/moving.cpp`. Replaces the leads quoted from the still-camera test above.
+
+Setting: RTX 5080, DirectX 12, 1280 by 800, about 2.4 million rays a frame (camera, sun shadow, one random bounce; a floor found without tracing).
+Bodies collide and are stirred by the physics of `wild/unique-morph.html`, ported to `physics.hlsl` (two steps of 1/120 s a frame; pair and
+contact counts within 1% of the page at 16,384 bodies). The camera flies from outside the arena down to the pile in 240 frames. Motion is
+bit-identical for every row. Far, near: mean over the first and last third of the flight. Update and trace only; physics is separate.
+
+| 1280 by 800 | 4,096: far / near / mean | 16,384: far / near / mean | 65,536: far / near / mean | Worst frame at 65,536 | Depth error at 65,536 | Peak memory at 65,536 |
+|---|---:|---:|---:|---:|---:|---:|
+| Support maps, medium search | 1.04 / 0.91 / 1.01 | 1.09 / 1.02 / 1.08 | 1.32 / 1.29 / 1.35 | 1.7 | 2.6 mm | 21 MB |
+| Support maps, fine search | 1.27 / 1.07 / 1.21 | 1.32 / 1.22 / 1.32 | 1.61 / 1.56 / 1.63 | 2.0 | 0.5 mm | 21 MB |
+| Triangles, one pixel, coarse off screen, 32 trees | 0.91 / 1.01 / 1.03 | 0.92 / 1.40 / 1.20 | 1.15 / 2.36 / 1.85 | 3.0 | 40.8 mm | 494 MB |
+| Triangles, one pixel, coarse off screen, 8 trees | 0.66 / 0.79 / 0.77 | 0.78 / 1.37 / 1.12 | 1.02 / 2.30 / 1.77 | 3.8 | 40.4 mm | 507 MB |
+| Triangles, one pixel, coarse off screen, one tree | 0.76 / 0.75 / 0.80 | 0.85 / 1.30 / 1.15 | 1.14 / 2.55 / 1.97 | 11.0 | 40.4 mm | 555 MB |
+| Triangles, one pixel, 32 trees | 0.81 / 1.59 / 1.24 | 0.94 / 2.75 / 1.91 | 1.16 / 4.22 / 2.74 | 6.0 | 40.8 mm | 940 MB |
+| Triangles, half a pixel, coarse off screen, 32 trees | 1.33 / 1.05 / 1.28 | 1.83 / 2.30 / 2.24 | 2.27 / 4.10 / 3.37 | 6.4 | 20.6 mm | 979 MB |
+| Triangles, two pixels, coarse off screen, 32 trees | 0.58 / 0.68 / 0.65 | 0.64 / 0.96 / 0.87 | 0.84 / 1.51 / 1.20 | 1.9 | 62.9 mm | 269 MB |
+| Triangles, 80 a body, 32 trees | 0.57 / 0.56 / 0.57 | 0.84 / 0.85 / 0.85 | 2.06 / 1.84 / 1.94 | 2.7 | 32.9 mm | 356 MB |
+| Triangles, 320 a body, 32 trees | 0.84 / 0.84 / 0.85 | 1.90 / 1.84 / 1.87 | 5.67 / 5.55 / 5.60 | 6.4 | 13.2 mm | 1403 MB |
+
+"Coarse off screen": bodies outside the view, with a margin, get at most 80 triangles. "32 trees": the bodies are split into 32 groups in space, all
+refitted each frame and one rebuilt each frame with fresh detail levels. "One tree": rebuilt every 30 frames.
+
+What it says
+- Against the best triangle layout at one pixel of error, support maps cost 1.3 times more on average at 4,096 bodies, are level at 16,384
+  (1.08 against 1.12 ms) and cost 1.3 times less at 65,536 (1.35 against 1.77 ms). Near the pile they are 1.3 times ahead at 16,384 and 1.8
+  times at 65,536; from far off triangles are ahead at every count.
+- At 1920 by 1080 the mean is 1.88 against 1.76 ms at 16,384 bodies and 2.33 against 2.81 ms at 65,536: more pixels favour triangles.
+- Coarse detail off screen, which the first test left out, cuts the triangles' time by 17% to 40%. **The 1.8 and 2.5 times leads of the first test were partly
+  a weak baseline; quote this test in its place.**
+- Physics, the same on both sides, costs 0.9, 2.1 and 6.9 ms. With it the whole frame differs by 5% at 65,536 bodies.
+- What stays in support maps' favour at every count: depth error of 2.6 mm against 11 to 41 mm, 1 to 21 MB against 134 to 555 MB, and no
+  frame spikes (worst 1.7 ms at 65,536, against 3.0 to 11.0 ms for the triangle layouts).
+
+What it does not say
+- Choosing detail levels, sorting body lists and allocating trees for the triangles runs on the processor and is not charged.
+- The reference is the support function at a tighter tolerance, so the error lead is by construction.
+- The pile is squeezed hard: touching bodies overlap by 20 to 24 mm on average (radius about 400 mm), as on the page, which uses the same four solver passes.
+- One flight, one GPU, one kind of shape, one run of the full table; the main rows were run two or three times and agree within 5%.
+
+## Audit of hand-offs 71 and 72, 2026-12-27 (orchestrator)
+
+**71, `native/wave_fast/`** (rebuilt from source, one run; full-frame times within 1.5% of the hand-off). Morton order, 64-byte records and a depth
+pass that brackets each tile bring wave-blended packets on Sponza, direct sun and shadow on both sides, from 1.31 to 0.99 ms in the courtyard and 1.03 to
+0.80 in the colonnade (1280 by 800), 1.66 to 1.26 and 1.20 to 0.98 (1080p). Against native triangles: 5.7 to 6.2 times, was 7.0 to 8.1; without the
+shadow pass 8.2 to 9.2. Scores against the triangle picture on five views move by 0.01 points at most; 99.88% to 99.93% of pixels within 1 cm of the unchanged
+renderer. The flat-pixel shortcut gains nothing overall. Assumes zero phase; Sponza only.
+
+**72, `resonant/living-world.html?triParity=1`** (re-run once in the app's browser; plus one temporary variant). The all-systems scene drawn by a triangle
+renderer: rasterised first visibility, marching cubes, sorted blending, a probe grid, screen-space reflections and refraction, a rasterised caustic map.
+
+| | 1280 by 800 | 1920 by 1080 | RGB RMSE, five views | Flicker, scene moving, 8 by 8 | Memory, 800p |
+|---|---:|---:|---:|---:|---:|
+| Ours | 1.90 ms | 2.75 ms | 0.1012 | 0.0067 | 82 MB |
+| Triangles, fine meshes | 0.92 ms | 1.38 ms | 0.1042 | 0.0086 | 95 MB |
+| Triangles, coarse meshes | 0.98 ms | 1.38 ms | 0.1086 | 0.0088 | 94 MB |
+| Triangles with our light grid | 1.25 ms | 1.70 ms | 0.1142 | 0.0090 | 96 MB |
+| Reference against itself (two halves) | | | 0.0373 | 0.0047 | |
+
+The timer steps by 0.066 ms. The reference uses our shape definitions. Ours is closer on three views, triangles on two, the off-screen one included. Orchestrator's variant,
+each effect switched off: the page's isolated reflection score is not valid (both renderers read light caches filled with bounced light on, the reference does
+not; ours scores better without reflections on four of five views). Inside the full scene, reflections lower the whole-picture error on both sides on all
+five views; on wet-floor pixels ours is worse with them than without in two views. The triangles' caustic map changes the error by 0.0006 or less; ours
+lowers it by 0.001 to 0.007.

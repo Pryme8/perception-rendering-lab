@@ -554,7 +554,7 @@ four views.
 
 **Where this leaves the method.** With direct light on both sides, packets alone are 9 to 10.6 times slower
 than the triangles of the same building in the browser (1.46 against 0.15 ms; an earlier figure of 12 came from a
-coarser timer reading) and 7 to 8 times slower in native code (Section 2.12). (The 2.10 ms figure includes bounced light that
+coarser timer reading) and 5.7 to 8 times slower in native code (Section 2.12). (The 2.10 ms figure includes bounced light that
 the triangle figure does not.) Their edges are softer and thin parts go missing. The gains of this section are in
 picture quality and in knowing where the remaining error comes from. Section 2.11 compares at equal lighting.
 Not done: dense scans, the f32 path for curvature, curvature in the packet files.
@@ -618,6 +618,12 @@ Discs written to the frame with a 64-bit atomic minimum overtake hardware triang
 primitives at 1280 by 800, about four to a pixel (3.4 million when the triangles are not shaded), and not at
 1080p (`native/dxr_crossover/`). Neither side has level of detail, and the effect is the known one behind
 compute-shader point rendering and software rasterisation of very small triangles.
+
+**A faster native renderer** (`native/wave_fast/`, second agent, rebuilt and re-run by the main session). Storing
+packets along a space-filling curve in small records and drawing a depth pass first, so that each tile searches only a
+thin band, brings the native renderer from 1.31 to 0.99 ms in the courtyard and from 1.03 to 0.80 ms in the colonnade
+at 1280 by 800, with the same scores against the triangle picture to 0.01 points. That is 5.7 to 6.2 times native
+triangles with direct light and a sun shadow on both sides, at both resolutions.
 
 **A smaller packet** (`native/packet_format/`). The packet of the Sponza page takes 176 bytes, much of it unused or
 derivable. Quantised to 32 bytes (positions to 0.45 mm, normals to 22 bits, uv coordinates inside a shared table of
@@ -847,7 +853,14 @@ rows, so there is no fair baseline; the multiples against path tracing compare w
 caustics. A demonstration only.
 
 `resonant/living-world.html` runs these together with jointed support-map figures, 32,768 fluid particles and
-13,863 translucent packets at 1.97 / 2.75 ms. It has no baseline and shows only that the parts share a frame.
+13,863 translucent packets at 1.90 / 2.75 ms. A triangle renderer for the same simulation (`?triParity=1`) uses rasterised first visibility,
+marching cubes, GPU-sorted blending, a probe grid, screen-space reflections and refraction and a rasterised
+caustic map. Against a path-traced reference over five views it takes 0.92 / 1.38 ms at RGB RMSE 0.104, ours has
+0.101, and the reference's own noise is 0.037. Triangles therefore draw this scene in about half the time at
+nearly the same error; ours changes less from frame to frame (0.0067 against 0.0086 on 8 by 8 blocks) and uses 82
+against 95 MB. The reference uses our shape definitions, which favours our side. The page also scores single effects;
+its isolated reflection score is not used here, because both renderers read light caches that the reference
+does not have in that mode.
 
 ### 3.5 Against a game engine's own bounced light (added 2026-12-27)
 
@@ -1269,6 +1282,35 @@ bodies and higher there below that. With more rays the lead goes: the two tie at
 refit. The error lead is by construction, as above. The mesh levels were fixed for a still camera and the refits
 ran for 24 frames from a fresh tree, both in the triangles' favour. No prior-art search has been made for this
 combination.
+
+**With physics and a moving camera** (`native/dxr_support/moving.cpp`). The test above gives near bodies full detail
+even when they are off screen, which flatters support maps. This one corrects that and adds real motion.
+Setting: RTX 5080, DirectX 12, 1280 by 800, about 2.4 million rays a frame (camera, sun shadow, one random bounce; a floor found without tracing).
+Bodies collide and are stirred by the physics of `wild/unique-morph.html`, ported to `physics.hlsl` (two steps of 1/120 s a frame; pair and
+contact counts within 1% of the page at 16,384 bodies). The camera flies from outside the arena down to the pile in 240 frames. Motion is
+bit-identical for every row. Far, near: mean over the first and last third of the flight. Update and trace only; physics is separate.
+
+| 1280 by 800 | 4,096: far / near / mean | 16,384: far / near / mean | 65,536: far / near / mean | Worst frame at 65,536 | Depth error at 65,536 | Peak memory at 65,536 |
+|---|---:|---:|---:|---:|---:|---:|
+| Support maps, medium search | 1.04 / 0.91 / 1.01 | 1.09 / 1.02 / 1.08 | 1.32 / 1.29 / 1.35 | 1.7 | 2.6 mm | 21 MB |
+| Support maps, fine search | 1.27 / 1.07 / 1.21 | 1.32 / 1.22 / 1.32 | 1.61 / 1.56 / 1.63 | 2.0 | 0.5 mm | 21 MB |
+| Triangles, one pixel, coarse off screen, 32 trees | 0.91 / 1.01 / 1.03 | 0.92 / 1.40 / 1.20 | 1.15 / 2.36 / 1.85 | 3.0 | 40.8 mm | 494 MB |
+| Triangles, one pixel, coarse off screen, 8 trees | 0.66 / 0.79 / 0.77 | 0.78 / 1.37 / 1.12 | 1.02 / 2.30 / 1.77 | 3.8 | 40.4 mm | 507 MB |
+| Triangles, one pixel, coarse off screen, one tree | 0.76 / 0.75 / 0.80 | 0.85 / 1.30 / 1.15 | 1.14 / 2.55 / 1.97 | 11.0 | 40.4 mm | 555 MB |
+| Triangles, one pixel, 32 trees | 0.81 / 1.59 / 1.24 | 0.94 / 2.75 / 1.91 | 1.16 / 4.22 / 2.74 | 6.0 | 40.8 mm | 940 MB |
+| Triangles, half a pixel, coarse off screen, 32 trees | 1.33 / 1.05 / 1.28 | 1.83 / 2.30 / 2.24 | 2.27 / 4.10 / 3.37 | 6.4 | 20.6 mm | 979 MB |
+| Triangles, two pixels, coarse off screen, 32 trees | 0.58 / 0.68 / 0.65 | 0.64 / 0.96 / 0.87 | 0.84 / 1.51 / 1.20 | 1.9 | 62.9 mm | 269 MB |
+| Triangles, 80 a body, 32 trees | 0.57 / 0.56 / 0.57 | 0.84 / 0.85 / 0.85 | 2.06 / 1.84 / 1.94 | 2.7 | 32.9 mm | 356 MB |
+| Triangles, 320 a body, 32 trees | 0.84 / 0.84 / 0.85 | 1.90 / 1.84 / 1.87 | 5.67 / 5.55 / 5.60 | 6.4 | 13.2 mm | 1403 MB |
+
+"Coarse off screen": bodies outside the view, with a margin, get at most 80 triangles. "32 trees": the bodies are split into 32 groups in space, all
+refitted each frame and one rebuilt each frame with fresh detail levels. "One tree": rebuilt every 30 frames.
+
+Support maps cost 1.3 times more than the best triangle layout at 4,096 bodies, are level at 16,384 and cost 1.3
+times less at 65,536 (1.8 times near the pile). These figures replace the leads of the still-camera test. Physics is
+the same on both sides and takes 6.9 ms at 65,536 bodies, so the whole frame differs by 5%. The planning of triangle
+detail runs on the processor and is not charged. Memory (21 against about 500 MB) and the absence of rebuild spikes
+stay in support maps' favour; the error lead is by construction.
 
 **Jointed figures** (`wild/support-skin-rig.html`, 2,048 figures of 14 rigid limbs): 28,672 limbs draw and
 collide from 1.8 MB with no mesh, at about twice the cost of 1,280-triangle skinned figures (1.18 to 1.25
