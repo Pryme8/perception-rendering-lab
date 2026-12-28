@@ -2673,3 +2673,78 @@ Loading the page without the smoke costs nothing extra (default benchmark level 
 | Kit courtyard, 4 shapes, volcanic | 0.94 (1.25) | 0.91 (1.00) | 1.01 | 0.99 |
 
 The rest below 1 is what shapes clear away, what leaves the box and what is lost where the bend folds; not separated. No measurable cost (lighting 0.48 ms before and after).
+
+
+## Audit of hand-offs 85 to 88, 2026-12-28 (orchestrator)
+
+Four new pages by the second agent. Every `?bench=1` re-run once on a quiet GPU (RTX 5080): all handed-off error figures identical, times within 11% except two baselines (16% and 19%). Control runs in temporary copies; the pages are committed as handed off. Pictures scored at 320 by 200.
+
+**85, `resonant/rc3d-bitfield.html`: radiance cascades through the light grid's occupancy bits.** Four levels of probes, 245,760 rays a frame, no random numbers and no blending over frames. Radiance cascades are an established method (from memory, not searched). Two controls:
+
+- The reference stopped after 4 bounces. With up to 20, and the page's bounce strength at 1.0 in place of 0.9 for every method, the order of methods does not change.
+- The probe grid it was compared with had 65,536 rays a frame, about a quarter. With 24 by 12 by 24 probes (221,184 rays):
+
+| PSNR in dB, 20-bounce reference, bounce strength 1.0 | Cascades | Light grid with blending | Probe grid as handed off | Probe grid, similar rays |
+|---|---:|---:|---:|---:|
+| Courtyard | 28.9 | 26.7 | 22.7 | 30.0 |
+| Colonnade | 27.6 | 25.5 | 24.8 | 29.6 |
+| Breach | 29.1 | 27.8 | 22.8 | 31.4 |
+| Alcove | 28.0 | 19.9 | 31.3 | 32.3 |
+| Frames to 90% after a wall opens / the lantern jumps | 2 / 4 | 16 / over 24 | over 24 / over 24 | over 24 / over 24 |
+| ms, 1280 by 800 / 1080p | 1.39 / 2.23 | 1.98 / 2.72 | 1.01 / 1.75 | 1.35 / 2.10 |
+
+- So at similar rays and time the probe grid is the more accurate on all four views. What stands is speed of response: 2 to 4 frames, and almost no noise on a still scene (0.00003 against 0.0015 to 0.0035).
+- Faster blending closes part of that gap: at 0.5 (light grid) and 0.4 (probes) the counts are 4 / 8 and 11 / 14 frames, with 2.5 to 3.6 times the still-scene noise.
+- The larger probe grid needs about 14 MB (computed from its layout) against 2.7 MB for the cascades.
+- Seen in the live page: dark specks along the cornice. Not explained.
+
+**86, `resonant/sparse-brick-smoke.html`: smoke in one pool of small bricks found by a hash table.** 32,768 particles, 6 sources, 16 cm cells only where there is smoke. Controls: reference paths up to 64 bounces in place of 12 (no change), and moving boxes 1.5 and 2 times as wide with the same number of cells.
+
+| RGB RMSE, 64-bounce reference | Bricks | Moving boxes | Boxes, best of three sizes | Nested grids round the camera |
+|---|---:|---:|---:|---:|
+| 25 m trail | 0.0187 | 0.0349 | 0.0310 | 0.0494 |
+| Crossing plumes | 0.0235 | 0.0407 | 0.0407 | 0.0419 |
+| Valley | 0.0176 | 0.0400 | 0.0302 | 0.0454 |
+| ms, 1280 by 800 / 1080p | 2.6 to 3.0 / 3.9 to 4.2 | 2.0 / 2.7 | 1.9 to 2.1 / 2.7 to 3.2 | 1.5 / 2.2 |
+
+- Stands: 1.7 times lower error than the best box size on each view, 1.8 to 2.6 times lower than nested grids, for 1.2 to 1.4 times the time of the boxes. No smoke lost, no pool overflow.
+- On the smoke alone, in the crossing view near the camera, nested grids are nearly level (0.037 against 0.033).
+- Kept memory is 22.5 MB against 34.1 (boxes) and 11.4 (nested); with working memory the bricks and the boxes are level (54 MB each, screen buffers included).
+- Flicker is 5% lower than the boxes per pixel, close to the reference's own noise. Read it as level.
+- Sparse brick grids for smoke are established (from memory, not searched).
+
+**87, `resonant/unified-sss-media.html`: wax, jade, leaves, cloudy water and mist lit in one volume.** The files on disk had not been measured by the second agent. They combine the accuracy of its slow run with the speed of its fast one:
+
+| | Our volume | Screen-space blur, as handed off | The same with light through thin parts | One scattering only |
+|---|---:|---:|---:|---:|
+| Overview, dB | 25.6 | 14.5 | 15.9 | 14.9 |
+| Statue against the light | 25.8 | 11.3 | 16.8 | 13.2 |
+| Leaves and water | 26.0 | 17.7 | 18.8 | 17.3 |
+| Torch out of view | 27.4 | 9.7 | 17.3 | 14.3 |
+| ms, 1280 by 800 / 1080p | 3.64 / 5.51 | 0.89 / 1.77 | not timed | 2.49 / 3.94 |
+
+- Scored against 512 paths a pixel and up to 96 bounces. Against the page's own 1,024 paths and 12 bounces our volume scores 25.9, 26.2, 26.3 and 28.0 dB.
+- The handed-off baseline let no light through a thin part from behind, which games do routinely. The third column adds that (a simple thickness falloff, written by the orchestrator, no tuning). Our volume keeps 2.3 to 3.2 times lower error for 2.6 to 2.9 times the baseline's time (its 0.4 ms of shared shadow work counted).
+- The strongest of the four results. Limits: one scene, one lighting setup, baselines are our own versions, no motion score. Visible faults: streaks on the pool rim and soft edges on leaves (12 cm cells).
+
+**88, `resonant/foveated-cone-transport.html`: rays where the viewer looks, cones elsewhere.** 2.80 / 4.30 ms against 3.01 / 5.65 for one ray a pixel blended over frames and denoised.
+
+- At the centre of gaze the error is 1.3 to 1.5 times lower than that baseline on still pictures. There it spends 16 rays a pixel.
+- Outside it, 91% to 93% of the picture, the light is the plain cone method and scores exactly the same: 1.4 times more error than the baseline (0.097 to 0.102 against 0.068 to 0.073). The whole picture is worse on every view.
+- 'Recovers in one frame after an eye jump, 0.057 against 0.141' is not a recovery: the baseline scores 0.143 without any jump.
+- No viewers and no eye tracker. Gaze-driven work stays parked by the owner's decision.
+
+**Light as a game mechanic, a first test** (orchestrator; `resonant/bit-kit/`, temporary copy). Can a stone that opens when enough light of the right colour reaches it be driven by the live light? Bounced light, red / green / blue, at a point on the cloister ceiling above the sunlit patch, after 365 frames; in brackets the path-traced value (32,768 paths):
+
+| | Red | Green | Blue |
+|---|---:|---:|---:|
+| Wall closed | 0.078 (0.083) | 0.050 (0.051) | 0.041 (0.042) |
+| Wall opened | 0.171 (0.191) | 0.129 (0.135) | 0.090 (0.097) |
+| Red box in the sunbeam | 0.166 (0.190) | 0.074 (0.078) | 0.056 (0.060) |
+| Blue box in the sunbeam | 0.098 (0.112) | 0.077 (0.083) | 0.092 (0.103) |
+| Red box moved out of the beam | 0.170 (0.190) | 0.127 (0.133) | 0.089 (0.096) |
+| Opening blocked by a slab | 0.075 (0.076) | 0.055 (0.054) | 0.047 (0.047) |
+
+- Yes. Opening the wall more than doubles the light and a coloured box changes the balance clearly, at a point 5.5 m further along the ceiling as well. Jitter is 0.6% or less.
+- Mostly within 13% of the reference. Exception: beside the slab, on the wall, 23% to 29% too dark.
+- An opened wall shows 91% to 99% of its change within 30 frames. Moving a box is slow: about a third after 30 frames, because box moves keep the light's history. A puzzle needs a faster response there.

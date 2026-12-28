@@ -1,0 +1,2144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<link rel="icon" href="data:," />
+<title>Perception-Inspired Foveated Ray-Core + Peripheral Cone-Pyramid Rendering</title>
+<style>
+  :root {
+    --bg: #0a0c10;
+    --panel: rgba(12, 15, 22, 0.84);
+    --border: rgba(140, 175, 220, 0.22);
+    --text: #e6eef8;
+    --muted: #8fa4be;
+    --accent: #4be8ff;
+    --warn: #ffbe55;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    overflow: hidden;
+  }
+  #canvas {
+    position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
+    cursor: crosshair;
+  }
+  #ui {
+    position: fixed; top: 12px; left: 12px; width: 320px; z-index: 10;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(10px);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+  }
+  #ui h1 {
+    margin: 0 0 3px; font-size: 13.5px; font-weight: 700; letter-spacing: 0.2px;
+    color: #fff;
+  }
+  #ui .sub {
+    font-size: 11px; color: var(--muted); margin-bottom: 10px;
+  }
+  .row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; margin: 6px 0;
+  }
+  .row label { font-size: 12px; color: #c7d6ea; white-space: nowrap; }
+  select, button, input[type="range"] {
+    font: inherit; color: var(--text);
+  }
+  select, button {
+    background: rgba(25, 33, 48, 0.92); border: 1px solid rgba(130, 170, 220, 0.3);
+    border-radius: 6px; padding: 4px 8px; cursor: pointer;
+  }
+  select { flex: 1; min-width: 0; }
+  button:hover { border-color: var(--accent); color: #fff; }
+  button.primary { border-color: rgba(75, 232, 255, 0.6); color: var(--accent); }
+  .chkRow { display: flex; flex-wrap: wrap; gap: 10px; margin: 7px 0; font-size: 12px; color: #cfe0f5; }
+  .chkRow label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  #hud {
+    position: fixed; left: 12px; bottom: 12px; z-index: 10;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 9px; padding: 8px 12px; font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px; color: #d6e6fa; backdrop-filter: blur(8px);
+    white-space: pre;
+  }
+  .splitTag {
+    position: fixed; bottom: 14px; z-index: 10; display: none;
+    background: rgba(10, 14, 22, 0.82); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 12px; font-weight: 600;
+  }
+  #tagL { left: 50%; transform: translateX(calc(-100% - 14px)); color: var(--accent); }
+  #tagR { left: 50%; transform: translateX(14px); color: var(--warn); }
+  #benchWrap {
+    position: fixed; inset: 0; z-index: 50; display: none;
+    background: rgba(7, 10, 16, 0.95); padding: 18px 22px; overflow: auto;
+  }
+  #benchOut {
+    margin: 0; font: 12px/1.45 ui-monospace, Consolas, monospace;
+    color: #dbeaff; white-space: pre-wrap;
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<div id="ui">
+  <h1>Foveated Ray-Core + Peripheral Cone Pyramid</h1>
+  <div class="sub">Perception-inspired hybrid · 2,048 glossy/diffuse solids + 256 emitters</div>
+  <div class="row">
+    <label for="viewMode">Method</label>
+    <select id="viewMode">
+      <option value="foveated_ray_cone">Foveated Ray+Cone (Ours)</option>
+      <option value="uniform_mc1_taa_clamp_denoise">Uniform 1r + TAA + À-Trous</option>
+      <option value="uniform_cones_only">Uniform Cones Only</option>
+      <option value="uniform_foveated_vrs_mc">Foveated VRS Rays (1/4 Periph)</option>
+      <option value="uniform_ray8_ref">Uniform 8-spp Reference</option>
+      <option value="pt_ref_256">Exact 256-spp Ground Truth</option>
+      <option value="split_fov_taa">Split: Foveated | Uniform 1r+TAA</option>
+      <option value="split_fov_cones">Split: Foveated | Uniform Cones</option>
+      <option value="split_fov_gt">Split: Foveated | Exact 256-spp GT</option>
+    </select>
+  </div>
+  <div class="row">
+    <label for="gazePreset">Gaze Target</label>
+    <select id="gazePreset">
+      <option value="center_mirror_cluster">Center Mirror Cluster</option>
+      <option value="offcenter_moving_emitters">Off-Center Moving Emitters</option>
+      <option value="grazing_wet_arch">Grazing Wet Arch</option>
+    </select>
+  </div>
+  <div class="row">
+    <label for="foveaSlider">Fovea Radius <span id="foveaVal">5.5°</span></label>
+    <input id="foveaSlider" type="range" min="3.0" max="12.0" step="0.5" value="5.5" style="width:140px" />
+  </div>
+  <div class="row" id="splitRow" style="display:none">
+    <label for="splitSlider">Split <span id="splitVal">50%</span></label>
+    <input id="splitSlider" type="range" min="0.08" max="0.92" step="0.01" value="0.50" style="width:140px" />
+  </div>
+  <div class="chkRow">
+    <label><input id="ringsChk" type="checkbox" checked /> Gaze Rings</label>
+    <label><input id="mouseGazeChk" type="checkbox" checked /> Mouse Gaze</label>
+    <label><input id="zoomChk" type="checkbox" /> 2.4× Fovea Zoom</label>
+  </div>
+  <div class="row">
+    <button id="playBtn">Pause</button>
+    <button id="saccadeBtn" class="primary">Saccade Test</button>
+    <button id="hideUiBtn" title="Toggle HUD (H)">Hide UI</button>
+  </div>
+</div>
+
+<div id="hud">Initializing WebGPU…</div>
+<div id="tagL" class="splitTag">Foveated Ray+Cone (Ours)</div>
+<div id="tagR" class="splitTag">Uniform 1r + TAA</div>
+
+<div id="benchWrap"><pre id="benchOut" data-done="0">Running benchmark…</pre></div>
+
+<script type="module">
+import {
+  NUM_GLOSSY_SOLIDS, NUM_EMITTERS, NUM_TOTAL_SOLIDS,
+  GRID_X, GRID_Y, GRID_Z, GRID_CELLS, MAX_CELL_ITEMS,
+  VOX_X, VOX_Y, VOX_Z,
+  generateSolidInitBuffer,
+  SHADER_UPDATE_SOLIDS, SHADER_GRID_BUILD,
+  SHADER_VOXELIZE_PYRAMID, SHADER_VOXELIZE_PYRAMID_SPLIT, SHADER_VCT_MIP,
+  SHADER_PRIMARY_GBUFFER, SHADER_TILE_COMPACT, SHADER_BUILD_INDIRECT,
+  SHADER_FOVEATED_SHADE, SHADER_FOVEA_POLISH, SHADER_UNIFORM_CONES, SHADER_UNIFORM_RAYS, SHADER_GT_ACCUM,
+  SHADER_VRS_QUARTER, SHADER_VRS_UPSAMPLE, SHADER_VRS_COMPOSITE,
+  SHADER_TAA_CLAMP, SHADER_ATROUS, SHADER_PRESENT,
+} from './foveated-cone-transport-shaders.js';
+
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const isBench = params.get('bench') === '1';
+
+// ============================================================ Camera & Gaze Target Presets (fovY = 60 deg)
+const FOV_Y_DEG = 60.0;
+const FOV_Y_RAD = FOV_Y_DEG * Math.PI / 180.0;
+const SUN_DIR = normalize3([0.42, 0.84, 0.34]);
+
+const GAZE_PRESETS = {
+  center_mirror_cluster: {
+    label: 'Center Mirror Cluster',
+    camPos: [0.0, 2.35, 8.6],
+    lookAt: [0.0, 2.05, -2.0],
+    gazeUV: [0.50, 0.52],
+  },
+  offcenter_moving_emitters: {
+    label: 'Off-Center Moving Emitters',
+    camPos: [0.4, 2.50, 8.8],
+    lookAt: [-0.4, 2.20, -2.2],
+    gazeUV: [0.26, 0.45],
+  },
+  grazing_wet_arch: {
+    label: 'Grazing Wet Arch',
+    camPos: [-2.8, 1.35, 8.8],
+    lookAt: [1.6, 1.80, -4.8],
+    gazeUV: [0.68, 0.62],
+  },
+};
+
+function normalize3(v) {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+function cross3(a, b) {
+  return [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+}
+function dot3(a, b) {
+  return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+}
+function buildCamBasis(pos, target, aspect, yawOffsetRad = 0) {
+  let fwd = normalize3([target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]]);
+  if (Math.abs(yawOffsetRad) > 1e-6) {
+    const c = Math.cos(yawOffsetRad), s = Math.sin(yawOffsetRad);
+    fwd = normalize3([fwd[0] * c + fwd[2] * s, fwd[1], -fwd[0] * s + fwd[2] * c]);
+  }
+  const right = normalize3(cross3(fwd, [0, 1, 0]));
+  const up = normalize3(cross3(right, fwd));
+  const tanY = Math.tan(FOV_Y_RAD * 0.5);
+  const tanX = tanY * aspect;
+  return { pos: [...pos], fwd, right, up, tanX, tanY, aspect };
+}
+function rayDirAtUV(cam, u, v, zoomFovea = false, gazeUV = [0.5, 0.5]) {
+  let nx = u * 2.0 - 1.0, ny = 1.0 - v * 2.0;
+  if (zoomFovea) {
+    const gnx = gazeUV[0] * 2.0 - 1.0, gny = 1.0 - gazeUV[1] * 2.0;
+    nx = gnx + (nx - gnx) * 0.42;
+    ny = gny + (ny - gny) * 0.42;
+  }
+  return normalize3([
+    cam.fwd[0] + cam.right[0] * nx * cam.tanX + cam.up[0] * ny * cam.tanY,
+    cam.fwd[1] + cam.right[1] * nx * cam.tanX + cam.up[1] * ny * cam.tanY,
+    cam.fwd[2] + cam.right[2] * nx * cam.tanX + cam.up[2] * ny * cam.tanY,
+  ]);
+}
+function computeParaDeg(foveaDeg) {
+  return Math.min(24.0, Math.max(foveaDeg + 6.5, foveaDeg * 2.18));
+}
+
+// ============================================================ WebGPU Init & VRAM Tracker
+const canvas = $('canvas');
+if (!navigator.gpu) {
+  $('hud').textContent = 'WebGPU not available in this browser.';
+  throw new Error('WebGPU not available');
+}
+const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+if (!adapter) {
+  $('hud').textContent = 'No WebGPU adapter found.';
+  throw new Error('No WebGPU adapter');
+}
+const hasTimestamp = adapter.features.has('timestamp-query');
+const device = await adapter.requestDevice({
+  requiredFeatures: hasTimestamp ? ['timestamp-query'] : [],
+  requiredLimits: {
+    maxStorageTexturesPerShaderStage: Math.min(8, adapter.limits.maxStorageTexturesPerShaderStage),
+  },
+});
+device.addEventListener('uncapturederror', ev => {
+  console.error('WEBGPU_UNCAPTURED_ERROR:', ev.error?.message || String(ev.error));
+});
+const ctx = canvas.getContext('webgpu');
+const canvasFormat = navigator.gpu.getPreferredCanvasFormat();
+
+let sharedVramBytes = 0;
+function mkBuf(size, usage, trackBucket = null) {
+  const aligned = Math.ceil(size / 16) * 16;
+  const buf = device.createBuffer({ size: aligned, usage });
+  if (trackBucket) trackBucket.bytes += aligned;
+  else sharedVramBytes += aligned;
+  return buf;
+}
+function texBytes(w, h, d, format, mipCount = 1) {
+  const bpp = format === 'rgba16float' ? 8 : (format === 'rg16float' || format === 'rgba8unorm' || format === 'bgra8unorm' || format === 'r32float' ? 4 : 8);
+  let total = 0;
+  let cw = w, ch = h, cd = d;
+  for (let m = 0; m < mipCount; m++) {
+    total += cw * ch * cd * bpp;
+    cw = Math.max(1, cw >> 1);
+    ch = Math.max(1, ch >> 1);
+    cd = Math.max(1, cd >> 1);
+  }
+  return total;
+}
+function mkTex(desc, trackBucket = null) {
+  const tex = device.createTexture(desc);
+  const sz = desc.size;
+  const w = sz[0], h = sz[1] ?? 1, d = sz[2] ?? 1;
+  const bytes = texBytes(w, h, d, desc.format, desc.mipLevelCount ?? 1);
+  if (trackBucket) trackBucket.bytes += bytes;
+  else sharedVramBytes += bytes;
+  return tex;
+}
+
+// ============================================================ Shared GPU Buffers & 6-Face 4-Mip Cone Pyramid
+const solidInitData = generateSolidInitBuffer();
+const solidInitBuf = mkBuf(solidInitData.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+device.queue.writeBuffer(solidInitBuf, 0, solidInitData);
+
+const solidsBuf = mkBuf(NUM_TOTAL_SOLIDS * 128, GPUBufferUsage.STORAGE);
+const cellCountBuf = mkBuf(GRID_CELLS * 4, GPUBufferUsage.STORAGE);
+const cellOffsetBuf = mkBuf(GRID_CELLS * 4, GPUBufferUsage.STORAGE);
+const cellCursorBuf = mkBuf(GRID_CELLS * 4, GPUBufferUsage.STORAGE);
+const cellItemsBuf = mkBuf(MAX_CELL_ITEMS * 4, GPUBufferUsage.STORAGE);
+const blockTotalsBuf = mkBuf(64 * 4, GPUBufferUsage.STORAGE);
+
+const sceneUBuf = mkBuf(256, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+const atrousUBufs = [1, 2, 4].map(step => {
+  const b = mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  return { step, buf: b };
+});
+const polishUBufs = [
+  { step: 1, passIdx: 0, buf: mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST) },
+  { step: 2, passIdx: 1, buf: mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST) },
+];
+const accumUBuf = mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+const useSplitVox = (device.limits.maxStorageTexturesPerShaderStage < 6) || (params.get('splitVox') === '1');
+
+// 6-Face Directional Radiance Cone Pyramid (64x24x64, 4 mip levels, rgba16float = 5.39 MB total!)
+const voxFaces = [];
+const voxMipViews = [];
+for (let f = 0; f < 6; f++) {
+  const t = mkTex({
+    size: [VOX_X, VOX_Y, VOX_Z],
+    dimension: '3d',
+    mipLevelCount: 4,
+    format: 'rgba16float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+  });
+  voxFaces.push(t);
+  const views = [];
+  for (let m = 0; m < 4; m++) {
+    views.push(t.createView({ dimension: '3d', baseMipLevel: m, mipLevelCount: 1 }));
+  }
+  voxMipViews.push(views);
+}
+const voxSmp = device.createSampler({
+  magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
+  addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge',
+});
+const linSmp = device.createSampler({
+  magFilter: 'linear', minFilter: 'linear',
+  addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
+});
+
+// Prebuilt uniform buffers for 3 mip levels x 6 faces = 18 dispatches
+const mipCfgs = [];
+for (let m = 0; m < 3; m++) {
+  const dx = VOX_X >> (m + 1), dy = VOX_Y >> (m + 1), dz = VOX_Z >> (m + 1);
+  for (let f = 0; f < 6; f++) {
+    const b = mkBuf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    device.queue.writeBuffer(b, 0, new Uint32Array([dx, dy, dz, f]));
+    mipCfgs.push({ m, f, dx, dy, dz, buf: b });
+  }
+}
+
+// Timestamp Query Set (up to 32 passes = 64 timestamps)
+const MAX_TS_SLOTS = 64;
+const tsQuerySet = hasTimestamp ? device.createQuerySet({ type: 'timestamp', count: MAX_TS_SLOTS }) : null;
+const tsResolveBuf = hasTimestamp ? mkBuf(MAX_TS_SLOTS * 8, GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC) : null;
+const tsReadBuf = hasTimestamp ? mkBuf(MAX_TS_SLOTS * 8, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST) : null;
+
+// ============================================================ Compile Pipelines
+async function mkCompute(code, entryPoint) {
+  const mod = device.createShaderModule({ code });
+  const info = await mod.getCompilationInfo();
+  for (const m of info.messages) {
+    if (m.type === 'error') {
+      throw new Error(`WGSL error (${entryPoint}) line ${m.lineNum}: ${m.message}`);
+    }
+  }
+  return device.createComputePipeline({
+    layout: 'auto',
+    compute: { module: mod, entryPoint },
+  });
+}
+
+const pUpdateSolids = await mkCompute(SHADER_UPDATE_SOLIDS, 'csUpdateSolids');
+const pGridClear    = await mkCompute(SHADER_GRID_BUILD, 'csGridClear');
+const pGridCount    = await mkCompute(SHADER_GRID_BUILD, 'csGridCount');
+const pScanBlocks   = await mkCompute(SHADER_GRID_BUILD, 'csScanBlocks');
+const pScanTotals   = await mkCompute(SHADER_GRID_BUILD, 'csScanBlockTotals');
+const pAddOffsets   = await mkCompute(SHADER_GRID_BUILD, 'csAddBlockOffsets');
+const pGridScatter  = await mkCompute(SHADER_GRID_BUILD, 'csGridScatter');
+
+const pVoxelize     = useSplitVox ? null : await mkCompute(SHADER_VOXELIZE_PYRAMID, 'csVoxelizeBase');
+const pVoxelizeA    = useSplitVox ? await mkCompute(SHADER_VOXELIZE_PYRAMID_SPLIT, 'csVoxelizeBaseA') : null;
+const pVoxelizeB    = useSplitVox ? await mkCompute(SHADER_VOXELIZE_PYRAMID_SPLIT, 'csVoxelizeBaseB') : null;
+const pVctMip       = await mkCompute(SHADER_VCT_MIP, 'csVctMipFace');
+
+const pPrimaryGBuf  = await mkCompute(SHADER_PRIMARY_GBUFFER, 'csPrimaryGBuffer');
+const pTileClear    = await mkCompute(SHADER_TILE_COMPACT, 'csTileClear');
+const pTileClassify = await mkCompute(SHADER_TILE_COMPACT, 'csClassifyFovealTiles');
+const pBuildInd     = await mkCompute(SHADER_BUILD_INDIRECT, 'csBuildIndirectArgs');
+
+const pShadeFovea   = await mkCompute(SHADER_FOVEATED_SHADE, 'csShadeFovea');
+const pShadePara    = await mkCompute(SHADER_FOVEATED_SHADE, 'csShadePara');
+const pShadePeriph  = await mkCompute(SHADER_FOVEATED_SHADE, 'csShadePeriph');
+const pFoveaPolish  = await mkCompute(SHADER_FOVEA_POLISH, 'csFoveaPolish');
+
+const pUniformCones = await mkCompute(SHADER_UNIFORM_CONES, 'csUniformCones');
+const pUniformRays  = await mkCompute(SHADER_UNIFORM_RAYS, 'csUniformRays');
+const pGtAccum      = await mkCompute(SHADER_GT_ACCUM, 'csGtAccum');
+
+const pVrsQuarter   = await mkCompute(SHADER_VRS_QUARTER, 'csVrsQuarterRays');
+const pVrsUpsample  = await mkCompute(SHADER_VRS_UPSAMPLE, 'csVrsUpsample');
+const pVrsOverlay   = await mkCompute(SHADER_VRS_COMPOSITE, 'csVrsFoveaOverlay');
+
+const pTaaClamp     = await mkCompute(SHADER_TAA_CLAMP, 'csTaaClamp');
+const pAtrous       = await mkCompute(SHADER_ATROUS, 'csAtrous');
+
+const presentMod = device.createShaderModule({ code: SHADER_PRESENT });
+const presentInfo = await presentMod.getCompilationInfo();
+for (const m of presentInfo.messages) {
+  if (m.type === 'error') throw new Error(`WGSL error (present) line ${m.lineNum}: ${m.message}`);
+}
+function mkPresentPipe(format) {
+  return device.createRenderPipeline({
+    layout: 'auto',
+    vertex: { module: presentMod, entryPoint: 'vsQuad' },
+    fragment: { module: presentMod, entryPoint: 'fsPresent', targets: [{ format }] },
+    primitive: { topology: 'triangle-list' },
+  });
+}
+const pPresentCanvas = mkPresentPipe(canvasFormat);
+const pPresentRgba8  = mkPresentPipe('rgba8unorm');
+
+// ============================================================ Shared Bind Groups
+const bgUpdateSolids = device.createBindGroup({
+  layout: pUpdateSolids.getBindGroupLayout(0),
+  entries: [
+    { binding: 0, resource: { buffer: sceneUBuf } },
+    { binding: 1, resource: { buffer: solidInitBuf } },
+    { binding: 2, resource: { buffer: solidsBuf } },
+  ],
+});
+
+const mkGridBG = pipe => device.createBindGroup({
+  layout: pipe.getBindGroupLayout(0),
+  entries: [
+    { binding: 0, resource: { buffer: solidsBuf } },
+    { binding: 1, resource: { buffer: cellCountBuf } },
+    { binding: 2, resource: { buffer: cellOffsetBuf } },
+    { binding: 3, resource: { buffer: cellCursorBuf } },
+    { binding: 4, resource: { buffer: cellItemsBuf } },
+    { binding: 5, resource: { buffer: blockTotalsBuf } },
+  ],
+});
+// Note: each entry point only uses a subset of bindings, so build per-pipeline bind groups carefully:
+const bgGridClear = device.createBindGroup({
+  layout: pGridClear.getBindGroupLayout(0),
+  entries: [{ binding: 1, resource: { buffer: cellCountBuf } }],
+});
+const bgGridCount = device.createBindGroup({
+  layout: pGridCount.getBindGroupLayout(0),
+  entries: [
+    { binding: 0, resource: { buffer: solidsBuf } },
+    { binding: 1, resource: { buffer: cellCountBuf } },
+  ],
+});
+const bgScanBlocks = device.createBindGroup({
+  layout: pScanBlocks.getBindGroupLayout(0),
+  entries: [
+    { binding: 1, resource: { buffer: cellCountBuf } },
+    { binding: 2, resource: { buffer: cellOffsetBuf } },
+    { binding: 5, resource: { buffer: blockTotalsBuf } },
+  ],
+});
+const bgScanTotals = device.createBindGroup({
+  layout: pScanTotals.getBindGroupLayout(0),
+  entries: [{ binding: 5, resource: { buffer: blockTotalsBuf } }],
+});
+const bgAddOffsets = device.createBindGroup({
+  layout: pAddOffsets.getBindGroupLayout(0),
+  entries: [
+    { binding: 2, resource: { buffer: cellOffsetBuf } },
+    { binding: 3, resource: { buffer: cellCursorBuf } },
+    { binding: 5, resource: { buffer: blockTotalsBuf } },
+  ],
+});
+const bgGridScatter = device.createBindGroup({
+  layout: pGridScatter.getBindGroupLayout(0),
+  entries: [
+    { binding: 0, resource: { buffer: solidsBuf } },
+    { binding: 3, resource: { buffer: cellCursorBuf } },
+    { binding: 4, resource: { buffer: cellItemsBuf } },
+  ],
+});
+
+const mkSceneReadBG0 = pipe => device.createBindGroup({
+  layout: pipe.getBindGroupLayout(0),
+  entries: [
+    { binding: 0, resource: { buffer: sceneUBuf } },
+    { binding: 1, resource: { buffer: solidsBuf } },
+    { binding: 2, resource: { buffer: cellOffsetBuf } },
+    { binding: 3, resource: { buffer: cellCountBuf } },
+    { binding: 4, resource: { buffer: cellItemsBuf } },
+  ],
+});
+const bgVox0  = useSplitVox ? null : mkSceneReadBG0(pVoxelize);
+const bgVox1  = useSplitVox ? null : device.createBindGroup({
+  layout: pVoxelize.getBindGroupLayout(1),
+  entries: voxMipViews.map((views, i) => ({ binding: i, resource: views[0] })),
+});
+const bgVoxA0 = useSplitVox ? mkSceneReadBG0(pVoxelizeA) : null;
+const bgVoxB0 = useSplitVox ? mkSceneReadBG0(pVoxelizeB) : null;
+const bgVoxA1 = useSplitVox ? device.createBindGroup({
+  layout: pVoxelizeA.getBindGroupLayout(1),
+  entries: [0, 1, 2].map((f, i) => ({ binding: i, resource: voxMipViews[f][0] })),
+}) : null;
+const bgVoxB1 = useSplitVox ? device.createBindGroup({
+  layout: pVoxelizeB.getBindGroupLayout(1),
+  entries: [3, 4, 5].map((f, i) => ({ binding: i, resource: voxMipViews[f][0] })),
+}) : null;
+const bgMipList = mipCfgs.map(cfg => ({
+  cfg,
+  bg: device.createBindGroup({
+    layout: pVctMip.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: cfg.buf } },
+      { binding: 1, resource: voxMipViews[cfg.f][cfg.m] },
+      { binding: 2, resource: voxMipViews[cfg.f][cfg.m + 1] },
+    ],
+  }),
+}));
+
+const mkVctReadBG1 = pipe => device.createBindGroup({
+  layout: pipe.getBindGroupLayout(1),
+  entries: [
+    { binding: 0, resource: voxSmp },
+    { binding: 1, resource: voxFaces[0].createView() },
+    { binding: 2, resource: voxFaces[1].createView() },
+    { binding: 3, resource: voxFaces[2].createView() },
+    { binding: 4, resource: voxFaces[3].createView() },
+    { binding: 5, resource: voxFaces[4].createView() },
+    { binding: 6, resource: voxFaces[5].createView() },
+  ],
+});
+const bgVctPara  = mkVctReadBG1(pShadePara);
+const bgVctPerip = mkVctReadBG1(pShadePeriph);
+const bgVctUni   = mkVctReadBG1(pUniformCones);
+
+const bgPrimary0    = mkSceneReadBG0(pPrimaryGBuf);
+const bgUniRays0    = mkSceneReadBG0(pUniformRays);
+const bgVrsQtr0     = mkSceneReadBG0(pVrsQuarter);
+const bgUniCones0   = device.createBindGroup({
+  layout: pUniformCones.getBindGroupLayout(0),
+  entries: [{ binding: 0, resource: { buffer: sceneUBuf } }],
+});
+
+// ============================================================ Resolution-Dependent Render Targets & Tile Compaction Buffers
+function createResTargets(w, h, withReadback = false) {
+  const bucket = { bytes: 0 };
+  const tilesX = Math.ceil(w / 8), tilesY = Math.ceil(h / 8);
+  const maxTiles = tilesX * tilesY;
+  const qw = Math.ceil(w / 2), qh = Math.ceil(h / 2);
+
+  const mk2d = (tw, th, format, extraUsage = 0) => mkTex({
+    size: [tw, th],
+    format,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | extraUsage,
+  }, bucket);
+
+  const gbDirect    = mk2d(w, h, 'rgba16float');
+  const gbNormRough = mk2d(w, h, 'rgba16float');
+  const gbAlbMetal  = mk2d(w, h, 'rgba8unorm');
+  const gbMotion    = mk2d(w, h, 'rgba16float');
+
+  const hdrMain     = mk2d(w, h, 'rgba16float');
+  const hdrRight    = mk2d(w, h, 'rgba16float');
+  const hdrRawMc    = mk2d(w, h, 'rgba16float');
+  const hdrTaa0     = mk2d(w, h, 'rgba16float');
+  const hdrTaa1     = mk2d(w, h, 'rgba16float');
+  const hdrAtrousA  = mk2d(w, h, 'rgba16float');
+  const hdrAtrousB  = mk2d(w, h, 'rgba16float');
+  const hdrVrsQtr   = mk2d(qw, qh, 'rgba16float');
+
+  const tileCountsBuf = mkBuf(16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC, bucket);
+  const tileReadBuf   = mkBuf(16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST, bucket);
+  const foveaTilesBuf = mkBuf(maxTiles * 4, GPUBufferUsage.STORAGE, bucket);
+  const paraTilesBuf  = mkBuf(maxTiles * 4, GPUBufferUsage.STORAGE, bucket);
+  const periphTilesBuf= mkBuf(maxTiles * 4, GPUBufferUsage.STORAGE, bucket);
+
+  const indArgsBuf    = mkBuf(80, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT, bucket);
+
+  // Accumulator buffer allocated lazily for GT
+  let accumBuf = null;
+  let gtHalfA = null, gtHalfB = null;
+  let offRgba8 = null, offReadBuf = null, offBytesPerRow = 0;
+
+  if (withReadback) {
+    accumBuf = mkBuf(w * h * 16, GPUBufferUsage.STORAGE, bucket);
+    gtHalfA = mk2d(w, h, 'rgba16float');
+    gtHalfB = mk2d(w, h, 'rgba16float');
+    offRgba8 = mkTex({
+      size: [w, h],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    }, bucket);
+    offBytesPerRow = Math.ceil((w * 4) / 256) * 256;
+    offReadBuf = mkBuf(offBytesPerRow * h, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST, bucket);
+  }
+
+  // Bind Groups
+  const bgPrimary1 = device.createBindGroup({
+    layout: pPrimaryGBuf.getBindGroupLayout(1),
+    entries: [
+      { binding: 0, resource: gbDirect.createView() },
+      { binding: 1, resource: gbNormRough.createView() },
+      { binding: 2, resource: gbAlbMetal.createView() },
+      { binding: 3, resource: gbMotion.createView() },
+    ],
+  });
+
+  const bgTileClear = device.createBindGroup({
+    layout: pTileClear.getBindGroupLayout(0),
+    entries: [{ binding: 1, resource: { buffer: tileCountsBuf } }],
+  });
+  const bgTileClassify = device.createBindGroup({
+    layout: pTileClassify.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: sceneUBuf } },
+      { binding: 1, resource: { buffer: tileCountsBuf } },
+      { binding: 2, resource: { buffer: foveaTilesBuf } },
+      { binding: 3, resource: { buffer: paraTilesBuf } },
+      { binding: 4, resource: { buffer: periphTilesBuf } },
+    ],
+  });
+  const bgBuildInd = device.createBindGroup({
+    layout: pBuildInd.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: tileCountsBuf } },
+      { binding: 1, resource: { buffer: indArgsBuf } },
+    ],
+  });
+
+  const mkTileShadeBG0 = (pipe, listBuf) => device.createBindGroup({
+    layout: pipe.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: sceneUBuf } },
+      { binding: 1, resource: { buffer: solidsBuf } },
+      { binding: 2, resource: { buffer: cellOffsetBuf } },
+      { binding: 3, resource: { buffer: cellCountBuf } },
+      { binding: 4, resource: { buffer: cellItemsBuf } },
+      { binding: 5, resource: { buffer: listBuf } },
+    ],
+  });
+  const bgFovea0 = mkTileShadeBG0(pShadeFovea, foveaTilesBuf);
+  const bgPara0  = mkTileShadeBG0(pShadePara, paraTilesBuf);
+  const bgPeriph0 = device.createBindGroup({
+    layout: pShadePeriph.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: sceneUBuf } },
+      { binding: 5, resource: { buffer: periphTilesBuf } },
+    ],
+  });
+
+  const mkGbOutBG = (pipe, grpIdx, outTex) => device.createBindGroup({
+    layout: pipe.getBindGroupLayout(grpIdx),
+    entries: [
+      { binding: 0, resource: gbDirect.createView() },
+      { binding: 1, resource: gbNormRough.createView() },
+      { binding: 2, resource: gbAlbMetal.createView() },
+      { binding: 3, resource: outTex.createView() },
+    ],
+  });
+
+  const bgFovea2Main  = mkGbOutBG(pShadeFovea, 2, hdrMain);
+  const bgPara2Main   = mkGbOutBG(pShadePara, 2, hdrMain);
+  const bgPeriph2Main = mkGbOutBG(pShadePeriph, 2, hdrMain);
+  const bgUniCones2Main  = mkGbOutBG(pUniformCones, 2, hdrMain);
+  const bgUniCones2Right = mkGbOutBG(pUniformCones, 2, hdrRight);
+  const bgUniRays1Main   = mkGbOutBG(pUniformRays, 1, hdrMain);
+  const bgUniRays1RawMc  = mkGbOutBG(pUniformRays, 1, hdrRawMc);
+  const bgVrsQtr1        = mkGbOutBG(pVrsQuarter, 1, hdrVrsQtr);
+
+  const bgVrsUpsample = device.createBindGroup({
+    layout: pVrsUpsample.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: sceneUBuf } },
+      { binding: 1, resource: hdrVrsQtr.createView() },
+      { binding: 2, resource: gbDirect.createView() },
+      { binding: 3, resource: gbNormRough.createView() },
+      { binding: 4, resource: hdrRawMc.createView() },
+    ],
+  });
+
+  const bgVrsOverlayFov0  = mkTileShadeBG0(pVrsOverlay, foveaTilesBuf);
+  const bgVrsOverlayPara0 = mkTileShadeBG0(pVrsOverlay, paraTilesBuf);
+  const bgVrsOverlay1Main = device.createBindGroup({
+    layout: pVrsOverlay.getBindGroupLayout(1),
+    entries: [
+      { binding: 0, resource: gbDirect.createView() },
+      { binding: 1, resource: gbNormRough.createView() },
+      { binding: 2, resource: gbAlbMetal.createView() },
+      { binding: 3, resource: hdrAtrousA.createView() },
+      { binding: 4, resource: hdrMain.createView() },
+    ],
+  });
+
+  // TAA ping-pong bind groups
+  const mkTaaBG = (histTex, outTex) => device.createBindGroup({
+    layout: pTaaClamp.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: sceneUBuf } },
+      { binding: 1, resource: hdrRawMc.createView() },
+      { binding: 2, resource: histTex.createView() },
+      { binding: 3, resource: gbMotion.createView() },
+      { binding: 4, resource: linSmp },
+      { binding: 5, resource: outTex.createView() },
+    ],
+  });
+  const bgTaa0to1 = mkTaaBG(hdrTaa0, hdrTaa1);
+  const bgTaa1to0 = mkTaaBG(hdrTaa1, hdrTaa0);
+
+  // À-Trous 3-pass bind groups (pass 0: taaOut -> atrousA, pass 1: atrousA -> atrousB, pass 2: atrousB -> atrousA)
+  const mkAtrousBG = (uBuf, srcTex, dstTex) => device.createBindGroup({
+    layout: pAtrous.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: uBuf } },
+      { binding: 1, resource: srcTex.createView() },
+      { binding: 2, resource: gbDirect.createView() },
+      { binding: 3, resource: gbNormRough.createView() },
+      { binding: 4, resource: dstTex.createView() },
+    ],
+  });
+  const bgAtrousP0From0 = mkAtrousBG(atrousUBufs[0].buf, hdrTaa0, hdrAtrousA);
+  const bgAtrousP0From1 = mkAtrousBG(atrousUBufs[0].buf, hdrTaa1, hdrAtrousA);
+  const bgAtrousP1      = mkAtrousBG(atrousUBufs[1].buf, hdrAtrousA, hdrAtrousB);
+  const bgAtrousP2      = mkAtrousBG(atrousUBufs[2].buf, hdrAtrousB, hdrAtrousA);
+
+  // Compacted Fovea+Parafovea 2-pass spatial polish bind groups (0% peripheral work, 0 temporal history!)
+  const mkPolishBG = (uBuf, listBuf, srcTex, dstTex) => device.createBindGroup({
+    layout: pFoveaPolish.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: sceneUBuf } },
+      { binding: 1, resource: { buffer: uBuf } },
+      { binding: 2, resource: { buffer: listBuf } },
+      { binding: 3, resource: srcTex.createView() },
+      { binding: 4, resource: gbDirect.createView() },
+      { binding: 5, resource: gbNormRough.createView() },
+      { binding: 6, resource: gbAlbMetal.createView() },
+      { binding: 7, resource: dstTex.createView() },
+    ],
+  });
+  const bgPolishP0Fov  = mkPolishBG(polishUBufs[0].buf, foveaTilesBuf, hdrMain, hdrAtrousA);
+  const bgPolishP0Para = mkPolishBG(polishUBufs[0].buf, paraTilesBuf,  hdrMain, hdrAtrousA);
+  const bgPolishP1Fov  = mkPolishBG(polishUBufs[1].buf, foveaTilesBuf, hdrAtrousA, hdrMain);
+  const bgPolishP1Para = mkPolishBG(polishUBufs[1].buf, paraTilesBuf,  hdrAtrousA, hdrMain);
+
+  const mkPresentBG = (pipe, texL, texR) => device.createBindGroup({
+    layout: pipe.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: sceneUBuf } },
+      { binding: 1, resource: texL.createView() },
+      { binding: 2, resource: texR.createView() },
+    ],
+  });
+
+  const rt = {
+    w, h, qw, qh, tilesX, tilesY, maxTiles,
+    vramBytes: bucket.bytes,
+    taaPing: 0, taaHistoryValid: false,
+    gbDirect, gbNormRough, gbAlbMetal, gbMotion,
+    hdrMain, hdrRight, hdrRawMc, hdrTaa0, hdrTaa1, hdrAtrousA, hdrAtrousB, hdrVrsQtr,
+    tileCountsBuf, tileReadBuf, foveaTilesBuf, paraTilesBuf, periphTilesBuf,
+    indArgsBuf,
+    accumBuf, gtHalfA, gtHalfB, offRgba8, offReadBuf, offBytesPerRow,
+    bgPrimary1, bgTileClear, bgTileClassify, bgBuildInd,
+    bgFovea0, bgPara0, bgPeriph0,
+    bgFovea2Main, bgPara2Main, bgPeriph2Main,
+    bgUniCones2Main, bgUniCones2Right, bgUniRays1Main, bgUniRays1RawMc, bgVrsQtr1,
+    bgVrsUpsample, bgVrsOverlayFov0, bgVrsOverlayPara0, bgVrsOverlay1Main,
+    bgTaa0to1, bgTaa1to0, bgAtrousP0From0, bgAtrousP0From1, bgAtrousP1, bgAtrousP2,
+    bgPolishP0Fov, bgPolishP0Para, bgPolishP1Fov, bgPolishP1Para,
+    bgPresentCanvasMain: mkPresentBG(pPresentCanvas, hdrMain, hdrRight),
+    bgPresentCanvasTaa:  mkPresentBG(pPresentCanvas, hdrAtrousA, hdrRight),
+    bgPresentCanvasSplitTaa: mkPresentBG(pPresentCanvas, hdrMain, hdrAtrousA),
+    bgPresentRgba8Main:  withReadback ? mkPresentBG(pPresentRgba8, hdrMain, hdrMain) : null,
+    bgPresentRgba8Taa:   withReadback ? mkPresentBG(pPresentRgba8, hdrAtrousA, hdrAtrousA) : null,
+    bgPresentRgba8HalfA: withReadback ? mkPresentBG(pPresentRgba8, gtHalfA, gtHalfA) : null,
+    bgPresentRgba8HalfB: withReadback ? mkPresentBG(pPresentRgba8, gtHalfB, gtHalfB) : null,
+    bgGtAccumRaw: withReadback ? device.createBindGroup({
+      layout: pGtAccum.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: accumUBuf } },
+        { binding: 1, resource: hdrRawMc.createView() },
+        { binding: 2, resource: { buffer: accumBuf } },
+        { binding: 3, resource: hdrMain.createView() },
+      ],
+    }) : null,
+    ensureGtAccum() {
+      if (this.accumBuf) return;
+      this.accumBuf = mkBuf(w * h * 16, GPUBufferUsage.STORAGE, bucket);
+      this.vramBytes = bucket.bytes;
+      this.bgGtAccumRaw = device.createBindGroup({
+        layout: pGtAccum.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: accumUBuf } },
+          { binding: 1, resource: hdrRawMc.createView() },
+          { binding: 2, resource: { buffer: this.accumBuf } },
+          { binding: 3, resource: hdrRight.createView() },
+        ],
+      });
+      this.bgGtAccumMain = device.createBindGroup({
+        layout: pGtAccum.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: accumUBuf } },
+          { binding: 1, resource: hdrRawMc.createView() },
+          { binding: 2, resource: { buffer: this.accumBuf } },
+          { binding: 3, resource: hdrMain.createView() },
+        ],
+      });
+    },
+    destroy() {
+      const texs = [gbDirect, gbNormRough, gbAlbMetal, gbMotion, hdrMain, hdrRight, hdrRawMc, hdrTaa0, hdrTaa1, hdrAtrousA, hdrAtrousB, hdrVrsQtr, gtHalfA, gtHalfB, offRgba8];
+      for (const t of texs) if (t) t.destroy();
+      const bufs = [tileCountsBuf, tileReadBuf, foveaTilesBuf, paraTilesBuf, periphTilesBuf, indArgsBuf, this.accumBuf, offReadBuf];
+      for (const b of bufs) if (b) b.destroy();
+    },
+  };
+  return rt;
+}
+
+// ============================================================ Uniform Writer & Frame Dispatch
+function writeSceneUniform(opts) {
+  const {
+    cam, prevCam, time, prevTime, frameIdx,
+    gazeUV, foveaDeg, paraDeg, w, h, ringsOn,
+    modeId = 0, splitX = 0, taaAlpha = 0.12, jitterSeed = 0,
+    sppOverride = 1, sampleOffset = 0, zoomFovea = false, exposure = 1.12,
+  } = opts;
+  const fRad = foveaDeg * Math.PI / 180.0;
+  const pRad = paraDeg * Math.PI / 180.0;
+  const gDir = rayDirAtUV(cam, gazeUV[0], gazeUV[1], false, gazeUV);
+
+  const u = new Float32Array(64);
+  let o = 0;
+  u[o++] = cam.pos[0];   u[o++] = cam.pos[1];   u[o++] = cam.pos[2];   u[o++] = time;
+  u[o++] = cam.right[0]; u[o++] = cam.right[1]; u[o++] = cam.right[2]; u[o++] = cam.tanX;
+  u[o++] = cam.up[0];    u[o++] = cam.up[1];    u[o++] = cam.up[2];    u[o++] = cam.tanY;
+  u[o++] = cam.fwd[0];   u[o++] = cam.fwd[1];   u[o++] = cam.fwd[2];   u[o++] = cam.aspect;
+
+  u[o++] = prevCam.pos[0];   u[o++] = prevCam.pos[1];   u[o++] = prevCam.pos[2];   u[o++] = prevTime;
+  u[o++] = prevCam.right[0]; u[o++] = prevCam.right[1]; u[o++] = prevCam.right[2]; u[o++] = prevCam.tanX;
+  u[o++] = prevCam.up[0];    u[o++] = prevCam.up[1];    u[o++] = prevCam.up[2];    u[o++] = prevCam.tanY;
+  u[o++] = prevCam.fwd[0];   u[o++] = prevCam.fwd[1];   u[o++] = prevCam.fwd[2];   u[o++] = frameIdx;
+
+  u[o++] = SUN_DIR[0]; u[o++] = SUN_DIR[1]; u[o++] = SUN_DIR[2]; u[o++] = exposure;
+  u[o++] = gazeUV[0];  u[o++] = gazeUV[1];  u[o++] = Math.cos(fRad); u[o++] = Math.cos(pRad);
+  u[o++] = fRad;       u[o++] = pRad;       u[o++] = w;              u[o++] = h;
+  u[o++] = gDir[0];    u[o++] = gDir[1];    u[o++] = gDir[2];        u[o++] = ringsOn ? 1.0 : 0.0;
+  u[o++] = modeId;     u[o++] = splitX;     u[o++] = taaAlpha;       u[o++] = jitterSeed;
+  u[o++] = NUM_TOTAL_SOLIDS; u[o++] = sppOverride; u[o++] = sampleOffset; u[o++] = zoomFovea ? 1.0 : 0.0;
+  device.queue.writeBuffer(sceneUBuf, 0, u);
+}
+
+function updateAtrousUniforms(w, h) {
+  for (const a of atrousUBufs) {
+    device.queue.writeBuffer(a.buf, 0, new Uint32Array([w, h, a.step, 0]));
+  }
+  for (const p of polishUBufs) {
+    device.queue.writeBuffer(p.buf, 0, new Uint32Array([w, h, p.step, p.passIdx]));
+  }
+}
+
+// Helper to optionally attach GPU timestamp queries to a compute pass
+class TsRecorder {
+  constructor(enabled) {
+    this.enabled = enabled && hasTimestamp;
+    this.slots = [];
+  }
+  passDesc(name) {
+    if (!this.enabled || this.slots.length * 2 + 2 > MAX_TS_SLOTS) return {};
+    const idx = this.slots.length * 2;
+    this.slots.push(name);
+    return {
+      timestampWrites: {
+        querySet: tsQuerySet,
+        beginningOfPassWriteIndex: idx,
+        endOfPassWriteIndex: idx + 1,
+      },
+    };
+  }
+  resolve(enc) {
+    if (!this.enabled || this.slots.length === 0) return;
+    enc.resolveQuerySet(tsQuerySet, 0, this.slots.length * 2, tsResolveBuf, 0);
+    enc.copyBufferToBuffer(tsResolveBuf, 0, tsReadBuf, 0, this.slots.length * 2 * 8);
+  }
+  async readMs() {
+    if (!this.enabled || this.slots.length === 0) return null;
+    await tsReadBuf.mapAsync(GPUMapMode.READ, 0, this.slots.length * 2 * 8);
+    const arr = new BigUint64Array(tsReadBuf.getMappedRange(0, this.slots.length * 2 * 8).slice(0));
+    tsReadBuf.unmap();
+    const out = {};
+    let total = 0;
+    for (let i = 0; i < this.slots.length; i++) {
+      const dt = Number(arr[i * 2 + 1] - arr[i * 2]) * 1e-6;
+      const ms = Math.max(0, dt);
+      out[this.slots[i]] = (out[this.slots[i]] ?? 0) + ms;
+      total += ms;
+    }
+    out.totalMs = total;
+    return out;
+  }
+}
+
+function encodeSceneUpdateAndGrid(enc, ts) {
+  let p = enc.beginComputePass(ts.passDesc('updateGrid'));
+  p.setPipeline(pUpdateSolids);
+  p.setBindGroup(0, bgUpdateSolids);
+  p.dispatchWorkgroups(Math.ceil(NUM_TOTAL_SOLIDS / 64));
+
+  p.setPipeline(pGridClear);
+  p.setBindGroup(0, bgGridClear);
+  p.dispatchWorkgroups(Math.ceil(GRID_CELLS / 64));
+
+  p.setPipeline(pGridCount);
+  p.setBindGroup(0, bgGridCount);
+  p.dispatchWorkgroups(Math.ceil(NUM_TOTAL_SOLIDS / 64));
+
+  p.setPipeline(pScanBlocks);
+  p.setBindGroup(0, bgScanBlocks);
+  p.dispatchWorkgroups(GRID_CELLS / 256); // 48 blocks
+
+  p.setPipeline(pScanTotals);
+  p.setBindGroup(0, bgScanTotals);
+  p.dispatchWorkgroups(1);
+
+  p.setPipeline(pAddOffsets);
+  p.setBindGroup(0, bgAddOffsets);
+  p.dispatchWorkgroups(GRID_CELLS / 256);
+
+  p.setPipeline(pGridScatter);
+  p.setBindGroup(0, bgGridScatter);
+  p.dispatchWorkgroups(Math.ceil(NUM_TOTAL_SOLIDS / 64));
+  p.end();
+}
+
+function encodePrimaryGBuf(enc, rt, ts) {
+  const p = enc.beginComputePass(ts.passDesc('primaryGBuf'));
+  p.setPipeline(pPrimaryGBuf);
+  p.setBindGroup(0, bgPrimary0);
+  p.setBindGroup(1, rt.bgPrimary1);
+  p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+  p.end();
+}
+
+function encodeConePyramidBuild(enc, ts) {
+  let p = enc.beginComputePass(ts.passDesc('conePyramid'));
+  if (!useSplitVox) {
+    p.setPipeline(pVoxelize);
+    p.setBindGroup(0, bgVox0);
+    p.setBindGroup(1, bgVox1);
+    p.dispatchWorkgroups(VOX_X / 4, VOX_Y / 4, VOX_Z / 4);
+  } else {
+    p.setPipeline(pVoxelizeA);
+    p.setBindGroup(0, bgVoxA0);
+    p.setBindGroup(1, bgVoxA1);
+    p.dispatchWorkgroups(VOX_X / 4, VOX_Y / 4, VOX_Z / 4);
+    p.setPipeline(pVoxelizeB);
+    p.setBindGroup(0, bgVoxB0);
+    p.setBindGroup(1, bgVoxB1);
+    p.dispatchWorkgroups(VOX_X / 4, VOX_Y / 4, VOX_Z / 4);
+  }
+  p.end();
+
+  // 3 mip levels x 6 faces: 1 compute pass per mip level so mip m+1 write finishes before mip m+1 read
+  for (let m = 0; m < 3; m++) {
+    p = enc.beginComputePass(ts.passDesc('coneMips'));
+    p.setPipeline(pVctMip);
+    for (const item of bgMipList) {
+      if (item.cfg.m !== m) continue;
+      p.setBindGroup(0, item.bg);
+      p.dispatchWorkgroups(
+        Math.ceil(item.cfg.dx / 4),
+        Math.ceil(item.cfg.dy / 2),
+        Math.ceil(item.cfg.dz / 4)
+      );
+    }
+    p.end();
+  }
+}
+
+function encodeTileCompact(enc, rt, ts) {
+  let p = enc.beginComputePass(ts.passDesc('tileCompact'));
+  p.setPipeline(pTileClear);
+  p.setBindGroup(0, rt.bgTileClear);
+  p.dispatchWorkgroups(1);
+
+  p.setPipeline(pTileClassify);
+  p.setBindGroup(0, rt.bgTileClassify);
+  p.dispatchWorkgroups(Math.ceil(rt.tilesX / 8), Math.ceil(rt.tilesY / 8));
+  p.end();
+
+  p = enc.beginComputePass(ts.passDesc('tileCompact'));
+  p.setPipeline(pBuildInd);
+  p.setBindGroup(0, rt.bgBuildInd);
+  p.dispatchWorkgroups(1);
+  p.end();
+}
+
+function encodeTaaAndAtrous(enc, rt, ts) {
+  const bgTaa = rt.taaPing === 0 ? rt.bgTaa0to1 : rt.bgTaa1to0;
+  const bgAt0 = rt.taaPing === 0 ? rt.bgAtrousP0From1 : rt.bgAtrousP0From0;
+  rt.taaPing = 1 - rt.taaPing;
+  rt.taaHistoryValid = true;
+
+  let p = enc.beginComputePass(ts.passDesc('taaClamp'));
+  p.setPipeline(pTaaClamp);
+  p.setBindGroup(0, bgTaa);
+  p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+  p.end();
+
+  // Separate compute pass per À-Trous iteration to satisfy WebGPU texture usage-scope rules
+  p = enc.beginComputePass(ts.passDesc('atrous3x'));
+  p.setPipeline(pAtrous);
+  p.setBindGroup(0, bgAt0);
+  p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+  p.end();
+
+  p = enc.beginComputePass(ts.passDesc('atrous3x'));
+  p.setPipeline(pAtrous);
+  p.setBindGroup(0, rt.bgAtrousP1);
+  p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+  p.end();
+
+  p = enc.beginComputePass(ts.passDesc('atrous3x'));
+  p.setPipeline(pAtrous);
+  p.setBindGroup(0, rt.bgAtrousP2);
+  p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+  p.end();
+}
+
+function encodeMethod(enc, rt, method, ts, opts = {}) {
+  encodeSceneUpdateAndGrid(enc, ts);
+  encodePrimaryGBuf(enc, rt, ts);
+
+  if (method === 'foveated_ray_cone') {
+    encodeConePyramidBuild(enc, ts);
+    encodeTileCompact(enc, rt, ts);
+
+    let p = enc.beginComputePass(ts.passDesc('shadeFovea'));
+    p.setPipeline(pShadeFovea);
+    p.setBindGroup(0, rt.bgFovea0);
+    p.setBindGroup(2, rt.bgFovea2Main);
+    p.dispatchWorkgroupsIndirect(rt.indArgsBuf, 0);
+    p.end();
+
+    p = enc.beginComputePass(ts.passDesc('shadePara'));
+    p.setPipeline(pShadePara);
+    p.setBindGroup(0, rt.bgPara0);
+    p.setBindGroup(1, bgVctPara);
+    p.setBindGroup(2, rt.bgPara2Main);
+    p.dispatchWorkgroupsIndirect(rt.indArgsBuf, 16);
+    p.end();
+
+    p = enc.beginComputePass(ts.passDesc('shadePeriph'));
+    p.setPipeline(pShadePeriph);
+    p.setBindGroup(0, rt.bgPeriph0);
+    p.setBindGroup(1, bgVctPerip);
+    p.setBindGroup(2, rt.bgPeriph2Main);
+    p.dispatchWorkgroupsIndirect(rt.indArgsBuf, 32);
+    p.end();
+
+    // Compacted 2-pass spatial polish strictly on active fovea + parafovea tiles (~7% of screen, 0 temporal history!)
+    p = enc.beginComputePass(ts.passDesc('foveaPolish'));
+    p.setPipeline(pFoveaPolish);
+    p.setBindGroup(0, rt.bgPolishP0Fov);
+    p.dispatchWorkgroupsIndirect(rt.indArgsBuf, 48);
+    p.setBindGroup(0, rt.bgPolishP0Para);
+    p.dispatchWorkgroupsIndirect(rt.indArgsBuf, 64);
+    p.end();
+
+    p = enc.beginComputePass(ts.passDesc('foveaPolish'));
+    p.setPipeline(pFoveaPolish);
+    p.setBindGroup(0, rt.bgPolishP1Fov);
+    p.dispatchWorkgroupsIndirect(rt.indArgsBuf, 48);
+    p.setBindGroup(0, rt.bgPolishP1Para);
+    p.dispatchWorkgroupsIndirect(rt.indArgsBuf, 64);
+    p.end();
+    return 'main';
+  }
+
+  if (method === 'uniform_cones_only') {
+    encodeConePyramidBuild(enc, ts);
+    const p = enc.beginComputePass(ts.passDesc('shadeUniformCones'));
+    p.setPipeline(pUniformCones);
+    p.setBindGroup(0, bgUniCones0);
+    p.setBindGroup(1, bgVctUni);
+    p.setBindGroup(2, rt.bgUniCones2Main);
+    p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+    p.end();
+    return 'main';
+  }
+
+  if (method === 'uniform_mc1_taa_clamp_denoise') {
+    const p = enc.beginComputePass(ts.passDesc('trace1spp'));
+    p.setPipeline(pUniformRays);
+    p.setBindGroup(0, bgUniRays0);
+    p.setBindGroup(1, rt.bgUniRays1RawMc);
+    p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+    p.end();
+    encodeTaaAndAtrous(enc, rt, ts);
+    return 'atrous';
+  }
+
+  if (method === 'uniform_foveated_vrs_mc') {
+    encodeTileCompact(enc, rt, ts);
+
+    let p = enc.beginComputePass(ts.passDesc('vrsQuarter1spp'));
+    p.setPipeline(pVrsQuarter);
+    p.setBindGroup(0, bgVrsQtr0);
+    p.setBindGroup(1, rt.bgVrsQtr1);
+    p.dispatchWorkgroups(Math.ceil(rt.qw / 8), Math.ceil(rt.qh / 8));
+    p.end();
+
+    p = enc.beginComputePass(ts.passDesc('vrsUpsample'));
+    p.setPipeline(pVrsUpsample);
+    p.setBindGroup(0, rt.bgVrsUpsample);
+    p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+    p.end();
+
+    encodeTaaAndAtrous(enc, rt, ts);
+
+    // Copy denoised VRS periphery to hdrMain, then overlay 8-spp fovea & feathered parafovea (zero aliasing!)
+    enc.copyTextureToTexture(
+      { texture: rt.hdrAtrousA },
+      { texture: rt.hdrMain },
+      [rt.w, rt.h, 1]
+    );
+    p = enc.beginComputePass(ts.passDesc('vrsFoveaOverlay'));
+    p.setPipeline(pVrsOverlay);
+    p.setBindGroup(1, rt.bgVrsOverlay1Main);
+    p.setBindGroup(0, rt.bgVrsOverlayFov0);
+    p.dispatchWorkgroupsIndirect(rt.indArgsBuf, 48);
+    p.setBindGroup(0, rt.bgVrsOverlayPara0);
+    p.dispatchWorkgroupsIndirect(rt.indArgsBuf, 64);
+    p.end();
+    return 'main';
+  }
+
+  if (method === 'uniform_ray8_ref') {
+    const p = enc.beginComputePass(ts.passDesc('trace8spp'));
+    p.setPipeline(pUniformRays);
+    p.setBindGroup(0, bgUniRays0);
+    p.setBindGroup(1, rt.bgUniRays1Main);
+    p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+    p.end();
+    return 'main';
+  }
+
+  return 'main';
+}
+
+// Render converged multi-pass exact GT (totalSpp = 256 or 128) and optional split-half A/B sRGB readback!
+async function renderGtExact(rt, frameOpts, totalSpp, passSpp = 16, wantHalves = false, toRightTex = false) {
+  rt.ensureGtAccum();
+  const nPasses = Math.max(2, Math.floor(totalSpp / passSpp));
+  const halfPasses = Math.floor(nPasses / 2);
+
+  // Build scene + primary G-buffer once
+  writeSceneUniform({ ...frameOpts, sppOverride: passSpp, sampleOffset: 0, jitterSeed: 777 });
+  let enc = device.createCommandEncoder();
+  const dummyTs = new TsRecorder(false);
+  encodeSceneUpdateAndGrid(enc, dummyTs);
+  encodePrimaryGBuf(enc, rt, dummyTs);
+  device.queue.submit([enc.finish()]);
+
+  let halfAPx = null, halfBPx = null;
+  const accumBG = toRightTex ? rt.bgGtAccumRaw : (rt.bgGtAccumMain || rt.bgGtAccumRaw);
+
+  // Helper to run K passes and store average into targetHdr
+  const runPassesInto = async (startPass, count, targetTex, targetBG, readSrgb) => {
+    for (let k = 0; k < count; k++) {
+      writeSceneUniform({
+        ...frameOpts,
+        sppOverride: passSpp,
+        sampleOffset: (startPass + k) * passSpp,
+        jitterSeed: 777,
+      });
+      device.queue.writeBuffer(accumUBuf, 0, new Uint32Array([rt.w, rt.h, k, count]));
+      const e = device.createCommandEncoder();
+      let p = e.beginComputePass();
+      p.setPipeline(pUniformRays);
+      p.setBindGroup(0, bgUniRays0);
+      p.setBindGroup(1, rt.bgUniRays1RawMc);
+      p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+      p.end();
+
+      p = e.beginComputePass();
+      p.setPipeline(pGtAccum);
+      p.setBindGroup(0, targetBG);
+      p.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+      p.end();
+      device.queue.submit([e.finish()]);
+    }
+    await device.queue.onSubmittedWorkDone();
+    if (readSrgb) {
+      return await tonemapAndReadRgba8(rt, targetTex === rt.gtHalfA ? rt.bgPresentRgba8HalfA : (targetTex === rt.gtHalfB ? rt.bgPresentRgba8HalfB : rt.bgPresentRgba8Main));
+    }
+    return null;
+  };
+
+  if (wantHalves && rt.gtHalfA && rt.gtHalfB) {
+    const bgAccumA = device.createBindGroup({
+      layout: pGtAccum.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: accumUBuf } },
+        { binding: 1, resource: rt.hdrRawMc.createView() },
+        { binding: 2, resource: { buffer: rt.accumBuf } },
+        { binding: 3, resource: rt.gtHalfA.createView() },
+      ],
+    });
+    const bgAccumB = device.createBindGroup({
+      layout: pGtAccum.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: accumUBuf } },
+        { binding: 1, resource: rt.hdrRawMc.createView() },
+        { binding: 2, resource: { buffer: rt.accumBuf } },
+        { binding: 3, resource: rt.gtHalfB.createView() },
+      ],
+    });
+    halfAPx = await runPassesInto(0, halfPasses, rt.gtHalfA, bgAccumA, true);
+    halfBPx = await runPassesInto(halfPasses, nPasses - halfPasses, rt.gtHalfB, bgAccumB, true);
+
+    // Combine linear HDR halves -> exact full totalSpp GT in hdrMain (zero extra rays!)
+    const bgCombA = device.createBindGroup({
+      layout: pGtAccum.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: accumUBuf } },
+        { binding: 1, resource: rt.gtHalfA.createView() },
+        { binding: 2, resource: { buffer: rt.accumBuf } },
+        { binding: 3, resource: rt.hdrMain.createView() },
+      ],
+    });
+    const bgCombB = device.createBindGroup({
+      layout: pGtAccum.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: accumUBuf } },
+        { binding: 1, resource: rt.gtHalfB.createView() },
+        { binding: 2, resource: { buffer: rt.accumBuf } },
+        { binding: 3, resource: rt.hdrMain.createView() },
+      ],
+    });
+    device.queue.writeBuffer(accumUBuf, 0, new Uint32Array([rt.w, rt.h, 0, 2]));
+    let ec = device.createCommandEncoder();
+    let pc = ec.beginComputePass();
+    pc.setPipeline(pGtAccum);
+    pc.setBindGroup(0, bgCombA);
+    pc.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+    pc.end();
+    device.queue.submit([ec.finish()]);
+
+    device.queue.writeBuffer(accumUBuf, 0, new Uint32Array([rt.w, rt.h, 1, 2]));
+    ec = device.createCommandEncoder();
+    pc = ec.beginComputePass();
+    pc.setPipeline(pGtAccum);
+    pc.setBindGroup(0, bgCombB);
+    pc.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+    pc.end();
+    device.queue.submit([ec.finish()]);
+    await device.queue.onSubmittedWorkDone();
+
+    const fullPx = await tonemapAndReadRgba8(rt, rt.bgPresentRgba8Main);
+    return { fullPx, halfAPx, halfBPx };
+  } else {
+    await runPassesInto(0, nPasses, toRightTex ? rt.hdrRight : rt.hdrMain, accumBG, false);
+    if (rt.offRgba8) {
+      const fullPx = await tonemapAndReadRgba8(rt, rt.bgPresentRgba8Main);
+      return { fullPx, halfAPx: null, halfBPx: null };
+    }
+    return { fullPx: null, halfAPx: null, halfBPx: null };
+  }
+}
+
+async function tonemapAndReadRgba8(rt, presentBG) {
+  const enc = device.createCommandEncoder();
+  const rp = enc.beginRenderPass({
+    colorAttachments: [{
+      view: rt.offRgba8.createView(),
+      loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 },
+    }],
+  });
+  rp.setPipeline(pPresentRgba8);
+  rp.setBindGroup(0, presentBG);
+  rp.draw(3);
+  rp.end();
+  enc.copyTextureToBuffer(
+    { texture: rt.offRgba8 },
+    { buffer: rt.offReadBuf, bytesPerRow: rt.offBytesPerRow },
+    [rt.w, rt.h, 1]
+  );
+  device.queue.submit([enc.finish()]);
+  await rt.offReadBuf.mapAsync(GPUMapMode.READ);
+  const mapped = new Uint8Array(rt.offReadBuf.getMappedRange());
+  const out = new Uint8Array(rt.w * rt.h * 4);
+  for (let y = 0; y < rt.h; y++) {
+    const srcOff = y * rt.offBytesPerRow;
+    out.set(mapped.subarray(srcOff, srcOff + rt.w * 4), y * rt.w * 4);
+  }
+  rt.offReadBuf.unmap();
+  return out;
+}
+
+async function readTileCounts(rt) {
+  const enc = device.createCommandEncoder();
+  enc.copyBufferToBuffer(rt.tileCountsBuf, 0, rt.tileReadBuf, 0, 16);
+  device.queue.submit([enc.finish()]);
+  await rt.tileReadBuf.mapAsync(GPUMapMode.READ);
+  const c = new Uint32Array(rt.tileReadBuf.getMappedRange().slice(0));
+  rt.tileReadBuf.unmap();
+  return { foveaTiles: c[0], paraTiles: c[1], periphTiles: c[2], totalTiles: rt.maxTiles };
+}
+
+// ============================================================ Quantitative Metrics (Zone-Split, Seam, M-Scaled, Flicker, Saccade)
+function buildEccentricityMapDeg(w, h, cam, gazeUV) {
+  const gDir = rayDirAtUV(cam, gazeUV[0], gazeUV[1], false, gazeUV);
+  const deg = new Float32Array(w * h);
+  const radToDeg = 180.0 / Math.PI;
+  for (let y = 0; y < h; y++) {
+    const v = (y + 0.5) / h;
+    for (let x = 0; x < w; x++) {
+      const u = (x + 0.5) / w;
+      const rd = rayDirAtUV(cam, u, v, false, gazeUV);
+      const c = Math.max(-1, Math.min(1, dot3(rd, gDir)));
+      deg[y * w + x] = Math.acos(c) * radToDeg;
+    }
+  }
+  return deg;
+}
+
+function scoreZoneSplitStatic(pxM, pxR, eccDeg, w, h, foveaDeg = 5.5, paraDeg = 12.0, gazeUV = [0.5, 0.5]) {
+  const n = w * h;
+  const inv255 = 1 / 255;
+  let fSq = 0, fN = 0;
+  let pSq = 0, pN = 0;
+  let perSq = 0, perN = 0;
+  let allSq = 0;
+  let mSq = 0, mW = 0;
+
+  // Concentric 1-degree rings across 4..14 deg for seam discontinuity audit!
+  const ringLumaErrSum = new Float64Array(10);
+  const ringAbsErrSum = new Float64Array(10);
+  const ringCnt = new Uint32Array(10);
+
+  // Radial outward error gradient across [5, 13] deg
+  const gx = gazeUV[0] * w, gy = gazeUV[1] * h;
+  const errLuma = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const k = i * 4;
+    const e0 = (pxM[k] - pxR[k]) * inv255;
+    const e1 = (pxM[k + 1] - pxR[k + 1]) * inv255;
+    const e2 = (pxM[k + 2] - pxR[k + 2]) * inv255;
+    const sq = (e0 * e0 + e1 * e1 + e2 * e2) / 3;
+    const ae = (Math.abs(e0) + Math.abs(e1) + Math.abs(e2)) / 3;
+    const le = 0.2126 * e0 + 0.7152 * e1 + 0.0722 * e2;
+    errLuma[i] = le;
+
+    const th = eccDeg[i];
+    allSq += sq;
+    if (th <= foveaDeg) { fSq += sq; fN++; }
+    else if (th <= paraDeg) { pSq += sq; pN++; }
+    else { perSq += sq; perN++; }
+
+    // Cortical-magnification M-scaling weight: w(theta) = 1 / (1 + theta / 2.5 deg)^2
+    const wM = 1.0 / ((1.0 + th / 2.5) * (1.0 + th / 2.5));
+    mSq += wM * sq;
+    mW += wM;
+
+    const rIdx = Math.floor(th - 4.0);
+    if (rIdx >= 0 && rIdx < 10) {
+      ringLumaErrSum[rIdx] += le;
+      ringAbsErrSum[rIdx] += ae;
+      ringCnt[rIdx]++;
+    }
+  }
+
+  let seamGradSum = 0, seamGradN = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const th = eccDeg[i];
+      if (th < 5.0 || th > 13.0) continue;
+      const rx = x + 0.5 - gx, ry = y + 0.5 - gy;
+      const rl = Math.hypot(rx, ry) || 1;
+      const dEx = 0.5 * (errLuma[i + 1] - errLuma[i - 1]);
+      const dEy = 0.5 * (errLuma[i + w] - errLuma[i - w]);
+      const radDeriv = Math.abs((dEx * rx + dEy * ry) / rl);
+      seamGradSum += radDeriv;
+      seamGradN++;
+    }
+  }
+
+  let maxRingLumaStep = 0;
+  let maxRingErrStep = 0;
+  const ringLuma = [];
+  for (let r = 0; r < 10; r++) {
+    ringLuma.push(ringCnt[r] ? ringLumaErrSum[r] / ringCnt[r] : 0);
+  }
+  for (let r = 0; r < 9; r++) {
+    if (ringCnt[r] > 10 && ringCnt[r + 1] > 10) {
+      const dl = Math.abs(ringLuma[r + 1] - ringLuma[r]);
+      const de = Math.abs(ringAbsErrSum[r + 1] / ringCnt[r + 1] - ringAbsErrSum[r] / ringCnt[r]);
+      if (dl > maxRingLumaStep) maxRingLumaStep = dl;
+      if (de > maxRingErrStep) maxRingErrStep = de;
+    }
+  }
+
+  const rmse = (sq, cnt) => cnt ? Math.sqrt(sq / cnt) : 0;
+  const psnr = r => r > 1e-7 ? -20 * Math.log10(r) : 99.0;
+  const fR = rmse(fSq, fN), pR = rmse(pSq, pN), perR = rmse(perSq, perN);
+  const allR = rmse(allSq, n), mR = mW ? Math.sqrt(mSq / mW) : 0;
+  const r5 = v => +v.toFixed(5);
+  return {
+    foveaPx: fN, paraPx: pN, periphPx: perN,
+    foveaRmse: r5(fR), foveaPsnr: +psnr(fR).toFixed(2),
+    paraRmse: r5(pR),
+    paraSeamRadGrad: seamGradN ? r5(seamGradSum / seamGradN) : 0,
+    paraSeamMaxRingLumaJump: r5(maxRingLumaStep),
+    paraSeamMaxRingErrJump: r5(maxRingErrStep),
+    periphRmse: r5(perR),
+    fullRmse: r5(allR),
+    mScaledRmse: r5(mR),
+  };
+}
+
+// Zone-split moving flicker scorer (exact audited FlkPerPx & Flk8x8 formulas!)
+function scoreFlickerZone(framesM, framesR, eccDeg, w, h, startFrame, zoneFn) {
+  const T = framesM.length;
+  const nPix = w * h;
+  const bw = Math.floor(w / 8), bh = Math.floor(h / 8), nBlocks = bw * bh;
+  const inv255 = 1 / 255;
+  const f0 = Math.max(0, Math.min(startFrame, T - 2));
+
+  let errSq = 0, errN = 0;
+  let flkPx = 0, trN = 0;
+  let blkSum = 0, blkN = 0;
+  const b0 = new Float64Array(nBlocks), b1 = new Float64Array(nBlocks), b2 = new Float64Array(nBlocks);
+  const bCnt = new Uint32Array(nBlocks);
+
+  for (let t = f0; t < T; t++) {
+    const m = framesM[t], r = framesR[t];
+    for (let i = 0; i < nPix; i++) {
+      if (!zoneFn(eccDeg[i])) continue;
+      const k = i * 4;
+      const e0 = (m[k] - r[k]) * inv255;
+      const e1 = (m[k + 1] - r[k + 1]) * inv255;
+      const e2 = (m[k + 2] - r[k + 2]) * inv255;
+      errSq += (e0 * e0 + e1 * e1 + e2 * e2) / 3;
+      errN++;
+    }
+    if (t === f0) continue;
+    const pm = framesM[t - 1], pr = framesR[t - 1];
+    b0.fill(0); b1.fill(0); b2.fill(0); bCnt.fill(0);
+    for (let y = 0; y < h; y++) {
+      const by = y >> 3;
+      const rowOff = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = rowOff + x;
+        if (!zoneFn(eccDeg[i])) continue;
+        const k = i * 4;
+        const dm0 = (m[k] - pm[k]) * inv255, dm1 = (m[k + 1] - pm[k + 1]) * inv255, dm2 = (m[k + 2] - pm[k + 2]) * inv255;
+        const dr0 = (r[k] - pr[k]) * inv255, dr1 = (r[k + 1] - pr[k + 1]) * inv255, dr2 = (r[k + 2] - pr[k + 2]) * inv255;
+        const d0 = dm0 - dr0, d1 = dm1 - dr1, d2 = dm2 - dr2;
+        flkPx += (Math.abs(d0) + Math.abs(d1) + Math.abs(d2)) / 3;
+        trN++;
+        if (by < bh && (x >> 3) < bw) {
+          const bi = by * bw + (x >> 3);
+          b0[bi] += d0; b1[bi] += d1; b2[bi] += d2; bCnt[bi]++;
+        }
+      }
+    }
+    for (let bi = 0; bi < nBlocks; bi++) {
+      const c = bCnt[bi];
+      if (c < 16) continue;
+      blkSum += (Math.abs(b0[bi]) + Math.abs(b1[bi]) + Math.abs(b2[bi])) / (3 * c);
+      blkN++;
+    }
+  }
+  const r5 = v => +v.toFixed(5);
+  return {
+    rmsErr: errN ? r5(Math.sqrt(errSq / errN)) : 0,
+    flkPerPx: trN ? r5(flkPx / trN) : 0,
+    flk8x8: blkN ? r5(blkSum / blkN) : 0,
+  };
+}
+
+function maskedRmse(pxM, pxR, eccDeg, maxDeg) {
+  const inv255 = 1 / 255;
+  let sq = 0, n = 0;
+  for (let i = 0; i < eccDeg.length; i++) {
+    if (eccDeg[i] > maxDeg) continue;
+    const k = i * 4;
+    const e0 = (pxM[k] - pxR[k]) * inv255;
+    const e1 = (pxM[k + 1] - pxR[k + 1]) * inv255;
+    const e2 = (pxM[k + 2] - pxR[k + 2]) * inv255;
+    sq += (e0 * e0 + e1 * e1 + e2 * e2) / 3;
+    n++;
+  }
+  return n ? +(Math.sqrt(sq / n)).toFixed(5) : 0;
+}
+
+function medianOf(arr) {
+  const s = [...arr].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+}
+
+// ============================================================ Full Automated Benchmark Suite (?bench=1)
+async function runBenchmarkSuite() {
+  $('ui').style.display = 'none';
+  $('hud').style.display = 'none';
+  $('benchWrap').style.display = 'block';
+  const outEl = $('benchOut');
+  const log = msg => { outEl.textContent += msg + '\n'; console.log('[BENCH]', msg); };
+  outEl.textContent = 'Perception-Inspired Foveated Ray-Core + Peripheral Cone-Pyramid Benchmark (?bench=1)\n';
+
+  const METHODS = [
+    'foveated_ray_cone',
+    'uniform_mc1_taa_clamp_denoise',
+    'uniform_cones_only',
+    'uniform_foveated_vrs_mc',
+    'uniform_ray8_ref',
+  ];
+  const FOVEA_DEG = 5.5;
+  const PARA_DEG = 12.0;
+  const W320 = 320, H200 = 200;
+  const T_BASE = 1.45;
+  const DT = 1 / 60;
+
+  const rt320 = createResTargets(W320, H200, true);
+  updateAtrousUniforms(W320, H200);
+
+  // ---- 1. Zone-Split Static Accuracy across 3 Distinct Gaze Targets (320x200 vs Exact 256-spp GT) ----
+  const staticResults = {};
+  for (const [pKey, preset] of Object.entries(GAZE_PRESETS)) {
+    log(`\n[1/4] Static 256-spp GT + 5 methods: ${pKey} (gaze=${preset.gazeUV.join(',')})...`);
+    const cam = buildCamBasis(preset.camPos, preset.lookAt, W320 / H200);
+    const eccDeg = buildEccentricityMapDeg(W320, H200, cam, preset.gazeUV);
+    const baseOpts = {
+      cam, prevCam: cam, time: T_BASE, prevTime: T_BASE, frameIdx: 0,
+      gazeUV: preset.gazeUV, foveaDeg: FOVEA_DEG, paraDeg: PARA_DEG,
+      w: W320, h: H200, ringsOn: false,
+    };
+
+    const gt = await renderGtExact(rt320, baseOpts, 256, 16, true, false);
+    const gtNoiseFloor = scoreZoneSplitStatic(gt.halfAPx, gt.halfBPx, eccDeg, W320, H200, FOVEA_DEG, PARA_DEG, preset.gazeUV);
+
+    const rows = {};
+    for (const m of METHODS) {
+      rt320.taaPing = 0; rt320.taaHistoryValid = false;
+      const warmFrames = (m === 'uniform_mc1_taa_clamp_denoise' || m === 'uniform_foveated_vrs_mc') ? 16 : 1;
+      let outSlot = 'main';
+      for (let f = 0; f < warmFrames; f++) {
+        writeSceneUniform({
+          ...baseOpts,
+          frameIdx: f,
+          taaAlpha: f === 0 ? 1.0 : 0.12,
+          jitterSeed: 100 + f * 37,
+          sppOverride: m === 'uniform_ray8_ref' ? 8 : 1,
+        });
+        const enc = device.createCommandEncoder();
+        outSlot = encodeMethod(enc, rt320, m, new TsRecorder(false));
+        device.queue.submit([enc.finish()]);
+      }
+      await device.queue.onSubmittedWorkDone();
+      const px = await tonemapAndReadRgba8(rt320, outSlot === 'atrous' ? rt320.bgPresentRgba8Taa : rt320.bgPresentRgba8Main);
+      rows[m] = scoreZoneSplitStatic(px, gt.fullPx, eccDeg, W320, H200, FOVEA_DEG, PARA_DEG, preset.gazeUV);
+    }
+
+    const foveaPct = +(100 * gtNoiseFloor.foveaPx / (W320 * H200)).toFixed(2);
+    const paraPct = +(100 * gtNoiseFloor.paraPx / (W320 * H200)).toFixed(2);
+    const periphPct = +(100 * gtNoiseFloor.periphPx / (W320 * H200)).toFixed(2);
+    staticResults[pKey] = { gazeUV: preset.gazeUV, zonePct: { foveaPct, paraPct, periphPct }, gtHalf128Floor: gtNoiseFloor, rows };
+  }
+
+  // ---- 2. 24-Frame Moving-Scene Temporal Flicker (Static Gaze, 320x200 vs Per-Frame 128-spp GT) ----
+  log(`\n[2/4] 24-frame moving-scene flicker (per-frame 128-spp GT, steady-state frames 6..23)...`);
+  const mvPreset = GAZE_PRESETS.center_mirror_cluster;
+  const mvCam = buildCamBasis(mvPreset.camPos, mvPreset.lookAt, W320 / H200);
+  const mvEcc = buildEccentricityMapDeg(W320, H200, mvCam, mvPreset.gazeUV);
+  const N_MV = 24;
+  const gtMvFull = [], gtMvA = [], gtMvB = [];
+
+  for (let f = 0; f < N_MV; f++) {
+    const tNow = T_BASE + f * DT;
+    const tPrev = f === 0 ? tNow : T_BASE + (f - 1) * DT;
+    const gt = await renderGtExact(rt320, {
+      cam: mvCam, prevCam: mvCam, time: tNow, prevTime: tPrev, frameIdx: f,
+      gazeUV: mvPreset.gazeUV, foveaDeg: FOVEA_DEG, paraDeg: PARA_DEG,
+      w: W320, h: H200, ringsOn: false,
+    }, 128, 16, true, false);
+    gtMvFull.push(gt.fullPx);
+    gtMvA.push(gt.halfAPx);
+    gtMvB.push(gt.halfBPx);
+  }
+
+  const isFovea  = th => th <= FOVEA_DEG;
+  const isPeriph = th => th > PARA_DEG;
+  const isAll    = _th => true;
+
+  const flickerGtFloor = {
+    periph: scoreFlickerZone(gtMvA, gtMvB, mvEcc, W320, H200, 6, isPeriph),
+    fovea:  scoreFlickerZone(gtMvA, gtMvB, mvEcc, W320, H200, 6, isFovea),
+    full:   scoreFlickerZone(gtMvA, gtMvB, mvEcc, W320, H200, 6, isAll),
+  };
+
+  const flickerRows = {};
+  for (const m of METHODS) {
+    rt320.taaPing = 0; rt320.taaHistoryValid = false;
+    const frames = [];
+    for (let f = 0; f < N_MV; f++) {
+      const tNow = T_BASE + f * DT;
+      const tPrev = f === 0 ? tNow : T_BASE + (f - 1) * DT;
+      writeSceneUniform({
+        cam: mvCam, prevCam: mvCam, time: tNow, prevTime: tPrev, frameIdx: f,
+        gazeUV: mvPreset.gazeUV, foveaDeg: FOVEA_DEG, paraDeg: PARA_DEG,
+        w: W320, h: H200, ringsOn: false,
+        taaAlpha: f === 0 ? 1.0 : 0.12,
+        jitterSeed: 300 + f * 53,
+        sppOverride: m === 'uniform_ray8_ref' ? 8 : 1,
+      });
+      const enc = device.createCommandEncoder();
+      const slot = encodeMethod(enc, rt320, m, new TsRecorder(false));
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      frames.push(await tonemapAndReadRgba8(rt320, slot === 'atrous' ? rt320.bgPresentRgba8Taa : rt320.bgPresentRgba8Main));
+    }
+    flickerRows[m] = {
+      periph: scoreFlickerZone(frames, gtMvFull, mvEcc, W320, H200, 6, isPeriph),
+      fovea:  scoreFlickerZone(frames, gtMvFull, mvEcc, W320, H200, 6, isFovea),
+      full:   scoreFlickerZone(frames, gtMvFull, mvEcc, W320, H200, 6, isAll),
+    };
+  }
+
+  // ---- 3. Saccade Jump Tests (A: Pure Eye Gaze Jump Left(0.26)->Center Mirror(0.50,0.52); B: Eye+Head 22 deg Yaw Snap) ----
+  // Uses N_PRE = 12 warmup frames so TAA baselines are genuinely converged before the saccade at t = 0!
+  log(`\n[3/4] Saccade Jump Tests (Pure Eye Gaze Jump + Combined Eye+Head Saccade, N_PRE=12)...`);
+  async function runSaccadeTest(withHeadSnap) {
+    const N_PRE = 12, N_POST = 12, N_TOT = N_PRE + N_POST;
+    const gazeFrom = [0.24, 0.48], gazeTo = [0.50, 0.52];
+    const camFrom = buildCamBasis(mvPreset.camPos, mvPreset.lookAt, W320 / H200, withHeadSnap ? -0.38 : 0.0);
+    const camTo   = buildCamBasis(mvPreset.camPos, mvPreset.lookAt, W320 / H200, 0.0);
+    const newFoveaGaze = gazeTo;
+    const newFoveaEcc = buildEccentricityMapDeg(W320, H200, camTo, newFoveaGaze);
+
+    // Per-frame 128-spp GT for the saccade frames (pre-jump & post-jump)
+    const gtSeq = [];
+    for (let k = 0; k < N_TOT; k++) {
+      const post = k >= N_PRE;
+      const tNow = T_BASE + 0.5 + k * DT;
+      const tPrev = k === 0 ? tNow : T_BASE + 0.5 + (k - 1) * DT;
+      const cam = post ? camTo : camFrom;
+      const gaze = post ? newFoveaGaze : (withHeadSnap ? [0.50, 0.52] : gazeFrom);
+      const gt = await renderGtExact(rt320, {
+        cam, prevCam: cam, time: tNow, prevTime: tPrev, frameIdx: k,
+        gazeUV: gaze, foveaDeg: FOVEA_DEG, paraDeg: PARA_DEG,
+        w: W320, h: H200, ringsOn: false,
+      }, 128, 16, false, false);
+      gtSeq.push(gt.fullPx);
+    }
+
+    const res = {};
+    for (const m of METHODS) {
+      // Run both (a) already-fixated control on the exact same moving frames and (b) saccade jump at t=0
+      const runSeq = async (doJump) => {
+        rt320.taaPing = 0; rt320.taaHistoryValid = false;
+        const postErrs = [];
+        let preJumpErr = 0;
+        for (let k = 0; k < N_TOT; k++) {
+          const post = doJump ? (k >= N_PRE) : true;
+          const prevPost = doJump ? ((k - 1) >= N_PRE) : true;
+          const tNow = T_BASE + 0.5 + k * DT;
+          const tPrev = k === 0 ? tNow : T_BASE + 0.5 + (k - 1) * DT;
+          const cam = post ? camTo : camFrom;
+          const prevCam = k === 0 ? cam : (prevPost ? camTo : camFrom);
+          const gaze = post ? newFoveaGaze : (withHeadSnap ? [0.50, 0.52] : gazeFrom);
+          writeSceneUniform({
+            cam, prevCam, time: tNow, prevTime: tPrev, frameIdx: k,
+            gazeUV: gaze, foveaDeg: FOVEA_DEG, paraDeg: PARA_DEG,
+            w: W320, h: H200, ringsOn: false,
+            taaAlpha: k === 0 ? 1.0 : 0.12,
+            jitterSeed: 600 + k * 41,
+            sppOverride: m === 'uniform_ray8_ref' ? 8 : 1,
+          });
+          const enc = device.createCommandEncoder();
+          const slot = encodeMethod(enc, rt320, m, new TsRecorder(false));
+          device.queue.submit([enc.finish()]);
+          await device.queue.onSubmittedWorkDone();
+          const px = await tonemapAndReadRgba8(rt320, slot === 'atrous' ? rt320.bgPresentRgba8Taa : rt320.bgPresentRgba8Main);
+          if (k === N_PRE - 1) preJumpErr = maskedRmse(px, gtSeq[k], newFoveaEcc, FOVEA_DEG);
+          if (k >= N_PRE) postErrs.push(maskedRmse(px, gtSeq[k], newFoveaEcc, FOVEA_DEG));
+        }
+        return { preJumpErr, postErrs };
+      };
+
+      const ctrl = await runSeq(false);
+      const jump = await runSeq(true);
+      const excess = jump.postErrs.map((e, idx) => +Math.max(0, e - ctrl.postErrs[idx]).toFixed(5));
+      const preExcess = Math.max(0, jump.preJumpErr - ctrl.preJumpErr);
+      const steady = +(ctrl.postErrs.reduce((a, b) => a + b, 0) / ctrl.postErrs.length).toFixed(5);
+      // S90: first post-jump frame (1-indexed) where excess transient error <= max(10% of peak jump spike, 0.0015)
+      const peakSpike = Math.max(preExcess, excess[0]);
+      const tol = Math.max(0.10 * peakSpike, 0.0015);
+      let s90 = N_POST;
+      for (let j = 0; j < excess.length; j++) {
+        if (excess[j] <= tol) { s90 = j + 1; break; }
+      }
+      res[m] = {
+        preJumpNewFoveaRmse: jump.preJumpErr,
+        frame1Rmse: jump.postErrs[0],
+        frame2Rmse: jump.postErrs[1],
+        frame4Rmse: jump.postErrs[3],
+        steadyRmse: steady,
+        frame1Excess: excess[0],
+        S90: s90,
+        curve: jump.postErrs,
+        excessCurve: excess,
+      };
+    }
+    return res;
+  }
+
+  const saccadePureEye = await runSaccadeTest(false);
+  const saccadeEyeHead = await runSaccadeTest(true);
+
+  rt320.destroy();
+
+  // ---- 4. GPU Timings (1280x800 & 1920x1080, 3 interleaved rounds, median & spread) + Tracked VRAM + Tile Fractions ----
+  log(`\n[4/4] GPU Timings at 1280x800 & 1920x1080 (3 interleaved rounds, timestamp-query=${hasTimestamp})...`);
+  const timings = {};
+  const vramReport = {};
+  const tileStats = {};
+
+  for (const [rKey, rw, rh] of [['1280x800', 1280, 800], ['1920x1080', 1920, 1080]]) {
+    const rt = createResTargets(rw, rh, false);
+    updateAtrousUniforms(rw, rh);
+    vramReport[rKey] = {
+      sharedMB: +(sharedVramBytes / (1024 * 1024)).toFixed(2),
+      targetMB: +(rt.vramBytes / (1024 * 1024)).toFixed(2),
+      totalTrackedMB: +((sharedVramBytes + rt.vramBytes) / (1024 * 1024)).toFixed(2),
+    };
+
+    const cam = buildCamBasis(mvPreset.camPos, mvPreset.lookAt, rw / rh);
+    const roundTotals = Object.fromEntries(METHODS.map(m => [m, []]));
+    const fovPassSamples = {};
+
+    const N_ROUNDS = 3;
+    const N_FRAMES_PER_ROUND = 10;
+
+    for (let round = 0; round < N_ROUNDS; round++) {
+      for (const m of METHODS) {
+        rt.taaPing = 0; rt.taaHistoryValid = false;
+        const frameTotals = [];
+        // 5 warmup frames (stabilizes GPU boost clocks) + N_FRAMES_PER_ROUND timed frames
+        for (let f = -5; f < N_FRAMES_PER_ROUND; f++) {
+          const tNow = T_BASE + (round * 20 + f + 5) * DT;
+          const tPrev = tNow - DT;
+          writeSceneUniform({
+            cam, prevCam: cam, time: tNow, prevTime: tPrev, frameIdx: f + 5,
+            gazeUV: mvPreset.gazeUV, foveaDeg: FOVEA_DEG, paraDeg: PARA_DEG,
+            w: rw, h: rh, ringsOn: false,
+            taaAlpha: f === -5 ? 1.0 : 0.12,
+            jitterSeed: 900 + round * 100 + f,
+            sppOverride: m === 'uniform_ray8_ref' ? 8 : 1,
+          });
+          const timed = f >= 0;
+          const ts = new TsRecorder(timed);
+          const enc = device.createCommandEncoder();
+          encodeMethod(enc, rt, m, ts);
+          ts.resolve(enc);
+          const tCpu0 = performance.now();
+          device.queue.submit([enc.finish()]);
+          if (timed) {
+            await device.queue.onSubmittedWorkDone();
+            const tCpu = performance.now() - tCpu0;
+            const gpuRes = await ts.readMs();
+            const tot = gpuRes ? gpuRes.totalMs : tCpu;
+            frameTotals.push(tot);
+            if (m === 'foveated_ray_cone' && gpuRes) {
+              for (const [pk, pv] of Object.entries(gpuRes)) {
+                if (pk === 'totalMs') continue;
+                (fovPassSamples[pk] ||= []).push(pv);
+              }
+            }
+          }
+        }
+        roundTotals[m].push(medianOf(frameTotals));
+      }
+    }
+
+    // Read exact compacted GPU tile counts for all 3 gaze targets at this resolution!
+    tileStats[rKey] = {};
+    for (const [pKey, preset] of Object.entries(GAZE_PRESETS)) {
+      const pCam = buildCamBasis(preset.camPos, preset.lookAt, rw / rh);
+      writeSceneUniform({
+        cam: pCam, prevCam: pCam, time: T_BASE, prevTime: T_BASE, frameIdx: 0,
+        gazeUV: preset.gazeUV, foveaDeg: FOVEA_DEG, paraDeg: PARA_DEG,
+        w: rw, h: rh, ringsOn: false,
+      });
+      const enc = device.createCommandEncoder();
+      encodeTileCompact(enc, rt, new TsRecorder(false));
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      const tc = await readTileCounts(rt);
+      tileStats[rKey][pKey] = {
+        ...tc,
+        foveaTilePct: +(100 * tc.foveaTiles / tc.totalTiles).toFixed(2),
+        paraTilePct: +(100 * tc.paraTiles / tc.totalTiles).toFixed(2),
+        periphTilePct: +(100 * tc.periphTiles / tc.totalTiles).toFixed(2),
+      };
+    }
+
+    timings[rKey] = {};
+    for (const m of METHODS) {
+      const r = roundTotals[m].map(v => +v.toFixed(3));
+      const med = +medianOf(r).toFixed(3);
+      const mn = +Math.min(...r).toFixed(3);
+      const mx = +Math.max(...r).toFixed(3);
+      timings[rKey][m] = { medianMs: med, minMs: mn, maxMs: mx, spreadMs: +(mx - mn).toFixed(3), rounds: r };
+    }
+    timings[rKey].foveatedPassBreakdownMs = Object.fromEntries(
+      Object.entries(fovPassSamples).map(([k, arr]) => [k, +medianOf(arr).toFixed(3)])
+    );
+
+    rt.destroy();
+  }
+
+  // ---- Format Verbatim Human-Readable Report ----
+  const lines = [];
+  lines.push('=== PERCEPTION-INSPIRED FOVEATED RAY-CORE + PERIPHERAL CONE-PYRAMID BENCHMARK ===');
+  lines.push(`Scene: Sunlit gallery, ${NUM_GLOSSY_SOLIDS} moving morphing glossy/diffuse convex solids + ${NUM_EMITTERS} glowing emitters (2,304 total)`);
+  lines.push(`Cone Pyramid: 6-face rgba16float ${VOX_X}x${VOX_Y}x${VOX_Z} (4 mips, live rebuilt every frame, zero RNG, voxMode=${useSplitVox ? '3-tex-split' : '6-tex-single'})`);
+  lines.push(`Fovea: 0..${FOVEA_DEG} deg (8-spp / 16-ray adaptive 4x4x4 sample-parallel + compacted 2-pass spatial polish) | Parafovea: ${FOVEA_DEG}..${PARA_DEG} deg (8->4->2 spp C2 feather) | Periphery: >${PARA_DEG} deg (pure 6-face cones)`);
+  lines.push(`Timestamp Query: ${hasTimestamp ? 'GPU hardware timestamp-query' : 'CPU fallback (no timestamp-query)'}`);
+  lines.push(`VRAM: 800p=${vramReport['1280x800'].totalTrackedMB} MB (shared ${vramReport['1280x800'].sharedMB} + target ${vramReport['1280x800'].targetMB}), 1080p=${vramReport['1920x1080'].totalTrackedMB} MB`);
+
+  lines.push('\n--- GPU TIMINGS (3 interleaved rounds, median [min..max] ms) ---');
+  lines.push('Method                        | 1280x800 ms (spread)      | 1920x1080 ms (spread)     | Speedup vs 8r');
+  const r8_800 = timings['1280x800'].uniform_ray8_ref.medianMs;
+  const r8_1080 = timings['1920x1080'].uniform_ray8_ref.medianMs;
+  for (const m of METHODS) {
+    const a = timings['1280x800'][m], b = timings['1920x1080'][m];
+    const sp = `${(r8_800 / Math.max(a.medianMs, 1e-4)).toFixed(2)}x / ${(r8_1080 / Math.max(b.medianMs, 1e-4)).toFixed(2)}x`;
+    lines.push(
+      `${m.padEnd(29)} | ${a.medianMs.toFixed(3).padStart(6)} [${a.minMs.toFixed(2)}..${a.maxMs.toFixed(2)}]  | ${b.medianMs.toFixed(3).padStart(6)} [${b.minMs.toFixed(2)}..${b.maxMs.toFixed(2)}]  | ${sp}`
+    );
+  }
+  lines.push('Foveated 800p pass breakdown (ms):  ' + JSON.stringify(timings['1280x800'].foveatedPassBreakdownMs));
+  lines.push('Foveated 1080p pass breakdown (ms): ' + JSON.stringify(timings['1920x1080'].foveatedPassBreakdownMs));
+  lines.push('Active 8x8 tile fractions (800p center): ' + JSON.stringify(tileStats['1280x800'].center_mirror_cluster));
+
+  lines.push('\n--- ZONE-SPLIT STATIC ACCURACY (320x200 ACES sRGB vs Exact 256-spp GT) ---');
+  lines.push('Cortical-Magnification M-scaling weight (perception-inspired): w(theta) = 1 / (1 + theta / 2.5 deg)^2');
+  for (const [pKey, sr] of Object.entries(staticResults)) {
+    lines.push(`\nGaze Target: ${pKey} (gaze=${sr.gazeUV.join(',')}, Fovea=${sr.zonePct.foveaPct}%, Para=${sr.zonePct.paraPct}%, Periph=${sr.zonePct.periphPct}%)`);
+    lines.push('Method                        | FovPSNR | FovRMSE | ParaRMSE | SeamJump | PeriphRMSE | FullRMSE | M-Scaled');
+    const nf = sr.gtHalf128Floor;
+    lines.push(`${'gt_split_half_128_floor'.padEnd(29)} | ${nf.foveaPsnr.toFixed(2).padStart(7)} | ${nf.foveaRmse.toFixed(5)} | ${nf.paraRmse.toFixed(5).padStart(8)} | ${nf.paraSeamMaxRingLumaJump.toFixed(5).padStart(8)} | ${nf.periphRmse.toFixed(5).padStart(10)} | ${nf.fullRmse.toFixed(5).padStart(8)} | ${nf.mScaledRmse.toFixed(5)}`);
+    for (const m of METHODS) {
+      const r = sr.rows[m];
+      lines.push(`${m.padEnd(29)} | ${r.foveaPsnr.toFixed(2).padStart(7)} | ${r.foveaRmse.toFixed(5)} | ${r.paraRmse.toFixed(5).padStart(8)} | ${r.paraSeamMaxRingLumaJump.toFixed(5).padStart(8)} | ${r.periphRmse.toFixed(5).padStart(10)} | ${r.fullRmse.toFixed(5).padStart(8)} | ${r.mScaledRmse.toFixed(5)}`);
+    }
+  }
+
+  lines.push('\n--- 24-FRAME MOVING-SCENE TEMPORAL FLICKER (320x200 vs Per-Frame 128-spp GT, steady frames 6..23) ---');
+  lines.push('Method                        | PeriphFlkPx | PeriphFlk8x8 | FovFlkPx | FovFlk8x8 | PeriphRMS | FovRMS');
+  const gf = flickerGtFloor;
+  lines.push(`${'gt_split_half_64_floor'.padEnd(29)} | ${gf.periph.flkPerPx.toFixed(5).padStart(11)} | ${gf.periph.flk8x8.toFixed(5).padStart(12)} | ${gf.fovea.flkPerPx.toFixed(5).padStart(8)} | ${gf.fovea.flk8x8.toFixed(5).padStart(9)} | ${gf.periph.rmsErr.toFixed(5).padStart(9)} | ${gf.fovea.rmsErr.toFixed(5)}`);
+  for (const m of METHODS) {
+    const r = flickerRows[m];
+    lines.push(`${m.padEnd(29)} | ${r.periph.flkPerPx.toFixed(5).padStart(11)} | ${r.periph.flk8x8.toFixed(5).padStart(12)} | ${r.fovea.flkPerPx.toFixed(5).padStart(8)} | ${r.fovea.flk8x8.toFixed(5).padStart(9)} | ${r.periph.rmsErr.toFixed(5).padStart(9)} | ${r.fovea.rmsErr.toFixed(5)}`);
+  }
+
+  lines.push('\n--- SACCADE JUMP TEST A: Pure Eye Gaze Jump Left(0.24,0.48)->Center Mirror(0.50,0.52) at t=0 (New-Fovea RMSE) ---');
+  lines.push('Method                        | Pre(t=-1) | Fr1(t=0) | Fr2(t=1) | Fr4(t=3) | Steady  | S90(frames)');
+  for (const m of METHODS) {
+    const s = saccadePureEye[m];
+    lines.push(`${m.padEnd(29)} | ${s.preJumpNewFoveaRmse.toFixed(5).padStart(9)} | ${s.frame1Rmse.toFixed(5).padStart(8)} | ${s.frame2Rmse.toFixed(5).padStart(8)} | ${s.frame4Rmse.toFixed(5).padStart(8)} | ${s.steadyRmse.toFixed(5)} | ${String(s.S90).padStart(11)}`);
+  }
+
+  lines.push('\n--- SACCADE JUMP TEST B: Combined Eye+Head Saccade (22 deg Yaw Snap at t=0, New-Fovea RMSE) ---');
+  lines.push('Method                        | Pre(t=-1) | Fr1(t=0) | Fr2(t=1) | Fr4(t=3) | Steady  | S90(frames)');
+  for (const m of METHODS) {
+    const s = saccadeEyeHead[m];
+    lines.push(`${m.padEnd(29)} | ${s.preJumpNewFoveaRmse.toFixed(5).padStart(9)} | ${s.frame1Rmse.toFixed(5).padStart(8)} | ${s.frame2Rmse.toFixed(5).padStart(8)} | ${s.frame4Rmse.toFixed(5).padStart(8)} | ${s.steadyRmse.toFixed(5)} | ${String(s.S90).padStart(11)}`);
+  }
+
+  const benchObj = {
+    suite: 'Perception-Inspired Foveated Ray-Core + Peripheral Zero-Flicker Cone-Pyramid Rendering',
+    scene: { glossyDiffuseSolids: NUM_GLOSSY_SOLIDS, glowingEmitters: NUM_EMITTERS, totalSolids: NUM_TOTAL_SOLIDS, grid: [GRID_X, GRID_Y, GRID_Z], voxPyramid: [VOX_X, VOX_Y, VOX_Z, 4] },
+    foveaDeg: FOVEA_DEG, paraDeg: PARA_DEG, fovYDeg: FOV_Y_DEG,
+    hasTimestampQuery: hasTimestamp,
+    vramMB: vramReport,
+    tileStats,
+    timings,
+    staticAccuracy: staticResults,
+    movingFlicker24: { gtHalf64Floor: flickerGtFloor, rows: flickerRows },
+    saccadePureEye,
+    saccadeEyeHead,
+    formattedTable: lines.join('\n'),
+  };
+
+  window.__FOVEATED_BENCH__ = benchObj;
+  outEl.textContent = benchObj.formattedTable;
+  outEl.dataset.done = '1';
+  console.log('FOVEATED_BENCH_DONE');
+}
+
+// ============================================================ Interactive Real-Time Mode
+if (isBench) {
+  await runBenchmarkSuite();
+} else {
+  // Parse optional URL overrides for interactive viewing & deterministic visual inspection
+  if (params.get('mode')) $('viewMode').value = params.get('mode');
+  if (params.get('preset') && GAZE_PRESETS[params.get('preset')]) $('gazePreset').value = params.get('preset');
+  if (params.get('rings') === '0') $('ringsChk').checked = false;
+  if (params.get('rings') === '1') $('ringsChk').checked = true;
+  if (params.get('zoomFovea') === '1') $('zoomChk').checked = true;
+  if (params.get('split')) {
+    $('splitSlider').value = params.get('split');
+    $('splitVal').textContent = Math.round(parseFloat($('splitSlider').value) * 100) + '%';
+  }
+  if (params.get('hideui') === '1') {
+    $('ui').style.display = 'none';
+    $('hud').style.display = 'none';
+  }
+
+  let paused = params.get('paused') === '1';
+  $('playBtn').textContent = paused ? 'Play' : 'Pause';
+
+  let simTime = params.get('t') ? parseFloat(params.get('t')) : 1.45;
+  let prevSimTime = simTime;
+  let frameIdx = 0;
+  let curPresetKey = $('gazePreset').value;
+  let gazeUV = [...GAZE_PRESETS[curPresetKey].gazeUV];
+  let prevCam = null;
+  let saccadeTimer = 0;
+  let saccadeSide = 0;
+  let cachedGtKey = '';
+  let lastGpuMs = 0;
+  let lastTileStats = { foveaTiles: 0, paraTiles: 0, periphTiles: 0, totalTiles: 1 };
+
+  let curW = 0, curH = 0, rt = null;
+
+  function resizeIfNeeded() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(64, Math.floor(window.innerWidth * dpr));
+    const h = Math.max(64, Math.floor(window.innerHeight * dpr));
+    if (w === curW && h === curH && rt) return;
+    curW = w; curH = h;
+    canvas.width = w; canvas.height = h;
+    ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
+    if (rt) rt.destroy();
+    rt = createResTargets(w, h, false);
+    updateAtrousUniforms(w, h);
+    cachedGtKey = '';
+  }
+
+  function updateSplitLabels() {
+    const m = $('viewMode').value;
+    const isSplit = m.startsWith('split_');
+    $('splitRow').style.display = isSplit ? 'flex' : 'none';
+    $('tagL').style.display = isSplit ? 'block' : 'none';
+    $('tagR').style.display = isSplit ? 'block' : 'none';
+    if (m === 'split_fov_taa') {
+      $('tagL').textContent = 'Foveated Ray+Cone (Ours)';
+      $('tagR').textContent = 'Uniform 1r + TAA + À-Trous';
+    } else if (m === 'split_fov_cones') {
+      $('tagL').textContent = 'Foveated Ray+Cone (Ours)';
+      $('tagR').textContent = 'Uniform Cones Only';
+    } else if (m === 'split_fov_gt') {
+      $('tagL').textContent = 'Foveated Ray+Cone (Ours)';
+      $('tagR').textContent = 'Exact 256-spp Ground Truth';
+    }
+  }
+  updateSplitLabels();
+
+  let statsDirty = true;
+  let readbackBusy = false;
+
+  $('viewMode').addEventListener('change', () => {
+    if (rt) { rt.taaPing = 0; rt.taaHistoryValid = false; }
+    cachedGtKey = '';
+    statsDirty = true;
+    updateSplitLabels();
+  });
+  $('gazePreset').addEventListener('change', () => {
+    curPresetKey = $('gazePreset').value;
+    gazeUV = [...GAZE_PRESETS[curPresetKey].gazeUV];
+    if (rt) { rt.taaPing = 0; rt.taaHistoryValid = false; }
+    cachedGtKey = '';
+    statsDirty = true;
+  });
+  $('foveaSlider').addEventListener('input', () => {
+    $('foveaVal').textContent = parseFloat($('foveaSlider').value).toFixed(1) + '°';
+    statsDirty = true;
+  });
+  $('splitSlider').addEventListener('input', () => {
+    $('splitVal').textContent = Math.round(parseFloat($('splitSlider').value) * 100) + '%';
+  });
+  $('playBtn').addEventListener('click', () => {
+    paused = !paused;
+    $('playBtn').textContent = paused ? 'Play' : 'Pause';
+    cachedGtKey = '';
+  });
+  $('saccadeBtn').addEventListener('click', () => {
+    saccadeSide = 1 - saccadeSide;
+    gazeUV = saccadeSide === 1 ? [0.74, 0.50] : [0.26, 0.50];
+    saccadeTimer = 90;
+    statsDirty = true;
+    $('mouseGazeChk').checked = false;
+  });
+  $('hideUiBtn').addEventListener('click', () => {
+    const h = $('ui').style.display !== 'none';
+    $('ui').style.display = h ? 'none' : 'block';
+    $('hud').style.display = h ? 'none' : 'block';
+  });
+  window.addEventListener('keydown', e => {
+    if (e.key === 'h' || e.key === 'H') $('hideUiBtn').click();
+    if (e.key === ' ') { e.preventDefault(); $('playBtn').click(); }
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!$('mouseGazeChk').checked) return;
+    const rect = canvas.getBoundingClientRect();
+    gazeUV = [
+      Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / rect.width)),
+      Math.max(0.05, Math.min(0.95, (e.clientY - rect.top) / rect.height)),
+    ];
+    statsDirty = true;
+  });
+
+  let gtBusy = false;
+  let lastNow = performance.now();
+
+  async function frameLoop() {
+    resizeIfNeeded();
+    const now = performance.now();
+    const dtWall = Math.min(0.05, (now - lastNow) * 0.001);
+    lastNow = now;
+
+    if (!paused) {
+      prevSimTime = simTime;
+      simTime += dtWall;
+    } else {
+      prevSimTime = simTime;
+    }
+
+    if (saccadeTimer > 0) saccadeTimer--;
+
+    const mode = $('viewMode').value;
+    const preset = GAZE_PRESETS[curPresetKey];
+    const cam = buildCamBasis(preset.camPos, preset.lookAt, curW / curH);
+    if (!prevCam) prevCam = cam;
+
+    const foveaDeg = parseFloat($('foveaSlider').value);
+    const paraDeg = computeParaDeg(foveaDeg);
+    const ringsOn = $('ringsChk').checked;
+    const zoomFovea = $('zoomChk').checked;
+    const splitVal = parseFloat($('splitSlider').value);
+
+    const baseOpts = {
+      cam, prevCam, time: simTime, prevTime: prevSimTime, frameIdx,
+      gazeUV, foveaDeg, paraDeg, w: curW, h: curH, ringsOn, zoomFovea,
+      taaAlpha: rt.taaHistoryValid ? 0.12 : 1.0,
+      jitterSeed: 100 + (frameIdx % 256) * 37,
+      sppOverride: mode === 'uniform_ray8_ref' ? 8 : 1,
+      splitX: mode.startsWith('split_') ? splitVal : 0.0,
+    };
+
+    const gtKey = `${curW}x${curH}_${curPresetKey}_${simTime.toFixed(2)}_${zoomFovea ? 1 : 0}_${gazeUV[0].toFixed(2)}_${gazeUV[1].toFixed(2)}_${mode}`;
+    if ((mode === 'pt_ref_256' || mode === 'split_fov_gt') && cachedGtKey !== gtKey && !gtBusy) {
+      gtBusy = true;
+      $('hud').textContent = `Computing exact 256-spp GT (${curW}x${curH})…`;
+      await renderGtExact(rt, baseOpts, 256, 16, false, mode === 'split_fov_gt');
+      cachedGtKey = gtKey;
+      gtBusy = false;
+    }
+
+    writeSceneUniform(baseOpts);
+    const measureTs = !readbackBusy && (statsDirty || (frameIdx % 12 === 0));
+    if (measureTs) statsDirty = false;
+    const ts = new TsRecorder(measureTs);
+    const enc = device.createCommandEncoder();
+
+    let presentBG = rt.bgPresentCanvasMain;
+    if (mode === 'split_fov_taa') {
+      encodeMethod(enc, rt, 'foveated_ray_cone', ts);
+      // Also run 1-spp + TAA + À-Trous into hdrAtrousA for right half
+      const p1 = enc.beginComputePass();
+      p1.setPipeline(pUniformRays);
+      p1.setBindGroup(0, bgUniRays0);
+      p1.setBindGroup(1, rt.bgUniRays1RawMc);
+      p1.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+      p1.end();
+      encodeTaaAndAtrous(enc, rt, new TsRecorder(false));
+      presentBG = rt.bgPresentCanvasSplitTaa;
+    } else if (mode === 'split_fov_cones') {
+      encodeMethod(enc, rt, 'foveated_ray_cone', ts);
+      const pC = enc.beginComputePass();
+      pC.setPipeline(pUniformCones);
+      pC.setBindGroup(0, bgUniCones0);
+      pC.setBindGroup(1, bgVctUni);
+      pC.setBindGroup(2, rt.bgUniCones2Right);
+      pC.dispatchWorkgroups(rt.tilesX, rt.tilesY);
+      pC.end();
+      presentBG = rt.bgPresentCanvasMain;
+    } else if (mode === 'split_fov_gt') {
+      encodeMethod(enc, rt, 'foveated_ray_cone', ts);
+      presentBG = rt.bgPresentCanvasMain;
+    } else if (mode === 'pt_ref_256') {
+      presentBG = rt.bgPresentCanvasMain;
+    } else {
+      const slot = encodeMethod(enc, rt, mode, ts);
+      presentBG = slot === 'atrous' ? rt.bgPresentCanvasTaa : rt.bgPresentCanvasMain;
+    }
+
+    const rp = enc.beginRenderPass({
+      colorAttachments: [{
+        view: ctx.getCurrentTexture().createView(),
+        loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 },
+      }],
+    });
+    rp.setPipeline(pPresentCanvas);
+    rp.setBindGroup(0, presentBG);
+    rp.draw(3);
+    rp.end();
+
+    ts.resolve(enc);
+    device.queue.submit([enc.finish()]);
+
+    if (measureTs) {
+      readbackBusy = true;
+      await device.queue.onSubmittedWorkDone();
+      const gpuRes = await ts.readMs();
+      if (gpuRes) lastGpuMs = gpuRes.totalMs;
+      if (mode === 'foveated_ray_cone' || mode.startsWith('split_') || mode === 'uniform_foveated_vrs_mc') {
+        lastTileStats = await readTileCounts(rt);
+      }
+      readbackBusy = false;
+    }
+
+    const fovPct = (100 * lastTileStats.foveaTiles / Math.max(1, lastTileStats.totalTiles)).toFixed(1);
+    const paraPct = (100 * lastTileStats.paraTiles / Math.max(1, lastTileStats.totalTiles)).toFixed(1);
+    const perPct = (100 * lastTileStats.periphTiles / Math.max(1, lastTileStats.totalTiles)).toFixed(1);
+    const vramMB = ((sharedVramBytes + rt.vramBytes) / (1024 * 1024)).toFixed(1);
+    const sacNote = saccadeTimer > 0 ? ` | Saccade Jump -> (${gazeUV[0].toFixed(2)},${gazeUV[1].toFixed(2)}) [Fr-1 Settled]` : '';
+
+    $('hud').textContent =
+      `Res: ${curW}x${curH} | Mode: ${mode}\n` +
+      `GPU: ${lastGpuMs.toFixed(2)} ms | Tracked VRAM: ${vramMB} MB\n` +
+      `Rings: Fovea 0..${foveaDeg.toFixed(1)}° (${fovPct}% tiles) | Para..${paraDeg.toFixed(1)}° (${paraPct}%) | Periph ${perPct}%\n` +
+      `Gaze: (${gazeUV[0].toFixed(2)}, ${gazeUV[1].toFixed(2)}) | Solids: ${NUM_GLOSSY_SOLIDS} + ${NUM_EMITTERS} emitters${sacNote}`;
+
+    window.__FOVEATED_READY__ = true;
+    prevCam = cam;
+    frameIdx++;
+    requestAnimationFrame(frameLoop);
+  }
+
+  requestAnimationFrame(frameLoop);
+}
+</script>
+</body>
+</html>
