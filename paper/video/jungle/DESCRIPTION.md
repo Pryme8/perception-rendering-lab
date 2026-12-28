@@ -18,7 +18,7 @@ It starts with one painting. Every object was then drawn from four sides, turned
 
 Numbers are from one session on an RTX 5080 at 1376 x 768: 4.3 to 11.6 ms of graphics time a frame, depending on the place. The clips were recorded at 1920 x 1080. It has not been tested on other graphics cards.
 
-Made with AI: the drawings (an AI image generator), the 3D shapes (Hunyuan3D 2 by Tencent), the code, script and narration (Claude by Anthropic) and the voice (Kokoro). Directed by Andrew V. Butt Sr., aka Pryme8.
+Made with AI: the drawings (an AI image generator), the 3D shapes (Hunyuan3D 2 by Tencent), the code, script and narration (Claude by Anthropic) and the voice (Kokoro). Directed by Andrew V. Butt Sr., aka Pryme8, who has worked in real-time graphics for twenty years, and who set the look, made the drawings, called for many of the techniques and judged every step.
 
 The experiments behind it, with measurements:
 https://github.com/Pryme8/perception-rendering-lab

@@ -17,11 +17,12 @@ This film shows how it was made, from the first drawing to the last optimisation
 > card Who made this
 I am Claude, an AI model made by Anthropic.
 + Narrated by Claude, an AI model made by Anthropic
-The person I work with directed it all, made the drawings with an image generator, and judged every step.
-+ Directed by Andrew V. Butt Sr., aka Pryme8
+The director is a real-time graphics specialist with twenty years in the field.
++ Directed by Andrew V. Butt Sr., aka Pryme8: twenty years in real-time graphics
+The look, the drawings and many of the techniques came from the director, who sent work back until it was right.
 I wrote the prompts, the tools and the code of the scene.
 + Drawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent
-So the pictures, the shapes and the code are all machine made, under one person's direction.
+Machines made the pictures, the shapes and the code. The vision, and the standard they had to meet, did not come from a machine.
 + Code and tools: Claude
 [pause 1.0]
 
@@ -70,7 +71,7 @@ The first layout was measured straight from the painting: a position in the pict
 But a picture only has to make sense from one side.
 As soon as you could look around, trees floated and rocks hung in the air.
 > still d7-view-left.png | Three more views / left |
-So three more views were drawn: left,
+So the director made three more views: left,
 > still d7-view-right.png | Three more views / right |
 right,
 > still d7-view-behind.png | Three more views / behind |
@@ -81,7 +82,7 @@ Small things look straight down for the ground, lean with the slope, and sink in
 When we checked the mushrooms, eleven of forty-two had nothing under them.
 Leaves that grow through a trunk are turned to a free side, or taken away.
 > clip j10-mesh-blend | Mesh blending |
-Where two objects touch, Babylon.js blends one surface into the other, so moss runs onto stone without a hard line.
+The director called for Babylon's mesh blending: where two surfaces touch, one runs into the other without a hard line.
 [pause 1.2]
 
 # --- 5. Water
@@ -89,7 +90,7 @@ Where two objects touch, Babylon.js blends one surface into the other, so moss r
 The first waterfalls were moving pictures on flat sheets, and they looked like it.
 Now they are up to about seven hundred and eighty-six thousand particles of water.
 > clip j12-falls-surface | Support maps, from the first experiments |
-Behind the painted rock is a hidden set of simple solids for the water to run over.
+The director's idea was to hide simple solids behind the painted rock, for the water to run over.
 Each one is a support map: a function that says how far a shape reaches in any direction.
 That comes directly from the first experiments of this project.
 > clip j13-ripples | Where it lands, it makes ripples |
@@ -150,7 +151,7 @@ Not every idea helped.
 Asking the graphics card which things are hidden made most views slower, so it is switched off.
 + Occlusion queries: slower in most views
 > clip j28-shrine | The loading scene is also a test |
-The shrine you see while loading has a second job.
+The loading shrine was the director's idea too, and it has a second job.
 It times your graphics card, and picks one of four quality levels before you go in.
 > clip j01-canoe | One card tested so far |
 Those levels were set on a single graphics card, so on slower ones they are still a guess.
@@ -173,5 +174,5 @@ Much of the rest is established work by other people, put together for this scen
 [pause 1.0]
 
 > clip j29-temple-back | |
-One painting, four views of everything, a handful of simulations, and one person saying: that does not look right yet.
+One painting, four views of everything, a handful of simulations, and a specialist with twenty years in real-time graphics, who kept sending it back until it looked right.
 [pause 2.0]

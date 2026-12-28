@@ -27,11 +27,11 @@
       "solo": false,
       "patterns": {
         "bed": {
-          "length": 436.741,
+          "length": 449.053,
           "notes": [
             [
               0.0,
-              436.741,
+              449.053,
               60,
               127
             ]
@@ -65,11 +65,11 @@
       "solo": false,
       "patterns": {
         "bed": {
-          "length": 436.741,
+          "length": 449.053,
           "notes": [
             [
               0.0,
-              436.741,
+              449.053,
               60,
               127
             ]
@@ -244,7 +244,7 @@
       "name": "Narration 5",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l005-430b41bd.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l005-d5cb7829.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -258,12 +258,12 @@
       "mute": false,
       "solo": false,
       "patterns": {
-        "The person I work with…": {
-          "length": 6.705792,
+        "The director is a real-time…": {
+          "length": 4.849708,
           "notes": [
             [
               0.0,
-              6.705792,
+              4.849708,
               60,
               127
             ]
@@ -272,7 +272,7 @@
       },
       "clips": [
         {
-          "pattern": "The person I work with…",
+          "pattern": "The director is a real-time…",
           "start": 24.688167
         }
       ],
@@ -283,7 +283,46 @@
       "name": "Narration 6",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l006-515d3195.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l006-1f402f3d.wav",
+        "params": {
+          "gain": 0.0,
+          "one_shot": 1.0,
+          "pitched": 0.0,
+          "root": 60.0
+        }
+      },
+      "effects": [],
+      "volume_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "patterns": {
+        "The look, the drawings and…": {
+          "length": 6.405542,
+          "notes": [
+            [
+              0.0,
+              6.405542,
+              60,
+              127
+            ]
+          ]
+        }
+      },
+      "clips": [
+        {
+          "pattern": "The look, the drawings and…",
+          "start": 29.837875
+        }
+      ],
+      "automation": [],
+      "output": "Narration"
+    },
+    {
+      "name": "Narration 7",
+      "instrument": {
+        "kind": "sampler",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l007-515d3195.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -312,17 +351,17 @@
       "clips": [
         {
           "pattern": "I wrote the prompts, the…",
-          "start": 31.693959
+          "start": 36.543417
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 7",
+      "name": "Narration 8",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l007-8e80c185.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l008-cfa120fd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -336,12 +375,12 @@
       "mute": false,
       "solo": false,
       "patterns": {
-        "So the pictures, the shapes…": {
-          "length": 5.67475,
+        "Machines made the pictures,…": {
+          "length": 7.668792,
           "notes": [
             [
               0.0,
-              5.67475,
+              7.668792,
               60,
               127
             ]
@@ -350,18 +389,18 @@
       },
       "clips": [
         {
-          "pattern": "So the pictures, the shapes…",
-          "start": 35.131792
+          "pattern": "Machines made the pictures,…",
+          "start": 39.98125
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 8",
+      "name": "Narration 9",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l008-fb37cfc9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l009-fb37cfc9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -390,17 +429,17 @@
       "clips": [
         {
           "pattern": "Everything starts with one…",
-          "start": 42.106542
+          "start": 48.950042
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 9",
+      "name": "Narration 10",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l009-4f4417dd.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l010-4f4417dd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -429,17 +468,17 @@
       "clips": [
         {
           "pattern": "From it came a style guide…",
-          "start": 45.783834
+          "start": 52.627334
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 10",
+      "name": "Narration 11",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l010-0784adb5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l011-0784adb5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -468,17 +507,17 @@
       "clips": [
         {
           "pattern": "Every later drawing was made…",
-          "start": 50.946792
+          "start": 57.790292
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 11",
+      "name": "Narration 12",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l011-b20645ad.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l012-b20645ad.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -507,17 +546,17 @@
       "clips": [
         {
           "pattern": "Then each object was drawn…",
-          "start": 59.503667
+          "start": 66.347167
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 12",
+      "name": "Narration 13",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l012-2e3acb99.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l013-2e3acb99.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -546,17 +585,17 @@
       "clips": [
         {
           "pattern": "That is the part that makes a…",
-          "start": 65.113917
+          "start": 71.957417
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 13",
+      "name": "Narration 14",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l013-ce61a911.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l014-ce61a911.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -585,17 +624,17 @@
       "clips": [
         {
           "pattern": "It did not always work.",
-          "start": 68.866334
+          "start": 75.709834
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 14",
+      "name": "Narration 15",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l014-318be4f1.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l015-318be4f1.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -624,17 +663,17 @@
       "clips": [
         {
           "pattern": "Sometimes we asked for a…",
-          "start": 70.644042
+          "start": 77.487542
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 15",
+      "name": "Narration 16",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l015-f035f885.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l016-f035f885.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -663,17 +702,17 @@
       "clips": [
         {
           "pattern": "And once we asked for a giant…",
-          "start": 75.045334
+          "start": 81.888834
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 16",
+      "name": "Narration 17",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l016-e5c2b6a1.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l017-e5c2b6a1.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -702,17 +741,17 @@
       "clips": [
         {
           "pattern": "Some we drew again, and the…",
-          "start": 78.921542
+          "start": 85.765042
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 17",
+      "name": "Narration 18",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l017-e5d98039.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l018-e5d98039.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -741,17 +780,17 @@
       "clips": [
         {
           "pattern": "Step one Hunyuan3D looks at…",
-          "start": 83.52675
+          "start": 90.37025
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 18",
+      "name": "Narration 19",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l018-f798bb31.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l019-f798bb31.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -780,17 +819,17 @@
       "clips": [
         {
           "pattern": "The guess is dense, and it…",
-          "start": 88.702417
+          "start": 95.545917
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 19",
+      "name": "Narration 20",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l019-0470ebad.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l020-0470ebad.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -819,17 +858,17 @@
       "clips": [
         {
           "pattern": "Step two our own tool fills…",
-          "start": 92.695584
+          "start": 99.539084
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 20",
+      "name": "Narration 21",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l020-99b7fd91.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l021-99b7fd91.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -858,17 +897,17 @@
       "clips": [
         {
           "pattern": "What comes back is one clean,…",
-          "start": 100.379292
+          "start": 107.222792
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 21",
+      "name": "Narration 22",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l021-2d1d608d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l022-2d1d608d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -897,17 +936,17 @@
       "clips": [
         {
           "pattern": "Step three Blender rebuilds…",
-          "start": 103.315625
+          "start": 110.159125
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 22",
+      "name": "Narration 23",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l022-5f6c94f5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l023-5f6c94f5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -936,17 +975,17 @@
       "clips": [
         {
           "pattern": "The sixty-one finished models…",
-          "start": 106.981292
+          "start": 113.824792
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 23",
+      "name": "Narration 24",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l023-ca6f4729.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l024-ca6f4729.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -975,17 +1014,17 @@
       "clips": [
         {
           "pattern": "The fine detail is not thrown…",
-          "start": 111.953292
+          "start": 118.796792
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 24",
+      "name": "Narration 25",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l024-391eb335.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l025-391eb335.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1014,17 +1053,17 @@
       "clips": [
         {
           "pattern": "Step four the four drawings…",
-          "start": 119.229292
+          "start": 126.072792
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 25",
+      "name": "Narration 26",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l025-4f60ee25.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l026-4f60ee25.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1053,17 +1092,17 @@
       "clips": [
         {
           "pattern": "Places no drawing could see…",
-          "start": 125.319875
+          "start": 132.163375
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 26",
+      "name": "Narration 27",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l026-a47b0e7d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l027-a47b0e7d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1092,17 +1131,17 @@
       "clips": [
         {
           "pattern": "That is why the scene still…",
-          "start": 129.460625
+          "start": 136.304125
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 27",
+      "name": "Narration 28",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l027-687c2fe5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l028-687c2fe5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1131,17 +1170,17 @@
       "clips": [
         {
           "pattern": "Leaves, vines and lily pads…",
-          "start": 132.407333
+          "start": 139.250833
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 28",
+      "name": "Narration 29",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l028-f139b3e5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l029-f139b3e5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1170,17 +1209,17 @@
       "clips": [
         {
           "pattern": "Each leaf is cut out of its…",
-          "start": 135.94475
+          "start": 142.78825
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 29",
+      "name": "Narration 30",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l029-61eeda05.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l030-61eeda05.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1209,17 +1248,17 @@
       "clips": [
         {
           "pattern": "The first layout was measured…",
-          "start": 142.027458
+          "start": 148.870958
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 30",
+      "name": "Narration 31",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l030-747c14a5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l031-747c14a5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1248,17 +1287,17 @@
       "clips": [
         {
           "pattern": "But a picture only has to…",
-          "start": 150.518416
+          "start": 157.361916
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 31",
+      "name": "Narration 32",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l031-959750d5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l032-959750d5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1287,17 +1326,17 @@
       "clips": [
         {
           "pattern": "As soon as you could look…",
-          "start": 153.990499
+          "start": 160.833999
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 32",
+      "name": "Narration 33",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l032-192c773d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l033-99326d05.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1311,12 +1350,12 @@
       "mute": false,
       "solo": false,
       "patterns": {
-        "So three more views were…": {
-          "length": 2.454375,
+        "So the director made three…": {
+          "length": 2.840542,
           "notes": [
             [
               0.0,
-              2.454375,
+              2.840542,
               60,
               127
             ]
@@ -1325,18 +1364,18 @@
       },
       "clips": [
         {
-          "pattern": "So three more views were…",
-          "start": 158.201041
+          "pattern": "So the director made three…",
+          "start": 165.044541
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 33",
+      "name": "Narration 34",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l033-b8a73989.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l034-b8a73989.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1365,17 +1404,17 @@
       "clips": [
         {
           "pattern": "right,",
-          "start": 160.955416
+          "start": 168.185083
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 34",
+      "name": "Narration 35",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l034-eddbb759.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l035-eddbb759.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1404,17 +1443,17 @@
       "clips": [
         {
           "pattern": "and behind, and each was…",
-          "start": 161.895499
+          "start": 169.125166
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 35",
+      "name": "Narration 36",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l035-e98ad471.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l036-e98ad471.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1443,17 +1482,17 @@
       "clips": [
         {
           "pattern": "Then we wrote rules.",
-          "start": 164.851124
+          "start": 172.080791
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 36",
+      "name": "Narration 37",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l036-0835f4bd.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l037-0835f4bd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1482,17 +1521,17 @@
       "clips": [
         {
           "pattern": "Small things look straight…",
-          "start": 166.534249
+          "start": 173.763916
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 37",
+      "name": "Narration 38",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l037-7291ba71.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l038-7291ba71.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1521,17 +1560,17 @@
       "clips": [
         {
           "pattern": "When we checked the…",
-          "start": 172.021249
+          "start": 179.250916
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 38",
+      "name": "Narration 39",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l038-99da05e5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l039-99da05e5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1560,17 +1599,17 @@
       "clips": [
         {
           "pattern": "Leaves that grow through a…",
-          "start": 176.414791
+          "start": 183.644458
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 39",
+      "name": "Narration 40",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l039-75850a49.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l040-16ad2535.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1584,12 +1623,12 @@
       "mute": false,
       "solo": false,
       "patterns": {
-        "Where two objects touch,…": {
-          "length": 8.13525,
+        "The director called for…": {
+          "length": 7.298625,
           "notes": [
             [
               0.0,
-              8.13525,
+              7.298625,
               60,
               127
             ]
@@ -1598,18 +1637,18 @@
       },
       "clips": [
         {
-          "pattern": "Where two objects touch,…",
-          "start": 181.291791
+          "pattern": "The director called for…",
+          "start": 188.521458
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 40",
+      "name": "Narration 41",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l040-fb790055.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l041-fb790055.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1638,17 +1677,17 @@
       "clips": [
         {
           "pattern": "The first waterfalls were…",
-          "start": 190.927041
+          "start": 197.320083
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 41",
+      "name": "Narration 42",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l041-9680dc39.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l042-9680dc39.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1677,17 +1716,17 @@
       "clips": [
         {
           "pattern": "Now they are up to about…",
-          "start": 195.703416
+          "start": 202.096458
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 42",
+      "name": "Narration 43",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l042-2f4e3531.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l043-8cd73485.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1701,12 +1740,12 @@
       "mute": false,
       "solo": false,
       "patterns": {
-        "Behind the painted rock is a…": {
-          "length": 5.431708,
+        "The director's idea was to…": {
+          "length": 6.388292,
           "notes": [
             [
               0.0,
-              5.431708,
+              6.388292,
               60,
               127
             ]
@@ -1715,18 +1754,18 @@
       },
       "clips": [
         {
-          "pattern": "Behind the painted rock is a…",
-          "start": 201.143666
+          "pattern": "The director's idea was to…",
+          "start": 207.536708
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 43",
+      "name": "Narration 44",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l043-b6a96c29.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l044-b6a96c29.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1755,17 +1794,17 @@
       "clips": [
         {
           "pattern": "Each one is a support map a…",
-          "start": 206.875374
+          "start": 214.225
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 44",
+      "name": "Narration 45",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l044-71c18df5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l045-71c18df5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1794,17 +1833,17 @@
       "clips": [
         {
           "pattern": "That comes directly from the…",
-          "start": 212.928874
+          "start": 220.2785
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 45",
+      "name": "Narration 46",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l045-1fa8e12d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l046-1fa8e12d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1833,17 +1872,17 @@
       "clips": [
         {
           "pattern": "Where the water lands, it…",
-          "start": 216.785916
+          "start": 224.135542
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 46",
+      "name": "Narration 47",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l046-b49486ed.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l047-b49486ed.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1872,17 +1911,17 @@
       "clips": [
         {
           "pattern": "Falling water is the most…",
-          "start": 221.243833
+          "start": 228.593459
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 47",
+      "name": "Narration 48",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l047-0add7909.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l048-0add7909.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1911,17 +1950,17 @@
       "clips": [
         {
           "pattern": "The mist is a simulated…",
-          "start": 229.169458
+          "start": 236.519084
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 48",
+      "name": "Narration 49",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l048-0a80b635.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l049-0a80b635.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1950,17 +1989,17 @@
       "clips": [
         {
           "pattern": "Wind drives it, cliffs block…",
-          "start": 232.005416
+          "start": 239.355042
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 49",
+      "name": "Narration 50",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l049-f05c4bf9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l050-f05c4bf9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -1989,17 +2028,17 @@
       "clips": [
         {
           "pattern": "The flames come from the same…",
-          "start": 237.287958
+          "start": 244.637584
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 50",
+      "name": "Narration 51",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l050-f37596e1.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l051-f37596e1.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2028,17 +2067,17 @@
       "clips": [
         {
           "pattern": "The light inside the mist…",
-          "start": 242.669541
+          "start": 250.019167
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 51",
+      "name": "Narration 52",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l051-a16c86fd.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l052-a16c86fd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2067,17 +2106,17 @@
       "clips": [
         {
           "pattern": "It is what makes the beams of…",
-          "start": 247.854874
+          "start": 255.2045
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 52",
+      "name": "Narration 53",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l052-6dd86da5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l053-6dd86da5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2106,17 +2145,17 @@
       "clips": [
         {
           "pattern": "The sky is a simulation as…",
-          "start": 252.368124
+          "start": 259.71775
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 53",
+      "name": "Narration 54",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l053-bf391025.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l054-bf391025.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2145,17 +2184,17 @@
       "clips": [
         {
           "pattern": "And one wind field moves all…",
-          "start": 260.069457
+          "start": 267.419083
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 54",
+      "name": "Narration 55",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l054-6876c03d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l055-6876c03d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2184,17 +2223,17 @@
       "clips": [
         {
           "pattern": "There is one moon, and one…",
-          "start": 266.080082
+          "start": 273.429708
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 55",
+      "name": "Narration 56",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l055-90a8cea5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l056-90a8cea5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2223,17 +2262,17 @@
       "clips": [
         {
           "pattern": "The shadow on the ground and…",
-          "start": 269.498665
+          "start": 276.848291
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 56",
+      "name": "Narration 57",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l056-d688e551.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l057-d688e551.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2262,17 +2301,17 @@
       "clips": [
         {
           "pattern": "Everything after the first…",
-          "start": 274.726207
+          "start": 282.075833
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 57",
+      "name": "Narration 58",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l057-45f30a55.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l058-45f30a55.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2301,17 +2340,17 @@
       "clips": [
         {
           "pattern": "The valley is divided into…",
-          "start": 278.081457
+          "start": 285.431083
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 58",
+      "name": "Narration 59",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l058-b5c469f9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l059-b5c469f9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2340,17 +2379,17 @@
       "clips": [
         {
           "pattern": "This is that bounced light on…",
-          "start": 288.055207
+          "start": 295.404833
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 59",
+      "name": "Narration 60",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l059-2aa8fe31.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l060-2aa8fe31.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2379,17 +2418,17 @@
       "clips": [
         {
           "pattern": "Each patch of mushrooms…",
-          "start": 293.259332
+          "start": 300.608958
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 60",
+      "name": "Narration 61",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l060-5a01361d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l061-5a01361d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2418,17 +2457,17 @@
       "clips": [
         {
           "pattern": "Bushes and treetops are not…",
-          "start": 300.110582
+          "start": 307.460208
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 61",
+      "name": "Narration 62",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l061-4f6cb4c5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l062-4f6cb4c5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2457,17 +2496,17 @@
       "clips": [
         {
           "pattern": "They are soft shapes with…",
-          "start": 303.348082
+          "start": 310.697708
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 62",
+      "name": "Narration 63",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l062-a7ddd7a5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l063-a7ddd7a5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2496,17 +2535,17 @@
       "clips": [
         {
           "pattern": "They cost about two and a…",
-          "start": 308.947999
+          "start": 316.297625
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 63",
+      "name": "Narration 64",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l063-4dd671c5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l064-4dd671c5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2535,17 +2574,17 @@
       "clips": [
         {
           "pattern": "The last touches are small…",
-          "start": 314.551832
+          "start": 321.901458
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 64",
+      "name": "Narration 65",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l064-c92d1a55.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l065-c92d1a55.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2574,17 +2613,17 @@
       "clips": [
         {
           "pattern": "The sound is cut from…",
-          "start": 324.947749
+          "start": 332.297375
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 65",
+      "name": "Narration 66",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l065-340c7df5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l066-340c7df5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2613,17 +2652,17 @@
       "clips": [
         {
           "pattern": "The background was mixed in…",
-          "start": 333.034416
+          "start": 340.384042
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 66",
+      "name": "Narration 67",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l066-9669c205.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l067-9669c205.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2652,17 +2691,17 @@
       "clips": [
         {
           "pattern": "None of this matters if it…",
-          "start": 341.688124
+          "start": 349.03775
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 67",
+      "name": "Narration 68",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l067-1904b78d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l068-1904b78d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2691,17 +2730,17 @@
       "clips": [
         {
           "pattern": "Two thousand four hundred…",
-          "start": 344.226666
+          "start": 351.576292
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 68",
+      "name": "Narration 69",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l068-2c8ccff5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l069-2c8ccff5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2730,17 +2769,17 @@
       "clips": [
         {
           "pattern": "From above you can see what…",
-          "start": 351.881958
+          "start": 359.231584
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 69",
+      "name": "Narration 70",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l069-fc3dc425.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l070-fc3dc425.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2769,17 +2808,17 @@
       "clips": [
         {
           "pattern": "Skipping saves the processor…",
-          "start": 356.376
+          "start": 363.725626
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 70",
+      "name": "Narration 71",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l070-50602fb9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l071-50602fb9.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2808,17 +2847,17 @@
       "clips": [
         {
           "pattern": "Falls that nobody can see are…",
-          "start": 360.545625
+          "start": 367.895251
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 71",
+      "name": "Narration 72",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l071-a34524fd.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l072-a34524fd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2847,17 +2886,17 @@
       "clips": [
         {
           "pattern": "Not every idea helped.",
-          "start": 366.62125
+          "start": 373.970876
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 72",
+      "name": "Narration 73",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l072-b63c58d5.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l073-b63c58d5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2886,17 +2925,17 @@
       "clips": [
         {
           "pattern": "Asking the graphics card…",
-          "start": 368.449208
+          "start": 375.798834
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 73",
+      "name": "Narration 74",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l073-1eef3531.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l074-646139dd.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2910,12 +2949,12 @@
       "mute": false,
       "solo": false,
       "patterns": {
-        "The shrine you see while…": {
-          "length": 3.124833,
+        "The loading shrine was the…": {
+          "length": 4.515333,
           "notes": [
             [
               0.0,
-              3.124833,
+              4.515333,
               60,
               127
             ]
@@ -2924,18 +2963,18 @@
       },
       "clips": [
         {
-          "pattern": "The shrine you see while…",
-          "start": 374.040291
+          "pattern": "The loading shrine was the…",
+          "start": 381.389917
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 74",
+      "name": "Narration 75",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l074-c263c18d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l075-c263c18d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -2964,17 +3003,17 @@
       "clips": [
         {
           "pattern": "It times your graphics card,…",
-          "start": 377.465124
+          "start": 386.20525
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 75",
+      "name": "Narration 76",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l075-5323673d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l076-5323673d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3003,17 +3042,17 @@
       "clips": [
         {
           "pattern": "Those levels were set on a…",
-          "start": 382.648957
+          "start": 391.389083
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 76",
+      "name": "Narration 77",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l076-fe2022e1.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l077-fe2022e1.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3042,17 +3081,17 @@
       "clips": [
         {
           "pattern": "Three things in this scene…",
-          "start": 389.490332
+          "start": 398.230458
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 77",
+      "name": "Narration 78",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l077-7e30345d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l078-7e30345d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3081,17 +3120,17 @@
       "clips": [
         {
           "pattern": "The light grid gives the…",
-          "start": 393.195957
+          "start": 401.936083
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 78",
+      "name": "Narration 79",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l078-ce119f15.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l079-ce119f15.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3120,17 +3159,17 @@
       "clips": [
         {
           "pattern": "The cone method gives the…",
-          "start": 395.54679
+          "start": 404.286916
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 79",
+      "name": "Narration 80",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l079-3b55c16d.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l080-3b55c16d.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3159,17 +3198,17 @@
       "clips": [
         {
           "pattern": "And support maps give the…",
-          "start": 398.318123
+          "start": 407.058249
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 80",
+      "name": "Narration 81",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l080-30881c11.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l081-30881c11.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3198,17 +3237,17 @@
       "clips": [
         {
           "pattern": "The wave packets we started…",
-          "start": 401.868956
+          "start": 410.609082
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 81",
+      "name": "Narration 82",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l081-d0879109.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l082-d0879109.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3237,17 +3276,17 @@
       "clips": [
         {
           "pattern": "For solid surfaces, triangles…",
-          "start": 404.737081
+          "start": 413.477207
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 82",
+      "name": "Narration 83",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l082-c0223a01.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l083-c0223a01.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3276,17 +3315,17 @@
       "clips": [
         {
           "pattern": "Much of the rest is…",
-          "start": 410.949998
+          "start": 419.690124
         }
       ],
       "automation": [],
       "output": "Narration"
     },
     {
-      "name": "Narration 83",
+      "name": "Narration 84",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l083-7918a6b9.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l084-9ca82619.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3301,11 +3340,11 @@
       "solo": false,
       "patterns": {
         "One painting, four views of…": {
-          "length": 7.841458,
+          "length": 11.413333,
           "notes": [
             [
               0.0,
-              7.841458,
+              11.413333,
               60,
               127
             ]
@@ -3315,7 +3354,7 @@
       "clips": [
         {
           "pattern": "One painting, four views of…",
-          "start": 416.899706
+          "start": 425.639832
         }
       ],
       "automation": [],
@@ -3369,171 +3408,171 @@
             0.0
           ],
           [
-            40.806542,
+            47.650042,
             0.0
           ],
           [
-            41.406542,
+            48.250042,
             0.5
           ],
           [
-            41.956542,
+            48.800042,
             0.5
           ],
           [
-            42.106542,
+            48.950042,
             0.0
           ],
           [
-            82.22675,
+            89.07025,
             0.0
           ],
           [
-            82.82675,
+            89.67025,
             0.5
           ],
           [
-            83.37675,
+            90.22025,
             0.5
           ],
           [
-            83.52675,
+            90.37025,
             0.0
           ],
           [
-            140.527458,
+            147.370958,
             0.0
           ],
           [
-            141.127458,
+            147.970958,
             0.5
           ],
           [
-            141.877458,
+            148.720958,
             0.5
           ],
           [
-            142.027458,
+            148.870958,
             0.0
           ],
           [
-            189.427041,
+            195.820083,
             0.0
           ],
           [
-            190.027041,
+            196.420083,
             0.5
           ],
           [
-            190.777041,
+            197.170083,
             0.5
           ],
           [
-            190.927041,
+            197.320083,
             0.0
           ],
           [
-            227.869458,
+            235.219084,
             0.0
           ],
           [
-            228.469458,
+            235.819084,
             0.5
           ],
           [
-            229.019458,
+            236.369084,
             0.5
           ],
           [
-            229.169458,
+            236.519084,
             0.0
           ],
           [
-            264.780082,
+            272.129708,
             0.0
           ],
           [
-            265.380082,
+            272.729708,
             0.5
           ],
           [
-            265.930082,
+            273.279708,
             0.5
           ],
           [
-            266.080082,
+            273.429708,
             0.0
           ],
           [
-            313.051832,
+            320.401458,
             0.0
           ],
           [
-            313.651832,
+            321.001458,
             0.5
           ],
           [
-            314.401832,
+            321.751458,
             0.5
           ],
           [
-            314.551832,
+            321.901458,
             0.0
           ],
           [
-            340.388124,
+            347.73775,
             0.0
           ],
           [
-            340.988124,
+            348.33775,
             0.5
           ],
           [
-            341.538124,
+            348.88775,
             0.5
           ],
           [
-            341.688124,
+            349.03775,
             0.0
           ],
           [
-            387.990332,
+            396.730458,
             0.0
           ],
           [
-            388.590332,
+            397.330458,
             0.5
           ],
           [
-            389.340332,
+            398.080458,
             0.5
           ],
           [
-            389.490332,
+            398.230458,
             0.0
           ],
           [
-            415.599706,
+            424.339832,
             0.0
           ],
           [
-            416.199706,
+            424.939832,
             0.5
           ],
           [
-            416.749706,
+            425.489832,
             0.5
           ],
           [
-            416.899706,
+            425.639832,
             0.0
           ],
           [
-            424.741164,
+            437.053165,
             0.0
           ],
           [
-            425.341164,
+            437.653165,
             0.5
           ]
         ],
@@ -3798,7 +3837,7 @@
         "clips": [
           {
             "media": "",
-            "start": 42.007,
+            "start": 48.85,
             "length": 3.277,
             "content": {
               "kind": "text",
@@ -3838,7 +3877,7 @@
           },
           {
             "media": "",
-            "start": 45.684,
+            "start": 52.527,
             "length": 4.763,
             "content": {
               "kind": "text",
@@ -3878,7 +3917,7 @@
           },
           {
             "media": "",
-            "start": 50.847,
+            "start": 57.69,
             "length": 8.157,
             "content": {
               "kind": "text",
@@ -3918,8 +3957,8 @@
           },
           {
             "media": "",
-            "start": 59.404,
-            "length": 8.962,
+            "start": 66.247,
+            "length": 8.963,
             "content": {
               "kind": "text",
               "text": "Four views of one object",
@@ -3958,7 +3997,7 @@
           },
           {
             "media": "",
-            "start": 68.766,
+            "start": 75.61,
             "length": 5.779,
             "content": {
               "kind": "text",
@@ -3998,8 +4037,8 @@
           },
           {
             "media": "",
-            "start": 74.945,
-            "length": 8.082,
+            "start": 81.789,
+            "length": 8.081,
             "content": {
               "kind": "text",
               "text": "Asked for a giant tree\ngot a stump",
@@ -4038,7 +4077,7 @@
           },
           {
             "media": "",
-            "start": 83.427,
+            "start": 90.27,
             "length": 8.769,
             "content": {
               "kind": "text",
@@ -4078,7 +4117,7 @@
           },
           {
             "media": "",
-            "start": 92.596,
+            "start": 99.439,
             "length": 10.22,
             "content": {
               "kind": "text",
@@ -4118,8 +4157,8 @@
           },
           {
             "media": "",
-            "start": 103.216,
-            "length": 15.513,
+            "start": 110.059,
+            "length": 15.514,
             "content": {
               "kind": "text",
               "text": "Step 3: few triangles",
@@ -4158,7 +4197,7 @@
           },
           {
             "media": "",
-            "start": 119.129,
+            "start": 125.973,
             "length": 12.778,
             "content": {
               "kind": "text",
@@ -4198,7 +4237,7 @@
           },
           {
             "media": "",
-            "start": 132.307,
+            "start": 139.151,
             "length": 9.22,
             "content": {
               "kind": "text",
@@ -4238,7 +4277,7 @@
           },
           {
             "media": "",
-            "start": 141.927,
+            "start": 148.771,
             "length": 8.091,
             "content": {
               "kind": "text",
@@ -4278,7 +4317,7 @@
           },
           {
             "media": "",
-            "start": 150.418,
+            "start": 157.262,
             "length": 7.283,
             "content": {
               "kind": "text",
@@ -4318,8 +4357,8 @@
           },
           {
             "media": "",
-            "start": 158.101,
-            "length": 2.354,
+            "start": 164.945,
+            "length": 2.74,
             "content": {
               "kind": "text",
               "text": "Three more views\nleft",
@@ -4358,7 +4397,7 @@
           },
           {
             "media": "",
-            "start": 160.855,
+            "start": 168.085,
             "length": 0.54,
             "content": {
               "kind": "text",
@@ -4398,7 +4437,7 @@
           },
           {
             "media": "",
-            "start": 161.795,
+            "start": 169.025,
             "length": 2.556,
             "content": {
               "kind": "text",
@@ -4438,8 +4477,8 @@
           },
           {
             "media": "",
-            "start": 164.751,
-            "length": 16.041,
+            "start": 171.981,
+            "length": 16.04,
             "content": {
               "kind": "text",
               "text": "Everything has to stand on something",
@@ -4478,8 +4517,8 @@
           },
           {
             "media": "",
-            "start": 181.192,
-            "length": 9.235,
+            "start": 188.421,
+            "length": 8.399,
             "content": {
               "kind": "text",
               "text": "Mesh blending",
@@ -4518,7 +4557,7 @@
           },
           {
             "media": "",
-            "start": 190.827,
+            "start": 197.22,
             "length": 9.817,
             "content": {
               "kind": "text",
@@ -4558,8 +4597,8 @@
           },
           {
             "media": "",
-            "start": 201.044,
-            "length": 15.242,
+            "start": 207.437,
+            "length": 16.199,
             "content": {
               "kind": "text",
               "text": "Support maps, from the first experiments",
@@ -4598,7 +4637,7 @@
           },
           {
             "media": "",
-            "start": 216.686,
+            "start": 224.036,
             "length": 11.983,
             "content": {
               "kind": "text",
@@ -4638,7 +4677,7 @@
           },
           {
             "media": "",
-            "start": 229.069,
+            "start": 236.419,
             "length": 7.719,
             "content": {
               "kind": "text",
@@ -4678,8 +4717,8 @@
           },
           {
             "media": "",
-            "start": 237.188,
-            "length": 4.982,
+            "start": 244.538,
+            "length": 4.981,
             "content": {
               "kind": "text",
               "text": "One flame solver",
@@ -4718,8 +4757,8 @@
           },
           {
             "media": "",
-            "start": 242.57,
-            "length": 9.298,
+            "start": 249.919,
+            "length": 9.299,
             "content": {
               "kind": "text",
               "text": "Light in the mist, from our cloud method",
@@ -4758,7 +4797,7 @@
           },
           {
             "media": "",
-            "start": 252.268,
+            "start": 259.618,
             "length": 7.301,
             "content": {
               "kind": "text",
@@ -4798,7 +4837,7 @@
           },
           {
             "media": "",
-            "start": 259.969,
+            "start": 267.319,
             "length": 5.611,
             "content": {
               "kind": "text",
@@ -4838,7 +4877,7 @@
           },
           {
             "media": "",
-            "start": 265.98,
+            "start": 273.33,
             "length": 8.246,
             "content": {
               "kind": "text",
@@ -4878,7 +4917,7 @@
           },
           {
             "media": "",
-            "start": 274.626,
+            "start": 281.976,
             "length": 12.929,
             "content": {
               "kind": "text",
@@ -4918,7 +4957,7 @@
           },
           {
             "media": "",
-            "start": 287.955,
+            "start": 295.305,
             "length": 4.804,
             "content": {
               "kind": "text",
@@ -4958,8 +4997,8 @@
           },
           {
             "media": "",
-            "start": 293.159,
-            "length": 6.452,
+            "start": 300.509,
+            "length": 6.451,
             "content": {
               "kind": "text",
               "text": "Each patch has its own rhythm",
@@ -4998,7 +5037,7 @@
           },
           {
             "media": "",
-            "start": 300.011,
+            "start": 307.36,
             "length": 14.041,
             "content": {
               "kind": "text",
@@ -5038,7 +5077,7 @@
           },
           {
             "media": "",
-            "start": 314.452,
+            "start": 321.801,
             "length": 9.996,
             "content": {
               "kind": "text",
@@ -5078,8 +5117,8 @@
           },
           {
             "media": "",
-            "start": 324.848,
-            "length": 16.34,
+            "start": 332.197,
+            "length": 16.341,
             "content": {
               "kind": "text",
               "text": "Sound with a place",
@@ -5118,7 +5157,7 @@
           },
           {
             "media": "",
-            "start": 341.588,
+            "start": 348.938,
             "length": 9.794,
             "content": {
               "kind": "text",
@@ -5158,7 +5197,7 @@
           },
           {
             "media": "",
-            "start": 351.782,
+            "start": 359.132,
             "length": 14.339,
             "content": {
               "kind": "text",
@@ -5198,8 +5237,8 @@
           },
           {
             "media": "",
-            "start": 373.94,
-            "length": 8.209,
+            "start": 381.29,
+            "length": 9.599,
             "content": {
               "kind": "text",
               "text": "The loading scene is also a test",
@@ -5238,7 +5277,7 @@
           },
           {
             "media": "",
-            "start": 382.549,
+            "start": 391.289,
             "length": 6.441,
             "content": {
               "kind": "text",
@@ -5344,7 +5383,7 @@
           {
             "media": "",
             "start": 20.934,
-            "length": 20.673,
+            "length": 27.516,
             "content": {
               "kind": "text",
               "text": "Who made this",
@@ -5391,11 +5430,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 20.273,
+                  "at": 27.116,
                   "value": 1.0
                 },
                 {
-                  "at": 20.673,
+                  "at": 27.516,
                   "value": 0.0
                 }
               ]
@@ -5403,7 +5442,7 @@
           },
           {
             "media": "",
-            "start": 366.521,
+            "start": 373.871,
             "length": 7.019,
             "content": {
               "kind": "text",
@@ -5463,7 +5502,7 @@
           },
           {
             "media": "",
-            "start": 389.39,
+            "start": 398.13,
             "length": 27.01,
             "content": {
               "kind": "text",
@@ -5523,7 +5562,7 @@
           },
           {
             "media": "",
-            "start": 426.941,
+            "start": 439.253,
             "length": 9.6,
             "content": {
               "kind": "text",
@@ -5687,10 +5726,10 @@
           {
             "media": "",
             "start": 24.588,
-            "length": 7.006,
+            "length": 11.855,
             "content": {
               "kind": "text",
-              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8",
+              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8: twenty years in real-time graphics",
               "font": "Segoe UI",
               "size": 0.044,
               "colour": "#f1eee7",
@@ -5725,11 +5764,11 @@
           },
           {
             "media": "",
-            "start": 31.594,
+            "start": 36.443,
             "length": 3.438,
             "content": {
               "kind": "text",
-              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8\nDrawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent",
+              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8: twenty years in real-time graphics\nDrawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent",
               "font": "Segoe UI",
               "size": 0.044,
               "colour": "#f1eee7",
@@ -5764,11 +5803,11 @@
           },
           {
             "media": "",
-            "start": 35.032,
-            "length": 6.575,
+            "start": 39.881,
+            "length": 8.569,
             "content": {
               "kind": "text",
-              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8\nDrawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent\nCode and tools: Claude",
+              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8: twenty years in real-time graphics\nDrawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent\nCode and tools: Claude",
               "font": "Segoe UI",
               "size": 0.044,
               "colour": "#f1eee7",
@@ -5803,8 +5842,8 @@
           },
           {
             "media": "",
-            "start": 324.848,
-            "length": 16.34,
+            "start": 332.197,
+            "length": 16.341,
             "content": {
               "kind": "text",
               "text": "Every recordist is credited in the project and in the description",
@@ -5842,7 +5881,7 @@
           },
           {
             "media": "",
-            "start": 368.349,
+            "start": 375.699,
             "length": 5.191,
             "content": {
               "kind": "text",
@@ -5881,7 +5920,7 @@
           },
           {
             "media": "",
-            "start": 393.096,
+            "start": 401.836,
             "length": 2.351,
             "content": {
               "kind": "text",
@@ -5920,7 +5959,7 @@
           },
           {
             "media": "",
-            "start": 395.447,
+            "start": 404.187,
             "length": 2.771,
             "content": {
               "kind": "text",
@@ -5959,7 +5998,7 @@
           },
           {
             "media": "",
-            "start": 398.218,
+            "start": 406.958,
             "length": 3.551,
             "content": {
               "kind": "text",
@@ -5998,7 +6037,7 @@
           },
           {
             "media": "",
-            "start": 401.769,
+            "start": 410.509,
             "length": 9.081,
             "content": {
               "kind": "text",
@@ -6037,7 +6076,7 @@
           },
           {
             "media": "",
-            "start": 410.85,
+            "start": 419.59,
             "length": 5.55,
             "content": {
               "kind": "text",
@@ -6076,11 +6115,11 @@
           },
           {
             "media": "",
-            "start": 426.941,
+            "start": 439.253,
             "length": 9.6,
             "content": {
               "kind": "text",
-              "text": "Director: Andrew V. Butt Sr., aka Pryme8 (pronounced \"Primate\")\nCode, tools, script and narration: Claude, an AI model made by Anthropic, working as Claude Code\nDrawings: made with an AI image generator. Shapes: Hunyuan3D 2, by Tencent. Low-polygon models: Blender\nEngine: Babylon.js. First versions of the light grid and the cone lighting: a second AI agent\nSound, CC BY 3.0: Virgilio Oliveira, Nikolaj Terent'ev (radio aporee). CC BY 4.0: Gravity Sound\nSound, public domain: Anon6116, 3gatti, abyssence, john grzinich, Bojan Marusic, Peter Cusack, Jeremy Hegge,\n     alas23/sala, Mike Blow, Felix Blume (radio aporee), Mysid. All sounds were cut and edited\nVoice: the Kokoro speech model (Apache-2.0). Overlays, edit and music bed: MusicMachine\nThe experiments behind it: github.com/Pryme8/perception-rendering-lab",
+              "text": "Director, art and technical direction, drawings: Andrew V. Butt Sr., aka Pryme8 (pronounced \"Primate\")\nCode, tools, script and narration: Claude, an AI model made by Anthropic, working as Claude Code\nDrawings made with an AI image generator. Shapes: Hunyuan3D 2, by Tencent. Low-polygon models: Blender\nEngine: Babylon.js. First versions of the light grid and the cone lighting: a second AI agent\nSound, CC BY 3.0: Virgilio Oliveira, Nikolaj Terent'ev (radio aporee). CC BY 4.0: Gravity Sound\nSound, public domain: Anon6116, 3gatti, abyssence, john grzinich, Bojan Marusic, Peter Cusack, Jeremy Hegge,\n     alas23/sala, Mike Blow, Felix Blume (radio aporee), Mysid. All sounds were cut and edited\nVoice: the Kokoro speech model (Apache-2.0). Overlays, edit and music bed: MusicMachine\nThe experiments behind it: github.com/Pryme8/perception-rendering-lab",
               "font": "Segoe UI",
               "size": 0.032,
               "colour": "#f1eee7",
@@ -6140,8 +6179,8 @@
         "clips": [
           {
             "media": "",
-            "start": 324.848,
-            "length": 16.34,
+            "start": 332.197,
+            "length": 16.341,
             "content": {
               "kind": "shape",
               "shape": "rounded_rectangle",
@@ -6175,7 +6214,7 @@
         "clips": [
           {
             "media": "",
-            "start": 41.807,
+            "start": 48.65,
             "length": 3.677,
             "content": {
               "kind": "image",
@@ -6185,7 +6224,7 @@
           },
           {
             "media": "",
-            "start": 45.484,
+            "start": 52.327,
             "length": 5.163,
             "content": {
               "kind": "image",
@@ -6195,7 +6234,7 @@
           },
           {
             "media": "",
-            "start": 50.647,
+            "start": 57.49,
             "length": 8.557,
             "content": {
               "kind": "image",
@@ -6205,8 +6244,8 @@
           },
           {
             "media": "",
-            "start": 59.204,
-            "length": 9.362,
+            "start": 66.047,
+            "length": 9.363,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\d4-four-views.png",
@@ -6215,7 +6254,7 @@
           },
           {
             "media": "",
-            "start": 68.566,
+            "start": 75.41,
             "length": 6.179,
             "content": {
               "kind": "image",
@@ -6225,8 +6264,8 @@
           },
           {
             "media": "",
-            "start": 74.745,
-            "length": 8.482,
+            "start": 81.589,
+            "length": 8.481,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\d6-hollow-stump.png",
@@ -6235,7 +6274,7 @@
           },
           {
             "media": "",
-            "start": 132.107,
+            "start": 138.951,
             "length": 9.62,
             "content": {
               "kind": "image",
@@ -6245,8 +6284,8 @@
           },
           {
             "media": "",
-            "start": 157.901,
-            "length": 2.754,
+            "start": 164.745,
+            "length": 3.14,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\d7-view-left.png",
@@ -6255,7 +6294,7 @@
           },
           {
             "media": "",
-            "start": 160.655,
+            "start": 167.885,
             "length": 0.94,
             "content": {
               "kind": "image",
@@ -6265,7 +6304,7 @@
           },
           {
             "media": "",
-            "start": 161.595,
+            "start": 168.825,
             "length": 2.956,
             "content": {
               "kind": "image",
@@ -6294,7 +6333,7 @@
           {
             "media": "",
             "start": 20.734,
-            "length": 21.073,
+            "length": 27.916,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6305,7 +6344,7 @@
           },
           {
             "media": "",
-            "start": 41.807,
+            "start": 48.65,
             "length": 3.677,
             "content": {
               "kind": "fill",
@@ -6317,7 +6356,7 @@
           },
           {
             "media": "",
-            "start": 45.484,
+            "start": 52.327,
             "length": 5.163,
             "content": {
               "kind": "fill",
@@ -6329,7 +6368,7 @@
           },
           {
             "media": "",
-            "start": 50.647,
+            "start": 57.49,
             "length": 8.557,
             "content": {
               "kind": "fill",
@@ -6341,8 +6380,8 @@
           },
           {
             "media": "",
-            "start": 59.204,
-            "length": 9.362,
+            "start": 66.047,
+            "length": 9.363,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6353,7 +6392,7 @@
           },
           {
             "media": "",
-            "start": 68.566,
+            "start": 75.41,
             "length": 6.179,
             "content": {
               "kind": "fill",
@@ -6365,8 +6404,8 @@
           },
           {
             "media": "",
-            "start": 74.745,
-            "length": 8.482,
+            "start": 81.589,
+            "length": 8.481,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6377,31 +6416,31 @@
           },
           {
             "media": "j02-mesh-raw",
-            "start": 83.227,
+            "start": 90.07,
             "length": 9.169,
             "speed": 1.0
           },
           {
             "media": "j03-mesh-solid",
-            "start": 92.396,
+            "start": 99.239,
             "length": 10.62,
             "speed": 1.0
           },
           {
             "media": "j04-mesh-low",
-            "start": 103.016,
-            "length": 15.913,
+            "start": 109.859,
+            "length": 15.914,
             "speed": 1.0
           },
           {
             "media": "j05-mesh-paint",
-            "start": 118.929,
+            "start": 125.773,
             "length": 13.178,
             "speed": 1.0
           },
           {
             "media": "",
-            "start": 132.107,
+            "start": 138.951,
             "length": 9.62,
             "content": {
               "kind": "fill",
@@ -6413,21 +6452,21 @@
           },
           {
             "media": "j07-place-match",
-            "start": 141.727,
+            "start": 148.571,
             "length": 8.491,
             "offset": 1.7,
             "speed": 1.0
           },
           {
             "media": "j08-place-turn",
-            "start": 150.218,
+            "start": 157.062,
             "length": 7.683,
             "speed": 1.0
           },
           {
             "media": "",
-            "start": 157.901,
-            "length": 2.754,
+            "start": 164.745,
+            "length": 3.14,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6438,7 +6477,7 @@
           },
           {
             "media": "",
-            "start": 160.655,
+            "start": 167.885,
             "length": 0.94,
             "content": {
               "kind": "fill",
@@ -6450,7 +6489,7 @@
           },
           {
             "media": "",
-            "start": 161.595,
+            "start": 168.825,
             "length": 2.956,
             "content": {
               "kind": "fill",
@@ -6462,122 +6501,122 @@
           },
           {
             "media": "j09-rooted",
-            "start": 164.551,
-            "length": 16.441,
+            "start": 171.781,
+            "length": 16.44,
             "speed": 1.0
           },
           {
             "media": "j10-mesh-blend",
-            "start": 180.992,
-            "length": 9.635,
+            "start": 188.221,
+            "length": 8.799,
             "speed": 1.0
           },
           {
             "media": "j11-falls",
-            "start": 190.627,
+            "start": 197.02,
             "length": 10.217,
             "speed": 1.0
           },
           {
             "media": "j12-falls-surface",
-            "start": 200.844,
-            "length": 15.642,
+            "start": 207.237,
+            "length": 16.599,
             "speed": 1.0
           },
           {
             "media": "j13-ripples",
-            "start": 216.486,
+            "start": 223.836,
             "length": 12.383,
             "speed": 1.0
           },
           {
             "media": "j14-mist-density",
-            "start": 228.869,
+            "start": 236.219,
             "length": 8.119,
             "speed": 1.0
           },
           {
             "media": "j15-flames",
-            "start": 236.988,
-            "length": 5.382,
+            "start": 244.338,
+            "length": 5.381,
             "speed": 1.0
           },
           {
             "media": "j16-moonbeams",
-            "start": 242.37,
-            "length": 9.698,
+            "start": 249.719,
+            "length": 9.699,
             "speed": 1.0
           },
           {
             "media": "j17-sky",
-            "start": 252.068,
+            "start": 259.418,
             "length": 7.701,
             "speed": 1.0
           },
           {
             "media": "j18-wind",
-            "start": 259.769,
+            "start": 267.119,
             "length": 6.011,
             "speed": 1.0
           },
           {
             "media": "j19-moon",
-            "start": 265.78,
+            "start": 273.13,
             "length": 8.646,
             "speed": 1.0
           },
           {
             "media": "j20-light-grid",
-            "start": 274.426,
+            "start": 281.776,
             "length": 13.329,
             "speed": 1.0
           },
           {
             "media": "j21-bounced-light",
-            "start": 287.755,
+            "start": 295.105,
             "length": 5.204,
             "speed": 1.0
           },
           {
             "media": "j22-mushrooms",
-            "start": 292.959,
-            "length": 6.852,
+            "start": 300.309,
+            "length": 6.851,
             "speed": 1.0
           },
           {
             "media": "j23-soft",
-            "start": 299.811,
+            "start": 307.16,
             "length": 14.441,
             "speed": 1.0
           },
           {
             "media": "j24-finish",
-            "start": 314.252,
+            "start": 321.601,
             "length": 10.396,
             "offset": 2.2,
             "speed": 1.0
           },
           {
             "media": "j25-sound",
-            "start": 324.648,
-            "length": 16.74,
+            "start": 331.997,
+            "length": 16.741,
             "speed": 1.0
           },
           {
             "media": "j26-draws",
-            "start": 341.388,
+            "start": 348.738,
             "length": 10.194,
             "speed": 1.0
           },
           {
             "media": "j27-map",
-            "start": 351.582,
+            "start": 358.932,
             "length": 14.739,
             "speed": 1.0
           },
           {
             "media": "",
-            "start": 366.321,
+            "start": 373.671,
             "length": 7.419,
             "content": {
               "kind": "fill",
@@ -6589,19 +6628,19 @@
           },
           {
             "media": "j28-shrine",
-            "start": 373.74,
-            "length": 8.609,
+            "start": 381.09,
+            "length": 9.999,
             "speed": 1.0
           },
           {
             "media": "j01-canoe",
-            "start": 382.349,
+            "start": 391.089,
             "length": 6.841,
             "speed": 1.0
           },
           {
             "media": "",
-            "start": 389.19,
+            "start": 397.93,
             "length": 27.41,
             "content": {
               "kind": "fill",
@@ -6613,13 +6652,20 @@
           },
           {
             "media": "j29-temple-back",
-            "start": 416.6,
-            "length": 10.141,
+            "start": 425.34,
+            "length": 12.517,
             "speed": 1.0
           },
           {
+            "media": "j29-temple-back",
+            "start": 437.857,
+            "length": 1.196,
+            "offset": 12.417,
+            "freeze": true
+          },
+          {
             "media": "",
-            "start": 426.741,
+            "start": 439.053,
             "length": 10.0,
             "content": {
               "kind": "fill",
@@ -6684,952 +6730,964 @@
         "normalised_db": 3.19
       },
       {
-        "text": "The person I work with directed it all, made the drawings with an image generator, and judged every step.",
+        "text": "The director is a real-time graphics specialist with twenty years in the field.",
         "start": 24.688167,
-        "length": 6.705792,
-        "seconds": 6.705792,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l005-430b41bd.wav",
+        "length": 4.849708,
+        "seconds": 4.849708,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l005-d5cb7829.wav",
         "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L005.wav",
         "track": "Narration 5",
         "gain_db": 0.0,
+        "lufs": -17.97,
+        "normalised_db": 2.08
+      },
+      {
+        "text": "The look, the drawings and many of the techniques came from the director, who sent work back until it was right.",
+        "start": 29.837875,
+        "length": 6.405542,
+        "seconds": 6.405542,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l006-1f402f3d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L006.wav",
+        "track": "Narration 6",
+        "gain_db": 0.0,
         "lufs": -17.5,
-        "normalised_db": 2.27
+        "normalised_db": 2.51
       },
       {
         "text": "I wrote the prompts, the tools and the code of the scene.",
-        "start": 31.693959,
+        "start": 36.543417,
         "length": 3.137833,
         "seconds": 3.137833,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l006-515d3195.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L006.wav",
-        "track": "Narration 6",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l007-515d3195.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L007.wav",
+        "track": "Narration 7",
         "gain_db": 0.0,
         "lufs": -18.72,
         "normalised_db": 1.23
       },
       {
-        "text": "So the pictures, the shapes and the code are all machine made, under one person's direction.",
-        "start": 35.131792,
-        "length": 5.67475,
-        "seconds": 5.67475,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l007-8e80c185.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L007.wav",
-        "track": "Narration 7",
+        "text": "Machines made the pictures, the shapes and the code. The vision, and the standard they had to meet, did not come from a machine.",
+        "start": 39.98125,
+        "length": 7.668792,
+        "seconds": 7.668792,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l008-cfa120fd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L008.wav",
+        "track": "Narration 8",
         "gain_db": 0.0,
         "lufs": -17.5,
-        "normalised_db": 2.33
+        "normalised_db": 1.82
       },
       {
         "text": "Everything starts with one painting of the view from the canoe.",
-        "start": 42.106542,
+        "start": 48.950042,
         "length": 3.377292,
         "seconds": 3.377292,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l008-fb37cfc9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L008.wav",
-        "track": "Narration 8",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l009-fb37cfc9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L009.wav",
+        "track": "Narration 9",
         "gain_db": 0.0,
         "lufs": -18.13,
         "normalised_db": 2.35
       },
       {
         "text": "From it came a style guide: the colours, the brush strokes, the inked edges, the light.",
-        "start": 45.783834,
+        "start": 52.627334,
         "length": 4.862958,
         "seconds": 4.862958,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l009-4f4417dd.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L009.wav",
-        "track": "Narration 9",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l010-4f4417dd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L010.wav",
+        "track": "Narration 10",
         "gain_db": 0.0,
         "lufs": -18.52,
         "normalised_db": 1.27
       },
       {
         "text": "Every later drawing was made with that painting and that guide beside it, so that a rock and a temple look painted by the same hand.",
-        "start": 50.946792,
+        "start": 57.790292,
         "length": 8.256875,
         "seconds": 8.256875,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l010-0784adb5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L010.wav",
-        "track": "Narration 10",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l011-0784adb5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L011.wav",
+        "track": "Narration 11",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.66
       },
       {
         "text": "Then each object was drawn four times: from the front, the left, the back and the right.",
-        "start": 59.503667,
+        "start": 66.347167,
         "length": 5.31025,
         "seconds": 5.31025,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l011-b20645ad.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L011.wav",
-        "track": "Narration 11",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l012-b20645ad.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L012.wav",
+        "track": "Narration 12",
         "gain_db": 0.0,
         "lufs": -17.74,
         "normalised_db": 2.39
       },
       {
         "text": "That is the part that makes a drawing useful to a computer.",
-        "start": 65.113917,
+        "start": 71.957417,
         "length": 3.452417,
         "seconds": 3.452417,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l012-2e3acb99.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L012.wav",
-        "track": "Narration 12",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l013-2e3acb99.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L013.wav",
+        "track": "Narration 13",
         "gain_db": 0.0,
         "lufs": -17.55,
         "normalised_db": 2.61
       },
       {
         "text": "It did not always work.",
-        "start": 68.866334,
+        "start": 75.709834,
         "length": 1.477708,
         "seconds": 1.477708,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l013-ce61a911.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L013.wav",
-        "track": "Narration 13",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l014-ce61a911.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L014.wav",
+        "track": "Narration 14",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 1.31
       },
       {
         "text": "Sometimes we asked for a different tree, and got nearly the same one.",
-        "start": 70.644042,
+        "start": 77.487542,
         "length": 4.101292,
         "seconds": 4.101292,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l014-318be4f1.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L014.wav",
-        "track": "Narration 14",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l015-318be4f1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L015.wav",
+        "track": "Narration 15",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.53
       },
       {
         "text": "And once we asked for a giant tree, and got a hollow stump.",
-        "start": 75.045334,
+        "start": 81.888834,
         "length": 3.576208,
         "seconds": 3.576208,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l015-f035f885.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L015.wav",
-        "track": "Narration 15",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l016-f035f885.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L016.wav",
+        "track": "Narration 16",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.57
       },
       {
         "text": "Some we drew again, and the stump found a place in the scene.",
-        "start": 78.921542,
+        "start": 85.765042,
         "length": 3.305208,
         "seconds": 3.305208,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l016-e5c2b6a1.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L016.wav",
-        "track": "Narration 16",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l017-e5c2b6a1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L017.wav",
+        "track": "Narration 17",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 1.79
       },
       {
         "text": "Step one: Hunyuan3D looks at the four views and guesses a solid shape.",
-        "start": 83.52675,
+        "start": 90.37025,
         "length": 4.875667,
         "seconds": 4.875667,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l017-e5d98039.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L017.wav",
-        "track": "Narration 17",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l018-e5d98039.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L018.wav",
+        "track": "Narration 18",
         "gain_db": 0.0,
         "lufs": -18.04,
         "normalised_db": 1.53
       },
       {
         "text": "The guess is dense, and it can have leaks and loose crumbs inside.",
-        "start": 88.702417,
+        "start": 95.545917,
         "length": 3.693167,
         "seconds": 3.693167,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l018-f798bb31.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L018.wav",
-        "track": "Narration 18",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l019-f798bb31.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L019.wav",
+        "track": "Narration 19",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.33
       },
       {
         "text": "Step two: our own tool fills it with small cells, floods the outside, and keeps whatever the flood cannot reach.",
-        "start": 92.695584,
+        "start": 99.539084,
         "length": 7.383708,
         "seconds": 7.383708,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l019-0470ebad.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L019.wav",
-        "track": "Narration 19",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l020-0470ebad.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L020.wav",
+        "track": "Narration 20",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.34
       },
       {
         "text": "What comes back is one clean, closed solid.",
-        "start": 100.379292,
+        "start": 107.222792,
         "length": 2.636333,
         "seconds": 2.636333,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l020-99b7fd91.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L020.wav",
-        "track": "Narration 20",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l021-99b7fd91.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L021.wav",
+        "track": "Narration 21",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.3
       },
       {
         "text": "Step three: Blender rebuilds the surface and reduces it.",
-        "start": 103.315625,
+        "start": 110.159125,
         "length": 3.365667,
         "seconds": 3.365667,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l021-2d1d608d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L021.wav",
-        "track": "Narration 21",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l022-2d1d608d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L022.wav",
+        "track": "Narration 22",
         "gain_db": 0.0,
         "lufs": -17.99,
         "normalised_db": 1.63
       },
       {
         "text": "The sixty-one finished models average about fifteen hundred triangles each.",
-        "start": 106.981292,
+        "start": 113.824792,
         "length": 4.672,
         "seconds": 4.672,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l022-5f6c94f5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L022.wav",
-        "track": "Narration 22",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l023-5f6c94f5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L023.wav",
+        "track": "Narration 23",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.71
       },
       {
         "text": "The fine detail is not thrown away: it is baked into a picture that tells the light which way the surface leans.",
-        "start": 111.953292,
+        "start": 118.796792,
         "length": 6.976,
         "seconds": 6.976,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l023-ca6f4729.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L023.wav",
-        "track": "Narration 23",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l024-ca6f4729.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L024.wav",
+        "track": "Narration 24",
         "gain_db": 0.0,
         "lufs": -17.65,
         "normalised_db": 2.3
       },
       {
         "text": "Step four: the four drawings are projected back onto the model, each one only where it could see.",
-        "start": 119.229292,
+        "start": 126.072792,
         "length": 5.790583,
         "seconds": 5.790583,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l024-391eb335.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L024.wav",
-        "track": "Narration 24",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l025-391eb335.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L025.wav",
+        "track": "Narration 25",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.17
       },
       {
         "text": "Places no drawing could see take their colour from the paint around them.",
-        "start": 125.319875,
+        "start": 132.163375,
         "length": 3.84075,
         "seconds": 3.84075,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l025-4f60ee25.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L025.wav",
-        "track": "Narration 25",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l026-4f60ee25.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L026.wav",
+        "track": "Narration 26",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 3.07
       },
       {
         "text": "That is why the scene still looks painted by hand.",
-        "start": 129.460625,
+        "start": 136.304125,
         "length": 2.646708,
         "seconds": 2.646708,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l026-a47b0e7d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L026.wav",
-        "track": "Narration 26",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l027-a47b0e7d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L027.wav",
+        "track": "Narration 27",
         "gain_db": 0.0,
         "lufs": -18.66,
         "normalised_db": 1.47
       },
       {
         "text": "Leaves, vines and lily pads take a shorter road.",
-        "start": 132.407333,
+        "start": 139.250833,
         "length": 3.237417,
         "seconds": 3.237417,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l027-687c2fe5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L027.wav",
-        "track": "Narration 27",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l028-687c2fe5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L028.wav",
+        "track": "Narration 28",
         "gain_db": 0.0,
         "lufs": -17.72,
         "normalised_db": 2.63
       },
       {
         "text": "Each leaf is cut out of its drawing, and a flat mesh is fitted to its outline.",
-        "start": 135.94475,
+        "start": 142.78825,
         "length": 4.582708,
         "seconds": 4.582708,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l028-f139b3e5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L028.wav",
-        "track": "Narration 28",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l029-f139b3e5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L029.wav",
+        "track": "Narration 29",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.38
       },
       {
         "text": "The first layout was measured straight from the painting: a position in the picture and a distance from the canoe give a place in the world.",
-        "start": 142.027458,
+        "start": 148.870958,
         "length": 8.190958,
         "seconds": 8.190958,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l029-61eeda05.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L029.wav",
-        "track": "Narration 29",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l030-61eeda05.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L030.wav",
+        "track": "Narration 30",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.15
       },
       {
         "text": "But a picture only has to make sense from one side.",
-        "start": 150.518416,
+        "start": 157.361916,
         "length": 3.172083,
         "seconds": 3.172083,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l030-747c14a5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L030.wav",
-        "track": "Narration 30",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l031-747c14a5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L031.wav",
+        "track": "Narration 31",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.23
       },
       {
         "text": "As soon as you could look around, trees floated and rocks hung in the air.",
-        "start": 153.990499,
+        "start": 160.833999,
         "length": 3.910542,
         "seconds": 3.910542,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l031-959750d5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L031.wav",
-        "track": "Narration 31",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l032-959750d5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L032.wav",
+        "track": "Narration 32",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.4
       },
       {
-        "text": "So three more views were drawn: left,",
-        "start": 158.201041,
-        "length": 2.454375,
-        "seconds": 2.454375,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l032-192c773d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L032.wav",
-        "track": "Narration 32",
+        "text": "So the director made three more views: left,",
+        "start": 165.044541,
+        "length": 2.840542,
+        "seconds": 2.840542,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l033-99326d05.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L033.wav",
+        "track": "Narration 33",
         "gain_db": 0.0,
-        "lufs": -17.5,
-        "normalised_db": 1.36
+        "lufs": -18.15,
+        "normalised_db": 0.91
       },
       {
         "text": "right,",
-        "start": 160.955416,
+        "start": 168.185083,
         "length": 0.640083,
         "seconds": 0.640083,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l033-b8a73989.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L033.wav",
-        "track": "Narration 33",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l034-b8a73989.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L034.wav",
+        "track": "Narration 34",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": -1.15
       },
       {
         "text": "and behind, and each was built the same way.",
-        "start": 161.895499,
+        "start": 169.125166,
         "length": 2.655625,
         "seconds": 2.655625,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l034-eddbb759.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L034.wav",
-        "track": "Narration 34",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l035-eddbb759.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L035.wav",
+        "track": "Narration 35",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.16
       },
       {
         "text": "Then we wrote rules.",
-        "start": 164.851124,
+        "start": 172.080791,
         "length": 1.383125,
         "seconds": 1.383125,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l035-e98ad471.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L035.wav",
-        "track": "Narration 35",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l036-e98ad471.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L036.wav",
+        "track": "Narration 36",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 1.11
       },
       {
         "text": "Small things look straight down for the ground, lean with the slope, and sink in a little.",
-        "start": 166.534249,
+        "start": 173.763916,
         "length": 5.187,
         "seconds": 5.187,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l036-0835f4bd.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L036.wav",
-        "track": "Narration 36",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l037-0835f4bd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L037.wav",
+        "track": "Narration 37",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 1.77
       },
       {
         "text": "When we checked the mushrooms, eleven of forty-two had nothing under them.",
-        "start": 172.021249,
+        "start": 179.250916,
         "length": 4.093542,
         "seconds": 4.093542,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l037-7291ba71.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L037.wav",
-        "track": "Narration 37",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l038-7291ba71.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L038.wav",
+        "track": "Narration 38",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.25
       },
       {
         "text": "Leaves that grow through a trunk are turned to a free side, or taken away.",
-        "start": 176.414791,
+        "start": 183.644458,
         "length": 4.577,
         "seconds": 4.577,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l038-99da05e5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L038.wav",
-        "track": "Narration 38",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l039-99da05e5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L039.wav",
+        "track": "Narration 39",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.21
       },
       {
-        "text": "Where two objects touch, Babylon.js blends one surface into the other, so moss runs onto stone without a hard line.",
-        "start": 181.291791,
-        "length": 8.13525,
-        "seconds": 8.13525,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l039-75850a49.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L039.wav",
-        "track": "Narration 39",
+        "text": "The director called for Babylon's mesh blending: where two surfaces touch, one runs into the other without a hard line.",
+        "start": 188.521458,
+        "length": 7.298625,
+        "seconds": 7.298625,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l040-16ad2535.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L040.wav",
+        "track": "Narration 40",
         "gain_db": 0.0,
         "lufs": -17.5,
-        "normalised_db": 2.32
+        "normalised_db": 2.57
       },
       {
         "text": "The first waterfalls were moving pictures on flat sheets, and they looked like it.",
-        "start": 190.927041,
+        "start": 197.320083,
         "length": 4.476375,
         "seconds": 4.476375,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l040-fb790055.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L040.wav",
-        "track": "Narration 40",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l041-fb790055.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L041.wav",
+        "track": "Narration 41",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.31
       },
       {
         "text": "Now they are up to about seven hundred and eighty-six thousand particles of water.",
-        "start": 195.703416,
+        "start": 202.096458,
         "length": 5.14025,
         "seconds": 5.14025,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l041-9680dc39.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L041.wav",
-        "track": "Narration 41",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l042-9680dc39.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L042.wav",
+        "track": "Narration 42",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.95
       },
       {
-        "text": "Behind the painted rock is a hidden set of simple solids for the water to run over.",
-        "start": 201.143666,
-        "length": 5.431708,
-        "seconds": 5.431708,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l042-2f4e3531.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L042.wav",
-        "track": "Narration 42",
+        "text": "The director's idea was to hide simple solids behind the painted rock, for the water to run over.",
+        "start": 207.536708,
+        "length": 6.388292,
+        "seconds": 6.388292,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l043-8cd73485.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L043.wav",
+        "track": "Narration 43",
         "gain_db": 0.0,
         "lufs": -17.5,
-        "normalised_db": 2.59
+        "normalised_db": 2.84
       },
       {
         "text": "Each one is a support map: a function that says how far a shape reaches in any direction.",
-        "start": 206.875374,
+        "start": 214.225,
         "length": 5.7535,
         "seconds": 5.7535,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l043-b6a96c29.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L043.wav",
-        "track": "Narration 43",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l044-b6a96c29.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L044.wav",
+        "track": "Narration 44",
         "gain_db": 0.0,
         "lufs": -20.77,
         "normalised_db": -1.0
       },
       {
         "text": "That comes directly from the first experiments of this project.",
-        "start": 212.928874,
+        "start": 220.2785,
         "length": 3.557042,
         "seconds": 3.557042,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l044-71c18df5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L044.wav",
-        "track": "Narration 44",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l045-71c18df5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L045.wav",
+        "track": "Narration 45",
         "gain_db": 0.0,
         "lufs": -19.12,
         "normalised_db": 0.73
       },
       {
         "text": "Where the water lands, it pushes on the river and leaves ripples and foam.",
-        "start": 216.785916,
+        "start": 224.135542,
         "length": 4.157917,
         "seconds": 4.157917,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l045-1fa8e12d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L045.wav",
-        "track": "Narration 45",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l046-1fa8e12d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L046.wav",
+        "track": "Narration 46",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.49
       },
       {
         "text": "Falling water is the most expensive thing in the scene: about three milliseconds of a frame of about eleven.",
-        "start": 221.243833,
+        "start": 228.593459,
         "length": 6.625625,
         "seconds": 6.625625,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l046-b49486ed.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L046.wav",
-        "track": "Narration 46",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l047-b49486ed.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L047.wav",
+        "track": "Narration 47",
         "gain_db": 0.0,
         "lufs": -17.9,
         "normalised_db": 2.03
       },
       {
         "text": "The mist is a simulated volume too.",
-        "start": 229.169458,
+        "start": 236.519084,
         "length": 2.535958,
         "seconds": 2.535958,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l047-0add7909.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L047.wav",
-        "track": "Narration 47",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l048-0add7909.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L048.wav",
+        "track": "Narration 48",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.37
       },
       {
         "text": "Wind drives it, cliffs block it, falling water drags it down, and fire lifts it.",
-        "start": 232.005416,
+        "start": 239.355042,
         "length": 4.982542,
         "seconds": 4.982542,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l048-0a80b635.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L048.wav",
-        "track": "Narration 48",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l049-0a80b635.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L049.wav",
+        "track": "Narration 49",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.02
       },
       {
         "text": "The flames come from the same solver on a finer grid, five centimetres to a cell.",
-        "start": 237.287958,
+        "start": 244.637584,
         "length": 5.081583,
         "seconds": 5.081583,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l049-f05c4bf9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L049.wav",
-        "track": "Narration 49",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l050-f05c4bf9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L050.wav",
+        "track": "Narration 50",
         "gain_db": 0.0,
         "lufs": -18.45,
         "normalised_db": 1.79
       },
       {
         "text": "The light inside the mist uses the cone method we first built for clouds.",
-        "start": 242.669541,
+        "start": 250.019167,
         "length": 4.885333,
         "seconds": 4.885333,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l050-f37596e1.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L050.wav",
-        "track": "Narration 50",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l051-f37596e1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L051.wav",
+        "track": "Narration 51",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.7
       },
       {
         "text": "It is what makes the beams of moonlight, and the glow around the fires.",
-        "start": 247.854874,
+        "start": 255.2045,
         "length": 4.21325,
         "seconds": 4.21325,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l051-a16c86fd.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L051.wav",
-        "track": "Narration 51",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l052-a16c86fd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L052.wav",
+        "track": "Narration 52",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.34
       },
       {
         "text": "The sky is a simulation as well: warm air rises, clouds form over it, and moonlight is followed through them.",
-        "start": 252.368124,
+        "start": 259.71775,
         "length": 7.401333,
         "seconds": 7.401333,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l052-6dd86da5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L052.wav",
-        "track": "Narration 52",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l053-6dd86da5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L053.wav",
+        "track": "Narration 53",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.56
       },
       {
         "text": "And one wind field moves all of it: leaves, reeds, vines and mist.",
-        "start": 260.069457,
+        "start": 267.419083,
         "length": 4.710625,
         "seconds": 4.710625,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l053-bf391025.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L053.wav",
-        "track": "Narration 53",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l054-bf391025.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L054.wav",
+        "track": "Narration 54",
         "gain_db": 0.0,
         "lufs": -18.7,
         "normalised_db": 1.46
       },
       {
         "text": "There is one moon, and one depth picture taken from it.",
-        "start": 266.080082,
+        "start": 273.429708,
         "length": 3.118583,
         "seconds": 3.118583,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l054-6876c03d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L054.wav",
-        "track": "Narration 54",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l055-6876c03d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L055.wav",
+        "track": "Narration 55",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 1.46
       },
       {
         "text": "The shadow on the ground and the dark gap in a moonbeam come from that same picture.",
-        "start": 269.498665,
+        "start": 276.848291,
         "length": 4.927542,
         "seconds": 4.927542,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l055-90a8cea5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L055.wav",
-        "track": "Narration 55",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l056-90a8cea5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L056.wav",
+        "track": "Narration 56",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.18
       },
       {
         "text": "Everything after the first bounce comes from our light grid.",
-        "start": 274.726207,
+        "start": 282.075833,
         "length": 3.05525,
         "seconds": 3.05525,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l056-d688e551.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L056.wav",
-        "track": "Narration 56",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l057-d688e551.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L057.wav",
+        "track": "Narration 57",
         "gain_db": 0.0,
         "lufs": -17.83,
         "normalised_db": 2.8
       },
       {
         "text": "The valley is divided into blocks of forty centimetres, and about twenty-four thousand small pieces of surface send out rays to find the light around them.",
-        "start": 278.081457,
+        "start": 285.431083,
         "length": 9.67375,
         "seconds": 9.67375,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l057-45f30a55.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L057.wav",
-        "track": "Narration 57",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l058-45f30a55.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L058.wav",
+        "track": "Narration 58",
         "gain_db": 0.0,
         "lufs": -17.8,
         "normalised_db": 2.76
       },
       {
         "text": "This is that bounced light on its own: sky, moon, firelight and mushrooms.",
-        "start": 288.055207,
+        "start": 295.404833,
         "length": 4.904125,
         "seconds": 4.904125,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l058-b5c469f9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L058.wav",
-        "track": "Narration 58",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l059-b5c469f9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L059.wav",
+        "track": "Narration 59",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.6
       },
       {
         "text": "Each patch of mushrooms swells and fades at its own slow pace, and lights the stone and the damp air near it.",
-        "start": 293.259332,
+        "start": 300.608958,
         "length": 6.55125,
         "seconds": 6.55125,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l059-2aa8fe31.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L059.wav",
-        "track": "Narration 59",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l060-2aa8fe31.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L060.wav",
+        "track": "Narration 60",
         "gain_db": 0.0,
         "lufs": -17.51,
         "normalised_db": 2.8
       },
       {
         "text": "Bushes and treetops are not drawn as triangles.",
-        "start": 300.110582,
+        "start": 307.460208,
         "length": 2.9375,
         "seconds": 2.9375,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l060-5a01361d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L060.wav",
-        "track": "Narration 60",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l061-5a01361d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L061.wav",
+        "track": "Narration 61",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 3.54
       },
       {
         "text": "They are soft shapes with leaves cut into them, and moonlight thins out as it passes through.",
-        "start": 303.348082,
+        "start": 310.697708,
         "length": 5.299917,
         "seconds": 5.299917,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l061-4f6cb4c5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L061.wav",
-        "track": "Narration 61",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l062-4f6cb4c5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L062.wav",
+        "track": "Narration 62",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.11
       },
       {
         "text": "They cost about two and a half milliseconds, and we think they are worth it.",
-        "start": 308.947999,
+        "start": 316.297625,
         "length": 4.103833,
         "seconds": 4.103833,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l062-a7ddd7a5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L062.wav",
-        "track": "Narration 62",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l063-a7ddd7a5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L063.wav",
+        "track": "Narration 63",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.33
       },
       {
         "text": "The last touches are small: darker creases where things meet, hot air shimmering over the fires, a light brush filter, and a shift of the shadows towards teal.",
-        "start": 314.551832,
+        "start": 321.901458,
         "length": 10.095917,
         "seconds": 10.095917,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l063-4dd671c5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L063.wav",
-        "track": "Narration 63",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l064-4dd671c5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L064.wav",
+        "track": "Narration 64",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.61
       },
       {
         "text": "The sound is cut from twenty-two free recordings, most of them made outdoors by people who carried a microphone into the woods.",
-        "start": 324.947749,
+        "start": 332.297375,
         "length": 7.786667,
         "seconds": 7.786667,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l064-c92d1a55.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L064.wav",
-        "track": "Narration 64",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l065-c92d1a55.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L065.wav",
+        "track": "Narration 65",
         "gain_db": 0.0,
         "lufs": -19.17,
         "normalised_db": 1.21
       },
       {
         "text": "The background was mixed in MusicMachine, and everything else plays from its own place: a fall, a fire, a frog.",
-        "start": 333.034416,
+        "start": 340.384042,
         "length": 7.353708,
         "seconds": 7.353708,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l065-340c7df5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L065.wav",
-        "track": "Narration 65",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l066-340c7df5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L066.wav",
+        "track": "Narration 66",
         "gain_db": 0.0,
         "lufs": -17.73,
         "normalised_db": 2.29
       },
       {
         "text": "None of this matters if it does not run.",
-        "start": 341.688124,
+        "start": 349.03775,
         "length": 2.238542,
         "seconds": 2.238542,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l066-9669c205.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L066.wav",
-        "track": "Narration 66",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l067-9669c205.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L067.wav",
+        "track": "Narration 67",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.62
       },
       {
         "text": "Two thousand four hundred models are packed into two hundred and sixty-four draws, and here each draw has its own colour.",
-        "start": 344.226666,
+        "start": 351.576292,
         "length": 7.355292,
         "seconds": 7.355292,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l067-1904b78d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L067.wav",
-        "track": "Narration 67",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l068-1904b78d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L068.wav",
+        "track": "Narration 68",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 3.16
       },
       {
         "text": "From above you can see what is drawn and what is skipped as the view turns.",
-        "start": 351.881958,
+        "start": 359.231584,
         "length": 4.194042,
         "seconds": 4.194042,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l068-2c8ccff5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L068.wav",
-        "track": "Narration 68",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l069-2c8ccff5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L069.wav",
+        "track": "Narration 69",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.07
       },
       {
         "text": "Skipping saves the processor about four milliseconds a frame.",
-        "start": 356.376,
+        "start": 363.725626,
         "length": 3.869625,
         "seconds": 3.869625,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l069-fc3dc425.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L069.wav",
-        "track": "Narration 69",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l070-fc3dc425.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L070.wav",
+        "track": "Narration 70",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.17
       },
       {
         "text": "Falls that nobody can see are paused, which saves about one millisecond on the graphics card.",
-        "start": 360.545625,
+        "start": 367.895251,
         "length": 5.775625,
         "seconds": 5.775625,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l070-50602fb9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L070.wav",
-        "track": "Narration 70",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l071-50602fb9.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L071.wav",
+        "track": "Narration 71",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.23
       },
       {
         "text": "Not every idea helped.",
-        "start": 366.62125,
+        "start": 373.970876,
         "length": 1.527958,
         "seconds": 1.527958,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l071-a34524fd.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L071.wav",
-        "track": "Narration 71",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l072-a34524fd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L072.wav",
+        "track": "Narration 72",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.37
       },
       {
         "text": "Asking the graphics card which things are hidden made most views slower, so it is switched off.",
-        "start": 368.449208,
+        "start": 375.798834,
         "length": 5.291083,
         "seconds": 5.291083,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l072-b63c58d5.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L072.wav",
-        "track": "Narration 72",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l073-b63c58d5.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L073.wav",
+        "track": "Narration 73",
         "gain_db": 0.0,
         "lufs": -18.32,
         "normalised_db": 1.71
       },
       {
-        "text": "The shrine you see while loading has a second job.",
-        "start": 374.040291,
-        "length": 3.124833,
-        "seconds": 3.124833,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l073-1eef3531.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L073.wav",
-        "track": "Narration 73",
+        "text": "The loading shrine was the director's idea too, and it has a second job.",
+        "start": 381.389917,
+        "length": 4.515333,
+        "seconds": 4.515333,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l074-646139dd.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L074.wav",
+        "track": "Narration 74",
         "gain_db": 0.0,
         "lufs": -17.5,
-        "normalised_db": 2.13
+        "normalised_db": 2.62
       },
       {
         "text": "It times your graphics card, and picks one of four quality levels before you go in.",
-        "start": 377.465124,
+        "start": 386.20525,
         "length": 4.883833,
         "seconds": 4.883833,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l074-c263c18d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L074.wav",
-        "track": "Narration 74",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l075-c263c18d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L075.wav",
+        "track": "Narration 75",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.25
       },
       {
         "text": "Those levels were set on a single graphics card, so on slower ones they are still a guess.",
-        "start": 382.648957,
+        "start": 391.389083,
         "length": 5.341375,
         "seconds": 5.341375,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l075-5323673d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L075.wav",
-        "track": "Narration 75",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l076-5323673d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L076.wav",
+        "track": "Narration 76",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.76
       },
       {
         "text": "Three things in this scene come from our earlier experiments.",
-        "start": 389.490332,
+        "start": 398.230458,
         "length": 3.405625,
         "seconds": 3.405625,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l076-fe2022e1.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L076.wav",
-        "track": "Narration 76",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l077-fe2022e1.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L077.wav",
+        "track": "Narration 77",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.75
       },
       {
         "text": "The light grid gives the bounced light.",
-        "start": 393.195957,
+        "start": 401.936083,
         "length": 2.050833,
         "seconds": 2.050833,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l077-7e30345d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L077.wav",
-        "track": "Narration 77",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l078-7e30345d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L078.wav",
+        "track": "Narration 78",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.22
       },
       {
         "text": "The cone method gives the light in the mist.",
-        "start": 395.54679,
+        "start": 404.286916,
         "length": 2.471333,
         "seconds": 2.471333,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l078-ce119f15.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L078.wav",
-        "track": "Narration 78",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l079-ce119f15.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L079.wav",
+        "track": "Narration 79",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 1.6
       },
       {
         "text": "And support maps give the water something to run over.",
-        "start": 398.318123,
+        "start": 407.058249,
         "length": 3.250833,
         "seconds": 3.250833,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l079-3b55c16d.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L079.wav",
-        "track": "Narration 79",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l080-3b55c16d.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L080.wav",
+        "track": "Narration 80",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 1.69
       },
       {
         "text": "The wave packets we started with are not here.",
-        "start": 401.868956,
+        "start": 410.609082,
         "length": 2.568125,
         "seconds": 2.568125,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l080-30881c11.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L080.wav",
-        "track": "Narration 80",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l081-30881c11.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L081.wav",
+        "track": "Narration 81",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.47
       },
       {
         "text": "For solid surfaces, triangles are still faster, so the rocks and the temple are triangles.",
-        "start": 404.737081,
+        "start": 413.477207,
         "length": 5.912917,
         "seconds": 5.912917,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l081-d0879109.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L081.wav",
-        "track": "Narration 81",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l082-d0879109.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L082.wav",
+        "track": "Narration 82",
         "gain_db": 0.0,
         "lufs": -17.82,
         "normalised_db": 2.1
       },
       {
         "text": "Much of the rest is established work by other people, put together for this scene.",
-        "start": 410.949998,
+        "start": 419.690124,
         "length": 4.649708,
         "seconds": 4.649708,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l082-c0223a01.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L082.wav",
-        "track": "Narration 82",
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l083-c0223a01.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L083.wav",
+        "track": "Narration 83",
         "gain_db": 0.0,
         "lufs": -17.5,
         "normalised_db": 2.38
       },
       {
-        "text": "One painting, four views of everything, a handful of simulations, and one person saying: that does not look right yet.",
-        "start": 416.899706,
-        "length": 7.841458,
-        "seconds": 7.841458,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l083-7918a6b9.wav",
-        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L083.wav",
-        "track": "Narration 83",
+        "text": "One painting, four views of everything, a handful of simulations, and a specialist with twenty years in real-time graphics, who kept sending it back until it looked right.",
+        "start": 425.639832,
+        "length": 11.413333,
+        "seconds": 11.413333,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l084-9ca82619.wav",
+        "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L084.wav",
+        "track": "Narration 84",
         "gain_db": 0.0,
         "lufs": -17.5,
-        "normalised_db": 2.1
+        "normalised_db": 2.35
       }
     ],
     "duck": {

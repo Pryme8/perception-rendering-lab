@@ -134,9 +134,9 @@ def main():
     fill(end, end + credits)
     text(tr["title"], end + 0.2, credits - 0.4, "Credits", "title", x=0.08, y=0.10, size=0.055, wrap=0.84, colour=ACCENT)
     text(tr["note"], end + 0.2, credits - 0.4, "\n".join([
-        "Director: Andrew V. Butt Sr., aka Pryme8 (pronounced \"Primate\")",
+        "Director, art and technical direction, drawings: Andrew V. Butt Sr., aka Pryme8 (pronounced \"Primate\")",
         "Code, tools, script and narration: Claude, an AI model made by Anthropic, working as Claude Code",
-        "Drawings: made with an AI image generator. Shapes: Hunyuan3D 2, by Tencent. Low-polygon models: Blender",
+        "Drawings made with an AI image generator. Shapes: Hunyuan3D 2, by Tencent. Low-polygon models: Blender",
         "Engine: Babylon.js. First versions of the light grid and the cone lighting: a second AI agent",
         "Sound, CC BY 3.0: Virgilio Oliveira, Nikolaj Terent'ev (radio aporee). CC BY 4.0: Gravity Sound",
         "Sound, public domain: Anon6116, 3gatti, abyssence, john grzinich, Bojan Marusic, Peter Cusack, Jeremy Hegge,",

@@ -17,7 +17,11 @@
    "gap": 1.3
   },
   {
-   "text": "The person I work with directed it all, made the drawings with an image generator, and judged every step.",
+   "text": "The director is a real-time graphics specialist with twenty years in the field.",
+   "gap": 0.3
+  },
+  {
+   "text": "The look, the drawings and many of the techniques came from the director, who sent work back until it was right.",
    "gap": 0.3
   },
   {
@@ -25,7 +29,7 @@
    "gap": 0.3
   },
   {
-   "text": "So the pictures, the shapes and the code are all machine made, under one person's direction.",
+   "text": "Machines made the pictures, the shapes and the code. The vision, and the standard they had to meet, did not come from a machine.",
    "gap": 0.3
   },
   {
@@ -125,7 +129,7 @@
    "gap": 0.3
   },
   {
-   "text": "So three more views were drawn: left,",
+   "text": "So the director made three more views: left,",
    "gap": 0.3
   },
   {
@@ -153,7 +157,7 @@
    "gap": 0.3
   },
   {
-   "text": "Where two objects touch, Babylon.js blends one surface into the other, so moss runs onto stone without a hard line.",
+   "text": "The director called for Babylon's mesh blending: where two surfaces touch, one runs into the other without a hard line.",
    "gap": 0.3
   },
   {
@@ -165,7 +169,7 @@
    "gap": 0.3
   },
   {
-   "text": "Behind the painted rock is a hidden set of simple solids for the water to run over.",
+   "text": "The director's idea was to hide simple solids behind the painted rock, for the water to run over.",
    "gap": 0.3
   },
   {
@@ -289,7 +293,7 @@
    "gap": 0.3
   },
   {
-   "text": "The shrine you see while loading has a second job.",
+   "text": "The loading shrine was the director's idea too, and it has a second job.",
    "gap": 0.3
   },
   {
@@ -329,7 +333,7 @@
    "gap": 0.3
   },
   {
-   "text": "One painting, four views of everything, a handful of simulations, and one person saying: that does not look right yet.",
+   "text": "One painting, four views of everything, a handful of simulations, and a specialist with twenty years in real-time graphics, who kept sending it back until it looked right.",
    "gap": 1.3
   }
  ],
@@ -352,363 +356,363 @@
     ],
     [
      5,
-     "Directed by Andrew V. Butt Sr., aka Pryme8"
-    ],
-    [
-     6,
-     "Drawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent"
+     "Directed by Andrew V. Butt Sr., aka Pryme8: twenty years in real-time graphics"
     ],
     [
      7,
+     "Drawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent"
+    ],
+    [
+     8,
      "Code and tools: Claude"
     ]
    ],
    "first": 4,
-   "last": 7
+   "last": 8
   },
   {
    "kind": "still",
    "name": "d1-first-painting.png",
    "card": "It starts with one painting",
    "note": null,
-   "first": 8,
-   "last": 8
+   "first": 9,
+   "last": 9
   },
   {
    "kind": "still",
    "name": "d2-style-guide.png",
    "card": "A style guide keeps the pieces together",
    "note": null,
-   "first": 9,
-   "last": 9
+   "first": 10,
+   "last": 10
   },
   {
    "kind": "still",
    "name": "d3-line-up.png",
    "card": "One sheet for how big things are",
    "note": null,
-   "first": 10,
-   "last": 10
+   "first": 11,
+   "last": 11
   },
   {
    "kind": "still",
    "name": "d4-four-views.png",
    "card": "Four views of one object",
    "note": null,
-   "first": 11,
-   "last": 12
+   "first": 12,
+   "last": 13
   },
   {
    "kind": "still",
    "name": "d5-nearly-identical.png",
    "card": "Not every drawing worked\ntwo tries at one tree",
    "note": null,
-   "first": 13,
-   "last": 14
+   "first": 14,
+   "last": 15
   },
   {
    "kind": "still",
    "name": "d6-hollow-stump.png",
    "card": "Asked for a giant tree\ngot a stump",
    "note": null,
-   "first": 15,
-   "last": 16
+   "first": 16,
+   "last": 17
   },
   {
    "kind": "clip",
    "name": "j02-mesh-raw",
    "card": "Step 1: a rough shape",
    "note": null,
-   "first": 17,
-   "last": 18
+   "first": 18,
+   "last": 19
   },
   {
    "kind": "clip",
    "name": "j03-mesh-solid",
    "card": "Step 2: make it solid",
    "note": null,
-   "first": 19,
-   "last": 20
+   "first": 20,
+   "last": 21
   },
   {
    "kind": "clip",
    "name": "j04-mesh-low",
    "card": "Step 3: few triangles",
    "note": null,
-   "first": 21,
-   "last": 23
+   "first": 22,
+   "last": 24
   },
   {
    "kind": "clip",
    "name": "j05-mesh-paint",
    "card": "Step 4: paint it with the drawings",
    "note": null,
-   "first": 24,
-   "last": 26
+   "first": 25,
+   "last": 27
   },
   {
    "kind": "still",
    "name": "d8-leaves.png",
    "card": "Plants: a leaf from the drawing, and its flat mesh",
    "note": null,
-   "first": 27,
-   "last": 28
+   "first": 28,
+   "last": 29
   },
   {
    "kind": "clip",
    "name": "j07-place-match",
    "card": "Placing: match the painting first",
    "note": null,
-   "first": 29,
-   "last": 29
+   "first": 30,
+   "last": 30
   },
   {
    "kind": "clip",
    "name": "j08-place-turn",
    "card": "Then make sense of it from every side",
    "note": null,
-   "first": 30,
-   "last": 31
+   "first": 31,
+   "last": 32
   },
   {
    "kind": "still",
    "name": "d7-view-left.png",
    "card": "Three more views\nleft",
    "note": null,
-   "first": 32,
-   "last": 32
+   "first": 33,
+   "last": 33
   },
   {
    "kind": "still",
    "name": "d7-view-right.png",
    "card": "Three more views\nright",
    "note": null,
-   "first": 33,
-   "last": 33
+   "first": 34,
+   "last": 34
   },
   {
    "kind": "still",
    "name": "d7-view-behind.png",
    "card": "Three more views\nbehind",
    "note": null,
-   "first": 34,
-   "last": 34
+   "first": 35,
+   "last": 35
   },
   {
    "kind": "clip",
    "name": "j09-rooted",
    "card": "Everything has to stand on something",
    "note": null,
-   "first": 35,
-   "last": 38
+   "first": 36,
+   "last": 39
   },
   {
    "kind": "clip",
    "name": "j10-mesh-blend",
    "card": "Mesh blending",
    "note": null,
-   "first": 39,
-   "last": 39
+   "first": 40,
+   "last": 40
   },
   {
    "kind": "clip",
    "name": "j11-falls",
    "card": "Waterfalls: particles, not scrolling pictures",
    "note": null,
-   "first": 40,
-   "last": 41
+   "first": 41,
+   "last": 42
   },
   {
    "kind": "clip",
    "name": "j12-falls-surface",
    "card": "Support maps, from the first experiments",
    "note": null,
-   "first": 42,
-   "last": 44
+   "first": 43,
+   "last": 45
   },
   {
    "kind": "clip",
    "name": "j13-ripples",
    "card": "Where it lands, it makes ripples",
    "note": null,
-   "first": 45,
-   "last": 46
+   "first": 46,
+   "last": 47
   },
   {
    "kind": "clip",
    "name": "j14-mist-density",
    "card": "Mist, smoke and fire",
    "note": null,
-   "first": 47,
-   "last": 48
+   "first": 48,
+   "last": 49
   },
   {
    "kind": "clip",
    "name": "j15-flames",
    "card": "One flame solver",
    "note": null,
-   "first": 49,
-   "last": 49
+   "first": 50,
+   "last": 50
   },
   {
    "kind": "clip",
    "name": "j16-moonbeams",
    "card": "Light in the mist, from our cloud method",
    "note": null,
-   "first": 50,
-   "last": 51
+   "first": 51,
+   "last": 52
   },
   {
    "kind": "clip",
    "name": "j17-sky",
    "card": "Clouds that form and fade",
    "note": null,
-   "first": 52,
-   "last": 52
+   "first": 53,
+   "last": 53
   },
   {
    "kind": "clip",
    "name": "j18-wind",
    "card": "One wind for everything",
    "note": null,
-   "first": 53,
-   "last": 53
+   "first": 54,
+   "last": 54
   },
   {
    "kind": "clip",
    "name": "j19-moon",
    "card": "The moon",
    "note": null,
-   "first": 54,
-   "last": 55
+   "first": 55,
+   "last": 56
   },
   {
    "kind": "clip",
    "name": "j20-light-grid",
    "card": "The light grid",
    "note": null,
-   "first": 56,
-   "last": 57
+   "first": 57,
+   "last": 58
   },
   {
    "kind": "clip",
    "name": "j21-bounced-light",
    "card": "Bounced light alone",
    "note": null,
-   "first": 58,
-   "last": 58
+   "first": 59,
+   "last": 59
   },
   {
    "kind": "clip",
    "name": "j22-mushrooms",
    "card": "Each patch has its own rhythm",
    "note": null,
-   "first": 59,
-   "last": 59
+   "first": 60,
+   "last": 60
   },
   {
    "kind": "clip",
    "name": "j23-soft",
    "card": "Soft leaves",
    "note": null,
-   "first": 60,
-   "last": 62
+   "first": 61,
+   "last": 63
   },
   {
    "kind": "clip",
    "name": "j24-finish",
    "card": "The last touches",
    "note": null,
-   "first": 63,
-   "last": 63
+   "first": 64,
+   "last": 64
   },
   {
    "kind": "clip",
    "name": "j25-sound",
    "card": "Sound with a place",
    "note": "Every recordist is credited in the project and in the description",
-   "first": 64,
-   "last": 65
+   "first": 65,
+   "last": 66
   },
   {
    "kind": "clip",
    "name": "j26-draws",
    "card": "One colour for each draw",
    "note": null,
-   "first": 66,
-   "last": 67
+   "first": 67,
+   "last": 68
   },
   {
    "kind": "clip",
    "name": "j27-map",
    "card": "Drawn, and skipped",
    "note": null,
-   "first": 68,
-   "last": 70
+   "first": 69,
+   "last": 71
   },
   {
    "kind": "card",
    "title": "Tried, and dropped",
    "bullets": [
     [
-     72,
+     73,
      "Occlusion queries: slower in most views"
     ]
    ],
-   "first": 71,
-   "last": 72
+   "first": 72,
+   "last": 73
   },
   {
    "kind": "clip",
    "name": "j28-shrine",
    "card": "The loading scene is also a test",
    "note": null,
-   "first": 73,
-   "last": 74
+   "first": 74,
+   "last": 75
   },
   {
    "kind": "clip",
    "name": "j01-canoe",
    "card": "One card tested so far",
    "note": null,
-   "first": 75,
-   "last": 75
+   "first": 76,
+   "last": 76
   },
   {
    "kind": "card",
    "title": "What we brought with us",
    "bullets": [
     [
-     77,
+     78,
      "The light grid: bounced light"
     ],
     [
-     78,
+     79,
      "The cone method: light in mist and smoke"
     ],
     [
-     79,
+     80,
      "Support maps: the rocks under the waterfalls"
     ],
     [
-     80,
+     81,
      "Not used: wave packets, still several times slower than triangles for solid surfaces"
     ],
     [
-     82,
+     83,
      "Built on established methods, and on Babylon.js"
     ]
    ],
-   "first": 76,
-   "last": 82
+   "first": 77,
+   "last": 83
   },
   {
    "kind": "clip",
    "name": "j29-temple-back",
    "card": null,
    "note": null,
-   "first": 83,
-   "last": 83
+   "first": 84,
+   "last": 84
   }
  ]
 }
