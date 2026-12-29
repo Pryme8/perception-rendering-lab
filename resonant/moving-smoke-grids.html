@@ -100,13 +100,14 @@
 
 <div id="ui">
   <h1>Moving Smoke Grids</h1>
-  <div class="sub">32,768 Grid-Free Particles &rarr; 3&times;64&sup3; Snapped (16cm) vs Fixed 128&times;64&times;128 (50cm)</div>
+  <div class="sub">32,768 Grid-Free Particles &rarr; 3&times;64&sup3; Snapped (20cm, 12.8m) vs Nested Camera Grids vs Fixed 50cm</div>
 
   <div class="row">
     <label for="modeSel">Method</label>
     <select id="modeSel">
-      <option value="snapped_moving_grids">Snapped Moving Grids (3&times;64&sup3;, 16cm)</option>
-      <option value="unsnapped_moving_grids">Unsnapped Moving Grids (shimmer ablation)</option>
+      <option value="snapped_moving_grids">Snapped Moving Grids (3&times;64&sup3;, 20cm)</option>
+      <option value="unsnapped_moving_grids">Unsnapped Equal-Size Control (3&times;64&sup3;, 20cm)</option>
+      <option value="nested_camera_grids">Nested Camera Grids (20cm inner + 50cm outer)</option>
       <option value="fixed_big_grid">Fixed World Grid (128&times;64&times;128, 50cm)</option>
       <option value="single_scatter_moving">Single Scatter (Moving Grids)</option>
       <option value="split_moving_fixed">Split: Moving Grids | Fixed World Grid</option>
@@ -193,7 +194,7 @@ import {
   SHADER_RESOLVE_GT_VOL,
   SHADER_SUN_TRANS_LOCAL, SHADER_SUN_TRANS_BIG,
   SHADER_DIRECT_MIP0, SHADER_MIP_BUILD, SHADER_MULTI_BOUNCE,
-  SHADER_PRIMARY_MOVING, SHADER_PRIMARY_BIG,
+  SHADER_PRIMARY_MOVING, SHADER_PRIMARY_BIG, SHADER_PRIMARY_NESTED,
   SHADER_VOL_PT_GT, SHADER_PRESENT, SHADER_COPY_TEX_TO_BUF,
 } from './moving-smoke-grids-shaders.js';
 
@@ -230,8 +231,9 @@ const CAMERA_PRESETS = {
 };
 
 const METHOD_LABELS = {
-  snapped_moving_grids: 'Snapped Moving Grids (3×64³, 16cm)',
-  unsnapped_moving_grids: 'Unsnapped Moving Grids (shimmer ablation)',
+  snapped_moving_grids: 'Snapped Moving Grids (3×64³, 20cm)',
+  unsnapped_moving_grids: 'Unsnapped Equal-Size Control (3×64³, 20cm)',
+  nested_camera_grids: 'Nested Camera Grids (20cm inner + 50cm outer)',
   fixed_big_grid: 'Fixed World Grid (128×64×128, 50cm)',
   single_scatter_moving: 'Single Scatter (Moving Grids)',
   split_moving_fixed: 'Split: Moving Grids | Fixed World Grid',
@@ -360,6 +362,12 @@ function computeVramReport(w, h) {
       totalWithScratchAndScreenMB: +((bigPersistent + bigSplatScratch + hdr2d * 2) / MB).toFixed(2),
       bitmaskKB: +((BIG_NUM_BRICKS * 8 + BIG_NUM_COARSE * 8) / 1024).toFixed(2),
     },
+    nested_camera_grids: {
+      volumePersistentMB: +((bigPersistent + locPersistent / 3) / MB).toFixed(2),
+      splatScratchMB: +(bigSplatScratch / MB).toFixed(2),
+      screenTargetsMB: +((hdr2d * 2) / MB).toFixed(2),
+      totalWithScratchAndScreenMB: +((bigPersistent + locPersistent / 3 + bigSplatScratch + hdr2d * 2) / MB).toFixed(2),
+    },
     single_scatter_moving: {
       volumePersistentMB: +(singlePersistent / MB).toFixed(2),
       splatScratchMB: +(locSplatScratch / MB).toFixed(2),
@@ -448,6 +456,7 @@ async function main() {
 
   const pPrimaryMoving  = mkCompute(SHADER_PRIMARY_MOVING,   'csPrimaryMoving',  ['u', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 'sm', 'sr', 'sr', 's2', 's2']);
   const pPrimaryBig     = mkCompute(SHADER_PRIMARY_BIG,      'csPrimaryBig',     ['u', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 'sm', 'sr', 's2', 's2']);
+  const pPrimaryNested  = mkCompute(SHADER_PRIMARY_NESTED,   'csPrimaryNested',  ['u', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 't3', 'sm', 'sr', 'sr', 's2', 's2']);
   const pVolPtGt        = mkCompute(SHADER_VOL_PT_GT,        'csVolPtGt',        ['u', 't3', 'sm', 'sr', 'sw', 'sw', 's2']);
   const pCopyTex        = mkCompute(SHADER_COPY_TEX_TO_BUF,  'csCopyTex',        ['t2', 'sw']);
 
@@ -889,6 +898,33 @@ async function main() {
         { binding: 12, resource: vAux },
       ],
     });
+    const mkPrimaryNestedBg = (outView) => device.createBindGroup({
+      layout: pPrimaryNested.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: dynParamsBinding },
+        { binding: 1, resource: bigVolTex.createView() },
+        { binding: 2, resource: bigSunTex.createView() },
+        { binding: 3, resource: bigPyr.B.viewsAll[0] },
+        { binding: 4, resource: bigPyr.B.viewsAll[1] },
+        { binding: 5, resource: bigPyr.B.viewsAll[2] },
+        { binding: 6, resource: bigPyr.B.viewsAll[3] },
+        { binding: 7, resource: bigPyr.B.viewsAll[4] },
+        { binding: 8, resource: bigPyr.B.viewsAll[5] },
+        { binding: 9, resource: locVolTex.createView() },
+        { binding: 10, resource: locSunTex.createView() },
+        { binding: 11, resource: locPyr.B.viewsAll[0] },
+        { binding: 12, resource: locPyr.B.viewsAll[1] },
+        { binding: 13, resource: locPyr.B.viewsAll[2] },
+        { binding: 14, resource: locPyr.B.viewsAll[3] },
+        { binding: 15, resource: locPyr.B.viewsAll[4] },
+        { binding: 16, resource: locPyr.B.viewsAll[5] },
+        { binding: 17, resource: linSamp },
+        { binding: 18, resource: { buffer: bigDilatedBuf } },
+        { binding: 19, resource: { buffer: boxesBuf } },
+        { binding: 20, resource: outView },
+        { binding: 21, resource: vAux },
+      ],
+    });
     const bgPresent = device.createBindGroup({
       layout: pPresent.getBindGroupLayout(0),
       entries: [
@@ -928,6 +964,8 @@ async function main() {
       bgPrimMovB: mkPrimaryMovingBg(vB),
       bgPrimBigA: mkPrimaryBigBg(vA),
       bgPrimBigB: mkPrimaryBigBg(vB),
+      bgPrimNestedA: mkPrimaryNestedBg(vA),
+      bgPrimNestedB: mkPrimaryNestedBg(vB),
       bgPresent,
       gtAccumA, gtAccumB, bgVolPtGtA, bgVolPtGtB,
       destroy() {
@@ -1135,6 +1173,73 @@ async function main() {
     return slot;
   }
 
+  function encodeSunTransNested(enc, cfg, slot, useTs) {
+    const sLoc = slot++; writeSlot(sLoc, { ...cfg, modeFlags: 8 });
+    const sBig = slot++; writeSlot(sBig, { ...cfg, modeFlags: 0 });
+    const cp = enc.beginComputePass({ timestampWrites: tsWrites(4, 5, useTs) });
+    cp.setPipeline(pSunTransLoc);
+    cp.setBindGroup(0, bgSunTransLoc, [sLoc * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(LOC_MIP0_W / 4, LOC_MIP0_H / 4, LOC_MIP0_D / 4); // box 0 only
+    cp.setPipeline(pSunTransBig);
+    cp.setBindGroup(0, bgSunTransBig, [sBig * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(BIG_MIP0_W / 4, BIG_MIP0_H / 4, BIG_MIP0_D / 4);
+    cp.end();
+    return slot;
+  }
+
+  function encodeMultiBounce8Nested(enc, cfg, slot, useTs) {
+    // Runs 8-bounce pyramid on BOTH inner camera box (box 0 only = D/3) AND outer big world grid in ONE timed pass!
+    const pairs = [
+      { pyr: locPyr, isMov: 8, w: locPyr.w, h: locPyr.h, d: LOC_MIP0_D }, // box 0 only!
+      { pyr: bigPyr, isMov: 0, w: bigPyr.w, h: bigPyr.h, d: bigPyr.d },
+    ];
+    const slots = pairs.map(({ pyr, isMov, w, h, d }) => {
+      const sDirect0 = slot++; writeSlot(sDirect0, { ...cfg, faceGroup: 0, modeFlags: isMov });
+      const sDirect1 = slot++; writeSlot(sDirect1, { ...cfg, faceGroup: 1, modeFlags: isMov });
+      const sMip = [0, 1, 2].map(m => {
+        const mw = pyr.w >> m, mh = pyr.h >> m, md = pyr.d >> m;
+        const a = slot++; writeSlot(a, { ...cfg, faceGroup: 0, modeFlags: isMov, mipSrcW: mw, mipSrcH: mh, mipSrcD: md });
+        const b = slot++; writeSlot(b, { ...cfg, faceGroup: 1, modeFlags: isMov, mipSrcW: mw, mipSrcH: mh, mipSrcD: md });
+        return [a, b];
+      });
+      const sFinal0 = slot++; writeSlot(sFinal0, { ...cfg, faceGroup: 0, modeFlags: isMov | 1 });
+      const sFinal1 = slot++; writeSlot(sFinal1, { ...cfg, faceGroup: 1, modeFlags: isMov | 1 });
+      return { pyr, w, h, d, sDirect0, sDirect1, sMip, sFinal0, sFinal1 };
+    });
+
+    const cp = enc.beginComputePass({ timestampWrites: tsWrites(6, 7, useTs) });
+    for (const p of slots) {
+      const { pyr, w, h, d, sDirect0, sDirect1, sMip, sFinal0, sFinal1 } = p;
+      cp.setPipeline(pDirectMip0);
+      cp.setBindGroup(0, pyr.directA[0], [sDirect0 * SLOT_STRIDE]); cp.dispatchWorkgroups(w / 4, h / 4, d / 4);
+      cp.setBindGroup(0, pyr.directA[1], [sDirect1 * SLOT_STRIDE]); cp.dispatchWorkgroups(w / 4, h / 4, d / 4);
+      const buildMips = (mipBgs) => {
+        cp.setPipeline(pMipBuild);
+        for (let m = 0; m < 3; m++) {
+          const dw = Math.max(1, (w >> (m + 1)) / 4);
+          const dh = Math.max(1, (h >> (m + 1)) / 4);
+          const dd = Math.max(1, (d >> (m + 1)) / 4);
+          cp.setBindGroup(0, mipBgs[m][0], [sMip[m][0] * SLOT_STRIDE]); cp.dispatchWorkgroups(dw, dh, dd);
+          cp.setBindGroup(0, mipBgs[m][1], [sMip[m][1] * SLOT_STRIDE]); cp.dispatchWorkgroups(dw, dh, dd);
+        }
+      };
+      for (let b = 0; b < 8; b++) {
+        const fromA = (b & 1) === 0;
+        buildMips(fromA ? pyr.mipA : pyr.mipB);
+        const mbBgs = fromA ? pyr.mbAtoB : pyr.mbBtoA;
+        cp.setPipeline(pMultiBounce);
+        cp.setBindGroup(0, mbBgs[0], [sDirect0 * SLOT_STRIDE]); cp.dispatchWorkgroups(w / 4, h / 4, d / 4);
+        cp.setBindGroup(0, mbBgs[1], [sDirect1 * SLOT_STRIDE]); cp.dispatchWorkgroups(w / 4, h / 4, d / 4);
+      }
+      buildMips(pyr.mipA);
+      cp.setPipeline(pMultiBounce);
+      cp.setBindGroup(0, pyr.mbFinalAtoB[0], [sFinal0 * SLOT_STRIDE]); cp.dispatchWorkgroups(w / 4, h / 4, d / 4);
+      cp.setBindGroup(0, pyr.mbFinalAtoB[1], [sFinal1 * SLOT_STRIDE]); cp.dispatchWorkgroups(w / 4, h / 4, d / 4);
+    }
+    cp.end();
+    return slot;
+  }
+
   function encodeSunTrans(enc, cfg, slot, isMoving, useTs) {
     const sIdx = slot++;
     writeSlot(sIdx, { ...cfg, modeFlags: isMoving ? 8 : 0 });
@@ -1212,6 +1317,76 @@ async function main() {
     cp.setBindGroup(0, pyr.mbFinalAtoB[1], [sFinal1 * SLOT_STRIDE]);
     cp.dispatchWorkgroups(W / 4, H / 4, D / 4);
 
+    cp.end();
+    return slot;
+  }
+
+  function encodeBuildNestedGrids(enc, cfg, slot, useTs) {
+    // Builds BOTH inner camera-centered 64^3 (box 0, 20cm, all emitters) AND outer 128x64x128 (50cm)
+    const modeFlags = 32 | 8;
+    const baseSlot = slot++;
+    writeSlot(baseSlot, { ...cfg, modeFlags, mipSrcW: LOC_W, mipSrcH: LOC_H, mipSrcD: LOC_D, boxIdx: 0 });
+    const bigSlot = slot++;
+    writeSlot(bigSlot, { ...cfg, modeFlags: 0, mipSrcW: BIG_W, mipSrcH: BIG_H, mipSrcD: BIG_D, boxIdx: 99 });
+
+    const cp = enc.beginComputePass({ timestampWrites: tsWrites(2, 3, useTs) });
+    // Inner camera-centered box 0
+    cp.setPipeline(pBoundsFinalize);
+    cp.setBindGroup(0, bgBoundsFinMoving, [baseSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(1);
+
+    cp.setPipeline(pClearLocMasks);
+    cp.setBindGroup(0, bgClearLocMasks);
+    cp.dispatchWorkgroups(Math.ceil((LOC_BRICKS_PER_BOX * NUM_BOXES) / 64));
+
+    const splatLocWork = Math.ceil((LOC_W * LOC_H * LOC_D) / 256);
+    cp.setPipeline(pClearSplat);
+    cp.setBindGroup(0, bgClearLocSplat, [baseSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(splatLocWork);
+
+    cp.setPipeline(pParticleSplat);
+    cp.setBindGroup(0, bgSplatLoc, [baseSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+
+    cp.setPipeline(pResolveLocVol);
+    cp.setBindGroup(0, bgResolveLocVol, [baseSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(LOC_W / 4, LOC_H / 4, LOC_D / 4);
+
+    cp.setPipeline(pDilateLocMask);
+    cp.setBindGroup(0, bgDilateLocMask);
+    cp.dispatchWorkgroups(Math.ceil(LOC_BRICKS_PER_BOX / 64));
+
+    // Outer 128x64x128 world grid
+    cp.setPipeline(pClearBigMasks);
+    cp.setBindGroup(0, bgClearBigMasks);
+    cp.dispatchWorkgroups(Math.ceil(BIG_NUM_BRICKS / 64));
+
+    cp.setPipeline(pClearSplat);
+    cp.setBindGroup(0, bgClearBigSplat, [bigSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(Math.ceil((BIG_W * BIG_H * BIG_D) / 256));
+
+    cp.setPipeline(pParticleSplat);
+    cp.setBindGroup(0, bgSplatBig, [bigSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(NUM_PARTICLES / 64);
+
+    cp.setPipeline(pResolveBigVol);
+    cp.setBindGroup(0, bgResolveBigVol, [bigSlot * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(BIG_W / 4, BIG_H / 4, BIG_D / 4);
+
+    cp.setPipeline(pDilateBigMask);
+    cp.setBindGroup(0, bgDilateBigMask);
+    cp.dispatchWorkgroups(Math.ceil(BIG_NUM_BRICKS / 64));
+    cp.end();
+    return slot;
+  }
+
+  function encodePrimaryNested(enc, screenSet, cfg, slot, writeToB, useTs) {
+    const sIdx = slot++;
+    writeSlot(sIdx, cfg);
+    const cp = enc.beginComputePass({ timestampWrites: tsWrites(8, 9, useTs) });
+    cp.setPipeline(pPrimaryNested);
+    cp.setBindGroup(0, writeToB ? screenSet.bgPrimNestedB : screenSet.bgPrimNestedA, [sIdx * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(Math.ceil(screenSet.w / 8), Math.ceil(screenSet.h / 8));
     cp.end();
     return slot;
   }
@@ -1522,6 +1697,11 @@ async function main() {
       slot = encodeSunTrans(enc, mCfg, slot, true, false);
       slot = encodeMultiBounce8(enc, mCfg, slot, locPyr, false);
       slot = encodePrimary(enc, evalSet, { ...mCfg, mbOn: true }, slot, true, false, false);
+    } else if (method === 'nested_camera_grids') {
+      slot = encodeBuildNestedGrids(enc, mCfg, slot, false);
+      slot = encodeSunTransNested(enc, mCfg, slot, false);
+      slot = encodeMultiBounce8Nested(enc, mCfg, slot, false);
+      slot = encodePrimaryNested(enc, evalSet, { ...mCfg, mbOn: true }, slot, false, false);
     } else if (method === 'fixed_big_grid') {
       slot = encodeBuildBigGrid(enc, mCfg, slot, false);
       slot = encodeSunTrans(enc, mCfg, slot, false, false);
@@ -1557,7 +1737,7 @@ async function main() {
     const logProg = (s) => { outEl.textContent += s + '\n'; setStatus(s); };
 
     const expo = 0.78;
-    const methods = ['snapped_moving_grids', 'unsnapped_moving_grids', 'fixed_big_grid', 'single_scatter_moving'];
+    const methods = ['snapped_moving_grids', 'unsnapped_moving_grids', 'nested_camera_grids', 'fixed_big_grid', 'single_scatter_moving'];
     const views = [
       { key: 'valley_overview', gtSpp: 1024 },
       { key: 'hero_closeup',    gtSpp: 1280 },
@@ -1576,8 +1756,9 @@ async function main() {
       hgG: HG_G,
       coneWeights14Exact32M: HG14_EXACT32M,
       gridSpecs: {
-        snapped_moving_grids: { boxes: 3, densityDims: [64, 64, 64], pyramidDims: [32, 32, 32], cellSzM: 0.16, snapStepM: 0.32, boxSpanM: 10.24 },
-        unsnapped_moving_grids: { boxes: 3, densityDims: [64, 64, 64], pyramidDims: [32, 32, 32], cellSzM: 'continuous auto-resizing', boxSpanM: '4.8..16.0' },
+        snapped_moving_grids: { boxes: 3, densityDims: [64, 64, 64], pyramidDims: [32, 32, 32], cellSzM: LOC_CELL_SZ, snapStepM: LOC_CELL_SZ * 2, boxSpanM: LOC_SPAN, edgeFade: 'continuous unsnapped' },
+        unsnapped_moving_grids: { boxes: 3, densityDims: [64, 64, 64], pyramidDims: [32, 32, 32], cellSzM: LOC_CELL_SZ, snapStepM: 0, boxSpanM: LOC_SPAN, control: 'equal-size unsnapped' },
+        nested_camera_grids: { inner: [64, 64, 64], innerCellSzM: LOC_CELL_SZ, innerSpanM: LOC_SPAN, outer: [128, 64, 128], outerCellSzM: [0.5, 0.375, 0.5] },
         fixed_big_grid: { boxes: 1, densityDims: [128, 64, 128], pyramidDims: [64, 32, 64], cellSzM: [0.5, 0.375, 0.5], boxSpanM: [64, 24, 64] },
         neutral_pt_gt: { boxes: 3, densityDims: [160, 160, 160], cellSzM: 0.08, boxSpanM: 12.80, maxBounces: 12 },
       },
@@ -1673,6 +1854,11 @@ async function main() {
           slot = encodeSunTrans(enc, cfg, slot, true, true);
           slot = encodeMultiBounce8(enc, cfg, slot, locPyr, true);
           slot = encodePrimary(enc, tSet, { ...cfg, mbOn: true }, slot, true, false, true);
+        } else if (m === 'nested_camera_grids') {
+          slot = encodeBuildNestedGrids(enc, cfg, slot, true);
+          slot = encodeSunTransNested(enc, cfg, slot, true);
+          slot = encodeMultiBounce8Nested(enc, cfg, slot, true);
+          slot = encodePrimaryNested(enc, tSet, { ...cfg, mbOn: true }, slot, false, true);
         } else if (m === 'fixed_big_grid') {
           slot = encodeBuildBigGrid(enc, cfg, slot, true);
           slot = encodeSunTrans(enc, cfg, slot, false, true);
@@ -1794,184 +1980,153 @@ async function main() {
     }
 
     // ------------------------------------------------------------
-    // 3. Moving-Plume Temporal Shimmer Test (12 consecutive frames vs per-frame 512-spp neutral PT GT, hero_closeup)
+    // 3. Moving-Plume Temporal Shimmer Tests (3 Cases from Audit 84: hero 3.0s, crossing 7.2s, hero 10.0s)
     // ------------------------------------------------------------
-    logProg('[Temporal Shimmer · hero_closeup] Running 12 consecutive motion frames vs per-frame 512-spp neutral PT GT…');
-    const shimmerMethods = ['snapped_moving_grids', 'unsnapped_moving_grids', 'fixed_big_grid'];
-    const numFrames = 12;
-    const t0Shim = 3.70;
-    const dtShim = 0.05; // 12 frames = 0.60s => ~1.4m plume travel crossing multiple 16cm & 32cm cell boundaries!
-    const heroVp = CAMERA_PRESETS.hero_closeup;
-    const heroBasis = basisFromLookAt(heroVp.pos, heroVp.target, heroVp.fovRad);
+    const shimmerMethods = ['snapped_moving_grids', 'unsnapped_moving_grids', 'nested_camera_grids', 'fixed_big_grid'];
+    const nPix = EVAL_W * EVAL_H;
 
-    await warmStartParticlesTo(t0Shim);
-    const gtFrames = [], gtHalfA = [], gtHalfB = [], plumeMasks = [];
-    const mFrames = { snapped_moving_grids: [], unsnapped_moving_grids: [], fixed_big_grid: [] };
-    const boxTrace = { snapped: [], unsnapped: [] };
+    async function runShimmerCase(caseName, viewKey, t0Shim, numFrames = 12, dtShim = 0.05) {
+      logProg(`[Temporal Shimmer · ${caseName}] ${viewKey} from t=${t0Shim.toFixed(2)}s (${numFrames} frames vs 512-spp neutral PT GT)…`);
+      const vp = CAMERA_PRESETS[viewKey];
+      const basis = basisFromLookAt(vp.pos, vp.target, vp.fovRad);
+      await warmStartParticlesTo(t0Shim);
+      const gtFrames = [], gtHalfA = [], gtHalfB = [], plumeMasks = [];
+      const mFrames = {};
+      for (const m of shimmerMethods) mFrames[m] = [];
+      const boxTrace = { snapped: [], unsnapped: [] };
 
-    for (let k = 0; k < numFrames; k++) {
-      const tk = t0Shim + k * dtShim;
-      if (k > 0) await stepParticlesOnce(tk, dtShim);
+      for (let k = 0; k < numFrames; k++) {
+        const tk = t0Shim + k * dtShim;
+        if (k > 0) await stepParticlesOnce(tk, dtShim);
+        const cfgK = {
+          basis, simTime: tk, aspect: EVAL_W / EVAL_H, exposure: expo, dt: dtShim,
+          mbOn: true, splitPos: 0.5, showBoxes: false, width: EVAL_W, height: EVAL_H, frameIdx: k,
+        };
+        const gtK = await renderConvergedGtAt320(cfgK, 512, 12, 777);
+        const hA = await readGtAccum(evalSet.gtAccumA);
+        const hB = await readGtAccum(evalSet.gtAccumB);
+        const stK = computeGtSplitStats(hA, hB, expo, gtK.totalPasses);
+        gtFrames.push(stK.gtSrgb); gtHalfA.push(stK.sA); gtHalfB.push(stK.sB); plumeMasks.push(stK.gtPlumeMask);
 
-      const cfgK = {
-        basis: heroBasis, simTime: tk, aspect: EVAL_W / EVAL_H, exposure: expo, dt: dtShim,
-        mbOn: true, splitPos: 0.5, showBoxes: false, width: EVAL_W, height: EVAL_H, frameIdx: k,
+        for (const m of shimmerMethods) {
+          const res = await evalMethodAt320(m, cfgK);
+          mFrames[m].push(res.srgb);
+          if (m === 'snapped_moving_grids') {
+            const st = await readBoundsStats();
+            boxTrace.snapped.push({ frame: k, t: +tk.toFixed(2), e0Min: st.perEmitter[0].bMin, e0Cell: st.perEmitter[0].cellSz });
+          } else if (m === 'unsnapped_moving_grids') {
+            const st = await readBoundsStats();
+            boxTrace.unsnapped.push({ frame: k, t: +tk.toFixed(2), e0Min: st.perEmitter[0].bMin, e0Cell: st.perEmitter[0].cellSz });
+          }
+        }
+      }
+
+      const gtPool = gtFrames.map(f => pool8x8(f, EVAL_W, EVAL_H));
+      const gtAPool = gtHalfA.map(f => pool8x8(f, EVAL_W, EVAL_H));
+      const gtBPool = gtHalfB.map(f => pool8x8(f, EVAL_W, EVAL_H));
+      const nPool = gtPool[0].length;
+
+      const calcTemporalMetrics = (frames, pooled) => {
+        let d1All = 0, d1Plume = 0, c1Plume = 0, d1Pool = 0;
+        for (let k = 0; k < numFrames - 1; k++) {
+          const m0 = frames[k], m1 = frames[k + 1], g0 = gtFrames[k], g1 = gtFrames[k + 1];
+          const pm0 = plumeMasks[k], pm1 = plumeMasks[k + 1];
+          for (let p = 0; p < nPix; p++) {
+            const o = p * 3;
+            let sq = 0;
+            for (let c = 0; c < 3; c++) { const de = (m1[o + c] - g1[o + c]) - (m0[o + c] - g0[o + c]); sq += de * de; }
+            d1All += sq;
+            if (pm0[p] || pm1[p]) { d1Plume += sq; c1Plume++; }
+          }
+          const mp0 = pooled[k], mp1 = pooled[k + 1], gp0 = gtPool[k], gp1 = gtPool[k + 1];
+          for (let i = 0; i < nPool; i++) { const de = (mp1[i] - gp1[i]) - (mp0[i] - gp0[i]); d1Pool += de * de; }
+        }
+        let d2All = 0, d2Plume = 0, c2Plume = 0, d2Pool = 0;
+        for (let k = 1; k < numFrames - 1; k++) {
+          const m0 = frames[k - 1], m1 = frames[k], m2 = frames[k + 1];
+          const g0 = gtFrames[k - 1], g1 = gtFrames[k], g2 = gtFrames[k + 1];
+          const pm0 = plumeMasks[k - 1], pm1 = plumeMasks[k], pm2 = plumeMasks[k + 1];
+          for (let p = 0; p < nPix; p++) {
+            const o = p * 3;
+            let sq = 0;
+            for (let c = 0; c < 3; c++) {
+              const de = (m2[o + c] - 2 * m1[o + c] + m0[o + c]) - (g2[o + c] - 2 * g1[o + c] + g0[o + c]);
+              sq += de * de;
+            }
+            d2All += sq;
+            if (pm0[p] || pm1[p] || pm2[p]) { d2Plume += sq; c2Plume++; }
+          }
+          const mp0 = pooled[k - 1], mp1 = pooled[k], mp2 = pooled[k + 1];
+          const gp0 = gtPool[k - 1], gp1 = gtPool[k], gp2 = gtPool[k + 1];
+          for (let i = 0; i < nPool; i++) {
+            const de = (mp2[i] - 2 * mp1[i] + mp0[i]) - (gp2[i] - 2 * gp1[i] + gp0[i]);
+            d2Pool += de * de;
+          }
+        }
+        let meanMse = 0;
+        for (let k = 0; k < numFrames; k++) {
+          const mk = frames[k], gk = gtFrames[k];
+          for (let i = 0; i < nPix * 3; i++) { const d = mk[i] - gk[i]; meanMse += d * d; }
+        }
+        return {
+          movingDeltaRms_perPixel: +Math.sqrt(d1All / ((numFrames - 1) * nPix * 3)).toFixed(5),
+          movingDeltaRms_plumeOnly: c1Plume > 0 ? +Math.sqrt(d1Plume / (c1Plume * 3)).toFixed(5) : null,
+          movingDeltaRms_pool8x8: +Math.sqrt(d1Pool / ((numFrames - 1) * nPool)).toFixed(5),
+          secondDiffDeltaRms_perPixel: +Math.sqrt(d2All / ((numFrames - 2) * nPix * 3)).toFixed(5),
+          secondDiffDeltaRms_plumeOnly: c2Plume > 0 ? +Math.sqrt(d2Plume / (c2Plume * 3)).toFixed(5) : null,
+          secondDiffDeltaRms_pool8x8: +Math.sqrt(d2Pool / ((numFrames - 2) * nPool)).toFixed(5),
+          meanMovingRgbRmse: +Math.sqrt(meanMse / (numFrames * nPix * 3)).toFixed(5),
+        };
       };
 
-      // Per-frame 512-spp neutral 0.08m PT GT with Common Random Numbers (seedFrame=777)
-      const gtK = await renderConvergedGtAt320(cfgK, 512, 12, 777);
-      const hA = await readGtAccum(evalSet.gtAccumA);
-      const hB = await readGtAccum(evalSet.gtAccumB);
-      const stK = computeGtSplitStats(hA, hB, expo, gtK.totalPasses);
-      gtFrames.push(stK.gtSrgb);
-      gtHalfA.push(stK.sA);
-      gtHalfB.push(stK.sB);
-      plumeMasks.push(stK.gtPlumeMask);
-
-      for (const m of shimmerMethods) {
-        const res = await evalMethodAt320(m, cfgK);
-        mFrames[m].push(res.srgb);
-        if (m === 'snapped_moving_grids') {
-          const st = await readBoundsStats();
-          boxTrace.snapped.push({ frame: k, t: +tk.toFixed(2), e0Min: st.perEmitter[0].bMin, e0Cell: st.perEmitter[0].cellSz });
-        } else if (m === 'unsnapped_moving_grids') {
-          const st = await readBoundsStats();
-          boxTrace.unsnapped.push({ frame: k, t: +tk.toFixed(2), e0Min: st.perEmitter[0].bMin, e0Cell: st.perEmitter[0].cellSz });
-        }
-      }
-      logProg(`  Shimmer frame ${k + 1}/${numFrames} (t=${tk.toFixed(2)}s) done`);
-    }
-
-    const nPix = EVAL_W * EVAL_H;
-    const gtPool = gtFrames.map(f => pool8x8(f, EVAL_W, EVAL_H));
-    const gtAPool = gtHalfA.map(f => pool8x8(f, EVAL_W, EVAL_H));
-    const gtBPool = gtHalfB.map(f => pool8x8(f, EVAL_W, EVAL_H));
-    const nPool = gtPool[0].length;
-
-    const calcTemporalMetrics = (frames, pooled) => {
-      let d1All = 0, d1Plume = 0, c1Plume = 0, d1Pool = 0;
+      let gtD1Floor = 0, gtD1PoolFloor = 0, gtD2Floor = 0, gtD2PoolFloor = 0, gtMotionSq = 0;
       for (let k = 0; k < numFrames - 1; k++) {
-        const m0 = frames[k], m1 = frames[k + 1], g0 = gtFrames[k], g1 = gtFrames[k + 1];
-        const pm0 = plumeMasks[k], pm1 = plumeMasks[k + 1];
-        for (let p = 0; p < nPix; p++) {
-          const o = p * 3;
-          let sq = 0;
-          for (let c = 0; c < 3; c++) {
-            const de = (m1[o + c] - g1[o + c]) - (m0[o + c] - g0[o + c]);
-            sq += de * de;
-          }
-          d1All += sq;
-          if (pm0[p] || pm1[p]) { d1Plume += sq; c1Plume++; }
-        }
-        const mp0 = pooled[k], mp1 = pooled[k + 1], gp0 = gtPool[k], gp1 = gtPool[k + 1];
-        for (let i = 0; i < nPool; i++) {
-          const de = (mp1[i] - gp1[i]) - (mp0[i] - gp0[i]);
-          d1Pool += de * de;
-        }
-      }
-
-      let d2All = 0, d2Plume = 0, c2Plume = 0, d2Pool = 0;
-      for (let k = 1; k < numFrames - 1; k++) {
-        const m0 = frames[k - 1], m1 = frames[k], m2 = frames[k + 1];
-        const g0 = gtFrames[k - 1], g1 = gtFrames[k], g2 = gtFrames[k + 1];
-        const pm0 = plumeMasks[k - 1], pm1 = plumeMasks[k], pm2 = plumeMasks[k + 1];
-        for (let p = 0; p < nPix; p++) {
-          const o = p * 3;
-          let sq = 0;
-          for (let c = 0; c < 3; c++) {
-            const dm = m2[o + c] - 2 * m1[o + c] + m0[o + c];
-            const dg = g2[o + c] - 2 * g1[o + c] + g0[o + c];
-            const de = dm - dg;
-            sq += de * de;
-          }
-          d2All += sq;
-          if (pm0[p] || pm1[p] || pm2[p]) { d2Plume += sq; c2Plume++; }
-        }
-        const mp0 = pooled[k - 1], mp1 = pooled[k], mp2 = pooled[k + 1];
-        const gp0 = gtPool[k - 1], gp1 = gtPool[k], gp2 = gtPool[k + 1];
-        for (let i = 0; i < nPool; i++) {
-          const de = (mp2[i] - 2 * mp1[i] + mp0[i]) - (gp2[i] - 2 * gp1[i] + gp0[i]);
-          d2Pool += de * de;
-        }
-      }
-
-      // Also mean static RMSE across the 12 moving frames!
-      let meanMse = 0;
-      for (let k = 0; k < numFrames; k++) {
-        const mk = frames[k], gk = gtFrames[k];
         for (let i = 0; i < nPix * 3; i++) {
-          const d = mk[i] - gk[i];
-          meanMse += d * d;
+          const nf = 0.5 * (gtHalfA[k + 1][i] - gtHalfB[k + 1][i]) - 0.5 * (gtHalfA[k][i] - gtHalfB[k][i]);
+          gtD1Floor += nf * nf;
+          const dm = gtFrames[k + 1][i] - gtFrames[k][i];
+          gtMotionSq += dm * dm;
         }
+        for (let i = 0; i < nPool; i++) {
+          const nf = 0.5 * (gtAPool[k + 1][i] - gtBPool[k + 1][i]) - 0.5 * (gtAPool[k][i] - gtBPool[k][i]);
+          gtD1PoolFloor += nf * nf;
+        }
+      }
+      for (let k = 1; k < numFrames - 1; k++) {
+        for (let i = 0; i < nPix * 3; i++) {
+          const nf = 0.5 * ((gtHalfA[k + 1][i] - gtHalfB[k + 1][i]) - 2 * (gtHalfA[k][i] - gtHalfB[k][i]) + (gtHalfA[k - 1][i] - gtHalfB[k - 1][i]));
+          gtD2Floor += nf * nf;
+        }
+        for (let i = 0; i < nPool; i++) {
+          const nf = 0.5 * ((gtAPool[k + 1][i] - gtBPool[k + 1][i]) - 2 * (gtAPool[k][i] - gtBPool[k][i]) + (gtAPool[k - 1][i] - gtBPool[k - 1][i]));
+          gtD2PoolFloor += nf * nf;
+        }
+      }
+
+      const shimmerSummary = {};
+      for (const m of shimmerMethods) {
+        const pooled = mFrames[m].map(f => pool8x8(f, EVAL_W, EVAL_H));
+        shimmerSummary[m] = calcTemporalMetrics(mFrames[m], pooled);
       }
 
       return {
-        movingDeltaRms_perPixel: +Math.sqrt(d1All / ((numFrames - 1) * nPix * 3)).toFixed(5),
-        movingDeltaRms_plumeOnly: c1Plume > 0 ? +Math.sqrt(d1Plume / (c1Plume * 3)).toFixed(5) : null,
-        movingDeltaRms_pool8x8: +Math.sqrt(d1Pool / ((numFrames - 1) * nPool)).toFixed(5),
-        secondDiffDeltaRms_perPixel: +Math.sqrt(d2All / ((numFrames - 2) * nPix * 3)).toFixed(5),
-        secondDiffDeltaRms_plumeOnly: c2Plume > 0 ? +Math.sqrt(d2Plume / (c2Plume * 3)).toFixed(5) : null,
-        secondDiffDeltaRms_pool8x8: +Math.sqrt(d2Pool / ((numFrames - 2) * nPool)).toFixed(5),
-        meanMovingRgbRmse: +Math.sqrt(meanMse / (numFrames * nPix * 3)).toFixed(5),
+        view: viewKey, numFrames, tStart: t0Shim, dt: dtShim, gtSppPerFrame: 512,
+        gtFrameMotionRms: +Math.sqrt(gtMotionSq / ((numFrames - 1) * nPix * 3)).toFixed(5),
+        gtMovingNoiseFloor_d1_perPixel: +Math.sqrt(gtD1Floor / ((numFrames - 1) * nPix * 3)).toFixed(5),
+        gtMovingNoiseFloor_d1_pool8x8: +Math.sqrt(gtD1PoolFloor / ((numFrames - 1) * nPool)).toFixed(5),
+        gtMovingNoiseFloor_d2_perPixel: +Math.sqrt(gtD2Floor / ((numFrames - 2) * nPix * 3)).toFixed(5),
+        gtMovingNoiseFloor_d2_pool8x8: +Math.sqrt(gtD2PoolFloor / ((numFrames - 2) * nPool)).toFixed(5),
+        methods: shimmerSummary,
+        emitter0BoxTraceSample: { snappedFirst4: boxTrace.snapped.slice(0, 4), unsnappedFirst4: boxTrace.unsnapped.slice(0, 4) },
       };
+    }
+
+    result.temporalShimmerCases = {
+      hero_t3_0:     await runShimmerCase('hero_t3_0',     'hero_closeup',    3.00, 12, 0.05),
+      crossing_t7_2: await runShimmerCase('crossing_t7_2', 'crossing_plumes', 7.20, 12, 0.05),
+      hero_t10_0:    await runShimmerCase('hero_t10_0',    'hero_closeup',   10.00, 12, 0.05),
     };
-
-    // Empirical GT moving split-half noise floors + real scene motion magnitude
-    let gtD1Floor = 0, gtD1PoolFloor = 0, gtD2Floor = 0, gtD2PoolFloor = 0, gtMotionSq = 0;
-    for (let k = 0; k < numFrames - 1; k++) {
-      for (let i = 0; i < nPix * 3; i++) {
-        const nf = 0.5 * (gtHalfA[k + 1][i] - gtHalfB[k + 1][i]) - 0.5 * (gtHalfA[k][i] - gtHalfB[k][i]);
-        gtD1Floor += nf * nf;
-        const dm = gtFrames[k + 1][i] - gtFrames[k][i];
-        gtMotionSq += dm * dm;
-      }
-      for (let i = 0; i < nPool; i++) {
-        const nf = 0.5 * (gtAPool[k + 1][i] - gtBPool[k + 1][i]) - 0.5 * (gtAPool[k][i] - gtBPool[k][i]);
-        gtD1PoolFloor += nf * nf;
-      }
-    }
-    for (let k = 1; k < numFrames - 1; k++) {
-      for (let i = 0; i < nPix * 3; i++) {
-        const e0 = 0.5 * (gtHalfA[k - 1][i] - gtHalfB[k - 1][i]);
-        const e1 = 0.5 * (gtHalfA[k][i] - gtHalfB[k][i]);
-        const e2 = 0.5 * (gtHalfA[k + 1][i] - gtHalfB[k + 1][i]);
-        const nf = e2 - 2 * e1 + e0;
-        gtD2Floor += nf * nf;
-      }
-      for (let i = 0; i < nPool; i++) {
-        const e0 = 0.5 * (gtAPool[k - 1][i] - gtBPool[k - 1][i]);
-        const e1 = 0.5 * (gtAPool[k][i] - gtBPool[k][i]);
-        const e2 = 0.5 * (gtAPool[k + 1][i] - gtBPool[k + 1][i]);
-        const nf = e2 - 2 * e1 + e0;
-        gtD2PoolFloor += nf * nf;
-      }
-    }
-
-    const shimmerSummary = {};
-    for (const m of shimmerMethods) {
-      const pooled = mFrames[m].map(f => pool8x8(f, EVAL_W, EVAL_H));
-      shimmerSummary[m] = calcTemporalMetrics(mFrames[m], pooled);
-    }
-
-    result.temporalShimmer12Frames = {
-      view: 'hero_closeup',
-      numFrames,
-      tStart: t0Shim,
-      dt: dtShim,
-      gtSppPerFrame: 512,
-      gtFrameMotionRms: +Math.sqrt(gtMotionSq / ((numFrames - 1) * nPix * 3)).toFixed(5),
-      gtMovingNoiseFloor_d1_perPixel: +Math.sqrt(gtD1Floor / ((numFrames - 1) * nPix * 3)).toFixed(5),
-      gtMovingNoiseFloor_d1_pool8x8: +Math.sqrt(gtD1PoolFloor / ((numFrames - 1) * nPool)).toFixed(5),
-      gtMovingNoiseFloor_d2_perPixel: +Math.sqrt(gtD2Floor / ((numFrames - 2) * nPix * 3)).toFixed(5),
-      gtMovingNoiseFloor_d2_pool8x8: +Math.sqrt(gtD2PoolFloor / ((numFrames - 2) * nPool)).toFixed(5),
-      methods: shimmerSummary,
-      emitter0BoxTraceSample: {
-        snappedFirst4: boxTrace.snapped.slice(0, 4),
-        snappedLast2: boxTrace.snapped.slice(-2),
-        unsnappedFirst4: boxTrace.unsnapped.slice(0, 4),
-        unsnappedLast2: boxTrace.unsnapped.slice(-2),
-      },
-    };
+    result.temporalShimmer12Frames = result.temporalShimmerCases.hero_t3_0;
 
     // ------------------------------------------------------------
     // 4. Grid-Plane Tear Sanity Check (Axis-Grazing Probes under stepOutOf: Single-Box, Overlap, & Fixed Big Grid)
@@ -2107,6 +2262,7 @@ async function main() {
 
     const vr = computeVramReport(canvasW, canvasH);
     const vrKey = mode === 'fixed_big_grid' ? 'fixed_big_grid'
+      : mode === 'nested_camera_grids' ? 'nested_camera_grids'
       : mode === 'single_scatter_moving' ? 'single_scatter_moving'
       : 'snapped_moving_grids';
     $('hudVram').textContent = `${vr[vrKey].volumePersistentMB} MB / ${vr[vrKey].totalWithScratchAndScreenMB} MB`;
@@ -2162,6 +2318,11 @@ async function main() {
       slot = encodeSunTrans(enc, cfg, slot, true, measureTs);
       slot = encodeMultiBounce8(enc, cfg, slot, locPyr, measureTs);
       slot = encodePrimary(enc, screenSet, { ...cfg, mbOn: true }, slot, true, false, measureTs);
+    } else if (mode === 'nested_camera_grids') {
+      slot = encodeBuildNestedGrids(enc, cfg, slot, measureTs);
+      slot = encodeSunTransNested(enc, cfg, slot, measureTs);
+      slot = encodeMultiBounce8Nested(enc, cfg, slot, measureTs);
+      slot = encodePrimaryNested(enc, screenSet, { ...cfg, mbOn: true }, slot, false, measureTs);
     } else if (mode === 'fixed_big_grid') {
       slot = encodeBuildBigGrid(enc, cfg, slot, measureTs);
       slot = encodeSunTrans(enc, cfg, slot, false, measureTs);

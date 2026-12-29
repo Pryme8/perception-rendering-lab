@@ -1071,15 +1071,20 @@ The light grid's lead over probes in Section 3.3 belongs to the open world. Here
 view and faster. Radiance cascades, an established method, are not the most accurate either, but settle in 2 to 4 frames with almost
 no noise. Denser probes were not tried in the kilometre world.
 
+The page was improved after this table was made (full strength for each bounce, a better choice of probes near walls, a parapet moved
+by 4 cm). Scored against its own 4-bounce reference it now gives 29.4, 27.0, 29.2 and 29.1 dB for the cascades and 28.3, 28.5, 30.3
+and 30.4 dB for the denser probes, in 1.32 / 2.10 against 1.27 / 1.88 ms: the denser probes lead on three views of four. The
+two sets of figures cannot be compared with each other. A thin dashed line along the cornice, absent from the reference, remains.
+
 ### 3.10 Smoke that travels, and translucent solids (added 2026-12-28)
 
 Two follow-ups to Section 3.4 by the second agent, each re-run once; all baselines are our own.
 
 *Smoke without a fixed block* (`resonant/moving-smoke-grids.html`, `resonant/sparse-brick-smoke.html`; 32,768 particles). Three
-small boxes that follow the plumes have 26% to 40% lower error than one fixed grid over the scene. One pool of small bricks, found by
-a hash and present only where there is smoke, has 1.7 times lower error again than such boxes at their best size (RMSE 0.018 to 0.024
-on three views) and 1.8 to 2.6 times lower than two nested grids around the camera, for 1.2 to 1.4 times the boxes' time (2.6 to 3.0 ms
-at 1280 by 800). Sparse grids for smoke are established.
+small boxes that follow the plumes have 24% to 39% lower error than one fixed grid over the scene. One pool of small bricks, found by
+a hash and present only where there is smoke, has 1.5 to 1.7 times lower error again than such boxes at their best size (RMSE 0.020 to
+0.025 on three views) and 1.7 to 2.4 times lower than two nested grids around the camera. With both drawn at half size and sharpened
+along edges it takes 1.04 to 1.2 times the boxes' time (2.0 ms at 1280 by 800). Sparse grids for smoke are established.
 
 *Wax, jade, leaves and cloudy water* (`resonant/unified-sss-media.html`) share one volume and one radiance pyramid with mist and a torch.
 
@@ -1093,6 +1098,8 @@ at 1280 by 800). Sparse grids for smoke are established.
 
 Against the stronger blur, to which the main session added light through thin parts, that is 2.3 to 3.2 times lower error for 2.6
 to 2.9 times the time. Edges finer than the 12 cm cells go soft. One scene, one lighting setup, no score in motion.
+Drawn at half size and sharpened along edges, a later version takes 2.82 / 3.47 ms and loses at most 0.15 dB against the full-size
+draw (26.2, 26.5, 27.1 and 27.4 dB against 1,024 paths and 12 bounces); the blur with thin parts takes 0.98 / 1.90 ms.
 `resonant/sparse-unified-world.html` puts simulated fire and fog in the same pool of bricks as these solids at 2.16 / 3.34 ms; it has
 no reference and no baseline.
 

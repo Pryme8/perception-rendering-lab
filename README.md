@@ -454,20 +454,22 @@ One run each on one machine unless the notes say otherwise; details and settings
   Scores before 2026-12-28 used a faulty reference that was too dark indoors. Light is traced once per 4 by 4 pixels, blended over
   frames and spread along edges. Nested camera-centred grids and reduced-resolution tracing are established ideas.
 - **Smoke in grids that follow it** ([`resonant/moving-smoke-grids.html`](resonant/moving-smoke-grids.html), second agent,
-  audited): 32,768 smoke particles are lit in three small boxes that move with the plumes (16 cm cells) instead of one grid
-  over the whole scene (50 cm cells). Error against a path-traced reference is 26% to 40% lower with 25% less memory, for about
-  0.2 ms more a frame (1.70 against 1.48 ms at 1280 by 800). Known fault: long plumes are cut off at a box's edge and flicker there.
+  audited): 32,768 smoke particles are lit in three small boxes that move with the plumes (20 cm cells) instead of one grid
+  over the whole scene (50 cm cells). Error against a path-traced reference is 24% to 39% lower with 25% less memory, for about
+  0.2 ms more a frame (1.70 against 1.51 ms at 1280 by 800). A soft edge that follows the smoke now hides the boxes' jumps.
 - **Smoke in one pool of small bricks** ([`resonant/sparse-brick-smoke.html`](resonant/sparse-brick-smoke.html), second agent,
   audited): 16 cm cells exist only where there is smoke, found through a hash table. On three views the error against a
-  path-traced reference is 1.7 times lower than our moving boxes at their best size and 1.8 to 2.6 times lower than nested grids
-  round the camera, at 2.6 to 3.0 ms a frame against 2.0 and 1.5 (1280 by 800). Sparse brick grids are an established idea.
+  path-traced reference is 1.5 to 1.7 times lower than our moving boxes at their best size and 1.7 to 2.4 times lower than nested
+  grids round the camera, at 2.0 ms a frame against 1.7 to 1.9 and 1.5 (1280 by 800; bricks and boxes drawn at half size and
+  sharpened along edges). Sparse brick grids are an established idea.
 - **Wax, jade, leaves, cloudy water and mist lit in one volume** ([`resonant/unified-sss-media.html`](resonant/unified-sss-media.html),
-  second agent, audited): 25.6 to 27.4 dB against a path-traced reference at 3.6 ms a frame, where our own version of the usual
-  screen-space blur with light through thin parts scores 15.9 to 18.8 dB at about a third of the time. One scene.
+  second agent, audited): 26.2 to 27.4 dB against a path-traced reference at 2.8 ms a frame, where our own versions of the usual
+  screen-space blur with light through thin parts score 13.7 to 18.8 dB in about 1.0 ms. One scene. The light pattern
+  under water is a drawn texture, not simulated.
 - **Radiance cascades through the light grid** ([`resonant/rc3d-bitfield.html`](resonant/rc3d-bitfield.html), second agent,
   audited): bounced light settles in 2 to 4 frames after a wall opens or a lamp jumps, where methods that blend over frames
-  take 16 or more (4 to 14 with fast, noisier blending). A probe grid with similar rays and time is more accurate once settled (29.6 to 32.3
-  against 27.6 to 29.1 dB). The cascade method itself is established.
+  take 16 or more (4 to 14 with fast, noisier blending). A probe grid with similar rays and time is more accurate once settled on three views
+  of four (28.3 to 30.4 against 27.0 to 29.4 dB). The cascade method itself is established.
 - **Tesla valve, water and smoke without a grid** ([`flow/index.html`](flow/index.html), [write-up](flow/CONCEPT.md)): the
   same channel shown twice with the same flow in opposite directions, as dyed water or smoke in air. The fluid is
   particles only, with no grid or box around it, and the walls are the shapes' own support functions. With real depth the

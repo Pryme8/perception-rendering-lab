@@ -68,12 +68,12 @@
   <div id="smokeControls" style="display:none;gap:3px;padding:5px 7px;border:1px solid #5eead444;border-radius:7px;background:#091a1c88;">
     <div class="sub" style="margin-top:0">Kit Volumetric Smoke (Lazy-Loaded)</div>
     <label>Preset<select id="smokePreset">
-      <option value="courtyard_mist" selected>Courtyard Mist (Sun Shafts)</option>
+      <option value="courtyard_mist" selected>Courtyard Mist (Shadowed)</option>
       <option value="torch_smoke_plume">Torch Smoke &amp; Fire Plume</option>
       <option value="sunlit_clouds">Sunlit Cumulus Overhead</option>
       <option value="volcanic_fire_ash">Volcanic Fire &amp; Ash</option>
     </select></label>
-    <label class="check"><input type="checkbox" id="smokeOn" checked>Smoke On (Multi-Bounce + Shadow Shafts)</label>
+    <label class="check"><input type="checkbox" id="smokeOn" checked>Smoke On (Two-Way Lighting + Smoke Shadows)</label>
     <label class="check"><input type="checkbox" id="smokeFlowOn" checked>SmokeFlow Shape Push (4 Crystals + 12 Rigs)</label>
   </div>
 
@@ -1809,8 +1809,8 @@ async function main() {
             const vb = parityRunner.getHybridSmokeVramBreakdown(screen.w, screen.h);
             $('stats').textContent =
               `Hybrid+Smoke: ${ts.renderTotalMs.toFixed(2)} ms · ${screen.w}×${screen.h} · Breaches ${breachCount}/3\n` +
-              `Hyb ${ts.hybridRenderMs.toFixed(2)} · Flow ${ts.smokeFlowMs.toFixed(2)} · Light ${ts.smokeLightMs.toFixed(2)} · Comp ${ts.smokeCompMs.toFixed(2)} ms\n` +
-              `VRAM ${vb.totalMB.toFixed(1)} MB (${vb.hybridBaseMB.toFixed(1)}+${vb.bitMipVolMB.toFixed(1)}+${vb.smokeFlowMB.toFixed(1)}) · ${sOpts.smokeOn ? sOpts.smokePreset : 'OFF'}`;
+              `Hyb ${ts.hybridRenderMs.toFixed(2)} · Flow ${ts.smokeFlowMs.toFixed(2)} · Light ${ts.smokeLightMs.toFixed(2)} · Comp ${ts.smokeCompMs.toFixed(2)} · Cpl ${(ts.smokeCouplingMs || 0).toFixed(2)} ms\n` +
+              `VRAM ${vb.totalMB.toFixed(1)} MB (${vb.hybridBaseMB.toFixed(1)}+${vb.bitMipVolMB.toFixed(1)}+${vb.smokeFlowMB.toFixed(1)}+${(vb.couplingMB || 0).toFixed(1)}) · ${sOpts.smokeOn ? sOpts.smokePreset : 'OFF'}`;
           }
           tsBusy = false;
         }).catch(() => { tsBusy = false; });

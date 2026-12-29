@@ -214,8 +214,8 @@ export function buildCourtyardScene() {
   addBox(10.95, 0.24,   2.4, 11.2, 1.5, 11.2, OCHRE, 3);
 
   // 4. East Colonnade Vaulted Roof, Ribs & Upper Gallery Parapet (x in [3.4, 11.2])
-  addBox(3.4, 5.55, -11.2, 11.2, 6.15, 11.2, LIMESTONE, 3); // Roof slab
-  addBox(3.4, 6.15, -11.2, 3.92, 7.55, 11.2, LIMESTONE, 3); // Upper gallery parapet
+  addBox(3.4, 5.55, -11.2, 11.2, 6.15, 11.2, LIMESTONE, 3); // Roof cornice slab
+  addBox(3.44, 6.13, -11.2, 3.92, 7.55, 11.2, LIMESTONE, 3); // Upper gallery parapet (4cm step-back + 2cm tuck into roof eliminates y=6.15 edge seam!)
   // Longitudinal arcade entablature beam above arches
   addBox(3.45, 4.75, -11.2, 4.35, 5.55, 11.2, LIMESTONE, 3);
 
@@ -1418,12 +1418,31 @@ fn sampleRc3dIrradOverPi(
   if (fbWSum > 1e-5) {
     return fbAcc / fbWSum;
   }
-  // Last-resort valid neighbor search (avoids ever returning black from a buried corner probe)
+  // Last-resort valid neighbor search (checks pMeta.w >= 0 so buried corner probes NEVER return black specks!)
   let cIdx = clamp(vec3i(floor((pOff - WORLD_MIN) / RC_C0_H)), vec3i(0), RC_C0_DIM - vec3i(1));
-  let idx0 = u32((cIdx.z * RC_C0_DIM.y + cIdx.y) * RC_C0_DIM.x + cIdx.x) * 8u;
-  return unpackRGB9E5((*rc0Compact)[idx0 + fx]) * n2.x
-       + unpackRGB9E5((*rc0Compact)[idx0 + fy]) * n2.y
-       + unpackRGB9E5((*rc0Compact)[idx0 + fz]) * n2.z;
+  var bestD2 = 1e9;
+  var bestCol = vec3f(0.0);
+  for (var dz = -1; dz <= 1; dz++) {
+    let iz = clamp(cIdx.z + dz, 0, RC_C0_DIM.z - 1);
+    for (var dy = -1; dy <= 1; dy++) {
+      let iy = clamp(cIdx.y + dy, 0, RC_C0_DIM.y - 1);
+      for (var dx = -1; dx <= 1; dx++) {
+        let ix = clamp(cIdx.x + dx, 0, RC_C0_DIM.x - 1);
+        let idxN = u32((iz * RC_C0_DIM.y + iy) * RC_C0_DIM.x + ix) * 8u;
+        let pm = unpack4x8snorm((*rc0Compact)[idxN + 6u]);
+        if (pm.w < 0.0) { continue; }
+        let gp = WORLD_MIN + (vec3f(f32(ix), f32(iy), f32(iz)) + vec3f(0.5)) * RC_C0_H + pm.xyz * RC_C0_H;
+        let d2 = dot(gp - pOff, gp - pOff);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestCol = unpackRGB9E5((*rc0Compact)[idxN + fx]) * n2.x
+                  + unpackRGB9E5((*rc0Compact)[idxN + fy]) * n2.y
+                  + unpackRGB9E5((*rc0Compact)[idxN + fz]) * n2.z;
+        }
+      }
+    }
+  }
+  return bestCol;
 }
 `;
 
@@ -3086,6 +3105,7 @@ fn fsPrimary(v: VOut) -> @location(0) vec4f {
   let p = v.wPos;
   let n = normalize(v.wNor);
   let viewDir = normalize(cam.camPos_w.xyz - p);
+  if (dot(n, viewDir) < -0.02) { discard; }
   let alb = select(evalProceduralAlbedo(p, v.alb, v.matId), v.alb, (v.matId > 3.5));
 
   // Direct illumination (exact sun shadow map + exact BVH/OBB lantern shadow!)

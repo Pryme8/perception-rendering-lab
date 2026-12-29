@@ -2778,3 +2778,73 @@ Jungle scene (`game/`), timed on the RTX 5080 at 1376 by 768, high quality, one 
 | Skipping things out of view (processor ms) | 8.7 | 12.6 |
 
 Nine places take 4.3 to 11.6 ms. No accuracy reference exists for the scene. Not tested on another graphics card.
+
+## Audit of hand-offs 89 to 95, 2026-12-28 (orchestrator)
+
+One new page and five changed ones by the second agent. Every benchmark re-run once on a quiet GPU (RTX 5080), no GPU errors. Control runs were made in temporary copies, since deleted. Times are 1280 by 800 / 1080p.
+
+**89, `resonant/coupled-fire-fog.html`: a fireball flies through fog, both simulated in small bricks, each lighting the other. The headline does not hold.**
+
+| | Handed off | Re-run |
+|---|---:|---:|
+| Coupled, dB | 16.83 | 17.16 |
+| Fire without fog, dB | 15.15 | **17.97** |
+| Half-size draw, ms | 1.39 / 1.55 | 1.16 / 1.86 |
+
+- The score depends on how long the timing runs before it: the fireball is held still meanwhile and soot piles up. From a clean start, against a corrected reference (density not capped at 2.6, flame light at every bounce, 1,024 paths), RGB RMSE coupled / uncoupled is 0.232 / 0.160 at 0.75 s, 0.126 / 0.145 at 1.25 s and 0.128 / 0.129 at 1.83 s. The coupled picture is about 20% too dark later on.
+- "Uncoupled" has no fog at all, so it is not a baseline. Light on surfaces is partly set by hand.
+- Coupling costs 0.79 / 1.31 ms, not 0.26. Skipping empty blocks in the light pass saves 0.09 ms.
+- Stands: the half-size draw is 2.9 to 3.3 times faster than the full one (1.16 / 1.86 against 3.36 / 6.18 ms). In the live page the ball is a black cloud with specks of flame.
+
+**90, `resonant/moving-smoke-grids.html`: the edge fade from the audit of 84 is in, and the boxes are wider (20 cm cells).** All error figures identical.
+
+| | Boxes, rounded | Boxes, not rounded | Nested grids | Fixed grid |
+|---|---:|---:|---:|---:|
+| RGB RMSE, overview / crossing | 0.0163 / 0.0329 | not listed | 0.0213 / 0.0374 | 0.0216 / 0.0540 |
+| Close-up | 0.0480 | 0.0469 | 0.0488 | 0.0716 |
+| Flicker at 3.0 / 7.2 / 10 s | 0.00636 / 0.00463 / 0.00122 | 0.00762 / 0.00463 / 0.00137 | 0.00673 / 0.00510 / 0.00173 | 0.01370 / 0.01154 / 0.00173 |
+| ms | 1.70 / 2.43 | 1.64 / 2.23 | 2.43 / 3.08 | 1.51 / 2.10 |
+
+- Rounding the box no longer makes flicker worse in any tested case: 16% and 11% lower, once level. The fault found in 84 is repaired.
+- The nested baseline is weak: two grids, the inner one fixed 11.5 m ahead of the camera. In the 10 s case it misses the smoke and equals the fixed grid.
+
+**91 and 94, `resonant/sparse-brick-smoke.html`: bricks with a border, and a half-size draw.** Error figures identical. The handed-off comparison draws bricks at half size and boxes at full size, and the boxes there still hold only 80% of the smoke. Control: the same half-size draw for the boxes, three widths.
+
+| | Bricks, half size | Bricks, full | Boxes as handed off | Boxes, half size, 16 / 20 / 24 cm | Nested grids |
+|---|---:|---:|---:|---:|---:|
+| 25 m trail, dB | 33.5 | 34.6 | 29.2 | 29.0 / 29.2 / 29.2 | 26.1 |
+| Crossing | 31.9 | 32.6 | 28.2 | 28.0 / 27.9 / 27.5 | 27.4 |
+| Valley | 34.0 | 35.1 | 28.0 | 27.8 / 28.5 / 29.3 | 26.8 |
+| ms, 1280 by 800 | 1.97 | 2.36 | 2.03 | 1.90 / 1.70 / 1.70 | 1.51 |
+| ms, 1080p | 2.49 to 2.69 | 3.47 | 2.75 | 2.62 / 2.29 / 2.23 | 2.16 |
+
+- Stands: 1.5 to 1.7 times lower error than the best box size on each view, 1.7 to 2.4 times lower than nested grids. The bricks are not faster than boxes: 1.04 to 1.2 times their time at equal treatment. The gain from the border is real (2.75 to 2.36 ms).
+
+**92, `resonant/living-world.html?view=15`: smoke and room now light each other.** Times within 4%: mist 3.18 / 4.95 ms, fire plume 2.16 / 2.85, without smoke 1.18 / 1.64. The faults listed in the audit of 83 are repaired: smoke shades surfaces, the fire lights them with walls in the way, one sun serves both, and the mist takes the room's light in place of open sky. Units checked by reading the code. Turning the coupling off changes surfaces by 0.035 RMS (plume) and 0.004 (mist). Those are differences, not accuracy: there is still no reference with smoke. That other views are unchanged was read from the code, not measured.
+
+**93 and 95, `resonant/unified-sss-media.html`: half-size draw, a baseline with light through thin parts, drawn caustics.** Error figures identical.
+
+| | Our volume, half size | Our volume, full | Page's blur with thin parts | Orchestrator's version of it, page 87 |
+|---|---:|---:|---:|---:|
+| Overview, dB | 26.2 | 26.3 | 15.5 | 15.9 |
+| Statue against the light | 26.5 | 26.7 | 14.9 | 16.8 |
+| Leaves and water | 27.1 | 27.0 | 18.5 | 18.8 |
+| Torch out of view | 27.4 | 27.6 | 13.7 | 17.3 |
+| ms | 2.82 / 3.47 | 3.80 / 5.90 | 0.98 / 1.90 | not timed |
+
+- Last column: scored against 512 paths and up to 96 bounces, the others against 1,024 paths and 12 bounces, so 2.6 to 3.3 times lower error than it is approximate. Against the page's own weaker baseline it is 2.7 to 4.8 times.
+- The caustics are a moving drawn pattern (0.07 ms, 0.012 RMS on water), not refracted light, and are not scored.
+- Seen in the live page, not explained: rings on the thin discs and a dark line down the front of the jade figure.
+
+**93, `resonant/rc3d-bitfield.html`: cascades improved.** Error figures identical. Control: 24 by 12 by 24 probes (221,184 rays a frame against 245,760).
+
+| PSNR in dB, 4-bounce reference | Cascades | Light grid | Probes as handed off | Probes, similar rays |
+|---|---:|---:|---:|---:|
+| Courtyard | **29.4** | 26.8 | 23.0 | 28.3 |
+| Colonnade | 27.0 | 24.5 | 25.7 | **28.5** |
+| Breach | 29.2 | 26.3 | 24.3 | **30.3** |
+| Alcove | 29.1 | 19.5 | 30.6 | 30.4 |
+| ms | 1.31 / 2.04 | 1.92 / 2.51 | 0.92 / 1.53 | 1.27 / 1.88 |
+
+- The denser probes lead on three views of four (all four before). The cascades still settle in 2 frames (wall) and 4 (lantern), against 16 or more for the others.
+- The dark specks along the cornice are not gone: a thin dashed line remains, and the reference does not show it.

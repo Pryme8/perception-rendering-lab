@@ -101,10 +101,12 @@
   <div class="row">
     <label for="modeSel">Method</label>
     <select id="modeSel">
-      <option value="sparse_brick_pool">Sparse Brick Pool (Ours, 16cm Unbounded)</option>
+      <option value="sparse_brick_pool_halfres">Sparse Brick Pool Half-Res Bilateral (Ours, Fast)</option>
+      <option value="sparse_brick_pool">Sparse Brick Pool Full-Res (Ours, 16cm Unbounded)</option>
       <option value="snapped_moving_boxes_fixed">Snapped Moving Boxes (6&times;64&sup3; + Fable edgeFade)</option>
       <option value="nested_camera_clipmap">Nested Camera Grids (Inner 16cm + Outer 1m)</option>
       <option value="single_scatter_sparse">Single Scatter (Sparse Brick Pool)</option>
+      <option value="split_sparse_half_full">Split: Sparse Half-Res | Sparse Full-Res</option>
       <option value="split_sparse_boxes">Split: Sparse Pool | Moving Boxes</option>
       <option value="split_sparse_clipmap">Split: Sparse Pool | Nested Grids</option>
       <option value="vol_pt_gt">Neutral 0.08m PT GT (Progressive)</option>
@@ -190,6 +192,7 @@ import {
   SHADER_SPARSE_RESOLVE, SHADER_SPARSE_DILATE, SHADER_SPARSE_SUN_TRANS,
   SHADER_SPARSE_DIRECT_MIP0, SHADER_SPARSE_BRICK_MIP12, SHADER_SPARSE_SUPER_MIP3,
   SHADER_SPARSE_SUPER_MIP4, SHADER_SPARSE_MULTI_BOUNCE, SHADER_PRIMARY_SPARSE,
+  SHADER_PRIMARY_SPARSE_VOL_HALF, SHADER_PRIMARY_SPARSE_COMP_FULL,
   SHADER_BOX_BOUNDS_CLEAR, SHADER_BOX_BOUNDS_REDUCE, SHADER_BOX_BOUNDS_FINALIZE,
   SHADER_CLEAR_BOX_SPLAT, SHADER_BOX_SPLAT, SHADER_CLEAR_ATLAS_MASKS,
   SHADER_RESOLVE_ATLAS_VOL, SHADER_DILATE_ATLAS_MASK, SHADER_SUN_TRANS_ATLAS,
@@ -233,10 +236,12 @@ const CAMERA_PRESETS = {
 };
 
 const METHOD_LABELS = {
-  sparse_brick_pool: 'Sparse Brick Pool (Ours, 16cm Unbounded)',
+  sparse_brick_pool_halfres: 'Sparse Brick Pool Half-Res Bilateral (Ours, Fast)',
+  sparse_brick_pool: 'Sparse Brick Pool Full-Res (Ours, 16cm Unbounded)',
   snapped_moving_boxes_fixed: 'Snapped Moving Boxes (6×64³ + Fable edgeFade)',
   nested_camera_clipmap: 'Nested Camera Grids (Inner 16cm + Outer 1m)',
   single_scatter_sparse: 'Single Scatter (Sparse Brick Pool)',
+  split_sparse_half_full: 'Split: Sparse Half-Res | Sparse Full-Res',
   split_sparse_boxes: 'Split: Sparse Pool | Moving Boxes',
   split_sparse_clipmap: 'Split: Sparse Pool | Nested Grids',
   vol_pt_gt: 'Neutral 0.08m PT GT (Progressive)',
@@ -307,7 +312,7 @@ function computeVramReport(w, h) {
   const particlesBytes = NUM_PARTICLES * 64; // 2.00 MB (shared)
 
   // Method A: Sparse Brick Pool (fixed pooled VRAM regardless of world size!)
-  const spDensity = MAX_BRICKS * 512 * 8;        // 8.00 MB (rgba16float 8^3)
+  const spDensity = MAX_BRICKS * 1000 * 8;       // 15.63 MB (rgba16float 10^3 padded bricks -> 100% hardware trilinear!)
   const spSun     = MAX_BRICKS * 64 * 8;         // 1.00 MB (rgba16float 4^3)
   const spRadPair = MAX_BRICKS * 64 * 6 * 8 * 2; // 12.00 MB (2x 6-face 4^3 ping-pong)
   const spRadMips = RM_TOTAL_VEC2U * 8;          // 0.91 MB (mip1 + mip2 + superMip3 + superMip4)
@@ -343,6 +348,7 @@ function computeVramReport(w, h) {
   const clPersistent = clVol + clSun + clPyrPair + clMasks; // 11.37 MB
 
   const hdr2d = w * h * 8;
+  const halfHdr2d = Math.ceil(w / 2) * Math.ceil(h / 2) * 8;
   return {
     sharedParticlesMB: +(particlesBytes / MB).toFixed(2),
     sparse_brick_pool: {
@@ -358,6 +364,13 @@ function computeVramReport(w, h) {
       splatScratchMB: +(spSplatScratch / MB).toFixed(2),
       screenTargetsMB: +((hdr2d * 2) / MB).toFixed(2),
       totalWithScratchAndScreenMB: +((spPersistent + spSplatScratch + hdr2d * 2) / MB).toFixed(2),
+    },
+    sparse_brick_pool_halfres: {
+      volumePersistentMB: +(spPersistent / MB).toFixed(2),
+      splatScratchMB: +(spSplatScratch / MB).toFixed(2),
+      screenTargetsMB: +((hdr2d * 2 + halfHdr2d * 2) / MB).toFixed(2),
+      halfResVolTargetsMB: +((halfHdr2d * 2) / MB).toFixed(2),
+      totalWithScratchAndScreenMB: +((spPersistent + spSplatScratch + hdr2d * 2 + halfHdr2d * 2) / MB).toFixed(2),
     },
     snapped_moving_boxes_fixed: {
       volumePersistentMB: +(mbPersistent / MB).toFixed(2),
@@ -486,7 +499,7 @@ async function main() {
     usage: GPUBufferUsage.STORAGE,
   });
   const brickDensityTex = device.createTexture({
-    size: [128, 128, 64], // 16x16x8 = 2048 bricks x 8^3 = 8.00 MB rgba16float hardware 3D atlas!
+    size: [160, 160, 80], // 16x16x8 = 2048 bricks x 10^3 (1-voxel padded border) = 15.63 MB rgba16float hardware 3D atlas!
     dimension: '3d', format: 'rgba16float',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
   });
@@ -686,7 +699,7 @@ async function main() {
     pSparseAssignSuper, pSparseFinalizeAlloc, pSparseBuildNeighbors, pSparseClearSplat,
     mSparseSplat, pSparseResolve, pSparseDilate, mSparseSunTrans,
     mSparseDirectMip0, pSparseBrickMip12, pSparseSuperMip3, pSparseSuperMip4,
-    mSparseMultiBounce, mPrimarySparse,
+    mSparseMultiBounce, mPrimarySparse, mPrimarySparseVolHalf, mPrimarySparseCompFull,
     pBoxBoundsClear, mBoxBoundsReduce, mBoxBoundsFinalize, pClearBoxSplat,
     mBoxSplat, pClearAtlasMasks, mResolveAtlasVol, mDilateAtlasMask,
     mSunTransAtlas, mDirectMip0Atlas, mMipBuildAtlas, mMultiBounceAtlas,
@@ -713,6 +726,8 @@ async function main() {
     makeComputePipeline('SparseSuperMip4', SHADER_SPARSE_SUPER_MIP4, false),
     makeComputePipeline('SparseMultiBounce', SHADER_SPARSE_MULTI_BOUNCE, true),
     makeComputePipeline('PrimarySparse', SHADER_PRIMARY_SPARSE, true),
+    makeComputePipeline('PrimarySparseVolHalf', SHADER_PRIMARY_SPARSE_VOL_HALF, true),
+    makeComputePipeline('PrimarySparseCompFull', SHADER_PRIMARY_SPARSE_COMP_FULL, true),
     makeComputePipeline('BoxBoundsClear', SHADER_BOX_BOUNDS_CLEAR, false),
     makeComputePipeline('BoxBoundsReduce', SHADER_BOX_BOUNDS_REDUCE, true),
     makeComputePipeline('BoxBoundsFinalize', SHADER_BOX_BOUNDS_FINALIZE, true),
@@ -748,6 +763,8 @@ async function main() {
   const pSparseDirectMip0 = makeCP('SparseDirectMip0', mSparseDirectMip0, bgl([B_UBO(0), B_T3D(1), B_RO(2), B_RO(3), B_RW(4)]));
   const pSparseMultiBounce = makeCP('SparseMultiBounce', mSparseMultiBounce, bgl([B_UBO(0), B_T3D(1), B_RO(2), B_RO(3), B_RO(4), B_RO(5), B_RO(6), B_RW(7)]));
   const pPrimarySparse = makeCP('PrimarySparse', mPrimarySparse, bgl([B_UBO(0), B_T3D(1), B_SMP(2), B_RO(3), B_RO(4), B_RO(5), B_RO(6), B_S2D(7), B_S2D(8)]));
+  const pPrimarySparseVolHalf = makeCP('PrimarySparseVolHalf', mPrimarySparseVolHalf, bgl([B_UBO(0), B_T3D(1), B_SMP(2), B_RO(3), B_RO(4), B_RO(5), B_RO(6), B_S2D(7), B_S2D(8)]));
+  const pPrimarySparseCompFull = makeCP('PrimarySparseCompFull', mPrimarySparseCompFull, bgl([B_UBO(0), B_T2D(1), B_T2D(2), B_S2D(3), B_S2D(4)]));
 
   const pBoxBoundsReduce   = makeCP('BoxBoundsReduce', mBoxBoundsReduce, bgl([B_UBO(0), B_RO(1), B_RW(2)]));
   const pBoxBoundsFinalize = makeCP('BoxBoundsFinalize', mBoxBoundsFinalize, bgl([B_UBO(0), B_RO(1), B_RW(2)]));
@@ -1091,12 +1108,15 @@ async function main() {
 
   // ============================================================ Screen / Eval Render Target Sets
   function createScreenSet(w, h, withGtAccum = false) {
-    const mkTex = () => device.createTexture({
-      size: [w, h], format: 'rgba16float',
+    const hw = Math.max(1, Math.ceil(w / 2)), hh = Math.max(1, Math.ceil(h / 2));
+    const mkTex = (tw = w, th = h) => device.createTexture({
+      size: [tw, th], format: 'rgba16float',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
     });
     const hdrL = mkTex(), hdrR = mkTex(), aux = mkTex();
+    const volHalf = mkTex(hw, hh), volHalfAux = mkTex(hw, hh);
     const hdrLView = hdrL.createView(), hdrRView = hdrR.createView(), auxView = aux.createView();
+    const volHalfView = volHalf.createView(), volHalfAuxView = volHalfAux.createView();
 
     const makeSparsePrimaryBG = (outView) => device.createBindGroup({
       layout: pPrimarySparse.getBindGroupLayout(0),
@@ -1110,6 +1130,32 @@ async function main() {
         { binding: 6, resource: { buffer: brickMetaBuf } },
         { binding: 7, resource: outView },
         { binding: 8, resource: auxView },
+      ],
+    });
+
+    const bgPrimarySparseVolHalf = device.createBindGroup({
+      layout: pPrimarySparseVolHalf.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: uboRes },
+        { binding: 1, resource: brickDensityView },
+        { binding: 2, resource: linSamp },
+        { binding: 3, resource: { buffer: brickSunBuf } },
+        { binding: 4, resource: { buffer: brickRadA } },
+        { binding: 5, resource: { buffer: hashTablesBuf } },
+        { binding: 6, resource: { buffer: brickMetaBuf } },
+        { binding: 7, resource: volHalfView },
+        { binding: 8, resource: volHalfAuxView },
+      ],
+    });
+
+    const makeSparseCompBG = (outView) => device.createBindGroup({
+      layout: pPrimarySparseCompFull.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: uboRes },
+        { binding: 1, resource: volHalfView },
+        { binding: 2, resource: volHalfAuxView },
+        { binding: 3, resource: outView },
+        { binding: 4, resource: auxView },
       ],
     });
 
@@ -1147,9 +1193,12 @@ async function main() {
     });
 
     const set = {
-      w, h, hdrL, hdrR, aux, hdrLView, hdrRView, auxView,
+      w, h, hw, hh, hdrL, hdrR, aux, volHalf, volHalfAux, hdrLView, hdrRView, auxView,
       bgPrimarySparseL: makeSparsePrimaryBG(hdrLView),
       bgPrimarySparseR: makeSparsePrimaryBG(hdrRView),
+      bgPrimarySparseVolHalf,
+      bgPrimarySparseCompL: makeSparseCompBG(hdrLView),
+      bgPrimarySparseCompR: makeSparseCompBG(hdrRView),
       bgPrimaryMovingL: makeAtlasPrimaryBG(movingAtlas, hdrLView),
       bgPrimaryMovingR: makeAtlasPrimaryBG(movingAtlas, hdrRView),
       bgPrimaryClipL:   makeAtlasPrimaryBG(clipAtlas, hdrLView),
@@ -1193,6 +1242,7 @@ async function main() {
       },
       destroy() {
         hdrL.destroy(); hdrR.destroy(); aux.destroy();
+        volHalf.destroy(); volHalfAux.destroy();
         if (this.gtAccumA) { this.gtAccumA.destroy(); this.gtAccumB.destroy(); }
         if (this.copyBuf) { this.copyBuf.destroy(); this.readBuf.destroy(); }
       },
@@ -1393,6 +1443,25 @@ async function main() {
     const cp = enc.beginComputePass(tsWrites(measureTs, 4));
     cp.setPipeline(pPrimarySparse);
     cp.setBindGroup(0, toRight ? targetSet.bgPrimarySparseR : targetSet.bgPrimarySparseL, [s * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8));
+    cp.end();
+    return slot;
+  }
+
+  function encodePrimarySparseHalfRes(enc, targetSet, cfg, slot, toRight, measureTs) {
+    const sHalf = slot++;
+    writeSlot(sHalf, { ...cfg, width: targetSet.hw, height: targetSet.hh });
+    let cp = enc.beginComputePass(tsBegin(measureTs, 4));
+    cp.setPipeline(pPrimarySparseVolHalf);
+    cp.setBindGroup(0, targetSet.bgPrimarySparseVolHalf, [sHalf * SLOT_STRIDE]);
+    cp.dispatchWorkgroups(Math.ceil(targetSet.hw / 8), Math.ceil(targetSet.hh / 8));
+    cp.end();
+
+    const sFull = slot++;
+    writeSlot(sFull, cfg);
+    cp = enc.beginComputePass(tsEnd(measureTs, 4));
+    cp.setPipeline(pPrimarySparseCompFull);
+    cp.setBindGroup(0, toRight ? targetSet.bgPrimarySparseCompR : targetSet.bgPrimarySparseCompL, [sFull * SLOT_STRIDE]);
     cp.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8));
     cp.end();
     return slot;
@@ -1877,6 +1946,11 @@ async function main() {
       slot = encodeSunTransSparse(enc, cfg, slot, false);
       slot = encodeMultiBounce8Sparse(enc, cfg, slot, false);
       slot = encodePrimarySparse(enc, es, { ...cfg, mbOn: true }, slot, false, false);
+    } else if (method === 'sparse_brick_pool_halfres') {
+      slot = encodeBuildSparsePool(enc, cfg, slot, false);
+      slot = encodeSunTransSparse(enc, cfg, slot, false);
+      slot = encodeMultiBounce8Sparse(enc, cfg, slot, false);
+      slot = encodePrimarySparseHalfRes(enc, es, { ...cfg, mbOn: true }, slot, false, false);
     } else if (method === 'single_scatter_sparse') {
       slot = encodeBuildSparsePool(enc, cfg, slot, false);
       slot = encodeSunTransSparse(enc, cfg, slot, false);
@@ -1898,7 +1972,7 @@ async function main() {
     const hdr = await readTexFloat(es, es.bgCopyHdrL);
     const aux = await readTexFloat(es, es.bgCopyAux);
     let stats = null;
-    if (method === 'sparse_brick_pool' || method === 'single_scatter_sparse') stats = await readSparseStats();
+    if (method === 'sparse_brick_pool' || method === 'sparse_brick_pool_halfres' || method === 'single_scatter_sparse') stats = await readSparseStats();
     else stats = await readBoxStats();
     return { hdr, aux, srgb: hdrToSrgb(hdr, cfg.exposure), stats };
   }
@@ -1918,7 +1992,7 @@ async function main() {
     const logProg = (msg) => { setStatus(msg); outEl.textContent = msg + '\n'; };
 
     const expo = 0.78;
-    const methods = ['sparse_brick_pool', 'snapped_moving_boxes_fixed', 'nested_camera_clipmap', 'single_scatter_sparse'];
+    const methods = ['sparse_brick_pool_halfres', 'sparse_brick_pool', 'snapped_moving_boxes_fixed', 'nested_camera_clipmap', 'single_scatter_sparse'];
     const result = {
       experiment: 'Unified Sparse Hash Brick-Pool Multi-Bounce Volumetric Media System',
       timestampQuerySupported: hasTs,
@@ -1997,6 +2071,11 @@ async function main() {
               slot = encodeSunTransSparse(enc, cfgT, slot, doTs);
               slot = encodeMultiBounce8Sparse(enc, cfgT, slot, doTs);
               slot = encodePrimarySparse(enc, tSet, { ...cfgT, mbOn: true }, slot, false, doTs);
+            } else if (m === 'sparse_brick_pool_halfres') {
+              slot = encodeBuildSparsePool(enc, cfgT, slot, doTs);
+              slot = encodeSunTransSparse(enc, cfgT, slot, doTs);
+              slot = encodeMultiBounce8Sparse(enc, cfgT, slot, doTs);
+              slot = encodePrimarySparseHalfRes(enc, tSet, { ...cfgT, mbOn: true }, slot, false, doTs);
             } else if (m === 'single_scatter_sparse') {
               slot = encodeBuildSparsePool(enc, cfgT, slot, doTs);
               slot = encodeSunTransSparse(enc, cfgT, slot, doTs);
@@ -2101,7 +2180,7 @@ async function main() {
           }
         }
         const sc = scoreVsGt(ev.srgb, gtStats.gtSrgb, gtStats.gtPlumeMask, gtStats.gtFireMask, gtStats.gtWhiteSmokeMask);
-        if (m === 'sparse_brick_pool' || m === 'single_scatter_sparse') {
+        if (m === 'sparse_brick_pool' || m === 'sparse_brick_pool_halfres' || m === 'single_scatter_sparse') {
           sc.capturePct = ev.stats.capturePct;
           sc.activeBricks = ev.stats.nActive;
           sc.coreBricks = ev.stats.nCore;
@@ -2135,7 +2214,7 @@ async function main() {
       { key: 'crossing_fire_smoke', tStart: 6.25, dt: 0.045 },
       { key: 'long_25m_trail',      tStart: 7.40, dt: 0.050 },
     ];
-    const shimmerMethods = ['sparse_brick_pool', 'snapped_moving_boxes_fixed', 'nested_camera_clipmap'];
+    const shimmerMethods = ['sparse_brick_pool_halfres', 'sparse_brick_pool', 'snapped_moving_boxes_fixed', 'nested_camera_clipmap'];
     const numFrames = 24;
     const nPix = EVAL_W * EVAL_H;
 
@@ -2146,7 +2225,7 @@ async function main() {
       await warmStartParticlesTo(sv.tStart);
 
       const gtFrames = [], gtHalfA = [], gtHalfB = [], plumeMasks = [];
-      const mFrames = { sparse_brick_pool: [], snapped_moving_boxes_fixed: [], nested_camera_clipmap: [] };
+      const mFrames = { sparse_brick_pool_halfres: [], sparse_brick_pool: [], snapped_moving_boxes_fixed: [], nested_camera_clipmap: [] };
       let maxActiveBricks = 0, maxHashLoadPct = 0, totOverflow = 0, minSparseCap = 100, minBoxCap = 100, minBoxE0Cap = 100;
 
       for (let k = 0; k < numFrames; k++) {
@@ -2400,7 +2479,11 @@ async function main() {
   function updateSplitLabels() {
     const mode = $('modeSel').value;
     const el = $('splitLabels');
-    if (mode === 'split_sparse_boxes') {
+    if (mode === 'split_sparse_half_full') {
+      el.style.display = 'flex';
+      $('splitLeftLbl').textContent = 'Sparse Brick Pool Half-Res Bilateral (Ours, Fast)';
+      $('splitRightLbl').textContent = 'Sparse Brick Pool Full-Res (16cm Unbounded)';
+    } else if (mode === 'split_sparse_boxes') {
       el.style.display = 'flex';
       $('splitLeftLbl').textContent = 'Sparse Brick Pool (16cm, 100% Capture, Cross-Bounce)';
       $('splitRightLbl').textContent = 'Snapped Moving Boxes (6×10.24m + Fable edgeFade)';
@@ -2429,6 +2512,7 @@ async function main() {
     const vrKey = mode === 'snapped_moving_boxes_fixed' ? 'snapped_moving_boxes_fixed'
       : mode === 'nested_camera_clipmap' ? 'nested_camera_clipmap'
       : mode === 'single_scatter_sparse' ? 'single_scatter_sparse'
+      : mode === 'sparse_brick_pool_halfres' ? 'sparse_brick_pool_halfres'
       : 'sparse_brick_pool';
     $('hudVram').textContent = `${vr[vrKey].volumePersistentMB} MB / ${vr[vrKey].totalWithScratchAndScreenMB} MB`;
 
@@ -2478,11 +2562,24 @@ async function main() {
     let viewModeId = 0;
     let overlayMode = 0; // 0 = sparse bricks, 1 = moving boxes, 2 = split (sparse left | boxes right)
 
-    if (mode === 'sparse_brick_pool') {
+    if (mode === 'sparse_brick_pool_halfres') {
+      slot = encodeBuildSparsePool(enc, cfg, slot, measureTs);
+      slot = encodeSunTransSparse(enc, cfg, slot, measureTs);
+      slot = encodeMultiBounce8Sparse(enc, cfg, slot, measureTs);
+      slot = encodePrimarySparseHalfRes(enc, screenSet, { ...cfg, mbOn: true }, slot, false, measureTs);
+    } else if (mode === 'sparse_brick_pool') {
       slot = encodeBuildSparsePool(enc, cfg, slot, measureTs);
       slot = encodeSunTransSparse(enc, cfg, slot, measureTs);
       slot = encodeMultiBounce8Sparse(enc, cfg, slot, measureTs);
       slot = encodePrimarySparse(enc, screenSet, { ...cfg, mbOn: true }, slot, false, measureTs);
+    } else if (mode === 'split_sparse_half_full') {
+      viewModeId = 1;
+      overlayMode = 0;
+      slot = encodeBuildSparsePool(enc, cfg, slot, measureTs);
+      slot = encodeSunTransSparse(enc, cfg, slot, measureTs);
+      slot = encodeMultiBounce8Sparse(enc, cfg, slot, measureTs);
+      slot = encodePrimarySparseHalfRes(enc, screenSet, { ...cfg, mbOn: true }, slot, false, measureTs);
+      slot = encodePrimarySparse(enc, screenSet, { ...cfg, mbOn: true }, slot, true, false);
     } else if (mode === 'single_scatter_sparse') {
       slot = encodeBuildSparsePool(enc, cfg, slot, measureTs);
       slot = encodeSunTransSparse(enc, cfg, slot, measureTs);

@@ -18,8 +18,8 @@ export const LOC_MIP0_H = 32;
 export const LOC_MIP0_D = 32;
 export const LOC_BRICKS_PER_BOX = 8 * 8 * 8; // 512 bricks * 8 B = 4 KB per box
 export const LOC_COARSE_PER_BOX = 2 * 2 * 2; // 8 coarse words * 8 B = 64 B per box
-export const LOC_CELL_SZ = 0.16;             // 64 * 0.16 = 10.24 m moving box
-export const LOC_SPAN = LOC_W * LOC_CELL_SZ; // 10.24 m
+export const LOC_CELL_SZ = 0.20;             // 64 * 0.20 = 12.80 m moving box (>95% capture per emitter, 2.5x finer than 50cm!)
+export const LOC_SPAN = LOC_W * LOC_CELL_SZ; // 12.80 m
 
 // Fixed big world grid dimensions (64 m x 24 m x 64 m arena)
 export const BIG_W = 128;
@@ -99,8 +99,8 @@ const WORLD_INV_SIZE: vec3f = vec3f(1.0 / 64.0, 1.0 / 24.0, 1.0 / 64.0);
 
 const BIG_CELL_SZ: vec3f = vec3f(0.5, 0.375, 0.5);
 const BIG_MIP_CELL_SZ: vec3f = vec3f(1.0, 0.75, 1.0);
-const LOC_CELL_SZ: f32 = 0.16;
-const LOC_SPAN: f32 = 10.24;
+const LOC_CELL_SZ: f32 = 0.20;
+const LOC_SPAN: f32 = 12.80;
 const GT_CELL_SZ: f32 = 0.08;
 const GT_SPAN: f32 = 12.80;
 
@@ -928,6 +928,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   let modeUnsnapped = (params.u1.w & 4u) != 0u;
   let modeNeutralGt = (params.u1.w & 16u) != 0u;
+  let modeNestedCam = (params.u1.w & 32u) != 0u;
 
   var bMin: vec3f;
   var bMax: vec3f;
@@ -943,19 +944,31 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     bMin = vec3f(mid.x - span.x * 0.5, max(0.0, mid.y - span.y * 0.5), mid.z - span.z * 0.5) + vec3f(0.037, 0.023, 0.041);
     bMax = bMin + span;
     cellSz = span / 160.0;
+  } else if (modeNestedCam) {
+    // Nested camera-centered inner 64^3 box (slot 0 = 12.80m @ 20cm centered 11.5m ahead of camera, snapped to 2*cellSz; slots 1..2 unused)
+    if (eid == 0u) {
+      let snapStep = max(LOC_CELL_SZ, LOC_CELL_SZ * max(1.0, params.v8.x));
+      let focus = params.v0.xyz + params.v1.xyz * 11.5;
+      let rawMin = focus - vec3f(LOC_SPAN * 0.5);
+      bMin = floor(rawMin / snapStep + 0.5) * snapStep;
+      bMin.y = max(0.0, bMin.y);
+      bMax = bMin + vec3f(LOC_SPAN);
+      cellSz = vec3f(LOC_CELL_SZ);
+    } else {
+      bMin = vec3f(-1000.0);
+      bMax = vec3f(-999.0);
+      cellSz = vec3f(LOC_CELL_SZ);
+    }
   } else if (modeUnsnapped) {
-    // Method B ablation: continuous floating-point AABB tracking + dynamic per-frame rescaling to fit plume min/max without clipping fire core!
-    let pad = vec3f(0.85);
-    let rawMin = vec3f(pMin.x - pad.x, max(0.0, pMin.y - pad.y), pMin.z - pad.z);
-    let rawMax = pMax + pad;
-    let mid = 0.5 * (rawMin + rawMax);
-    let span = clamp(rawMax - rawMin, vec3f(4.8), vec3f(16.0));
-    bMin = vec3f(mid.x - span.x * 0.5, max(0.0, mid.y - span.y * 0.5), mid.z - span.z * 0.5);
-    bMax = bMin + span;
-    cellSz = span / 64.0;
+    // Equal-size unsnapped moving box control (same cellSz and span as snapped, continuous floating origin, no rounding)
+    var rawMin = centroid - vec3f(LOC_SPAN * 0.5);
+    rawMin.y = max(0.0, rawMin.y);
+    bMin = rawMin;
+    bMax = bMin + vec3f(LOC_SPAN);
+    cellSz = vec3f(LOC_CELL_SZ);
   } else {
-    // Method A / D (Ours): fixed 16cm cellSz, origin snapped strictly to integer 2*cellSz (32cm) increments
-    // Locking to 2*cellSz keeps BOTH the 64^3 density lattice AND 32^3 lighting lattice stationary; clamp bMin.y >= 0 (exact multiple of snapStep) so zero voxels are wasted underground.
+    // Method A / D (Ours): fixed 20cm cellSz (12.80m span), origin snapped strictly to integer 2*cellSz (40cm) increments
+    // Locking to 2*cellSz keeps BOTH the 64^3 density lattice AND 32^3 lighting lattice stationary; clamp bMin.y >= 0.
     let snapStep = max(LOC_CELL_SZ, LOC_CELL_SZ * max(1.0, params.v8.x));
     let rawMin = centroid - vec3f(LOC_SPAN * 0.5);
     bMin = floor(rawMin / snapStep + 0.5) * snapStep;
@@ -1021,7 +1034,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let eid = u32(p.p3.x + 0.5);
   let targetBox = params.u2.w; // 0, 1, 2 for local/GT box; 99u for fixed_big_grid (all 3 emitters!)
   let isBig = (targetBox >= 3u);
-  if (!isBig && eid != targetBox) { return; }
+  let isNestedAll = ((params.u1.w & 32u) != 0u) && (targetBox == 0u);
+  if (!isBig && !isNestedAll && eid != targetBox) { return; }
 
   let gridW = i32(params.u2.x);
   let gridH = i32(params.u2.y);
@@ -1163,9 +1177,22 @@ fn main(
     let rawE = f32(splatBuf[vIdx + 2u]) * (1.0 / FP_EMIT_SCALE);
     let rawT = f32(splatBuf[vIdx + 3u]) * (1.0 / FP_EMIT_SCALE);
 
-    // Smooth 2-voxel edge taper prevents any hard seam plane if an outlier particle grazes box boundary
-    let edgeDist = min(min(vec3f(gid), vec3f(63.0) - vec3f(gid)), vec3f(2.0));
-    let edgeFade = smoothstep(0.0, 2.0, min(edgeDist.x, min(edgeDist.y, edgeDist.z)));
+    // Smooth 2-voxel edge taper; for snapped moving grids, track the continuous unsnapped box so edge slabs never pop on snap jumps (Audit 84 fix!)
+    var edgeDist = min(min(vec3f(gid), vec3f(63.0) - vec3f(gid)), vec3f(2.0));
+    var edgeFade = smoothstep(0.0, 2.0, min(edgeDist.x, min(edgeDist.y, edgeDist.z)));
+    if ((params.u1.w & 52u) == 0u) {
+      let ab = boxIdx * 12u;
+      let ic = 1.0 / (f32(max(1u, atomicLoad(&boundsAccum[ab + 3u]))) * 256.0);
+      let cen = vec3f(f32(atomicLoad(&boundsAccum[ab])), f32(atomicLoad(&boundsAccum[ab + 1u])), f32(atomicLoad(&boundsAccum[ab + 2u]))) * ic - vec3f(64.0);
+      var rawMin = cen - vec3f(LOC_SPAN * 0.5);
+      let step0 = max(LOC_CELL_SZ, LOC_CELL_SZ * max(1.0, params.v8.x));
+      var snapMin = floor(rawMin / step0 + 0.5) * step0;
+      rawMin.y = max(0.0, rawMin.y); snapMin.y = max(0.0, snapMin.y);
+      let q = vec3f(gid) - (rawMin - snapMin) / LOC_CELL_SZ;
+      var e = min(q - 1.0, vec3f(62.0) - q);
+      if (rawMin.y <= 0.0) { e.y = min(f32(gid.y), 63.0 - f32(gid.y)); }
+      edgeFade = smoothstep(0.0, 2.0, min(e.x, min(e.y, e.z)));
+    }
 
     let sigmaRaw = min(rawD * edgeFade, 4.8);
     let sigmaT = sigmaRaw * smoothstep(0.0008, 0.006, sigmaRaw);
@@ -2574,7 +2601,226 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 `;
 
 // ============================================================================
-// Pass GT: csVolPtGt — Neutral 12-Bounce HG (g=0.65) Delta-Tracking Volumetric Path Tracer
+// Pass R1c: csPrimaryNested — Nested Camera-Centered Grid Baseline (Audit 84 Request 4)
+// Inner 64^3 (12.80m @ 20cm, camera-forward snapped) smoothly blended into outer 128x64x128 (50cm)!
+// ============================================================================
+export const SHADER_PRIMARY_NESTED = /* wgsl */`
+${WGSL_COMMON}
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var bigVolTex: texture_3d<f32>;
+@group(0) @binding(2) var bigSunTex: texture_3d<f32>;
+@group(0) @binding(3) var bigRadPX: texture_3d<f32>;
+@group(0) @binding(4) var bigRadNX: texture_3d<f32>;
+@group(0) @binding(5) var bigRadPY: texture_3d<f32>;
+@group(0) @binding(6) var bigRadNY: texture_3d<f32>;
+@group(0) @binding(7) var bigRadPZ: texture_3d<f32>;
+@group(0) @binding(8) var bigRadNZ: texture_3d<f32>;
+@group(0) @binding(9) var locVolTex: texture_3d<f32>;
+@group(0) @binding(10) var locSunTex: texture_3d<f32>;
+@group(0) @binding(11) var locRadPX: texture_3d<f32>;
+@group(0) @binding(12) var locRadNX: texture_3d<f32>;
+@group(0) @binding(13) var locRadPY: texture_3d<f32>;
+@group(0) @binding(14) var locRadNY: texture_3d<f32>;
+@group(0) @binding(15) var locRadPZ: texture_3d<f32>;
+@group(0) @binding(16) var locRadNZ: texture_3d<f32>;
+@group(0) @binding(17) var linSamp: sampler;
+@group(0) @binding(18) var<storage, read> bigBrickMask: array<vec2u>;
+@group(0) @binding(19) var<storage, read> boxes: array<BoxInfo>;
+@group(0) @binding(20) var hdrOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(21) var auxOut: texture_storage_2d<rgba16float, write>;
+
+fn sampleDirBig(uvw: vec3f, propDir: vec3f) -> vec3f {
+  let w = propDir * propDir;
+  let cx = select(textureSampleLevel(bigRadNX, linSamp, uvw, 0.0).rgb, textureSampleLevel(bigRadPX, linSamp, uvw, 0.0).rgb, (propDir.x >= 0.0));
+  let cy = select(textureSampleLevel(bigRadNY, linSamp, uvw, 0.0).rgb, textureSampleLevel(bigRadPY, linSamp, uvw, 0.0).rgb, (propDir.y >= 0.0));
+  let cz = select(textureSampleLevel(bigRadNZ, linSamp, uvw, 0.0).rgb, textureSampleLevel(bigRadPZ, linSamp, uvw, 0.0).rgb, (propDir.z >= 0.0));
+  return cx * w.x + cy * w.y + cz * w.z;
+}
+
+fn sampleDirLoc0(uvw: vec3f, propDir: vec3f) -> vec3f {
+  let au = localToAtlasUVW(0u, uvw, 32.0);
+  let w = propDir * propDir;
+  let cx = select(textureSampleLevel(locRadNX, linSamp, au, 0.0).rgb, textureSampleLevel(locRadPX, linSamp, au, 0.0).rgb, (propDir.x >= 0.0));
+  let cy = select(textureSampleLevel(locRadNY, linSamp, au, 0.0).rgb, textureSampleLevel(locRadPY, linSamp, au, 0.0).rgb, (propDir.y >= 0.0));
+  let cz = select(textureSampleLevel(locRadNZ, linSamp, au, 0.0).rgb, textureSampleLevel(locRadPZ, linSamp, au, 0.0).rgb, (propDir.z >= 0.0));
+  return cx * w.x + cy * w.y + cz * w.z;
+}
+
+fn solidVolShadowNested(pHit: vec3f, sunDir: vec3f) -> f32 {
+  let hit = intersectBox(pHit, sunDir, WORLD_MIN, WORLD_MAX);
+  let tStart = max(0.0, hit.x);
+  let tEnd = hit.y;
+  if (tEnd <= tStart + 0.01) { return 1.0; }
+  let invRd = safeInvDir(sunDir);
+  var t = tStart;
+  var tau = 0.0;
+  var cell = clamp(vec3i(floor((pHit + sunDir * t - WORLD_MIN) / BIG_MIP_CELL_SZ)), vec3i(0), vec3i(63, 31, 63));
+  for (var i = 0; i < 160; i++) {
+    if (t >= tEnd || tau > 7.0 || outsideBigGrid(cell)) { break; }
+    let br = vec3u(cell) >> vec3u(2u);
+    if (!bigBrickNonEmpty(br.x, br.y, br.z, &bigBrickMask)) {
+      let g = stepOutOf(vec3i(br) * 4, 4, pHit, sunDir, invRd, WORLD_MIN, BIG_MIP_CELL_SZ);
+      t = max(t, g.tExit); cell = g.cell; continue;
+    }
+    let g = stepOutOf(cell, 1, pHit, sunDir, invRd, WORLD_MIN, BIG_MIP_CELL_SZ);
+    if (bigBrickBitTest(cell, &bigBrickMask)) {
+      let segLen = max(0.0, min(tEnd, g.tExit) - t);
+      if (segLen > 1e-4) {
+        let uvw = (pHit + sunDir * (t + 0.5 * segLen) - WORLD_MIN) * WORLD_INV_SIZE;
+        tau += textureSampleLevel(bigVolTex, linSamp, uvw, 0.0).r * segLen;
+      }
+    }
+    t = max(t, g.tExit); cell = g.cell;
+  }
+  return exp(-min(tau, 7.0));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let W = params.u0.x;
+  let H = params.u0.y;
+  if (gid.x >= W || gid.y >= H) { return; }
+
+  let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(f32(W), f32(H));
+  let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  let ro = params.v0.xyz;
+  let rd = normalize(params.v1.xyz + params.v2.xyz * (ndc.x * params.v2.w * params.v1.w) + params.v3.xyz * (ndc.y * params.v1.w));
+
+  let sunDir = params.v4.xyz;
+  let sunCol = params.v5.xyz;
+  let invRd = safeInvDir(rd);
+  let bIn = boxes[0];
+
+  let solid = intersectSceneSolid(ro, rd, 180.0);
+  let hasSolid = (solid.matId != 0u);
+  let tLimit = select(180.0, solid.t, hasSolid);
+
+  let boxHit = intersectBox(ro, rd, WORLD_MIN, WORLD_MAX);
+  let tVolStart = max(0.005, boxHit.x);
+  let tVolEnd = min(tLimit, boxHit.y);
+
+  var accRad = vec3f(0.0);
+  var trans = 1.0;
+  var cumTau = 0.0;
+  var directFireLum = 0.0;
+
+  if (tVolEnd > tVolStart) {
+    let phaseSun = phaseHG(dot(sunDir, rd), HG_G);
+    let propDir = -rd;
+    let jitter = ign(gid.x, gid.y);
+    var t = tVolStart;
+    var cell = clamp(vec3i(floor((ro + rd * tVolStart - WORLD_MIN) / BIG_MIP_CELL_SZ)), vec3i(0), vec3i(63, 31, 63));
+
+    for (var iter = 0; iter < 180; iter++) {
+      if (t >= tVolEnd || trans < 0.004 || outsideBigGrid(cell)) { break; }
+      let br = vec3u(cell) >> vec3u(2u);
+      if (!bigBrickNonEmpty(br.x, br.y, br.z, &bigBrickMask)) {
+        let g = stepOutOf(vec3i(br) * 4, 4, ro, rd, invRd, WORLD_MIN, BIG_MIP_CELL_SZ);
+        t = max(t, g.tExit); cell = g.cell; continue;
+      }
+      let g = stepOutOf(cell, 1, ro, rd, invRd, WORLD_MIN, BIG_MIP_CELL_SZ);
+      let occ = bigBrickBitTest(cell, &bigBrickMask);
+      cell = g.cell;
+      if (!occ) { t = max(t, g.tExit); continue; }
+
+      let tCellEnd = min(tVolEnd, g.tExit);
+      let segLen = max(0.0, tCellEnd - t);
+      if (segLen > 1e-5) {
+        let pMid = ro + rd * (t + 0.5 * segLen);
+        let inInnerSeg = all(pMid > bIn.bMin.xyz - vec3f(0.5)) && all(pMid < bIn.bMax.xyz + vec3f(0.5));
+        let stride = select(0.22, 0.11, inInnerSeg);
+        let nSub = clamp(i32(ceil(segLen / stride)), 1, 14);
+        let dt = segLen / f32(nSub);
+        for (var s = 0; s < nSub; s++) {
+          if (trans < 0.004) { break; }
+          let ts = t + (f32(s) + 0.20 + 0.60 * jitter) * dt;
+          let ps = ro + rd * ts;
+          let uvwB = (ps - WORLD_MIN) * WORLD_INV_SIZE;
+
+          var vf: vec4f;
+          var tSun: f32;
+          var msRad: vec3f;
+          let inInner = all(ps > bIn.bMin.xyz) && all(ps < bIn.bMax.xyz);
+          if (inInner) {
+            let uvwI = (ps - bIn.bMin.xyz) * bIn.invSpan.xyz;
+            let vfI = textureSampleLevel(locVolTex, linSamp, localToAtlasUVW(0u, uvwI, 64.0), 0.0);
+            let tsI = textureSampleLevel(locSunTex, linSamp, localToAtlasUVW(0u, uvwI, 32.0), 0.0).g;
+            let msI = sampleDirLoc0(uvwI, propDir);
+            let dW = min(ps - bIn.bMin.xyz, bIn.bMax.xyz - ps);
+            let dMin = min(dW.x, min(select(dW.y, 1.0, (bIn.bMin.y <= 0.01)), dW.z));
+            let wIn = smoothstep(0.0, 0.85, dMin);
+            if (wIn >= 0.999) {
+              vf = vfI; tSun = tsI * tsI; msRad = msI;
+            } else {
+              let vfB = textureSampleLevel(bigVolTex, linSamp, uvwB, 0.0);
+              let tsB = textureSampleLevel(bigSunTex, linSamp, uvwB, 0.0).g;
+              let msB = sampleDirBig(uvwB, propDir);
+              vf = mix(vfB, vfI, wIn);
+              tSun = mix(tsB * tsB, tsI * tsI, wIn);
+              msRad = mix(msB, msI, wIn);
+            }
+          } else {
+            vf = textureSampleLevel(bigVolTex, linSamp, uvwB, 0.0);
+            let tsB = textureSampleLevel(bigSunTex, linSamp, uvwB, 0.0).g;
+            tSun = tsB * tsB;
+            msRad = sampleDirBig(uvwB, propDir);
+          }
+
+          let sigmaT = vf.r;
+          let emitPow = vf.a;
+          if (sigmaT > 1e-4 || emitPow > 1e-4) {
+            let sigmaS = sigmaT * vf.g;
+            let emitCol = select(vec3f(0.0), blackbodyRGB(vf.b) * emitPow, (emitPow > 1e-4));
+            let src = emitCol + sigmaS * (sunCol * tSun * phaseSun + msRad);
+            let integ = stepIntegFactor(sigmaT, dt);
+            accRad += trans * src * integ;
+            if (emitPow > 1e-4) { directFireLum += trans * dot(emitCol, vec3f(0.299, 0.587, 0.114)) * integ; }
+            let stepTau = sigmaT * dt;
+            cumTau += stepTau;
+            trans *= exp(-stepTau);
+          }
+        }
+      }
+      t = max(t, g.tExit);
+    }
+  }
+
+  var bgCol = skyRadiance(rd, sunDir);
+  if (hasSolid && trans > 0.004) {
+    let pHit = ro + rd * solid.t;
+    let alb = solidAlbedo(pHit, solid.nrm, solid.matId);
+    let ndl = max(0.0, dot(solid.nrm, sunDir));
+    var tSunSolid = 0.0;
+    if (ndl > 0.0) {
+      let pBias = pHit + solid.nrm * 0.06;
+      tSunSolid = solidSunVis(pBias, sunDir) * solidVolShadowNested(pBias, sunDir);
+    }
+    let directSolid = (alb * (1.0 / PI)) * sunCol * ndl * tSunSolid;
+    let skyAmb = alb * mix(skyRadiance(vec3f(0.0, 0.72, 0.0), sunDir), skyRadiance(solid.nrm, sunDir), 0.40) * 0.88;
+    var fireSolid = vec3f(0.0);
+    let simT = params.v0.w;
+    for (var fe = 0u; fe < 2u; fe++) {
+      let eidF = select(2u, 0u, (fe == 0u));
+      let fp = emitterPos(eidF, simT) + vec3f(0.15, 0.55, 0.05);
+      let toF = fp - pHit;
+      let d2 = dot(toF, toF);
+      if (d2 < 140.0) {
+        let distF = sqrt(max(0.1, d2));
+        let ndf = max(0.0, dot(solid.nrm, toF / distF));
+        let fPow = select(7.5, 11.5, (fe == 0u));
+        fireSolid += (alb * (1.0 / PI)) * blackbodyRGB(0.76) * (fPow * ndf / (d2 + 1.4));
+      }
+    }
+    let fogF = 1.0 - exp(-solid.t * 0.0032);
+    let hazeCol = skyRadiance(normalize(vec3f(rd.x, max(0.05, rd.y + 0.06), rd.z)), sunDir) * 0.78;
+    bgCol = mix(directSolid + skyAmb + fireSolid, hazeCol, fogF);
+  }
+
+  textureStore(hdrOut, vec2i(gid.xy), vec4f(accRad + trans * bgCol, 1.0));
+  textureStore(auxOut, vec2i(gid.xy), vec4f(cumTau, directFireLum, select(0.0, 1.0, hasSolid), trans));
+}
+`;
 //   Traces directly through the neutral 2x-finer 3x160^3 (0.08m, 12.80m span) reference field + solid pillars!
 //   Exact sorted per-segment Woodcock delta tracking skips empty air between boxes with tight per-segment majorant!
 //   Split-half A/B accumulation logs exact empirical noise floor + neutral GT plume/fire masks (A.w / B.w)!

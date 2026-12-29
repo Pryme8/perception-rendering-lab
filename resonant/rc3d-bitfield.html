@@ -49,7 +49,7 @@
     <option value="breach_close">Breach Close-Up</option>
     <option value="alcove_check">Dark Alcove (Leak Check)</option>
   </select></label>
-  <label>Multi-Bounce<input type="range" id="mbGain" min="0" max="1.0" step="0.05" value="0.90"><span class="val" id="mbGainV">0.90</span></label>
+  <label>Multi-Bounce<input type="range" id="mbGain" min="0" max="1.0" step="0.05" value="1.00"><span class="val" id="mbGainV">1.00</span></label>
   <label>GI Scale<input type="range" id="giStr" min="0" max="2.0" step="0.05" value="1.00"><span class="val" id="giStrV">1.00</span></label>
   <label>Exposure<input type="range" id="expo" min="0.4" max="2.2" step="0.05" value="1.10"><span class="val" id="expoV">1.10</span></label>
   <label>Split Pos<input type="range" id="splitPos" min="0.1" max="0.9" step="0.01" value="0.50"><span class="val" id="splitPosV">50%</span></label>
@@ -130,7 +130,7 @@ const state = {
   showSlabs: qs.get('slabs') !== '0',
   animMotion: qs.get('anim') === '1',
   giOnly: qs.get('giOnly') === '1',
-  mbGain: qs.has('mbGain') ? +qs.get('mbGain') : 0.90,
+  mbGain: qs.has('mbGain') ? +qs.get('mbGain') : 1.00,
   giStr: qs.has('giStr') ? +qs.get('giStr') : 1.0,
   expo: qs.has('expo') ? +qs.get('expo') : 1.10,
   splitPos: qs.has('splitPos') ? +qs.get('splitPos') : 0.50,

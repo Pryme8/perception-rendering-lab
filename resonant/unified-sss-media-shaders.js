@@ -544,6 +544,31 @@ fn intersectOpaque(ro: vec3f, rd: vec3f, tMax: f32) -> f32 {
   return -1.0;
 }
 
+fn intersectOpaqueBracket(ro: vec3f, rd: vec3f, tStartIn: f32, tMax: f32) -> f32 {
+  var t = max(0.015, tStartIn);
+  if (t > 0.015 && sdOpaque(ro + rd * t) < 0.005) {
+    t = 0.015;
+  }
+  for (var i = 0; i < 64; i++) {
+    if (t >= tMax) { break; }
+    let d = sdOpaque(ro + rd * t);
+    if (d < 0.0025) { return t; }
+    t += max(0.006, d * 0.98);
+  }
+  return -1.0;
+}
+
+fn intersectOpaqueShadow(ro: vec3f, rd: vec3f, tMax: f32) -> f32 {
+  var t = 0.03;
+  for (var i = 0; i < 36; i++) {
+    if (t >= tMax) { break; }
+    let d = sdOpaque(ro + rd * t);
+    if (d < 0.004) { return t; }
+    t += max(0.018, d);
+  }
+  return -1.0;
+}
+
 // --- Media #1A: Backlit Translucent Emerald Jade Sculpture ---
 // Smooth sculpted Guardian / Lotus Shrine with thick core (46-56cm) + thin backlit ears (8.2cm),
 // thin halo arch ring (7.8cm), ultra-thin scalloped outer petals (5.6cm), and swept wing-fins (8.8cm)!
@@ -726,6 +751,50 @@ fn inWaterVolume(p: vec3f, simTime: f32) -> bool {
   if (rXZ >= 4.10 || rXZ <= 1.66) { return false; }
   if (p.y <= 0.05 || p.y >= waterSurfaceY(p.xz, simTime)) { return false; }
   return true;
+}
+
+// Physically grounded 3D refracted-ray caustic network for underwater volume shafts & pool floor
+fn causticRidge2D(uv: vec2f, t: f32) -> f32 {
+  let i = floor(uv);
+  let f = fract(uv);
+  var d1 = 8.0;
+  var d2 = 8.0;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let g = vec2f(f32(x), f32(y));
+      let cell = i + g;
+      let h1 = hash31(vec3f(cell.x, cell.y, 1.37));
+      let h2 = hash31(vec3f(cell.x, cell.y, 7.91));
+      let pt = g + vec2f(0.5 + 0.36 * sin(t * 1.3 + h1 * 6.283), 0.5 + 0.36 * cos(t * 1.15 + h2 * 6.283)) - f;
+      let d = dot(pt, pt);
+      if (d < d1) { d2 = d1; d1 = d; }
+      else if (d < d2) { d2 = d; }
+    }
+  }
+  // Sharp luminous Voronoi ridge where neighboring refracted wavefronts focus!
+  let edge = sqrt(max(0.0, d2)) - sqrt(max(0.0, d1));
+  return exp(-edge * 6.5);
+}
+
+fn evalWaterCausticFactor(p: vec3f, sunDir: vec3f, simTime: f32) -> f32 {
+  if (p.y >= 0.94 || p.y < 0.01) { return 1.0; }
+  let rP = length(p.xz);
+  if (rP >= 4.14 || rP <= 1.62) { return 1.0; }
+  let refr0 = refract(-sunDir, vec3f(0.0, 1.0, 0.0), 0.75);
+  let depth = max(0.0, 0.92 - p.y);
+  let xzS = p.xz - refr0.xz * (depth / max(0.20, -refr0.y));
+  let rS = length(xzS);
+  let rimFade = smoothstep(4.12, 3.85, rS) * smoothstep(1.64, 1.85, rS);
+  if (rimFade <= 0.001) { return 1.0; }
+  let nW = waterNormal(xzS, simTime);
+  let uvC = xzS * 2.15 + nW.xz * (1.8 * depth + 0.35);
+  let c1 = causticRidge2D(uvC, simTime);
+  let c2 = causticRidge2D(uvC * 1.65 + vec2f(3.7, -2.4), -simTime * 0.85);
+  let net = clamp(c1 * 0.72 + c2 * 0.45, 0.0, 1.25);
+  // Energy-balanced caustic network: luminous 4.2x filaments + 0.42x dark troughs!
+  let foc = 0.42 + 3.4 * pow(net, 1.45);
+  let depthFade = smoothstep(0.0, 0.08, depth);
+  return mix(1.0, foc, rimFade * depthFade);
 }
 
 // --- Media #4: Live Torch Fire & Rising Smoke + Conservatory Mist ---
@@ -1194,7 +1263,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let tSun = lt.r;
   let tTorch = lt.b;
 
-  let directSunBase = sigmaS * params.v5.xyz * tSun;
+  let caustK = select(1.0, evalWaterCausticFactor(p, params.v4.xyz, params.v0.w), (params.v9.x > 0.5 && p.y < 0.94));
+  let directSunBase = sigmaS * params.v5.xyz * (tSun * caustK);
 
   // Direct moving torch spectral injection
   var directTorchBase = vec3f(0.0);
@@ -1493,7 +1563,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let sigmaS = vf.gba;
 
   let lt = textureSampleLevel(lightTransTex, linSamp, uvwOrigin, 0.0);
-  let directSunBase = sigmaS * params.v5.xyz * lt.r;
+  let caustK = select(1.0, evalWaterCausticFactor(origin, sunDir, params.v0.w), (params.v9.x > 0.5 && origin.y < 0.94));
+  let directSunBase = sigmaS * params.v5.xyz * (lt.r * caustK);
 
   var directTorchBase = vec3f(0.0);
   var pt: array<f32, 6>;
@@ -1727,25 +1798,27 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             let stepAir = min(scT1 - ts, max(0.004, min(dJW * 0.88, 0.14)));
             let tsEnd = ts + stepAir;
             accRad += trans * integrateTorchFlameOnRay(ro, rd, ts, tsEnd, torchPos, simTime, torchPower);
-            let pMid = ro + rd * (ts + 0.5 * stepAir);
-            let vfM = textureSampleLevel(volFieldTex, linSamp, worldToVolUVW(pMid), 0.0);
-            let stM = vfM.r;
-            if (stM > 0.0005 && stM < 1.2) {
-              let ssM = vfM.gba;
-              if (stM > 0.03) { maskWaterMist = 1.0; dominantMedia = max(dominantMedia, 5.0); }
-              let tL = sampleLightTransSmooth(pMid);
-              var dirL = sunCol * (tL.x * phaseSun);
-              if (torchPower > 0.001) {
-                let toT = torchPos - pMid;
-                let d2 = dot(toT, toT);
-                let dirT = toT / sqrt(max(1e-5, d2));
-                dirL += (TORCH_INTENSITY * torchPower) * (tL.y * phaseHG(dot(dirT, rd), HG_G) / max(d2, 0.06));
+            if (dJW > 0.18) {
+              let pMid = ro + rd * (ts + 0.5 * stepAir);
+              let vfM = textureSampleLevel(volFieldTex, linSamp, worldToVolUVW(pMid), 0.0);
+              let stM = vfM.r;
+              if (stM > 0.0005 && stM < 0.65) {
+                let ssM = vfM.gba;
+                if (stM > 0.03) { maskWaterMist = 1.0; dominantMedia = max(dominantMedia, 5.0); }
+                let tL = sampleLightTransSmooth(pMid);
+                var dirL = sunCol * (tL.x * phaseSun);
+                if (torchPower > 0.001) {
+                  let toT = torchPos - pMid;
+                  let d2 = dot(toT, toT);
+                  let dirT = toT / sqrt(max(1e-5, d2));
+                  dirL += (TORCH_INTENSITY * torchPower) * (tL.y * phaseHG(dot(dirT, rd), HG_G) / max(d2, 0.06));
+                }
+                if (multiBounceOn > 0.5) {
+                  dirL += sampleDirMs(worldToVolUVW(pMid), -rd);
+                }
+                accRad += trans * (ssM * dirL) * stepIntegFactor(stM, stepAir);
+                trans *= exp(-stM * stepAir);
               }
-              if (multiBounceOn > 0.5) {
-                dirL += sampleDirMs(worldToVolUVW(pMid), -rd);
-              }
-              accRad += trans * (ssM * dirL) * stepIntegFactor(stM, stepAir);
-              trans *= exp(-stM * stepAir);
             }
             ts = tsEnd;
             continue;
@@ -1856,7 +1929,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             accRad += trans * flameE;
           }
 
-          // Crisp analytic water volume & Fresnel reflection (zero stone-voxel bleed near plinth/pool floor!)
+          // Crisp analytic water volume & Fresnel reflection (zero stone-voxel bleed near plinth/pool rim!)
           let uvwP = worldToVolUVW(ps);
           var st = 0.0;
           var ss = vec3f(0.0);
@@ -1879,25 +1952,32 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             }
           }
           if (!isWaterPt && ps.y > 0.20) {
-            // ONE hardware trilinear texture fetch into the unified 128x64x128 spectral medium field!
+            // 1 hardware trilinear fetch into volFieldTex: spectral albedo cleanly rejects stone-voxel bleed
+            // (stone albMean=0.42 vs mist=0.89 / smoke=0.82) at 0 extra registers, and sharpens foliage edges!
             let vf = textureSampleLevel(volFieldTex, linSamp, uvwP, 0.0);
-            // Guard against trilinear bleed from stone voxels (sigmaT=16) right next to columns/plinth
             if (vf.r > 0.0005 && vf.r < 6.8 && (!hasOp || (tLimit - ts) > 0.10)) {
-              st = vf.r;
-              ss = vf.gba;
-              if (ps.y > 1.35 && st > 0.85) {
-                maskSss = 1.0;
-                dominantMedia = max(dominantMedia, 3.0);
-              } else if (st > 0.03) {
-                maskWaterMist = 1.0;
-                dominantMedia = max(dominantMedia, 5.0);
+              let isFol = (ps.y > 1.35) && (vf.b > vf.a * 1.75);
+              let albMean = (vf.g + vf.b + vf.a) / max(3.0 * vf.r, 1e-5);
+              let isStoneBleed = (!isFol) && (albMean < 0.72 || vf.r > 0.70);
+              if (!isStoneBleed) {
+                let edgeGain = select(1.0, smoothstep(0.65, 2.20, vf.r), isFol);
+                st = vf.r * edgeGain;
+                ss = vf.gba * edgeGain;
+                if (isFol && st > 0.25) {
+                  maskSss = 1.0;
+                  dominantMedia = max(dominantMedia, 3.0);
+                } else if (st > 0.03) {
+                  maskWaterMist = 1.0;
+                  dominantMedia = max(dominantMedia, 5.0);
+                }
               }
             }
           }
           if (st > 0.0005) {
 
             let tLight = sampleLightTransSmooth(ps);
-            let directSun = sunCol * (tLight.x * phaseSun);
+            let caustWat = select(1.0, evalWaterCausticFactor(ps, sunDir, simTime), (params.v9.x > 0.5 && isWaterPt));
+            let directSun = sunCol * (tLight.x * phaseSun * caustWat);
 
             var directTorch = vec3f(0.0);
             if (torchPower > 0.001) {
@@ -1946,7 +2026,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let opSh = select(1.0, 0.0, (intersectOpaque(pOff, sunDir, 22.0) > 0.0));
       if (opSh > 0.5) {
         let tS = select(1.0, sampleLightTransSmooth(pOff).x, (all(pOff > VOL_MIN) && all(pOff < VOL_MAX)));
-        directS = (alb * (1.0 / PI)) * sunCol * (ndlSun * tS);
+        let caustFloor = select(1.0, evalWaterCausticFactor(pHit, sunDir, simTime), (params.v9.x > 0.5 && pHit.y < 0.94));
+        directS = (alb * (1.0 / PI)) * sunCol * (ndlSun * tS * caustFloor);
       }
     }
 
@@ -1980,6 +2061,598 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let finalRad = accRad + trans * bgCol;
   textureStore(hdrOut, vec2i(gid.xy), vec4f(finalRad, 1.0));
   textureStore(maskOut, vec2i(gid.xy), vec4f(maskSss, maskThin, maskWaterMist, dominantMedia * 0.2));
+}
+`;
+
+// ============================================================================
+// Method 1b (FAST): Split-Resolution Half-Res Volumetric + Full-Res Crisp Surfaces
+// Pass 1b-A: csPrimaryUnifiedVolHalf — Half-Resolution (1/4 pixels) Volumetric Transport
+//   Marches Jade/Wax interior SSS (attenuated by 1-F), Foliage, Turbid Water (attenuated by 1-F),
+//   Mist, and Torch Flame at half-res. Defers crisp Fresnel specular + opaque stone shading to full-res!
+//   volHalfRadOut   = (accRad.rgb, transEnd)
+//   volHalfGuideOut = (tOpEff, mediaClass, tFirstSurf, transAtFirstSurf)
+//     mediaClass: 0=sky, 1=stone, 2=jade, 3=wax, 4=water
+// ============================================================================
+export const SHADER_PRIMARY_UNIFIED_VOL_HALF = /* wgsl */`
+${WGSL_COMMON}
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var volFieldTex: texture_3d<f32>;
+@group(0) @binding(2) var lightTransTex: texture_3d<f32>;
+@group(0) @binding(3) var radMsPX: texture_3d<f32>;
+@group(0) @binding(4) var radMsNX: texture_3d<f32>;
+@group(0) @binding(5) var radMsPY: texture_3d<f32>;
+@group(0) @binding(6) var radMsNY: texture_3d<f32>;
+@group(0) @binding(7) var radMsPZ: texture_3d<f32>;
+@group(0) @binding(8) var radMsNZ: texture_3d<f32>;
+@group(0) @binding(9) var linSamp: sampler;
+@group(0) @binding(10) var<storage, read> dilatedMask: array<vec2u>;
+@group(0) @binding(11) var volHalfRadOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(12) var volHalfGuideOut: texture_storage_2d<rgba16float, write>;
+
+fn sampleDirMsHalf(uvw: vec3f, propDir: vec3f) -> vec3f {
+  let w = propDir * propDir;
+  let cx = select(textureSampleLevel(radMsNX, linSamp, uvw, 0.0).rgb, textureSampleLevel(radMsPX, linSamp, uvw, 0.0).rgb, (propDir.x >= 0.0));
+  let cy = select(textureSampleLevel(radMsNY, linSamp, uvw, 0.0).rgb, textureSampleLevel(radMsPY, linSamp, uvw, 0.0).rgb, (propDir.y >= 0.0));
+  let cz = select(textureSampleLevel(radMsNZ, linSamp, uvw, 0.0).rgb, textureSampleLevel(radMsPZ, linSamp, uvw, 0.0).rgb, (propDir.z >= 0.0));
+  return cx * w.x + cy * w.y + cz * w.z;
+}
+
+fn sampleLightTransHalf(p: vec3f) -> vec2f {
+  let lt = textureSampleLevel(lightTransTex, linSamp, worldToVolUVW(p), 0.0);
+  return vec2f(lt.g * lt.g, lt.a * lt.a);
+}
+
+fn evalExactLightTransHalf(p: vec3f, sunDir: vec3f, torchPos: vec3f, torchPower: f32) -> vec2f {
+  let localSunDist = 0.28;
+  let tauSunLoc = marchSculptTau(p, sunDir, localSunDist, 4);
+  let pSunFar = p + sunDir * localSunDist;
+  let tSunFar = select(1.0, sampleLightTransHalf(pSunFar).x, (all(pSunFar > VOL_MIN) && all(pSunFar < VOL_MAX)));
+  let tSun = exp(-tauSunLoc) * tSunFar;
+
+  var tTorch = 1.0;
+  if (torchPower > 0.001) {
+    let toT = torchPos - p;
+    let distT = length(toT);
+    if (distT > 0.06) {
+      let dirT = toT / distT;
+      let maxD = max(0.0, distT - TORCH_RADIUS * 0.55);
+      let locD = min(maxD, 0.34);
+      let tauTLoc = marchSculptTau(p, dirT, locD, 4);
+      if (maxD > locD + 0.02) {
+        tTorch = exp(-tauTLoc) * sampleLightTransHalf(p + dirT * locD).y;
+      } else {
+        tTorch = exp(-tauTLoc);
+      }
+    }
+  }
+  return vec2f(tSun, tTorch);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let W = params.u0.x;
+  let H = params.u0.y;
+  if (gid.x >= W || gid.y >= H) { return; }
+
+  let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(f32(W), f32(H));
+  let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  let ro = params.v0.xyz;
+  let rd = normalize(params.v1.xyz + params.v2.xyz * (ndc.x * params.v2.w * params.v1.w) + params.v3.xyz * (ndc.y * params.v1.w));
+
+  let simTime = params.v0.w;
+  let sunDir = params.v4.xyz;
+  let sunCol = params.v5.xyz;
+  let torchPos = params.v8.xyz;
+  let torchPower = params.v4.w;
+  let multiBounceOn = params.v5.w;
+  let causticsOn = params.v9.x > 0.5;
+
+  let tOp = intersectOpaque(ro, rd, 32.0);
+  let hasOp = (tOp > 0.0);
+  let tLimit = select(32.0, tOp, hasOp);
+
+  let boxHit = intersectBox(ro, rd, VOL_MIN, VOL_MAX);
+  let tVolStart = max(0.015, boxHit.x);
+  let tVolEnd = min(tLimit, boxHit.y);
+
+  var accRad = vec3f(0.0);
+  var trans = 1.0;
+
+  var hitJadeSurf = false;
+  var hitWaxSurf = false;
+  var hitWaterSurf = false;
+  var mediaClass: u32 = select(0u, 1u, hasOp); // 0=sky, 1=stone, 2=jade, 3=wax, 4=water
+  var tFirstSurf = tLimit;
+  var transAtFirstSurf = 1.0;
+
+  if (tVolEnd > tVolStart) {
+    let phaseSun = phaseHG(dot(sunDir, rd), HG_G);
+    let jitter = ign(gid.x, gid.y);
+    let invRd = safeInvDir(rd);
+    let cellSz = vec3f(PYR_CELL_SZ);
+
+    let bSculpt = intersectBox(ro, rd, vec3f(-1.95, 1.45, -1.10), vec3f(1.95, 3.92, 1.10));
+    let scT0 = max(tVolStart, bSculpt.x);
+    let scT1 = min(tVolEnd, bSculpt.y);
+    let hasSculptSeg = (scT1 > scT0 + 0.002);
+    var didSculptSeg = false;
+
+    var t = tVolStart;
+    var cell = clamp(vec3i(floor((ro + rd * t - VOL_MIN) / cellSz)), vec3i(0), vec3i(63, 31, 63));
+
+    for (var iter = 0; iter < 180; iter++) {
+      if (t >= tVolEnd || trans < 0.004 || outsidePyrGrid(cell)) { break; }
+
+      if (hasSculptSeg && !didSculptSeg && t >= scT0 - 0.001) {
+        didSculptSeg = true;
+        var ts = max(t, scT0);
+        for (var k = 0; k < 180; k++) {
+          if (ts >= scT1 || trans < 0.004) { break; }
+          let ps = ro + rd * ts;
+          let jEv = evalJade(ps);
+          let wEv = evalWax(ps);
+          let dJW = min(jEv.d, wEv.d);
+
+          if (dJW > 0.002) {
+            let stepAir = min(scT1 - ts, max(0.004, min(dJW * 0.88, 0.14)));
+            let tsEnd = ts + stepAir;
+            accRad += trans * integrateTorchFlameOnRay(ro, rd, ts, tsEnd, torchPos, simTime, torchPower);
+            if (dJW > 0.18) {
+              let pMid = ro + rd * (ts + 0.5 * stepAir);
+              let vfM = textureSampleLevel(volFieldTex, linSamp, worldToVolUVW(pMid), 0.0);
+              let stM = vfM.r;
+              if (stM > 0.0005 && stM < 0.65) {
+                let ssM = vfM.gba;
+                let tL = sampleLightTransHalf(pMid);
+                var dirL = sunCol * (tL.x * phaseSun);
+                if (torchPower > 0.001) {
+                  let toT = torchPos - pMid;
+                  let d2 = dot(toT, toT);
+                  let dirT = toT / sqrt(max(1e-5, d2));
+                  dirL += (TORCH_INTENSITY * torchPower) * (tL.y * phaseHG(dot(dirT, rd), HG_G) / max(d2, 0.06));
+                }
+                if (multiBounceOn > 0.5) { dirL += sampleDirMsHalf(worldToVolUVW(pMid), -rd); }
+                accRad += trans * (ssM * dirL) * stepIntegFactor(stM, stepAir);
+                trans *= exp(-stM * stepAir);
+              }
+            }
+            ts = tsEnd;
+            continue;
+          }
+
+          let isJade = (jEv.d <= wEv.d);
+          if (isJade && !hitJadeSurf) {
+            hitJadeSurf = true;
+            let nJ = jadeNormal(ps);
+            let F = fresnelSchlick(max(0.0, dot(nJ, -rd)), 0.055);
+            if (ts < tFirstSurf) { tFirstSurf = ts; mediaClass = 2u; transAtFirstSurf = trans; }
+            trans *= (1.0 - F);
+          } else if (!isJade && !hitWaxSurf) {
+            hitWaxSurf = true;
+            let nW = waxNormal(ps);
+            let F = fresnelSchlick(max(0.0, dot(nW, -rd)), 0.04);
+            if (ts < tFirstSurf) { tFirstSurf = ts; mediaClass = 3u; transAtFirstSurf = trans; }
+            trans *= (1.0 - F);
+          }
+
+          let dtIn = min(scT1 - ts, 0.012);
+          let pIn = ro + rd * (ts + 0.5 * dtIn);
+          let stIn = select(WAX_SIGMA, JADE_SIGMA, isJade);
+          let ssIn = stIn * select(WAX_ALBEDO, JADE_ALBEDO, isJade);
+
+          let tLight = evalExactLightTransHalf(pIn, sunDir, torchPos, torchPower);
+          let directSun = sunCol * (tLight.x * phaseSun);
+          var directTorch = vec3f(0.0);
+          if (torchPower > 0.001) {
+            let toT = torchPos - pIn;
+            let d2 = dot(toT, toT);
+            let dirT = toT / sqrt(max(1e-5, d2));
+            directTorch = (TORCH_INTENSITY * torchPower) * (tLight.y * phaseHG(dot(dirT, rd), HG_G) / max(d2, 0.06));
+          }
+          var msRad = vec3f(0.0);
+          if (multiBounceOn > 0.5) { msRad = sampleDirMsHalf(worldToVolUVW(pIn), -rd); }
+          accRad += trans * (ssIn * (directSun + directTorch + msRad)) * stepIntegFactor(stIn, dtIn);
+          trans *= exp(-stIn * dtIn);
+          ts += dtIn;
+        }
+        t = scT1;
+        cell = clamp(vec3i(floor((ro + rd * t - VOL_MIN) / cellSz)), vec3i(0), vec3i(63, 31, 63));
+        continue;
+      }
+
+      let b = vec3u(cell) >> vec3u(2u);
+      if (!brickNonEmpty(b.x, b.y, b.z, &dilatedMask)) {
+        let g = stepOutOf(vec3i(b) * 4, 4, ro, rd, invRd, VOL_MIN, cellSz);
+        var tNext = min(tVolEnd, g.tExit);
+        if (hasSculptSeg && !didSculptSeg && scT0 < tNext) {
+          tNext = scT0;
+          accRad += trans * integrateTorchFlameOnRay(ro, rd, t, tNext, torchPos, simTime, torchPower);
+          t = tNext;
+          cell = clamp(vec3i(floor((ro + rd * t - VOL_MIN) / cellSz)), vec3i(0), vec3i(63, 31, 63));
+          continue;
+        }
+        accRad += trans * integrateTorchFlameOnRay(ro, rd, t, tNext, torchPos, simTime, torchPower);
+        t = max(t, g.tExit);
+        cell = g.cell;
+        continue;
+      }
+
+      let g = stepOutOf(cell, 1, ro, rd, invRd, VOL_MIN, cellSz);
+      var tCellEnd = min(tVolEnd, g.tExit);
+      var clampedToSculpt = false;
+      if (hasSculptSeg && !didSculptSeg && scT0 < tCellEnd) {
+        tCellEnd = scT0;
+        clampedToSculpt = true;
+      }
+      if (!brickBitTest(cell, &dilatedMask)) {
+        accRad += trans * integrateTorchFlameOnRay(ro, rd, t, tCellEnd, torchPos, simTime, torchPower);
+        if (clampedToSculpt) {
+          t = tCellEnd;
+          cell = clamp(vec3i(floor((ro + rd * t - VOL_MIN) / cellSz)), vec3i(0), vec3i(63, 31, 63));
+        } else {
+          t = max(t, g.tExit);
+          cell = g.cell;
+        }
+        continue;
+      }
+
+      let segLen = max(0.0, tCellEnd - t);
+      if (segLen > 1e-5) {
+        let nSub = select(1, 2, (segLen > 0.14));
+        let dt = segLen / f32(nSub);
+
+        for (var s = 0; s < nSub; s++) {
+          if (trans < 0.004) { break; }
+          let ts0 = t + f32(s) * dt;
+          let ts1 = ts0 + dt;
+          let ts = ts0 + (0.25 + 0.5 * fract(jitter + f32(s) * 0.381966)) * dt;
+          let ps = ro + rd * ts;
+
+          let flameE = integrateTorchFlameOnRay(ro, rd, ts0, ts1, torchPos, simTime, torchPower);
+          if (any(flameE > vec3f(0.0))) { accRad += trans * flameE; }
+
+          let uvwP = worldToVolUVW(ps);
+          var st = 0.0;
+          var ss = vec3f(0.0);
+          var isWaterPt = false;
+          if (ps.y < 0.96 && ps.y > 0.05) {
+            let rXZ = length(ps.xz);
+            if (rXZ < 4.10 && rXZ > 1.66 && ps.y < waterSurfaceY(ps.xz, simTime)) {
+              isWaterPt = true;
+              if (!hitWaterSurf) {
+                hitWaterSurf = true;
+                let nWat = waterNormal(ps.xz, simTime);
+                let F = fresnelSchlick(max(0.0, dot(nWat, -rd)), 0.02);
+                if (ts < tFirstSurf) { tFirstSurf = ts; mediaClass = 4u; transAtFirstSurf = trans; }
+                trans *= (1.0 - F);
+              }
+              st = WATER_SIGMA;
+              ss = WATER_SIGMA * WATER_ALBEDO;
+            }
+          }
+          if (!isWaterPt && ps.y > 0.20) {
+            let vf = textureSampleLevel(volFieldTex, linSamp, uvwP, 0.0);
+            if (vf.r > 0.0005 && vf.r < 6.8 && (!hasOp || (tLimit - ts) > 0.10)) {
+              let isFol = (ps.y > 1.35) && (vf.b > vf.a * 1.75);
+              let albMean = (vf.g + vf.b + vf.a) / max(3.0 * vf.r, 1e-5);
+              let isStoneBleed = (!isFol) && (albMean < 0.72 || vf.r > 0.70);
+              if (!isStoneBleed) {
+                let edgeGain = select(1.0, smoothstep(0.65, 2.20, vf.r), isFol);
+                st = vf.r * edgeGain;
+                ss = vf.gba * edgeGain;
+              }
+            }
+          }
+          if (st > 0.0005) {
+            let tLight = sampleLightTransHalf(ps);
+            let caustWat = select(1.0, evalWaterCausticFactor(ps, sunDir, simTime), (causticsOn && isWaterPt));
+            let directSun = sunCol * (tLight.x * phaseSun * caustWat);
+            var directTorch = vec3f(0.0);
+            if (torchPower > 0.001) {
+              let toT = torchPos - ps;
+              let d2 = dot(toT, toT);
+              let dirT = toT / sqrt(max(1e-5, d2));
+              directTorch = (TORCH_INTENSITY * torchPower) * (tLight.y * phaseHG(dot(dirT, rd), HG_G) / max(d2, 0.06));
+            }
+            var msRad = vec3f(0.0);
+            if (multiBounceOn > 0.5) { msRad = sampleDirMsHalf(uvwP, -rd); }
+            let src = ss * (directSun + directTorch + msRad);
+            accRad += trans * src * stepIntegFactor(st, dt);
+            trans *= exp(-st * dt);
+          }
+        }
+      }
+      if (clampedToSculpt) {
+        t = tCellEnd;
+        cell = clamp(vec3i(floor((ro + rd * t - VOL_MIN) / cellSz)), vec3i(0), vec3i(63, 31, 63));
+      } else {
+        t = max(t, g.tExit);
+        cell = g.cell;
+      }
+    }
+  }
+
+  textureStore(volHalfRadOut, vec2i(gid.xy), vec4f(accRad, trans));
+  textureStore(volHalfGuideOut, vec2i(gid.xy), vec4f(tLimit, f32(mediaClass), tFirstSurf, transAtFirstSurf));
+}
+`;
+
+// ============================================================================
+// Pass 1b-B: csPrimaryUnifiedCompFull — Full-Res Crisp Surfaces + Media/Depth Bilateral Upsample
+//   Zero volumetric raymarching at full resolution!
+//   Computes full-res opaque stone (accelerated by 2x2 half-res depth bracket), full-res crisp
+//   Jade/Wax/Water surface hit & Fresnel reflection, and media-class + depth bilateral upsample.
+// ============================================================================
+export const SHADER_PRIMARY_UNIFIED_COMP_FULL = /* wgsl */`
+${WGSL_COMMON}
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var lightTransTex: texture_3d<f32>;
+@group(0) @binding(2) var radMsPX: texture_3d<f32>;
+@group(0) @binding(3) var radMsNX: texture_3d<f32>;
+@group(0) @binding(4) var radMsPY: texture_3d<f32>;
+@group(0) @binding(5) var radMsNY: texture_3d<f32>;
+@group(0) @binding(6) var radMsPZ: texture_3d<f32>;
+@group(0) @binding(7) var radMsNZ: texture_3d<f32>;
+@group(0) @binding(8) var linSamp: sampler;
+@group(0) @binding(9) var volHalfRadTex: texture_2d<f32>;
+@group(0) @binding(10) var volHalfGuideTex: texture_2d<f32>;
+@group(0) @binding(11) var hdrOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(12) var maskOut: texture_storage_2d<rgba16float, write>;
+
+fn sampleDirMsComp(uvw: vec3f, propDir: vec3f) -> vec3f {
+  let w = propDir * propDir;
+  let cx = select(textureSampleLevel(radMsNX, linSamp, uvw, 0.0).rgb, textureSampleLevel(radMsPX, linSamp, uvw, 0.0).rgb, (propDir.x >= 0.0));
+  let cy = select(textureSampleLevel(radMsNY, linSamp, uvw, 0.0).rgb, textureSampleLevel(radMsPY, linSamp, uvw, 0.0).rgb, (propDir.y >= 0.0));
+  let cz = select(textureSampleLevel(radMsNZ, linSamp, uvw, 0.0).rgb, textureSampleLevel(radMsPZ, linSamp, uvw, 0.0).rgb, (propDir.z >= 0.0));
+  return cx * w.x + cy * w.y + cz * w.z;
+}
+
+fn sampleLightTransComp(p: vec3f) -> vec2f {
+  let lt = textureSampleLevel(lightTransTex, linSamp, worldToVolUVW(p), 0.0);
+  return vec2f(lt.g * lt.g, lt.a * lt.a);
+}
+
+fn evalFresnelReflectComp(pSurf: vec3f, nrm: vec3f, rd: vec3f, rough: f32, f0: f32, sunDir: vec3f, sunCol: vec3f, torchPos: vec3f, torchPower: f32, multiBounceOn: f32) -> vec3f {
+  let viewDir = -rd;
+  let reflDir = reflect(rd, nrm);
+  let F = fresnelSchlick(max(0.0, dot(nrm, viewDir)), f0);
+
+  var envCol = skyRadiance(reflDir, sunDir);
+  if (multiBounceOn > 0.5) {
+    let pProbe = pSurf + reflDir * 1.1;
+    if (all(pProbe > VOL_MIN) && all(pProbe < VOL_MAX)) {
+      let pyrRefl = sampleDirMsComp(worldToVolUVW(pProbe), -reflDir);
+      envCol = mix(envCol * 0.65, pyrRefl * 2.2, 0.45);
+    }
+  } else {
+    envCol *= 0.65;
+  }
+
+  var specDirect = vec3f(0.0);
+  let ndlSun = max(0.0, dot(nrm, sunDir));
+  if (ndlSun > 0.0) {
+    let tS = sampleLightTransComp(pSurf + nrm * 0.04).x;
+    specDirect += sunCol * (tS * ggxSpec(nrm, viewDir, sunDir, rough, f0));
+  }
+  if (torchPower > 0.001) {
+    let toT = torchPos - pSurf;
+    let d2 = dot(toT, toT);
+    let dirT = toT / sqrt(max(1e-5, d2));
+    if (dot(nrm, dirT) > 0.0) {
+      let tT = sampleLightTransComp(pSurf + nrm * 0.04).y;
+      let tIrr = (TORCH_INTENSITY * torchPower) * (tT / max(d2, 0.06));
+      specDirect += tIrr * ggxSpec(nrm, viewDir, dirT, rough, f0);
+    }
+  }
+  return F * envCol * (1.0 - rough * 0.55) + specDirect;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let W = params.u0.x;
+  let H = params.u0.y;
+  if (gid.x >= W || gid.y >= H) { return; }
+
+  let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(f32(W), f32(H));
+  let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  let ro = params.v0.xyz;
+  let rd = normalize(params.v1.xyz + params.v2.xyz * (ndc.x * params.v2.w * params.v1.w) + params.v3.xyz * (ndc.y * params.v1.w));
+
+  let simTime = params.v0.w;
+  let sunDir = params.v4.xyz;
+  let sunCol = params.v5.xyz;
+  let torchPos = params.v8.xyz;
+  let torchPower = params.v4.w;
+  let multiBounceOn = params.v5.w;
+  let causticsOn = params.v9.x > 0.5;
+
+  // Load 2x2 half-res volumetric & guide taps
+  let hDims = vec2i(textureDimensions(volHalfRadTex));
+  let hc = uv * vec2f(hDims) - vec2f(0.5);
+  let h0 = vec2i(floor(hc));
+  let frac = clamp(hc - vec2f(h0), vec2f(0.0), vec2f(1.0));
+  let maxH = hDims - vec2i(1);
+
+  let p00 = clamp(h0 + vec2i(0, 0), vec2i(0), maxH);
+  let p10 = clamp(h0 + vec2i(1, 0), vec2i(0), maxH);
+  let p01 = clamp(h0 + vec2i(0, 1), vec2i(0), maxH);
+  let p11 = clamp(h0 + vec2i(1, 1), vec2i(0), maxH);
+
+  let r00 = textureLoad(volHalfRadTex, p00, 0); let g00 = textureLoad(volHalfGuideTex, p00, 0);
+  let r10 = textureLoad(volHalfRadTex, p10, 0); let g10 = textureLoad(volHalfGuideTex, p10, 0);
+  let r01 = textureLoad(volHalfRadTex, p01, 0); let g01 = textureLoad(volHalfGuideTex, p01, 0);
+  let r11 = textureLoad(volHalfRadTex, p11, 0); let g11 = textureLoad(volHalfGuideTex, p11, 0);
+
+  // Full-res opaque stone intersection accelerated by 2x2 half-res depth bracket on smooth stone quads
+  let minTOp = min(min(g00.x, g10.x), min(g01.x, g11.x));
+  let maxTOp = max(max(g00.x, g10.x), max(g01.x, g11.x));
+  let allHitOp = (maxTOp < 31.5);
+  let tOpStart = select(0.015, max(0.015, minTOp - 0.35), (allHitOp && (maxTOp - minTOp) < 0.90));
+  let tOp = intersectOpaqueBracket(ro, rd, tOpStart, 32.0);
+  let hasOp = (tOp > 0.0);
+  let tLimit = select(32.0, tOp, hasOp);
+
+  // Exact full-res first translucent surface detection (Jade/Wax inside tight bSculpt AABB, or analytic Water)
+  var mediaClass: u32 = select(0u, 1u, hasOp);
+  var tFirstSurf = tLimit;
+  var pFirstSurf = vec3f(0.0);
+  var nFirstSurf = vec3f(0.0, 1.0, 0.0);
+  var isThinMask = 0.0;
+
+  let bSculpt = intersectBox(ro, rd, vec3f(-1.95, 1.45, -1.10), vec3f(1.95, 3.92, 1.10));
+  let scT0 = max(0.015, bSculpt.x);
+  let scT1 = min(tLimit, bSculpt.y);
+  if (scT1 > scT0 + 0.002) {
+    var ts = scT0;
+    for (var k = 0; k < 56; k++) {
+      if (ts >= scT1) { break; }
+      let ps = ro + rd * ts;
+      let jEv = evalJade(ps);
+      let wEv = evalWax(ps);
+      let dJW = min(jEv.d, wEv.d);
+      if (dJW < 0.0025) {
+        tFirstSurf = ts;
+        pFirstSurf = ps;
+        if (jEv.d <= wEv.d) {
+          mediaClass = 2u;
+          nFirstSurf = jadeNormal(ps);
+          isThinMask = jEv.isThin;
+        } else {
+          mediaClass = 3u;
+          nFirstSurf = waxNormal(ps);
+          isThinMask = wEv.isThin;
+        }
+        break;
+      }
+      ts += max(0.005, dJW * 0.90);
+    }
+  }
+
+  // Analytic water plane check before tFirstSurf
+  if (abs(rd.y) > 1e-4) {
+    let tPlane = (0.92 - ro.y) / rd.y;
+    if (tPlane > 0.015 && tPlane < tFirstSurf) {
+      let pw = ro + rd * tPlane;
+      let rXZ = length(pw.xz);
+      if (rXZ < 4.10 && rXZ > 1.66) {
+        let tRef = tPlane + (waterSurfaceY(pw.xz, simTime) - pw.y) / rd.y;
+        if (tRef > 0.015 && tRef < tFirstSurf) {
+          let pRef = ro + rd * tRef;
+          let rRef = length(pRef.xz);
+          if (rRef < 4.10 && rRef > 1.66) {
+            mediaClass = 4u;
+            tFirstSurf = tRef;
+            pFirstSurf = pRef;
+            nFirstSurf = waterNormal(pRef.xz, simTime);
+          }
+        }
+      }
+    }
+  }
+
+  // Media-class + depth aware 2x2 bilateral upsample
+  var rads = array<vec4f, 4>(r00, r10, r01, r11);
+  var guides = array<vec4f, 4>(g00, g10, g01, g11);
+  var wBils = array<f32, 4>(
+    (1.0 - frac.x) * (1.0 - frac.y),
+    frac.x * (1.0 - frac.y),
+    (1.0 - frac.x) * frac.y,
+    frac.x * frac.y
+  );
+
+  var radSum = vec4f(0.0);
+  var tBeforeSum = 0.0;
+  var wSum = 0.0;
+  var bestScore = 1e9;
+  var bestRad = vec4f(0.0, 0.0, 0.0, 1.0);
+  var bestTBefore = 1.0;
+
+  for (var k = 0; k < 4; k++) {
+    let gH = guides[k];
+    let hClass = u32(gH.y + 0.5);
+    let sameClass = (hClass == mediaClass);
+    let dz = abs(tFirstSurf - gH.z);
+    let score = dz + select(20.0, 0.0, sameClass);
+    if (score < bestScore) {
+      bestScore = score;
+      bestRad = rads[k];
+      bestTBefore = gH.w;
+    }
+    let sigmaZ = max(0.16, min(tFirstSurf, gH.z) * 0.055);
+    let dNorm = dz / sigmaZ;
+    var wZ = exp(-0.5 * dNorm * dNorm);
+    if (!sameClass) { wZ *= 0.008; }
+    let w = wBils[k] * wZ;
+    radSum += rads[k] * w;
+    tBeforeSum += gH.w * w;
+    wSum += w;
+  }
+
+  let vol = select(bestRad, radSum / wSum, wSum > 1e-4);
+  let tBefore = clamp(select(bestTBefore, tBeforeSum / wSum, wSum > 1e-4), 0.0, 1.0);
+  var accRad = vol.rgb;
+  let trans = clamp(vol.a, 0.0, 1.0);
+
+  // Add full-res crisp Fresnel specular reflection for Jade / Wax / Water!
+  if (mediaClass == 2u) {
+    accRad += tBefore * evalFresnelReflectComp(pFirstSurf, nFirstSurf, rd, 0.14, 0.055, sunDir, sunCol, torchPos, torchPower, multiBounceOn);
+  } else if (mediaClass == 3u) {
+    accRad += tBefore * evalFresnelReflectComp(pFirstSurf, nFirstSurf, rd, 0.24, 0.04, sunDir, sunCol, torchPos, torchPower, multiBounceOn);
+  } else if (mediaClass == 4u) {
+    accRad += tBefore * evalFresnelReflectComp(pFirstSurf, nFirstSurf, rd, 0.08, 0.02, sunDir, sunCol, torchPos, torchPower, multiBounceOn);
+  }
+
+  // Full-res background: opaque stone or sky
+  var bgCol = skyRadiance(rd, sunDir);
+  if (hasOp && trans > 0.004) {
+    let pHit = ro + rd * tOp;
+    let nrm = opaqueNormal(pHit);
+    let alb = opaqueAlbedo(pHit, nrm);
+    let pOff = pHit + nrm * 0.035;
+
+    let ndlSun = max(0.0, dot(nrm, sunDir));
+    let inVol = all(pOff > VOL_MIN) && all(pOff < VOL_MAX);
+    let ltOff = select(vec2f(1.0), sampleLightTransComp(pOff), inVol);
+    var directS = vec3f(0.0);
+    if (ndlSun > 0.0 && ltOff.x > 0.008) {
+      let opSh = select(1.0, 0.0, (intersectOpaqueShadow(pOff, sunDir, 22.0) > 0.0));
+      if (opSh > 0.5) {
+        let caustFloor = select(1.0, evalWaterCausticFactor(pHit, sunDir, simTime), (causticsOn && pHit.y < 0.94));
+        directS = (alb * (1.0 / PI)) * sunCol * (ndlSun * ltOff.x * caustFloor);
+      }
+    }
+
+    var directT = vec3f(0.0);
+    if (torchPower > 0.001 && ltOff.y > 0.008) {
+      let toT = torchPos - pOff;
+      let d2 = dot(toT, toT);
+      let dist = sqrt(max(1e-5, d2));
+      let dirT = toT / dist;
+      let ndlT = max(0.0, dot(nrm, dirT));
+      if (ndlT > 0.0) {
+        let opShT = select(1.0, 0.0, (intersectOpaqueShadow(pOff, dirT, max(0.0, dist - TORCH_RADIUS)) > 0.0));
+        if (opShT > 0.5) {
+          directT = (alb * (1.0 / PI)) * (TORCH_INTENSITY * torchPower) * (ndlT * ltOff.y / max(d2, 0.06));
+        }
+      }
+    }
+
+    var indCol = alb * skyRadiance(normalize(mix(nrm, vec3f(0.0, 1.0, 0.0), 0.35)), sunDir) * 0.38;
+    if (multiBounceOn > 0.5 && all(pOff > VOL_MIN) && all(pOff < VOL_MAX)) {
+      let pyrGi = sampleDirMsComp(worldToVolUVW(pOff + nrm * 0.14), -nrm);
+      indCol = alb * (pyrGi * 2.15 + skyRadiance(nrm, sunDir) * 0.14);
+    }
+
+    bgCol = directS + directT + indCol;
+  }
+
+  let finalRad = accRad + trans * bgCol;
+  let mSss = select(0.0, 1.0, (mediaClass == 2u || mediaClass == 3u));
+  let mWat = select(0.0, 1.0, (mediaClass == 4u));
+  textureStore(hdrOut, vec2i(gid.xy), vec4f(finalRad, 1.0));
+  textureStore(maskOut, vec2i(gid.xy), vec4f(mSss, isThinMask, mWat, f32(mediaClass) * 0.2));
 }
 `;
 
@@ -2148,6 +2821,42 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         spec += tIrr * ggxSpec(nrm, -rd, dirT, rough, f0);
       }
     }
+    // Optional upgraded baseline (modeFlags bit 3): Thin-part backlit transmission using exact diffusion attenuation rate!
+    if ((params.u1.w & 8u) != 0u) {
+      let sigT = select(WAX_SIGMA, JADE_SIGMA, (hitType == 2u));
+      let sigA = sigT * (vec3f(1.0) - alb);
+      let sigSp = sigT * alb * (1.0 - HG_G);
+      let sigTr = sqrt(max(vec3f(1e-4), 3.0 * sigA * (sigA + sigSp)));
+
+      // Sun thin-part transmission (thickness march through sculpture toward sunDir)
+      let tauSunLoc = marchSculptTau(pHit - nrm * 0.006, sunDir, 0.55, 12);
+      let thickSun = tauSunLoc / sigT;
+      if (thickSun > 0.001 && thickSun < 0.52) {
+        let pExitS = pHit + sunDir * (thickSun + 0.025);
+        let opShExS = select(1.0, 0.0, (intersectOpaque(pExitS, sunDir, 20.0) > 0.0));
+        let tExS = sampleLightTransGame(pExitS).x;
+        let fwdS = 0.35 + 0.65 * pow(max(0.0, dot(rd, sunDir)), 2.0);
+        diff += alb * (1.0 / PI) * sunCol * (opShExS * tExS * fwdS) * exp(-thickSun * sigTr);
+      }
+      // Torch thin-part transmission (thickness march through sculpture toward torchPos)
+      if (torchPower > 0.001) {
+        let toT = torchPos - pHit;
+        let distT = length(toT);
+        let dirT = toT / max(1e-4, distT);
+        let maxD = min(max(0.02, distT - TORCH_RADIUS), 0.55);
+        let tauTLoc = marchSculptTau(pHit - nrm * 0.006, dirT, maxD, 12);
+        let thickT = tauTLoc / sigT;
+        if (thickT > 0.001 && thickT < 0.52) {
+          let pExitT = pHit + dirT * (thickT + 0.025);
+          let remT = torchPos - pExitT;
+          let d2Ex = max(dot(remT, remT), 0.06);
+          let tExT = sampleLightTransGame(pExitT).y;
+          let fwdT = 0.35 + 0.65 * pow(max(0.0, dot(rd, dirT)), 2.0);
+          diff += alb * (1.0 / PI) * (TORCH_INTENSITY * torchPower / d2Ex) * (tExT * fwdT) * exp(-thickT * sigTr);
+        }
+      }
+    }
+
     // Sky hemisphere ambient
     diff += alb * skyRadiance(nrm, sunDir) * 0.24;
 

@@ -884,12 +884,15 @@ fn getNeighborSlot(slot: u32, db: vec3i, bm: ptr<storage, array<u32>, read>) -> 
 }
 
 fn brickTileOrigin(slot: u32) -> vec3i {
-  return vec3i(i32((slot & 15u) << 3u), i32(((slot >> 4u) & 15u) << 3u), i32((slot >> 8u) << 3u));
+  // 16 x 16 x 8 tiles of 10^3 (1-voxel padded border around 8^3 interior) in 160x160x80 atlas -> returns interior (1,1,1) origin!
+  return vec3i(
+    i32((slot & 15u) * 10u + 1u),
+    i32(((slot >> 4u) & 15u) * 10u + 1u),
+    i32((slot >> 8u) * 10u + 1u)
+  );
 }
 
-// Seamless cross-brick trilinear density lookup:
-//   Interior (67% of samples): 1 hardware 3D textureSampleLevel tap (Morton-cached, 0 neighbor lookups!)
-//   0.5-voxel boundary shell (33%): exact 8-corner textureLoad via O(1) brickNeighbors (0 hash lookups, 0 seams!)
+// 100% hardware-trilinear cross-brick density lookup via 1-voxel padded 10^3 bricks (0 neighbor lookups, 0 seams!)
 fn sampleSparseDensityTrilinear(
   p: vec3f,
   centerSlot: u32,
@@ -898,41 +901,9 @@ fn sampleSparseDensityTrilinear(
   linSamp: sampler,
   bm: ptr<storage, array<u32>, read>
 ) -> vec4f {
-  let localF = p * INV_CELL_SZ - vec3f(centerBrick * 8);
-
-  if (all(localF >= vec3f(0.5)) && all(localF <= vec3f(7.5))) {
-    let uvw = (vec3f(brickTileOrigin(centerSlot)) + localF) * vec3f(1.0 / 128.0, 1.0 / 128.0, 1.0 / 64.0);
-    return textureSampleLevel(brickDensityTex, linSamp, uvw, 0.0);
-  }
-
-  let vf = localF - vec3f(0.5);
-  let c0 = vec3i(floor(vf));
-  let f = vf - vec3f(c0);
-
-  var acc = vec4f(0.0);
-  for (var dz = 0; dz <= 1; dz++) {
-    let wz = select(1.0 - f.z, f.z, (dz == 1));
-    let vz = c0.z + dz;
-    let dbz = vz >> 3u;
-    let lz = vz & 7;
-    for (var dy = 0; dy <= 1; dy++) {
-      let wyz = wz * select(1.0 - f.y, f.y, (dy == 1));
-      let vy = c0.y + dy;
-      let dby = vy >> 3u;
-      let ly = vy & 7;
-      for (var dx = 0; dx <= 1; dx++) {
-        let w = wyz * select(1.0 - f.x, f.x, (dx == 1));
-        let vx = c0.x + dx;
-        let dbx = vx >> 3u;
-        let lx = vx & 7;
-        let nSlot = getNeighborSlot(centerSlot, vec3i(dbx, dby, dbz), bm);
-        if (nSlot != INVALID_SLOT) {
-          acc += textureLoad(brickDensityTex, brickTileOrigin(nSlot) + vec3i(lx, ly, lz), 0) * w;
-        }
-      }
-    }
-  }
-  return acc;
+  let localF = clamp(p * INV_CELL_SZ - vec3f(centerBrick * 8), vec3f(-0.5), vec3f(8.5));
+  let uvw = (vec3f(brickTileOrigin(centerSlot)) + localF) * vec3f(1.0 / 160.0, 1.0 / 160.0, 1.0 / 80.0);
+  return textureSampleLevel(brickDensityTex, linSamp, uvw, 0.0);
 }
 
 // Seamless cross-brick trilinear sunTrans (sqrt(tSun) in .g) using brickNeighbors (0 hash lookups!)
@@ -1758,8 +1729,25 @@ var<workgroup> wgLo: atomic<u32>;
 var<workgroup> wgHi: atomic<u32>;
 var<workgroup> wgAct: atomic<u32>;
 var<workgroup> wgFlags: atomic<u32>;
+var<workgroup> wgNeighbors: array<u32, 27>;
 
-// Indirect dispatch: (nActive, 1, 1) with workgroup_size(4, 4, 4) — each thread resolves 2x2x2 density voxels = 1 radiance cell!
+fn resolveSplatVoxel(lin: u32) -> vec4f {
+  let vIdx = lin * 4u;
+  let rawD = f32(splatBuf[vIdx + 0u]) * (1.0 / FP_DENS_SCALE);
+  let rawS = f32(splatBuf[vIdx + 1u]) * (1.0 / FP_DENS_SCALE);
+  let rawE = f32(splatBuf[vIdx + 2u]) * (1.0 / FP_EMIT_SCALE);
+  let rawT = f32(splatBuf[vIdx + 3u]) * (1.0 / FP_EMIT_SCALE);
+
+  let sigmaRaw = min(rawD, 4.8);
+  let sigmaT = sigmaRaw * smoothstep(0.0008, 0.006, sigmaRaw);
+  let albedo = select(0.85, clamp(rawS / max(rawD, 1e-6), 0.15, 0.98), (rawD > 1e-5));
+  let emitRaw = min(rawE * 2.1, 22.0);
+  let fireEmit = emitRaw * smoothstep(0.001, 0.010, emitRaw);
+  let fireTemp = select(0.0, clamp(rawT / max(rawE, 1e-6), 0.05, 1.0), (rawE > 1e-5));
+  return vec4f(sigmaT, albedo, fireTemp, fireEmit);
+}
+
+// Indirect dispatch: (nActive, 1, 1) with workgroup_size(4, 4, 4) — resolves 8^3 interior + 1-voxel 10^3 padded border!
 @compute @workgroup_size(4, 4, 4)
 fn main(
   @builtin(workgroup_id) wgid: vec3u,
@@ -1772,6 +1760,9 @@ fn main(
     atomicStore(&wgHi, 0u);
     atomicStore(&wgAct, 0u);
     atomicStore(&wgFlags, 0u);
+  }
+  if (lidx < 27u) {
+    wgNeighbors[lidx] = atomicLoad(&bmAtomic[BM_OFF_NEIGHBORS + slot * 27u + lidx]);
   }
   workgroupBarrier();
 
@@ -1786,27 +1777,37 @@ fn main(
       for (var ox = 0u; ox < 2u; ox++) {
         let v = baseV + vec3u(ox, oy, oz);
         let lin = slot * 512u + v.x + (v.y << 3u) + (v.z << 6u);
-        let vIdx = lin * 4u;
-        let rawD = f32(splatBuf[vIdx + 0u]) * (1.0 / FP_DENS_SCALE);
-        let rawS = f32(splatBuf[vIdx + 1u]) * (1.0 / FP_DENS_SCALE);
-        let rawE = f32(splatBuf[vIdx + 2u]) * (1.0 / FP_EMIT_SCALE);
-        let rawT = f32(splatBuf[vIdx + 3u]) * (1.0 / FP_EMIT_SCALE);
-
-        let sigmaRaw = min(rawD, 4.8);
-        let sigmaT = sigmaRaw * smoothstep(0.0008, 0.006, sigmaRaw);
-        let albedo = select(0.85, clamp(rawS / max(rawD, 1e-6), 0.15, 0.98), (rawD > 1e-5));
-        let emitRaw = min(rawE * 2.1, 22.0);
-        let fireEmit = emitRaw * smoothstep(0.001, 0.010, emitRaw);
-        let fireTemp = select(0.0, clamp(rawT / max(rawE, 1e-6), 0.05, 1.0), (rawE > 1e-5));
-
-        textureStore(brickDensityOut, tileOrig + vec3i(v), vec4f(sigmaT, albedo, fireTemp, fireEmit));
-        if (sigmaT > 0.0 || fireEmit > 0.0) {
+        let res = resolveSplatVoxel(lin);
+        textureStore(brickDensityOut, tileOrig + vec3i(v), res);
+        if (res.x > 0.0 || res.w > 0.0) {
           cellOcc = true;
           localAct++;
-          if (fireEmit > 0.08) { cellFire = true; }
+          if (res.w > 0.08) { cellFire = true; }
         }
       }
     }
+  }
+
+  // Fill 1-voxel padded border shell (10^3 - 8^3 = 488 border voxels) directly from neighbor splatBuf so primary march is 100% hardware trilinear!
+  for (var idx = lidx; idx < 1000u; idx += 64u) {
+    let px = i32(idx % 10u) - 1;
+    let py = i32((idx / 10u) % 10u) - 1;
+    let pz = i32(idx / 100u) - 1;
+    if (px >= 0 && px < 8 && py >= 0 && py < 8 && pz >= 0 && pz < 8) { continue; }
+    let dbx = select(0, -1, px < 0) + select(0, 1, px > 7);
+    let dby = select(0, -1, py < 0) + select(0, 1, py > 7);
+    let dbz = select(0, -1, pz < 0) + select(0, 1, pz > 7);
+    let nIdx = u32((dbx + 1) + (dby + 1) * 3 + (dbz + 1) * 9);
+    let nSlot = wgNeighbors[nIdx];
+    var bVal = vec4f(0.0);
+    if (nSlot != INVALID_SLOT) {
+      let lx = u32(px - dbx * 8);
+      let ly = u32(py - dby * 8);
+      let lz = u32(pz - dbz * 8);
+      let nLin = nSlot * 512u + lx + (ly << 3u) + (lz << 6u);
+      bVal = resolveSplatVoxel(nLin);
+    }
+    textureStore(brickDensityOut, tileOrig + vec3i(px, py, pz), bVal);
   }
 
   if (localAct > 0u) { atomicAdd(&wgAct, localAct); }
@@ -2802,6 +2803,401 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   textureStore(hdrOut, vec2i(gid.xy), vec4f(accRad + trans * bgCol, 1.0));
   textureStore(auxOut, vec2i(gid.xy), vec4f(cumTau, directFireLum, f32(solid.matId), trans));
+}
+`;
+
+// ============================================================================
+// Pass A15b: csPrimarySparseVolHalf — Half-Resolution Volumetric March + Soft Smoke Shadows (1/4 pixels)
+//   Outputs volHalfOut = (accRad.rgb, trans) and volHalfAuxOut = (tLimit, tSunVol, matId, cumTau)
+// ============================================================================
+export const SHADER_PRIMARY_SPARSE_VOL_HALF = /* wgsl */`
+${WGSL_COMMON}
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var brickDensityTex: texture_3d<f32>;
+@group(0) @binding(2) var linSamp: sampler;
+@group(0) @binding(3) var<storage, read> brickSun: array<vec2u>;
+@group(0) @binding(4) var<storage, read> brickRadFinal: array<vec2u>;
+@group(0) @binding(5) var<storage, read> ht: array<u32>;
+@group(0) @binding(6) var<storage, read> bm: array<u32>;
+@group(0) @binding(7) var volHalfOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(8) var volHalfAuxOut: texture_storage_2d<rgba16float, write>;
+
+fn solidVolShadowSparseHalf(pHit: vec3f, sunDir: vec3f) -> f32 {
+  let hit = intersectBox(pHit, sunDir, MACRO_MIN, MACRO_MAX);
+  let tStart = max(0.0, hit.x);
+  let tEnd = hit.y;
+  if (tEnd <= tStart + 1e-4) { return 1.0; }
+  let invRd = safeInvDir(sunDir);
+  var t = tStart;
+  var tau = 0.0;
+  var bCell = clamp(vec3i(floor((pHit + sunDir * t - MACRO_MIN) * INV_BRICK_SPAN)), vec3i(0), vec3i(63, 31, 63));
+
+  for (var iter = 0; iter < 112; iter++) {
+    if (t >= tEnd || tau > 7.0) { break; }
+    if (any(bCell < vec3i(0)) || any(bCell >= vec3i(64, 32, 64))) { break; }
+    let sm = vec3i(bCell.x >> 2u, bCell.y >> 2u, bCell.z >> 2u);
+    if (!superMacroOccupied(sm, &bm)) {
+      let g = stepOutOf(sm * 4, 4, pHit, sunDir, invRd, MACRO_MIN, vec3f(BRICK_SPAN));
+      t = max(t, g.tExit);
+      bCell = g.cell;
+      continue;
+    }
+    let mc = vec3i(bCell.x >> 1u, bCell.y >> 1u, bCell.z >> 1u);
+    let mMask = macroCellMask(mc, &bm);
+    if (mMask == 0u) {
+      let g = stepOutOf(mc * 2, 2, pHit, sunDir, invRd, MACRO_MIN, vec3f(BRICK_SPAN));
+      t = max(t, g.tExit);
+      bCell = g.cell;
+      continue;
+    }
+    let sub = vec3u(bCell) & vec3u(1u);
+    let subBit = 1u << (sub.x + (sub.y << 1u) + (sub.z << 2u));
+    let gB = stepOutOf(bCell, 1, pHit, sunDir, invRd, MACRO_MIN, vec3f(BRICK_SPAN));
+    if ((mMask & subBit) != 0u) {
+      let worldB = bCell - vec3i(32, 0, 32);
+      let slot = hashLookupBrick(worldB, &ht);
+      if (slot != INVALID_SLOT) {
+        let loOcc = bm[BM_OFF_OCC_MASK + slot * 2u];
+        let hiOcc = bm[BM_OFF_OCC_MASK + slot * 2u + 1u];
+        if ((loOcc | hiOcc) != 0u) {
+          let segLen = max(0.0, min(tEnd, gB.tExit) - t);
+          if (segLen > 1e-4) {
+            let nSub = clamp(i32(ceil(segLen * 3.0)), 1, 6);
+            let dt = segLen / f32(nSub);
+            let bMinW = vec3f(worldB) * BRICK_SPAN;
+            let tileOrig = brickTileOrigin(slot);
+            for (var s = 0; s < nSub; s++) {
+              let ps = pHit + sunDir * (t + (f32(s) + 0.5) * dt);
+              let lv = clamp(vec3i(floor((ps - bMinW) * INV_CELL_SZ)), vec3i(0), vec3i(7));
+              tau += textureLoad(brickDensityTex, tileOrig + lv, 0).r * dt;
+            }
+          }
+        }
+      }
+    }
+    t = max(t, gB.tExit);
+    bCell = gB.cell;
+  }
+  return exp(-min(tau, 7.0));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let W = params.u0.x;
+  let H = params.u0.y;
+  if (gid.x >= W || gid.y >= H) { return; }
+
+  let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(f32(W), f32(H));
+  let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  let ro = params.v0.xyz;
+  let rd = normalize(params.v1.xyz + params.v2.xyz * (ndc.x * params.v2.w * params.v1.w) + params.v3.xyz * (ndc.y * params.v1.w));
+
+  let sunDir = params.v4.xyz;
+  let sunCol = params.v5.xyz;
+  let mbOn = params.v5.w > 0.5;
+  let invRd = safeInvDir(rd);
+
+  let solid = intersectSceneSolid(ro, rd, 180.0);
+  let hasSolid = (solid.matId != 0u);
+  let tLimit = select(180.0, solid.t, hasSolid);
+
+  let mHit = intersectBox(ro, rd, MACRO_MIN, MACRO_MAX);
+  let tVolStart = max(0.005, mHit.x);
+  let tVolEnd = min(tLimit, mHit.y);
+
+  var accRad = vec3f(0.0);
+  var trans = 1.0;
+  var cumTau = 0.0;
+
+  if (tVolEnd > tVolStart) {
+    let phaseSun = phaseHG(dot(sunDir, rd), HG_G);
+    let propDir = -rd;
+    let jitter = ign(gid.x, gid.y);
+    let singleAmb = skyRadiance(vec3f(0.0, 0.65, 0.0), sunDir) * 0.16;
+
+    var t = tVolStart;
+    var bCell = clamp(vec3i(floor((ro + rd * t - MACRO_MIN) * INV_BRICK_SPAN)), vec3i(0), vec3i(63, 31, 63));
+
+    for (var iter = 0; iter < 160; iter++) {
+      if (t >= tVolEnd || trans < 0.004) { break; }
+      if (any(bCell < vec3i(0)) || any(bCell >= vec3i(64, 32, 64))) { break; }
+
+      let sm = vec3i(bCell.x >> 2u, bCell.y >> 2u, bCell.z >> 2u);
+      if (!superMacroOccupied(sm, &bm)) {
+        let g = stepOutOf(sm * 4, 4, ro, rd, invRd, MACRO_MIN, vec3f(BRICK_SPAN));
+        t = max(t, g.tExit);
+        bCell = g.cell;
+        continue;
+      }
+
+      let mc = vec3i(bCell.x >> 1u, bCell.y >> 1u, bCell.z >> 1u);
+      let mMask = macroCellMask(mc, &bm);
+      if (mMask == 0u) {
+        let g = stepOutOf(mc * 2, 2, ro, rd, invRd, MACRO_MIN, vec3f(BRICK_SPAN));
+        t = max(t, g.tExit);
+        bCell = g.cell;
+        continue;
+      }
+
+      let sub = vec3u(bCell) & vec3u(1u);
+      let subBit = 1u << (sub.x + (sub.y << 1u) + (sub.z << 2u));
+      let gB = stepOutOf(bCell, 1, ro, rd, invRd, MACRO_MIN, vec3f(BRICK_SPAN));
+
+      if ((mMask & subBit) != 0u) {
+        let worldB = bCell - vec3i(32, 0, 32);
+        let slot = hashLookupBrick(worldB, &ht);
+        if (slot != INVALID_SLOT) {
+          let loDil = bm[BM_OFF_DILATED_MASK + slot * 2u];
+          let hiDil = bm[BM_OFF_DILATED_MASK + slot * 2u + 1u];
+          if ((loDil | hiDil) != 0u) {
+            let tBEnd = min(tVolEnd, gB.tExit);
+            let bMinW = vec3f(worldB) * BRICK_SPAN;
+            var tc = t;
+            var lc = clamp(vec3i(floor((ro + rd * tc - bMinW) * INV_RAD_CELL_SZ)), vec3i(0), vec3i(3));
+            var hasPrevL = false;
+            var prevSun = 1.0;
+            var prevMs = singleAmb;
+            for (var ci = 0; ci < 16; ci++) {
+              if (tc >= tBEnd || trans < 0.004 || any(lc < vec3i(0)) || any(lc >= vec3i(4))) { break; }
+              let gC = stepOutOf(lc, 1, ro, rd, invRd, bMinW, vec3f(RAD_CELL_SZ));
+              let occ = sparseDilatedBitTest(slot, vec3u(lc), &bm);
+              lc = gC.cell;
+              if (!occ) {
+                tc = max(tc, gC.tExit);
+                hasPrevL = false;
+                continue;
+              }
+              let tCEnd = min(tBEnd, gC.tExit);
+              let segLen = max(0.0, tCEnd - tc);
+              if (segLen > 1e-5) {
+                var sun0 = prevSun;
+                var ms0 = prevMs;
+                if (!hasPrevL) {
+                  let p0 = ro + rd * tc;
+                  sun0 = sampleSparseSunSqrtTrilinear(p0, slot, worldB, &brickSun, &bm);
+                  ms0 = select(singleAmb, sampleSparseRadDirTrilinear(p0, propDir, slot, worldB, &brickRadFinal, &bm), mbOn);
+                }
+                let p1 = ro + rd * tCEnd;
+                let sun1 = sampleSparseSunSqrtTrilinear(p1, slot, worldB, &brickSun, &bm);
+                let ms1 = select(singleAmb, sampleSparseRadDirTrilinear(p1, propDir, slot, worldB, &brickRadFinal, &bm), mbOn);
+                prevSun = sun1;
+                prevMs = ms1;
+                hasPrevL = true;
+
+                let nSub = clamp(i32(ceil(segLen / 0.11)), 1, 8);
+                let dt = segLen / f32(nSub);
+                let invN = 1.0 / f32(nSub);
+                for (var s = 0; s < nSub; s++) {
+                  if (trans < 0.004) { break; }
+                  let uCell = (f32(s) + 0.20 + 0.60 * jitter) * invN;
+                  let ts = tc + uCell * segLen;
+                  let ps = ro + rd * ts;
+                  let vf = sampleSparseDensityTrilinear(ps, slot, worldB, brickDensityTex, linSamp, &bm);
+                  let sigmaT = vf.r;
+                  let emitPow = vf.a;
+                  if (sigmaT > 1e-4 || emitPow > 1e-4) {
+                    let sigmaS = sigmaT * vf.g;
+                    let tSunSqrt = mix(sun0, sun1, uCell);
+                    let tSun = tSunSqrt * tSunSqrt;
+                    let emitCol = select(vec3f(0.0), blackbodyRGB(vf.b) * emitPow, (emitPow > 1e-4));
+                    let msRad = mix(ms0, ms1, uCell);
+                    let src = emitCol + sigmaS * (sunCol * tSun * phaseSun + msRad);
+                    let integ = stepIntegFactor(sigmaT, dt);
+                    accRad += trans * src * integ;
+                    let stepTau = sigmaT * dt;
+                    cumTau += stepTau;
+                    trans *= exp(-stepTau);
+                  }
+                }
+              }
+              tc = max(tc, gC.tExit);
+            }
+          }
+        }
+      }
+      t = max(t, gB.tExit);
+      bCell = gB.cell;
+    }
+  }
+
+  var tSunVol = 1.0;
+  if (hasSolid && trans > 0.004 && dot(solid.nrm, sunDir) > 0.0) {
+    let pBias = ro + rd * solid.t + solid.nrm * 0.06;
+    tSunVol = solidVolShadowSparseHalf(pBias, sunDir);
+  }
+
+  textureStore(volHalfOut, vec2i(gid.xy), vec4f(accRad, trans));
+  textureStore(volHalfAuxOut, vec2i(gid.xy), vec4f(tLimit, tSunVol, f32(solid.matId), cumTau));
+}
+`;
+
+// ============================================================================
+// Pass A15c: csPrimarySparseCompFull — Full-Res Analytic Solids + Depth-Aware Bilateral Upsample
+//   Zero 3D volume fetches, zero hash lookups, zero brick DDA at full resolution!
+//   Reuses 2x2 half-res terrain depth bracket on smooth terrain quads to skip empty-air terrain stepping.
+// ============================================================================
+export const SHADER_PRIMARY_SPARSE_COMP_FULL = /* wgsl */`
+${WGSL_COMMON}
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var volHalfTex: texture_2d<f32>;
+@group(0) @binding(2) var volHalfAuxTex: texture_2d<f32>;
+@group(0) @binding(3) var hdrOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(4) var auxOut: texture_storage_2d<rgba16float, write>;
+
+fn intersectTerrainBracket(ro: vec3f, rd: vec3f, tStartIn: f32, tMax: f32) -> f32 {
+  if (ro.y > 10.0 && rd.y >= 0.0) { return -1.0; }
+  var t = max(0.08, tStartIn);
+  if (ro.y > 8.0 && rd.y < -1e-4) {
+    t = max(t, (8.0 - ro.y) / rd.y);
+  }
+  // Safety check: if bracket started underground, fall back to standard start
+  if (t > 0.08) {
+    let p0 = ro + rd * t;
+    if (p0.y <= terrainHeight(p0.xz) + 0.02) {
+      t = 0.08;
+      if (ro.y > 8.0 && rd.y < -1e-4) { t = max(t, (8.0 - ro.y) / rd.y); }
+    }
+  }
+  var prevT = t;
+  for (var i = 0; i < 128; i++) {
+    let p = ro + rd * t;
+    let h = terrainHeight(p.xz);
+    let diff = p.y - h;
+    if (diff <= 0.012) {
+      var lo = prevT;
+      var hi = t;
+      for (var j = 0; j < 6; j++) {
+        let mid = 0.5 * (lo + hi);
+        let pm = ro + rd * mid;
+        if (pm.y - terrainHeight(pm.xz) <= 0.0) { hi = mid; } else { lo = mid; }
+      }
+      return 0.5 * (lo + hi);
+    }
+    prevT = t;
+    t += clamp(diff * 0.28, 0.06, 0.72 + t * 0.012);
+    if (t > tMax || (p.y > 12.0 && rd.y > 0.0)) { break; }
+  }
+  return -1.0;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let W = params.u0.x;
+  let H = params.u0.y;
+  if (gid.x >= W || gid.y >= H) { return; }
+
+  let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(f32(W), f32(H));
+  let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  let ro = params.v0.xyz;
+  let rd = normalize(params.v1.xyz + params.v2.xyz * (ndc.x * params.v2.w * params.v1.w) + params.v3.xyz * (ndc.y * params.v1.w));
+  let sunDir = params.v4.xyz;
+  let sunCol = params.v5.xyz;
+
+  // Fetch the 2x2 half-res volumetric & depth taps first so smooth terrain quads skip empty-air stepping!
+  let hDims = vec2i(textureDimensions(volHalfTex));
+  let hc = uv * vec2f(hDims) - vec2f(0.5);
+  let h0 = vec2i(floor(hc));
+  let frac = clamp(hc - vec2f(h0), vec2f(0.0), vec2f(1.0));
+  let maxH = hDims - vec2i(1);
+
+  let p00 = clamp(h0 + vec2i(0, 0), vec2i(0), maxH);
+  let p10 = clamp(h0 + vec2i(1, 0), vec2i(0), maxH);
+  let p01 = clamp(h0 + vec2i(0, 1), vec2i(0), maxH);
+  let p11 = clamp(h0 + vec2i(1, 1), vec2i(0), maxH);
+
+  let v00 = textureLoad(volHalfTex, p00, 0); let a00 = textureLoad(volHalfAuxTex, p00, 0);
+  let v10 = textureLoad(volHalfTex, p10, 0); let a10 = textureLoad(volHalfAuxTex, p10, 0);
+  let v01 = textureLoad(volHalfTex, p01, 0); let a01 = textureLoad(volHalfAuxTex, p01, 0);
+  let v11 = textureLoad(volHalfTex, p11, 0); let a11 = textureLoad(volHalfAuxTex, p11, 0);
+
+  let allSky = (a00.z < 0.5 && a10.z < 0.5 && a01.z < 0.5 && a11.z < 0.5);
+  let allTerrain = (abs(a00.z - 1.0) < 0.25 && abs(a10.z - 1.0) < 0.25 && abs(a01.z - 1.0) < 0.25 && abs(a11.z - 1.0) < 0.25);
+  let minTH = min(min(a00.x, a10.x), min(a01.x, a11.x));
+  let maxTH = max(max(a00.x, a10.x), max(a01.x, a11.x));
+
+  var solid = SolidHit(-1.0, vec3f(0.0, 1.0, 0.0), 0u);
+  if (allSky && rd.y > 0.04) {
+    // Pure sky quad well above horizon: exact obstacle test only (fast 12-AABB check)
+    solid = intersectObstacles(ro, rd, 180.0);
+  } else {
+    let obs = intersectObstacles(ro, rd, 180.0);
+    let tLim = select(180.0, obs.t, (obs.matId != 0u));
+    let tTerrStart = select(0.08, max(0.08, minTH - 1.8), (allTerrain && (maxTH - minTH) < 2.5));
+    let tTerr = intersectTerrainBracket(ro, rd, tTerrStart, tLim);
+    if (tTerr > 0.0 && tTerr < tLim) {
+      let pT = ro + rd * tTerr;
+      solid = SolidHit(tTerr, terrainNormal(pT.xz), 1u);
+    } else {
+      solid = obs;
+    }
+  }
+  let hasSolid = (solid.matId != 0u);
+  let tLimit = select(180.0, solid.t, hasSolid);
+
+  // Depth-aware 2x2 bilateral upsample from the already-loaded half-res taps
+  var vols = array<vec4f, 4>(v00, v10, v01, v11);
+  var auxs = array<vec4f, 4>(a00, a10, a01, a11);
+  var wBils = array<f32, 4>(
+    (1.0 - frac.x) * (1.0 - frac.y),
+    frac.x * (1.0 - frac.y),
+    (1.0 - frac.x) * frac.y,
+    frac.x * frac.y
+  );
+
+  var volSum = vec4f(0.0);
+  var auxSum = vec4f(0.0);
+  var wSum = 0.0;
+  var bestDz = 1e9;
+  var bestVol = vec4f(0.0, 0.0, 0.0, 1.0);
+  var bestAux = vec4f(180.0, 1.0, 0.0, 0.0);
+
+  for (var k = 0; k < 4; k++) {
+    let vH = vols[k];
+    let aH = auxs[k];
+    let dz = abs(tLimit - aH.x);
+    if (dz < bestDz) {
+      bestDz = dz;
+      bestVol = vH;
+      bestAux = aH;
+    }
+    let sigmaZ = max(0.30, min(tLimit, aH.x) * 0.06);
+    let dNorm = dz / sigmaZ;
+    var wZ = exp(-0.5 * dNorm * dNorm);
+    let sameKind = (hasSolid == (aH.z > 0.5));
+    if (!sameKind) { wZ *= 0.02; }
+    let w = wBils[k] * wZ;
+    volSum += vH * w;
+    auxSum += aH * w;
+    wSum += w;
+  }
+
+  let vol = select(bestVol, volSum / wSum, wSum > 1e-4);
+  let auxU = select(bestAux, auxSum / wSum, wSum > 1e-4);
+  let accRad = vol.rgb;
+  let trans = clamp(vol.a, 0.0, 1.0);
+
+  var bgCol = skyRadiance(rd, sunDir);
+  if (hasSolid && trans > 0.004) {
+    let pHit = ro + rd * solid.t;
+    let alb = solidAlbedo(pHit, solid.nrm, solid.matId);
+    let ndl = max(0.0, dot(solid.nrm, sunDir));
+    var tSunSolid = 0.0;
+    if (ndl > 0.0) {
+      let pBias = pHit + solid.nrm * 0.06;
+      tSunSolid = solidSunVis(pBias, sunDir) * clamp(auxU.y, 0.0, 1.0);
+    }
+    let directSolid = (alb * (1.0 / PI)) * sunCol * ndl * tSunSolid;
+    let skyAmb = alb * mix(skyRadiance(vec3f(0.0, 0.72, 0.0), sunDir), skyRadiance(solid.nrm, sunDir), 0.40) * 0.88;
+    let fireSolid = solidFireBounce(pHit, solid.nrm, alb, params.v0.w);
+    let fogF = 1.0 - exp(-solid.t * 0.0032);
+    let hazeCol = skyRadiance(normalize(vec3f(rd.x, max(0.05, rd.y + 0.06), rd.z)), sunDir) * 0.78;
+    bgCol = mix(directSolid + skyAmb + fireSolid, hazeCol, fogF);
+  }
+
+  textureStore(hdrOut, vec2i(gid.xy), vec4f(accRad + trans * bgCol, 1.0));
+  textureStore(auxOut, vec2i(gid.xy), vec4f(auxU.w, 0.0, f32(solid.matId), trans));
 }
 `;
 
@@ -3869,6 +4265,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }
 `;
 
+
 // ============================================================================
 // Pass R1c: csPrimaryClipmap — Nested Camera Clipmap (Inner 64^3 @ 16cm + Outer 64^3 @ 1m)
 // ============================================================================
@@ -4095,6 +4492,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   textureStore(auxOut, vec2i(gid.xy), vec4f(cumTau, directFireLum, f32(solid.matId), trans));
 }
 `;
+
 
 // ============================================================================
 // NEUTRAL 0.08m PHASE-SHIFTED SPARSE GT VOLUME + 12-BOUNCE HG DELTA-TRACKING PT
