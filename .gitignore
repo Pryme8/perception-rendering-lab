@@ -23,9 +23,14 @@ native/dxr_bench/sponza_default_packets.bin
 native/dxr_bench/browser_ref/
 native/_*/
 
-# Jungle river demo: the generated drawings, the prompts behind them and the downloaded recordings stay on the owner's machine
+# Jungle river demo: the drawing sheets, the prompts behind them and the downloaded recordings stay on the owner's machine
 game/concept/
 game/assets/cut/*.png
+# the four cut-outs the scene itself loads
+!game/assets/cut/cattails-and-reeds-4.png
+!game/assets/cut/cattails-and-reeds-8.png
+!game/assets/cut/glow-mushrooms-13.png
+!game/assets/cut/backdrop-jungle.png
 game/audio/source/
 game/**/__pycache__/
 paper/video/jungle/m2/*.autosave.json

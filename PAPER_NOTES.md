@@ -2766,7 +2766,7 @@ Corrections: the half-resolution march is 2.3 (1280 x 800) and 2.8 times (1080p)
 
 No new measurements. Report Sections 3.8 to 3.11 and both held drafts now carry the results of hand-offs 84 to 87 and of the kit check. Figures were copied from the audits above.
 
-Jungle scene (local, `game/`), timed on the RTX 5080 at 1376 by 768, high quality, one session, median GPU ms with and without each part in the opening view:
+Jungle scene (`game/`), timed on the RTX 5080 at 1376 by 768, high quality, one session, median GPU ms with and without each part in the opening view:
 
 | Part | With | Without |
 |---|---:|---:|

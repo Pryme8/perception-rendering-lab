@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>River temple: the sky alone</title>
+<style>html,body{margin:0;height:100%;background:#0b1820;overflow:hidden;font:14px system-ui;color:#dbe7ea}#c{width:100%;height:100%;display:block;outline:0}#st{position:fixed;left:12px;bottom:12px;background:#0b1820cc;padding:8px 12px;border-radius:8px}</style></head><body>
+<canvas id="c"></canvas><div id="st">The clouds are forming</div>
+<script>
+(function () { var local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname), base = local ? '../node_modules/' : 'https://cdn.jsdelivr.net/npm/', v = local ? '' : '@9.40.0'; document.write('<script src="' + base + 'babylonjs' + v + '/babylon.js"><\/script>'); })();
+</script>
+<script type="module">
+import { createSky } from './sky.js';
+const B = BABYLON, engine = new B.WebGPUEngine(document.getElementById('c'), { antialias: true, adaptToDeviceRatio: false, deviceDescriptor: { requiredFeatures: ['timestamp-query'] } }); await engine.initAsync();
+const scene = new B.Scene(engine); scene.clearColor = new B.Color4(.05, .1, .14, 1); scene.fogColor = new B.Color3(.17, .29, .37);
+const cam = new B.UniversalCamera('eye', new B.Vector3(0, 1.1, 0), scene); cam.fov = 2 * Math.atan(384 / 823); cam.maxZ = 260; cam.attachControl(document.getElementById('c'), true); cam.rotation.set(-.45, 0, 0);
+const q = new URLSearchParams(location.search), t0 = performance.now(), sky = await createSky(B, scene, { speed: +(q.get('speed') ?? 1) });
+const start = performance.now() - t0; engine.runRenderLoop(() => scene.render()); addEventListener('resize', () => engine.resize());
+const mean = () => { const by = Array.from({ length: 16 }, () => []); for (const [f, t] of sky.times.slice(-480)) by[f].push(t); return by.map(a => a.sort((x, y) => x - y)[a.length >> 1] ?? NaN); };
+setInterval(() => { const m = mean(); document.getElementById('st').textContent = `${engine.getFps().toFixed(0)} frames a second. Sky ${(m.reduce((a, b) => a + b, 0) / 16).toFixed(2)} ms a frame on average, ${Math.max(...m).toFixed(2)} at most. Drag to look around.`; }, 500);
+window.lab = { B, scene, cam, sky, mean, start, engine };
+</script></body></html>

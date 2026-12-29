@@ -1,0 +1,14 @@
+// Graphics card time of whole frames, read from the card's own clock. A frame's work is handed over in several portions with processor time in between;
+// each portion gets a time stamp before and after, and only those stretches are added up, so waiting is not counted.
+export function gpuTimer(game) {
+  const { engine, scene } = game, dev = engine._device, queue = dev.queue, MOST = 64; if (!dev.features.has('timestamp-query')) return null;
+  const U = GPUBufferUsage, set = dev.createQuerySet({ type: 'timestamp', count: MOST * 2 }), a = dev.createBuffer({ size: MOST * 16, usage: U.QUERY_RESOLVE | U.COPY_SRC }), b = dev.createBuffer({ size: MOST * 16, usage: U.COPY_DST | U.MAP_READ });
+  const mark = i => { const e = dev.createCommandEncoder(); e.beginComputePass({ timestampWrites: { querySet: set, ...(i & 1 ? { endOfPassWriteIndex: i } : { beginningOfPassWriteIndex: i }) } }).end(); return e.finish(); };
+  const one = async () => { let k = 0; const real = queue.submit; queue.submit = l => { const i = k < MOST ? k++ : -1; real.call(queue, i < 0 ? l : [mark(i * 2), ...l, mark(i * 2 + 1)]); }; const t = performance.now(); let cpu; try { engine.beginFrame(); scene.render(); engine.endFrame(); cpu = performance.now() - t; } finally { delete queue.submit; }
+    if (!k) return [0, cpu, 0]; const e = dev.createCommandEncoder(); e.resolveQuerySet(set, 0, k * 2, a, 0); e.copyBufferToBuffer(a, 0, b, 0, k * 16); queue.submit([e.finish()]); await b.mapAsync(1, 0, k * 16); const T = new BigUint64Array(b.getMappedRange(0, k * 16)); let ms = 0; for (let i = 0; i < k; i++) ms += Number(T[i * 2 + 1] - T[i * 2]) / 1e6; b.unmap(); return [ms, cpu, k]; };
+  const median = l => l.sort((x, y) => x - y)[l.length >> 1] ?? 0;
+  // the page's own drawing must be stopped while this runs
+  return async (frames = 24, warm = 4) => { const fixed = game.clock.fixed; game.clock.fixed = 1 / 60; const all = []; let bad = 0; const count = () => { bad++; }; dev.addEventListener('uncapturederror', count); try { for (let i = 0; i < warm + frames; i++) { const r = await one(); if (i >= warm && r[0] > 0) all.push(r); } } finally { game.clock.fixed = fixed; dev.removeEventListener('uncapturederror', count); } return { gpu: +median(all.map(r => r[0])).toFixed(2), cpu: +median(all.map(r => r[1])).toFixed(2), portions: all[0]?.[2] ?? 0, ...(bad ? { errors: bad } : {}) }; };
+}
+// all places in one go: { place: 'graphics card / processor' } in milliseconds
+export async function timePlaces(game, frames = 20) { const t = gpuTimer(game), loop = game.engine._activeRenderLoops.slice(), at = game.views.index, out = {}; game.engine.stopRenderLoop(); try { for (let k = 0; k < game.views.places.length; k++) { game.views.set(k); const m = await t(frames, 6); out[game.views.places[k].name] = `${m.gpu} / ${m.cpu}${m.errors ? ' ERRORS ' + m.errors : ''}`; } } finally { game.views.set(at); for (const f of loop) game.engine.runRenderLoop(f); } return out; }

@@ -486,9 +486,9 @@ One run each on one machine unless the notes say otherwise; details and settings
   one instant) bounced light on surfaces has 97% of the right brightness and 12% to 14% relative error; clouds 95%.
   Smoke seen from inside the cloister is up to 37% too bright. A ball, cube or changing shape can be steered through
   the smoke and pushes it aside for about 0.1 ms; that part is a look, not a checked simulation.
-- **A finished scene, in progress.** A jungle river at dusk puts the light grid, the smoke and fire, water over support maps and
-  soft foliage into one frame, about 11 ms on an RTX 5080. It is not in the repository yet because of the licence of the
-  generator its models were shaped with. [What it uses and what it costs](paper/PAPER.md#311-a-finished-scene-added-2026-12-28).
+- **A finished scene** ([open it](https://pryme8.github.io/perception-rendering-lab/game/), [`game/`](game/)). A jungle river at dusk puts the light grid, the smoke and fire, water over support maps and
+  soft foliage into one frame, about 11 ms on an RTX 5080, the only card it was tested on. It downloads about 37 MB and needs a browser with
+  WebGPU. The shapes were made with Hunyuan3D 2; [sound credits](game/audio/CREDITS.md). [What it uses and what it costs](paper/PAPER.md#311-a-finished-scene-added-2026-12-28).
 - **Tearing cloth** ([`wild/soft-tear.html`](wild/soft-tear.html), second agent, audited): a tie on time with
   triangle cloth that splits its vertices (0.82 / 1.44 ms); triangles match the collider far better (0.04
   against 12 mm), the bit-mask version needs no vertex pool.

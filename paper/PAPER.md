@@ -1098,8 +1098,8 @@ no reference and no baseline.
 
 ### 3.11 A finished scene (added 2026-12-28)
 
-These parts were put to work in a jungle river at dusk, built to look like a set of concept drawings rather than to win a test. It is
-not in the repository yet, because of the licence of the generator its rocks, trees and ruins were shaped with. Solid things are
+These parts were put to work in a jungle river at dusk, built to look like a set of concept drawings rather than to win a test
+(folder `game/`). Its rocks, trees and ruins were shaped with the generator Hunyuan3D 2 from drawings. Solid things are
 triangles, about 1,500 to a model, blended into each other with Babylon.js. The light grid carries skylight, moonlight and the light
 of fires and mushrooms (24,110 surface points, 8 rays each, every second frame). The kit's cones light simulated mist, smoke and
 flames. Waterfalls are particles that run over rocks given by support functions. Bushes and tree crowns are soft distance shapes
