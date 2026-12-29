@@ -2900,13 +2900,30 @@ Effect on the drafts in `papers/`: no claim in either is overturned. Not checked
 ## One set of cells for light, smoke and water (2026-12-29)
 
 `resonant/shared-room.html`; full tables, method and limits in `resonant/SHARED_CELLS.md`. RTX 5080, WebGPU, orchestrator's runs.
+Final figures of the day; earlier ones (frame 3.6, then 4.1 ms; gate shut at 2 cm; 185 to 304 drops lost) belong to earlier versions.
 
-| | cut pieces | solid voxels, same size |
-|---|---|---|
-| Bounced light RMS, wall closed / gate up / broken | 0.027 / 0.023 / 0.029 | 0.037 / 0.034 / 0.042 |
-| Typical error in the dark room, wall broken | 7% | 20% |
-| Drops through the closed wall | 0 of 166,608 in 30 s | 0 in 10 s |
-| Open area of the gate, true 0.042 / 0.084 / 0.126 m2 | 0.044 / 0.084 / 0.125 | 0 / 0.03 / 0.06 |
+| | cut pieces | triangles | solid voxels, same size |
+|---|---|---|---|
+| Bounced light RMS, wall closed / gate up / broken (three sets) | 0.014 / 0.014 / 0.022 | 0.014 / 0.014 / 0.022 | 0.034 / 0.033 / 0.042 |
+| Same, broken, dark room only | 0.018 | 0.015 | 0.041 |
+| Gate, true 0.008 / 0.042 / 0.126 / 0.164 m2 | 0.008 / 0.041 / 0.120 / 0.151 | 0.008 / 0.042 / 0.127 / 0.165 | 0 / 0 / 0.06 / 0.09 |
+| Drops through the shut gate | 0 of 166,608 in 30 s | 0 in 15 s | 0 in 10 s |
 
-Frame 3.61 ms at 1280 by 800 and 3.91 at 1080p (rebuild 0.99, light 0.63, fog 1.09, water 0.38), three runs within 3%. Rebuild of
-all of Sponza 2.9 ms, light error 0.035. Not compared with a triangle tree, ray-tracing hardware or a finer solid grid at equal memory.
+Frame 3.51 ms at 1280 by 800 and 3.75 at 1080p (rebuild 0.67, light 0.79, fog 1.19, water 0.40), three runs within 1%. Rebuild of all
+of Sponza 3.5 ms, light error 0.034.
+
+Stress (wall wrecked at random, gate slammed, 30 s a run): plain room 0 drops lost in 6 runs, rough room 1 to 7 of 166,608 at the end in
+3 runs (11 at worst); no bad numbers, no full buffers.
+
+Race in the same room, wall broken. Sum of upkeep and every pass that touches the geometry, GPU ms; light RMS over three sets of
+points, noise 0.011. Triangles: our binned surface-area tree, fresh CPU build not counted, GPU refit counted.
+
+| triangles | sum, pieces / triangles | light and upkeep only | light RMS, pieces | light RMS, triangles | solid voxels, 10 cm | solid voxels, 5 cm |
+|---|---|---|---|---|---|---|
+| 574 | 2.3 / 2.7 | 1.3 / 0.7 | 0.018, 0.027, 0.021 | 0.019, 0.026, 0.021 | 0.040, 0.048, 0.039 | 0.030, 0.039, 0.033 |
+| 19,108 | 2.5 / 4.0 | 1.5 / 0.9 | 0.039, 0.030, 0.029 | 0.037, 0.029, 0.028 | 0.061, 0.045, 0.048 | not run |
+| 76,446 | 2.5 / 4.7 | 1.5 / 1.0 | 0.033, 0.026, 0.024 | 0.031, 0.025, 0.024 | 0.048, 0.042, 0.044 | 0.046, 0.036, 0.050 |
+| 306,380 | 3.3 / 6.0 | 2.3 / 1.1 | 0.046, 0.038, 0.037 | 0.047, 0.037, 0.036 | 0.057, 0.052, 0.052 | not run |
+
+Reading: the shared cells pay when fog, water and light all need the surface (the fog openings carry most of the lead) and do not pay
+for light alone. Not compared with ray-tracing hardware or with a separate best structure for each use.

@@ -162,7 +162,7 @@ export function buildPlaneCells(soup, frags, gMin, gMax, dims, opts = {}) {
     if (quant) for (const p of P) { const b = octBits(...p.n); p.n = octQ(...p.n, 7); const off = p.n[0] * (p.q[0] - cc[0]) + p.n[1] * (p.q[1] - cc[1]) + p.n[2] * (p.q[2] - cc[2]), oq = Math.round((Math.max(-1, Math.min(1, off / R)) * .5 + .5) * 510);
       p.d = (oq / 510 * 2 - 1) * R + p.n[0] * cc[0] + p.n[1] * cc[1] + p.n[2] * cc[2]; p.alb = p.alb.map(v => (Math.round(Math.sqrt(v) * 255) / 255) ** 2);
       let k = 0; const mid = [0, 0, 0]; for (let o = 0; o < 8; o++) if (p.mk >> o & 1) { k++; for (let a = 0; a < 3; a++) mid[a] += (o >> a & 1) - .5; } for (let a = 0; a < 3; a++) p.q[a] = cc[a] + mid[a] / k * cs[a] * .5;
-      p.w0 = (b | (oq << 14) | ((p.ds ? 1 : 0) << 23) | (p.mk << 24)) >>> 0; p.w1 = p.alb.reduce((q, v, a) => q | (Math.round(Math.sqrt(v) * 255) << (8 * a)), 0); }
+      p.w0 = (b | (oq << 14) | ((p.ds ? 1 : 0) << 23) | (p.mk << 24)) >>> 0; p.w1 = p.alb.reduce((q, v, a) => q | (Math.round(Math.sqrt(v) * 63) << (6 * a)), 0); }
     for (const p of P) { const h = p.n[0] * p.q[0] + p.n[1] * p.q[1] + p.n[2] * p.q[2] - p.d; for (let k = 0; k < 3; k++) p.q[k] -= h * p.n[k]; }   // anchor exactly on the plane
     // corner rule: a piece whose records lie (almost) wholly on one side of a neighbour's plane is cut there
     const cutsOf = P.map((p, k) => { const list = []; list.bits = 0; let sh = 0; if (!cut) return list;
@@ -180,7 +180,7 @@ export function buildPlaneCells(soup, frags, gMin, gMax, dims, opts = {}) {
         GU[o + 4] = pack2(nx, ny); GU[o + 5] = pack2(nz, p.ds ? 1 : 0); GU[o + 6] = pack2(p.alb[0], p.alb[1]); GU[o + 7] = pack2(p.alb[2], 0);
         // up to three cut half-spaces, each keeping dot(m, x) <= e, then the octant mask
         const co = nE * 16; for (let j = 0; j < 3; j++) { const [op, q] = cutsOf[k][j] || []; if (op) { C[co + j * 4] = op * q.n[0]; C[co + j * 4 + 1] = op * q.n[1]; C[co + j * 4 + 2] = op * q.n[2]; C[co + j * 4 + 3] = op * q.d + .02 * cl; } else C[co + j * 4 + 3] = 1; }
-        if (quant) { pack[nE * 2] = p.w0; pack[nE * 2 + 1] = (p.w1 | (cutsOf[k].bits << 24)) >>> 0; }
+        if (quant) { pack[nE * 2] = p.w0; pack[nE * 2 + 1] = (p.w1 | (cutsOf[k].bits << 18)) >>> 0; }
         CU[co + 12] = mask ? p.mk : 255; nE++;
       }
     }

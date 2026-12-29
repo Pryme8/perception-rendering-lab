@@ -76,7 +76,7 @@ function gridTrace(dims, kind) {
             let lp = (hp - cc) * fInv; let a = lp > vec3f(0.05); let b = lp > vec3f(-0.05); // octants touched, as a mask: x, y and z halves
             let mk = (w.x >> 24u) & (select(0x55u, 0xaau, a.x) | select(0x55u, 0xaau, b.x)) & (select(0x33u, 0xccu, a.y) | select(0x33u, 0xccu, b.y)) & (select(0x0fu, 0xf0u, a.z) | select(0x0fu, 0xf0u, b.z));
             if (mk == 0u) { continue; }
-            var ops = w.y >> 24u; var ok = true; var j = 0u;
+            var ops = w.y >> 18u; var ok = true; var j = 0u;
             for (var e = start; e < end && ops != 0u; j++) {                  // neighbours are only unpacked when this piece is cut
               let v = cellPack[e].x; e += 1u + ((v >> 23u) & 1u); if (j == k) { continue; } let op = ops & 3u; ops >>= 2u; if (op == 0u) { continue; }
               let c = pieceOf(v, R); if (select(-1.0, 1.0, op == 1u) * (dot(c.xyz, hp - cc) - c.w) > tol) { ok = false; break; } }

@@ -35,6 +35,6 @@ New points and new light, neither used for any choice (all / lit points):
 
 In one of these eight pictures the tuned discs are better (0.0119 against 0.0137).
 
-**Limits.** One scene, one graphics card. Pieces are fitted once on the CPU (about 3 s, discs 0.24 s); a GPU version that rebuilds all of Sponza in 2.9 ms scores 0.035 in place of 0.025 and is used for moving geometry in [SHARED_CELLS.md](SHARED_CELLS.md); the discs were traced from 32 bytes a piece and the cut pieces from 8. No comparison with ray-tracing hardware or in the kilometre world. Pictures use the coarse probe grid, whose own error blurs small differences.
+**Limits.** One scene, one graphics card. Pieces are fitted once on the CPU (about 3 s, discs 0.24 s); a GPU version that rebuilds all of Sponza in 3.5 ms scores 0.034 in place of 0.025 and is used for moving geometry in [SHARED_CELLS.md](SHARED_CELLS.md); the discs were traced from 32 bytes a piece and the cut pieces from 8. No comparison with ray-tracing hardware or in the kilometre world. Pictures use the coarse probe grid, whose own error blurs small differences.
 
 **Prior work** (from abstracts): planes inside voxels for ray casting, Laine and Karras 2010; two planes a cell in flow simulation, Han, Chiodi and Desjardins 2024. No search was made for cut planes in voxel light transport, so no novelty is claimed.

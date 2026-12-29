@@ -14,7 +14,7 @@ one finished scene, with sound. Downloads about 37 MB and wants a strong graphic
 
 <table>
 <tr>
-<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/resonant/shared-room.html"><img src="paper/figures/res-shared-room.jpg" alt="A dark brick room flooding through a hole in its wall, lit by the sun coming through the same hole"></a><br><b>Break the wall</b><br>Sunlight, fog and water all find the same hole, because all three read one buffer rebuilt from the triangles every frame. 3.6 ms.</td>
+<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/resonant/shared-room.html"><img src="paper/figures/res-shared-room.jpg" alt="A dark brick room flooding through a hole in its wall, lit by the sun coming through the same hole"></a><br><b>Break the wall</b><br>Sunlight, fog and water all find the same hole, because all three read one buffer rebuilt from the triangles every frame. 3.5 ms.</td>
 <td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/resonant/living-world.html"><img src="paper/figures/res-living-world.png" alt="Jointed figures wading through simulated water under glass shapes"></a><br><b>Everything at once</b><br>Sixteen jointed figures, 32,768 water particles, glass, light patterns under water and bounced light in one frame.</td>
 <td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/resonant/sparse-unified-world.html"><img src="paper/figures/res-one-pool.jpg" alt="A pool with glowing wax and jade figures, trees and a fire"></a><br><b>Fire, wax, jade and water</b><br>Simulated fire and fog, translucent solids, leaves and cloudy water share one light solution. 2.2 ms.</td>
 </tr>
@@ -350,11 +350,14 @@ The scans and the G-PCC build are not in the repository (`thread/external/` is g
 ## Other measured results
 
 - **One set of cells for light, smoke and water** ([`resonant/shared-room.html`](resonant/shared-room.html),
-  [write-up](resonant/SHARED_CELLS.md)): each 10 cm voxel holds up to four flat pieces of surface, cut where they meet and
-  rebuilt from the moving triangles on the GPU every frame (1.0 ms). Light rays, fog and 166,608 water particles read the
-  same buffer. Bounced light is off by 0.029 against exact paths, where solid voxels of the same size are off by 0.042; no
-  drop passes the closed wall in 30 s, and a gate opened 10 cm lets water through where solid voxels stay shut. One small
-  room made of boxes; not compared with a triangle tree, ray-tracing hardware or finer solid voxels at equal memory.
+  [write-up](resonant/SHARED_CELLS.md)): each 10 cm voxel holds up to eight flat pieces of surface, cut where they meet and
+  rebuilt from the moving triangles on the GPU every frame (0.7 ms of 3.5). Light rays, fog and 166,608 water particles
+  read the same buffer. Raced against a software triangle tree in the same room: 1.2 times cheaper at 574 triangles and
+  1.6 to 1.8 times at 19,000 to 306,000, with bounced light error level to 3% higher (19% higher in the dark half of the plain
+  room). Most of that lead is the fog; for light alone the triangles are cheaper. A 2 cm gap under a gate is seen at its true
+  size, where solid voxels of half the size see nothing and have 1.6 times the light error. With the wall wrecked at random
+  for 30 s, no drop is lost in the plain room and up to 11 of 166,608 in a rough one. One small room, our own tree, no
+  ray-tracing hardware.
 
 One run each on one machine unless the notes say otherwise; details and settings in [PAPER_NOTES.md](PAPER_NOTES.md).
 
@@ -579,7 +582,7 @@ times; the accuracy and stability figures should match.
 | Ball scene timing, whole table | `wild/balls.html?scalebench=1` | runs by itself and prints the table on the page; takes several minutes |
 | Ball scene accuracy, 0.023 | `wild/balls.html` | `await balls.accuracy(16384, 1280, 800, 64, null, {mix:'balls', morph:'some', lights:1024})` then read `rms01` |
 | Ball scene stability, 600 frames | `wild/balls.html` | `await balls.stability(16384, 600, 640, 400, null, {mix:'balls', morph:'some', lights:1024})` |
-| Shared cells: light, gate, leaks, timing | `resonant/shared-room.html?w=1280&h=800&test=1` | `await test.light('broken')`, `await test.gateArea()`, `await test.leaks({frames:1800})`, `await test.times(1280, 800)` |
+| Shared cells: light, gate, leaks, timing, race against triangles (`&edge=0.1` rough room, `&fine=2` finer voxels) | `resonant/shared-room.html?w=1280&h=800&test=1` | `await test.rivals('broken')`, `await test.speeds()`, `await test.gateArea()`, `await test.leaks({frames:1800})`, `await test.times(1280, 800)` |
 | Packet matter timing | `resonant/matter.html` | `await matter.benchSingle(16384, 1280, 800, 0)` |
 | Gaze-dependent detail | `resonant/engine.html` | `await eng.fovCompare(1920, 1080)` and `await eng.statCompare(1920, 1080)` |
 | Sponza packets, timing | `resonant/sponza.html?bench=1` | runs by itself and prints on the page; needs the Sponza model in `thread/external/sponza/` |
