@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cut flat pieces in the light grid</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; background:#0c0e12; color:#ece8df; font:13px/1.45 "Segoe UI",system-ui,sans-serif; }
+  canvas { display:block; width:100vw; height:62.5vw; max-height:100vh; object-fit:contain; background:#000; touch-action:none; }
+  #bar { position:fixed; left:10px; top:10px; right:10px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:#11141ce8; border:1px solid #ffffff24; border-radius:8px; padding:8px 10px; width:max-content; max-width:calc(100vw - 20px); }
+  select, button { font:inherit; color:inherit; background:#1f2430; border:1px solid #ffffff24; border-radius:6px; padding:4px 8px; }
+  #msg { color:#a9a498; }
+  pre { margin:0; padding:12px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1280" height="800"></canvas>
+<div id="bar">
+  <label>What the light rays see <select id="what">
+    <option value="tri">Triangles</option><option value="discs">Discs (today's light grid)</option><option value="planes2">Flat pieces, at most 2 a voxel</option><option value="planes4" selected>Flat pieces cut at corners, at most 4 a voxel</option>
+  </select></label>
+  <label>View <select id="view"><option value="courtyard">Courtyard</option><option value="colonnade">Colonnade</option><option value="banners">Banners</option><option value="gallery">Gallery</option></select></label>
+  <button id="run">Run the test</button><span id="msg">Loading…</span>
+</div>
+<pre id="out"></pre>
+<script type="module">
+import { ATLAS_SIZE, sampleTexel, loadSponzaGltf, scatterEvalSurfels } from './plane-cells-scene.js';
+import { buildTriangleSahBvhWithUv, buildHierSurfelGridV2, SHADER_V2_TRI_SH, SHADER_V2_DP_SH, SHADER_V2_PROBE_BAKE_V2, SHADER_V2_RELIGHT_SURFELS } from './sponza-gi-v2-shaders.js';
+import { clipTriangles, buildPlaneCells } from './plane-cells-build.js';
+import { SharedCells } from './shared-cells.js';
+import { RES, gatherShader, statShader, viewShader, referenceShader } from './plane-cells-shaders.js';
+const $ = id => document.getElementById(id), say = t => { $('msg').textContent = t; };
+const errors = [];
+
+async function start() {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }); if (!adapter) throw new Error('WebGPU is not available here.');
+  const L0 = adapter.limits, device = await adapter.requestDevice({ requiredFeatures: adapter.features.has('timestamp-query') ? ['timestamp-query'] : [],
+    requiredLimits: { maxStorageBuffersPerShaderStage: Math.min(10, L0.maxStorageBuffersPerShaderStage), maxStorageBufferBindingSize: Math.min(5e8, L0.maxStorageBufferBindingSize), maxBufferSize: Math.min(5e8, L0.maxBufferSize) } });
+  device.addEventListener('uncapturederror', e => { errors.push(e.error.message); console.error(e.error.message); say('GPU error: ' + e.error.message.slice(0, 200)); });
+  const ST = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+  const buf = (data, usage = ST) => { const n = typeof data === 'number' ? data : data.byteLength, b = device.createBuffer({ size: Math.max(16, (n + 15) & ~15), usage }); if (typeof data !== 'number') device.queue.writeBuffer(b, 0, data); return b; };
+  const pause = () => new Promise(r => setTimeout(r, 0));
+
+  // ---- scene, triangle tree, measuring points: as in sponza-gi-v2.html
+  const soup = await loadSponzaGltf(say), gMin = soup.bMin.map(v => v - .5), gMax = soup.bMax.map(v => v + .5), span = gMax.map((v, i) => v - gMin[i]);
+  const pts = scatterEvalSurfels(soup, 8192, 4, +(new URLSearchParams(location.search).get('seed') || 1337)), NK = pts.n; say('Building the triangle tree…'); await pause();
+  const albOf = (l, u, v, r, g, b, o) => { const t = l >= 0 && soup.texs[l] ? sampleTexel(soup.texs[l], u, v) : [.72, .72, .72]; o[0] = t[0] * r; o[1] = t[1] * g; o[2] = t[2] * b; };
+  const bvh = buildTriangleSahBvhWithUv(soup, albOf, true);
+  const atlas = device.createTexture({ size: [ATLAS_SIZE, ATLAS_SIZE, soup.texs.length], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  soup.texs.forEach((t, i) => device.queue.writeTexture({ texture: atlas, origin: [0, 0, i] }, t.px, { bytesPerRow: ATLAS_SIZE * 4, rowsPerImage: ATLAS_SIZE }, [ATLAS_SIZE, ATLAS_SIZE, 1]));
+  const G = [32, 16, 24], P = [48, 24, 36], NG = G[0] * G[1] * G[2], NP = P[0] * P[1] * P[2], discR = .88 * Math.sqrt(pts.area / NK);
+  const sd = new Float32Array(NK * 12), cnt = new Uint32Array(NG), cof = new Uint32Array(NK);
+  for (let i = 0; i < NK; i++) { const p = pts.pos.subarray(i * 3, i * 3 + 3), c = p.map((v, a) => Math.max(0, Math.min(G[a] - 1, Math.floor((v - gMin[a]) / span[a] * G[a]))));
+    sd.set([...p, discR, ...pts.nor.subarray(i * 3, i * 3 + 3), pts.ds[i], ...pts.col.subarray(i * 3, i * 3 + 3), 0], i * 12); cnt[cof[i] = (c[2] * G[1] + c[1]) * G[0] + c[0]]++; }
+  const ranges = new Uint32Array(NG * 2), cur = new Uint32Array(NG), idx = new Uint32Array(NK); for (let c = 0, t = 0; c < NG; c++) { ranges[c * 2] = cur[c] = t; ranges[c * 2 + 1] = cnt[c]; t += cnt[c]; } for (let i = 0; i < NK; i++) idx[cur[cof[i]]++] = i;
+
+  // ---- light: fixed, the same numbers as the original benchmark (sun 62/28 degrees, lanterns at t = 1.3)
+  const Q = new URLSearchParams(location.search), num = (k, d) => +(Q.get(k) ?? d), el = num('elev', 62) * Math.PI / 180, az = num('azim', 28) * Math.PI / 180, sun = [Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)], fw = sun.map(v => -v);
+  const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], nz = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
+  const ri = nz(cr([0, 1, 0], fw)), up = cr(fw, ri), t = num('lamps', 1.3);
+  const lan = [[Math.sin(t * .55) * 5.2, 2.05 + .25 * Math.sin(t * 1.4), 3.25, .16], [22, 11.5, 3.2, .28], [Math.cos(t * .48) * 5.2, 2.05 + .25 * Math.cos(t * 1.2), -3.75, .16], [3.2, 16.5, 22, .28], [Math.sin(t * .38) * 4.5, 5.55 + .25 * Math.sin(t * 1.1), -3.45, .16], [22, 4.5, 8.5, .30]];
+  const gu = buf(320, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const api = { skip: 0 };                                                  // own-surface rule, metres (0 = as published)
+  const uniforms = o => device.queue.writeBuffer(gu, 0, new Float32Array([NK, o.nE || 0, discR * discR, o.frame || 0, .95, 1, o.blend ?? .14, 1, ...sun, 4.2, 1, .91, .76, .0022, -.5, 5.2, -.3, 18.5, ...ri, 36, ...up, 2048, ...fw, 14, ...lan.flat(),
+    ...gMin, 1.3, ...G.map((d, a) => d / span[a]), o.skip ?? api.skip, ...G, o.passes || 0, ...P.map((d, a) => d / span[a]), 4096, ...P, 1, ...(o.dims || [128, 64, 96]).map((d, a) => d / span[a]), 1.15]));
+
+  const B = { gu, surfels: buf(sd), nodes: buf(bvh.nodeData), tris: buf(bvh.triData), uvs: buf(bvh.triUvData), probe: buf(NP * 48), refProbe: buf(NP * 48), a: buf(NK * 16), b: buf(NK * 16), ref: buf(NK * 16), stat: buf(64), cam: buf(80, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), gc: buf(ranges), gi: buf(idx) };
+  const shadow = device.createTexture({ size: [2048, 2048], format: 'depth32float', usage: 20 }), dp = device.createTexture({ size: [256, 256, 6], format: 'depth32float', usage: 20 });
+  const VIEW = { shadowTex: shadow.createView(), shadowSmp: device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' }), dpTex: dp.createView({ dimension: '2d-array' }), atlas: atlas.createView({ dimension: '2d-array' }), atlasSmp: device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' }) };
+  { // shadow maps, drawn once: nothing moves
+    const vb = [{ arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] }], ds = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' };
+    const m1 = device.createShaderModule({ code: SHADER_V2_TRI_SH }), m2 = device.createShaderModule({ code: SHADER_V2_DP_SH });
+    const p1 = device.createRenderPipeline({ layout: 'auto', vertex: { module: m1, entryPoint: 'vsTriSh', buffers: vb }, depthStencil: ds }), p2 = device.createRenderPipeline({ layout: 'auto', vertex: { module: m2, entryPoint: 'vsDpSh', buffers: vb }, fragment: { module: m2, entryPoint: 'fsDpSh', targets: [] }, depthStencil: ds });
+    const tv = buf(soup.triVboData, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST), tu = new Float32Array(96); tu.set([-.5, 5.2, -.3, 18.5], 28); tu.set([...ri, 36], 32); tu.set([...up, 2048], 36); tu.set([...fw, 0], 40);
+    const enc = device.createCommandEncoder(), draw = (view, p, u) => { const r = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } }); r.setPipeline(p); r.setBindGroup(0, device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: buf(u, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST) } }] })); r.setVertexBuffer(0, tv); r.draw(soup.nT * 3); r.end(); };
+    draw(VIEW.shadowTex, p1, tu);
+    for (let i = 0; i < 6; i++) draw(dp.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 }), p2, new Float32Array([...lan[(i >> 1) * 2].slice(0, 3), i & 1 ? -1 : 1, 14, 0, 0, 0]));
+    device.queue.submit([enc.finish()]);
+  }
+
+  // ---- pipelines with an explicit layout each
+  const cache = new Map();
+  async function pipe(key, make) { if (!cache.has(key)) { const { code, names } = make(), m = device.createShaderModule({ code }), info = await m.getCompilationInfo(), bad = info.messages.filter(x => x.type === 'error'); if (bad.length) throw new Error(key + ': ' + bad.map(x => x.lineNum + ' ' + x.message + ' | ' + code.split('\n')[x.lineNum - 1]).join('\n'));
+      const layout = device.createBindGroupLayout({ entries: names.map((n, i) => ({ binding: i, visibility: GPUShaderStage.COMPUTE, ...RES[n][1] })) });
+      cache.set(key, { names, layout, p: await device.createComputePipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module: m, entryPoint: 'main' } }) }); } return cache.get(key); }
+  const bind = (k, map) => device.createBindGroup({ layout: k.layout, entries: k.names.map((n, i) => { const r = map[n] ?? VIEW[n] ?? B[n]; if (!r) throw new Error('nothing bound to ' + n); return { binding: i, resource: r instanceof GPUBuffer ? { buffer: r } : r }; }) });
+  const auto = (code, entryPoint) => device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint } });
+  const [pProbe, pLight] = await Promise.all([auto(SHADER_V2_PROBE_BAKE_V2, 'csProbeBakeV2'), auto(SHADER_V2_RELIGHT_SURFELS, 'csV2RelightSurfels')]);
+  const bg = (p, list) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: list.map((r, i) => ({ binding: i, resource: r instanceof GPUBuffer ? { buffer: r } : r })) });
+  const probeBg = (irr, out) => bg(pProbe, [gu, B.surfels, B.gc, B.gi, irr, out]);
+  const pass = (enc, p, g, n, ts) => { const c = enc.beginComputePass(ts ? { timestampWrites: ts } : undefined); c.setPipeline(p); c.setBindGroup(0, g); c.dispatchWorkgroups(n); c.end(); };
+  const read = async (b, n) => { const r = device.createBuffer({ size: n, usage: 9 }), e = device.createCommandEncoder(); e.copyBufferToBuffer(b, 0, r, 0, n); device.queue.submit([e.finish()]); await r.mapAsync(1); const a = r.getMappedRange().slice(0); r.destroy(); return a; };
+
+  // ---- grids
+  const solid = { ...soup, flagsOf: soup.flagsOf.map(f => f & 1) };       // the triangle tree and its reference treat cut-out cards as solid, so the grids must too
+  const frags = {}, grids = {};
+  function discs(name, sp, s = 1, size = 1) {                                         // the original builder; s = 2 doubles its resolution and halves its disc sizes
+    if (grids[name]) return grids[name]; let f = buildHierSurfelGridV2;
+    if (s !== 1) { let src = f.toString(); const rep = (a, b) => { if (src.split(a).length !== 2) throw new Error('builder text changed: ' + a); src = src.replace(a, b); };
+      rep('FX = 128, FY = 64, FZ = 96', `FX = ${128 * s}, FY = ${64 * s}, FZ = ${96 * s}`); rep('CX = 32, CY = 16, CZ = 24', `CX = ${32 * s}, CY = ${16 * s}, CZ = ${24 * s}`);
+      rep('fullCov[i] ? 0.162 : 0.0', `fullCov[i] ? ${.162 / s} : 0.0`); rep('Math.max(0.06, Math.min(0.20,', `Math.max(${.06 / s}, Math.min(${.2 / s},`); rep('* 1.10 + 0.025', `* 1.10 + ${.025 / s}`); f = new Function('return ' + src.replace('export ', ''))(); }
+    const g = f(sp, sampleTexel, gMin, gMax); g.dims = [g.FX, g.FY, g.FZ]; if (size !== 1) for (let i = 3; i < g.vSurfGeom.length; i += 8) g.vSurfGeom[i] *= size; return grids[name] = upload(g, 'discs');
+  }
+  function planes(name, sp, s, o) { if (grids[name]) return grids[name]; const dims = [128 * s, 64 * s, 96 * s], fk = (sp === solid ? 's' : 'c') + s;
+    frags[fk] ??= clipTriangles(sp, sampleTexel, gMin, gMax, dims, sp !== solid); return grids[name] = upload(buildPlaneCells(sp, frags[fk], gMin, gMax, dims, o), 'planes'); }
+  /** The same cells made on the GPU by shared-cells.js, read back and laid out like the ones above so that the same code scores them. */
+  let maker = null; async function gpuPlanes(name = 'gpu') { if (grids[name]) return grids[name]; const dims = [128, 64, 96], size = dims.map((d, a) => span[a] / d), n = soup.nT;
+    if (!maker) { maker = await SharedCells.create(device, { grid: { dims, min: gMin, size }, maxVoxels: 160000, maxTris: n }); const d = new Float32Array(n * 12), u = new Uint32Array(d.buffer), T = bvh.triData, c8 = v => Math.round(Math.sqrt(Math.min(1, Math.max(0, v))) * 255);
+      for (let i = 0; i < n; i++) { const o = i * 12, q = i * 16; for (let k = 0; k < 3; k++) { d[o + k] = T[q + k]; d[o + 4 + k] = T[q + k] + T[q + 4 + k]; d[o + 8 + k] = T[q + k] + T[q + 8 + k]; } u[o + 3] = c8(T[q + 12]) | c8(T[q + 13]) << 8 | c8(T[q + 14]) << 16; d[o + 7] = T[q + 15]; } maker.setTriangles(d); }
+    { const e = device.createCommandEncoder(); maker.build(e); device.queue.submit([e.finish()]); } const tally = new Uint32Array(await read(maker.tally, 16)), head = new Uint32Array(await read(maker.head, maker.nBricks * 16)), slots = new Uint32Array(await read(maker.slots, maker.maxVoxels * 32));
+    const range = new Uint32Array(dims[0] * dims[1] * dims[2]), coarse = new Uint32Array(maker.nBricks * 2), G = [], pack = [], R = .9 * Math.max(...size), f16 = new Float32Array(1), u16 = new Uint32Array(f16.buffer); let nE = 0, geomPlanes = 0; const per = [0, 0, 0, 0, 0];
+    const half = v => { f16[0] = v; const x = u16[0], sg = (x >>> 16) & 0x8000, e = ((x >>> 23) & 255) - 127; return e < -14 ? sg : sg | ((e + 15) << 10) | ((x & 0x7fffff) >>> 13); }, p2 = (a, b) => (half(a) | half(b) << 16) >>> 0, cell = new Float32Array(8), cu = new Uint32Array(cell.buffer), out = [];
+    for (let b = 0; b < maker.nBricks; b++) { coarse[b * 2] = head[b * 4]; coarse[b * 2 + 1] = head[b * 4 + 1]; let rank = head[b * 4 + 2]; const bx = b % 32, by = Math.floor(b / 32) % 16, bz = Math.floor(b / 512);
+      for (let i = 0; i < 64; i++) { if (!(head[b * 4 + (i >> 5)] >>> (i & 31) & 1)) continue; const x = bx * 4 + (i & 3), y = by * 4 + (i >> 2 & 3), z = bz * 4 + (i >> 4), first = nE; let np = 0;
+        for (let k = 0; k < 4; k++) { const w0 = slots[(rank * 4 + k) * 2], w1 = slots[(rank * 4 + k) * 2 + 1]; if (!w0) break; np++;
+          let a = (w0 & 127) / 63 - 1, bb = (w0 >>> 7 & 127) / 63 - 1; const c = 1 - Math.abs(a) - Math.abs(bb); if (c < 0) { const t = (1 - Math.abs(bb)) * (a >= 0 ? 1 : -1); bb = (1 - Math.abs(a)) * (bb >= 0 ? 1 : -1); a = t; } const l = Math.hypot(a, bb, c), nn = [a / l, bb / l, c / l], off = ((w0 >>> 14 & 511) / 255 - 1) * R;
+          const cc = [x, y, z].map((v, q) => gMin[q] + (v + .5) * size[q]), mid = [0, 0, 0]; let m = 0; for (let o = 0; o < 8; o++) if (w0 >>> 24 >> o & 1) { m++; for (let q = 0; q < 3; q++) mid[q] += ((o >> q & 1) - .5) * size[q] * .5; } for (let q = 0; q < 3; q++) mid[q] /= m; const h = nn[0] * mid[0] + nn[1] * mid[1] + nn[2] * mid[2] - off, two = w0 >>> 23 & 1, alb = [0, 8, 16].map(q => ((w1 >>> q & 255) / 255) ** 2);
+          for (const sg of two ? [1, -1] : [1]) { for (let q = 0; q < 3; q++) cell[q] = cc[q] + mid[q] - h * nn[q]; cell[3] = 9; cu[4] = p2(nn[0] * sg, nn[1] * sg); cu[5] = p2(nn[2] * sg, two); cu[6] = p2(alb[0], alb[1]); cu[7] = p2(alb[2], 0); out.push(cell.slice()); pack.push(w0, w1); nE++; } }
+        geomPlanes += np; per[np]++; range[((z * 64) + y) * 128 + x] = (first << 4 | (nE - first)) >>> 0; rank++; } }
+    const geom = new Float32Array(nE * 8); out.forEach((c, i) => geom.set(c, i * 8));
+    const e = grids[name] = upload({ dims, nSurfels: nE, occCells: tally[0], geomPlanes, perCell: per, coarseMask: coarse, fineRange: range, vSurfGeom: geom, cut: new Float32Array(nE * 16), pack: new Uint32Array(pack), buildMs: 0 }, 'planes'); e.tally = [...tally]; return e; }
+  /** GPU time of one whole rebuild from triangles, ms (median). */
+  async function gpuBuildTime(frames = 15) { await gpuPlanes(); const v = []; for (let f = 0; f < frames; f++) { const e = device.createCommandEncoder(); maker.build(e, { set: qs, a: 0, b: 1 }); e.resolveQuerySet(qs, 0, 2, qb, 0); device.queue.submit([e.finish()]); const q = new BigInt64Array(await read(qb, 16)); v.push(Number(q[1] - q[0]) / 1e6); } v.sort((a, b) => a - b); return { median: +v[frames >> 1].toFixed(3), min: +v[0].toFixed(3), max: +v[frames - 1].toFixed(3) }; }
+  function upload(g, kind) { const e = { kind, dims: g.dims, nE: g.nSurfels, occ: g.occCells, buildMs: g.buildMs, info: { geomPlanes: g.geomPlanes, cuts: g.cuts, perCell: g.perCell, fitErr: g.fitErr }, coarse: buf(g.coarseMask), fine: buf(g.fineRange), geom: buf(g.vSurfGeom), rad: buf(g.nSurfels * 8) }; if (g.cut) e.cut = buf(g.cut); if (g.pack) e.pack = buf(g.pack);
+    // packed size: bricks (mask + base) + per occupied cell index + geometry + radiance + back-pointer, as in the native version; both kinds take 16 bytes a piece
+    const br = g.dims[0] * g.dims[1] * g.dims[2] / 64, mb = b => +(b / 1048576).toFixed(2); e.MB = mb(br * 12 + g.occCells * 4 + g.nSurfels * 16); return e; }
+
+  const srcOf = g => g ? { coarse: g.coarse, fine: g.fine, geom: g.geom, rad: g.rad, ...(g.cut ? { cut: g.cut } : {}), ...(g.pack ? { pack: g.pack } : {}) } : {};
+  async function gatherOf(trace, shade, g) { const dims = g ? g.dims : [128, 64, 96]; return pipe(`${trace}/${shade}/${dims}`, () => gatherShader(trace, shade, dims)); }
+
+  /** Settle one method and return the light at the measuring points. probe: 'own' feeds its own light back, 'ref' uses the reference's. */
+  async function settle(trace, shade, g, { probe = 'own', long = true } = {}) {
+    const k = await gatherOf(trace, shade, g), pr = probe === 'ref' ? B.refProbe : B.probe, map = { ...srcOf(g), probe: pr }, ab = [bind(k, { ...map, prev: B.a, out: B.b }), bind(k, { ...map, prev: B.b, out: B.a })];
+    const pbg = [probeBg(B.b, B.probe), probeBg(B.a, B.probe)], needs = shade === 'stored', lbg = needs && bg(pLight, [gu, g.geom, VIEW.shadowTex, VIEW.shadowSmp, VIEW.dpTex, pr, g.rad]);
+    { const e = device.createCommandEncoder(); e.clearBuffer(B.a); e.clearBuffer(B.b); e.clearBuffer(B.probe); if (g) e.clearBuffer(g.rad); device.queue.submit([e.finish()]); }
+    const N = long ? 24 + 96 : 33;                                            // short = the original page's scoring; long = then average 96 more frames
+    for (let s = 0; s < N; s++) { uniforms({ nE: g?.nE, dims: g?.dims, frame: s, blend: s === 0 ? 1 : s < 24 || !long ? .14 : 1 / (s - 23) });
+      const e = device.createCommandEncoder(); if (needs) pass(e, pLight, lbg, Math.ceil(g.nE / 64)); pass(e, k.p, ab[s & 1], NK); if (probe === 'own') pass(e, pProbe, pbg[s & 1], Math.ceil(NP / 64)); device.queue.submit([e.finish()]); if (s % 24 === 23) await device.queue.onSubmittedWorkDone(); }
+    return new Float32Array(await read(N & 1 ? B.b : B.a, NK * 16));
+  }
+  async function reference(passes = 64, bounces = 12) {
+    const p = await auto(referenceShader(bounces), 'csGiPtRef'), g = bg(p, [gu, B.surfels, B.nodes, B.tris, B.uvs, VIEW.atlas, VIEW.atlasSmp, B.ref]); let half;
+    for (let i = 0; i < passes; i++) { uniforms({ frame: i, passes }); const e = device.createCommandEncoder(); pass(e, p, g, NK); device.queue.submit([e.finish()]); if (i % 4 === 3) await device.queue.onSubmittedWorkDone(); if (i === passes / 2 - 1) half = new Float32Array(await read(B.ref, NK * 16)); }
+    const full = new Float32Array(await read(B.ref, NK * 16)); let q = 0; for (let i = 0; i < NK; i++) for (let c = 0; c < 3; c++) q += (2 * (full[i * 4 + c] - half[i * 4 + c])) ** 2;
+    uniforms({}); const e = device.createCommandEncoder(); pass(e, pProbe, probeBg(B.ref, B.refProbe), Math.ceil(NP / 64)); device.queue.submit([e.finish()]);
+    return { full, noise: +(Math.sqrt(q / NK / 3) / 2).toFixed(4), rays: passes * 32, bounces };
+  }
+  /** Error over all points and over the points that light reaches (reference above .01); about half of the points are buried in walls and floors. */
+  function score(ref, x, lim = .01) { const out = {}; for (const [name, keep] of [['all', () => true], ['lit', v => v > lim], ['buried', v => v <= lim]]) { let s = 0, a = 0, b = 0, n = 0; const per = [];
+      for (let i = 0; i < NK; i++) { const o = i * 4; if (!keep((ref[o] + ref[o + 1] + ref[o + 2]) / 3)) continue; let e = 0; for (let c = 0; c < 3; c++) { const d = x[o + c] - ref[o + c]; e += d * d; a += ref[o + c]; b += x[o + c]; } s += e; n++; per.push(Math.sqrt(e / 3)); }
+      per.sort((p, q) => p - q); out[name] = { n, rms: +Math.sqrt(s / n / 3).toFixed(4), mean: +(b / a).toFixed(3), median: +per[n >> 1].toFixed(4), p95: +per[Math.floor(n * .95)].toFixed(4) }; } return out; }
+  /** Pictures with exact first hits and direct light; only the bounced light differs. irr = light at the measuring points. */
+  let imgTex = null; async function giPictures(irr) { imgTex ??= device.createTexture({ size: [320, 200], format: 'rgba8unorm', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC });
+    const b = buf(irr), pr = buf(NP * 48), k = await pipe('view/tri/undefined', () => viewShader('tri', [128, 64, 96])), out = []; uniforms({}); { const e = device.createCommandEncoder(); pass(e, pProbe, probeBg(b, pr), Math.ceil(NP / 64)); device.queue.submit([e.finish()]); }
+    const g = bind(k, { probe: pr, img: imgTex.createView() });
+    for (const v in CAMS) { camera(v, 320, 200); const e = device.createCommandEncoder(), c = e.beginComputePass(); c.setPipeline(k.p); c.setBindGroup(0, g); c.dispatchWorkgroups(40, 25); c.end(); const rb = device.createBuffer({ size: 1280 * 200, usage: 9 }); e.copyTextureToBuffer({ texture: imgTex }, { buffer: rb, bytesPerRow: 1280 }, [320, 200]); device.queue.submit([e.finish()]); await rb.mapAsync(1); out.push(new Uint8Array(rb.getMappedRange().slice(0))); rb.destroy(); }
+    b.destroy(); pr.destroy(); return out; }
+  const giError = (A, B) => A.map((a, v) => { let s = 0; for (let i = 0; i < a.length; i++) if ((i & 3) !== 3) s += ((a[i] - B[v][i]) / 255) ** 2; return +Math.sqrt(s / (a.length * .75)).toFixed(4); });
+  async function hits(trace, g, frames = 8) {
+    const k = await pipe(`stat/${trace}/${g.dims}`, () => statShader(trace, g.dims)), b = bind(k, srcOf(g)); { const e = device.createCommandEncoder(); e.clearBuffer(B.stat); device.queue.submit([e.finish()]); }
+    for (let f = 0; f < frames; f++) { uniforms({ nE: g.nE, dims: g.dims, frame: f + 500 }); const e = device.createCommandEncoder(); pass(e, k.p, b, NK); device.queue.submit([e.finish()]); }
+    const s = new Uint32Array(await read(B.stat, 64)), pc = i => +(100 * s[i] / s[0]).toFixed(2); return { rays: s[0], sky: pc(1), missed: pc(2), falseHit: pc(3), tooFar: pc(4), tooNear: pc(5), within15cm: pc(6), meanErrMm: +(s[7] / 10 / s[6]).toFixed(1), wrongSide: pc(8), turned25deg: pc(9), nearSoon: pc(10), nearBack: pc(11), nearSoonBack: pc(12), falseSoonBack: pc(13) };
+  }
+  const qs = device.features.has('timestamp-query') && device.createQuerySet({ type: 'timestamp', count: 2 }), qb = qs && device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+  /** GPU time of the gathering step alone and of relighting the elements, ms; many repeats inside one pair of time stamps. */
+  async function time(trace, shade, g, rep = 16, frames = 9) { if (!qs) return null; const k = await gatherOf(trace, shade, g), b = bind(k, { ...srcOf(g), prev: B.a, out: B.b }), out = {};
+    const one = async (p, bgx, n, r) => { const v = []; for (let f = 0; f < frames; f++) { uniforms({ nE: g?.nE, dims: g?.dims, frame: f }); const e = device.createCommandEncoder(), c = e.beginComputePass({ timestampWrites: { querySet: qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } }); c.setPipeline(p); c.setBindGroup(0, bgx); for (let i = 0; i < r; i++) c.dispatchWorkgroups(n); c.end(); e.resolveQuerySet(qs, 0, 2, qb, 0); device.queue.submit([e.finish()]); const q = new BigInt64Array(await read(qb, 16)); v.push(Number(q[1] - q[0]) / 1e6 / r); } return +v.sort((a, b) => a - b)[frames >> 1].toFixed(4); };
+    out.trace = await one(k.p, b, NK, trace === 'tri' ? 4 : rep); if (shade === 'stored' && g) out.relight = await one(pLight, bg(pLight, [gu, g.geom, VIEW.shadowTex, VIEW.shadowSmp, VIEW.dpTex, B.probe, g.rad]), Math.ceil(g.nE / 64), rep); return out; }
+
+  // ---- picture
+  const ctx = $('c').getContext('webgpu'); ctx.configure({ device, format: 'rgba8unorm', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT, alphaMode: 'opaque' });
+  const CAMS = { courtyard: [-7.8, 1.85, -.25, 0, .1], colonnade: [-8.2, 1.85, 3.25, -.04, .04], banners: [-3.2, 2.1, -1.25, .55, .14], gallery: [-7.2, 5.45, -3.45, .38, -.18] };
+  function camera(view, W, H) { const [x, y, z, ya, pi] = CAMS[view], f = [Math.cos(pi) * Math.cos(ya), Math.sin(pi), Math.cos(pi) * Math.sin(ya)], r = [-Math.sin(ya), 0, Math.cos(ya)], u = cr(r, f), h = Math.tan(.51);
+    device.queue.writeBuffer(B.cam, 0, new Float32Array([x, y, z, 0, ...f, 0, ...r, 0, ...u, 0, W, H, h * W / H, h])); }
+  async function picture(trace, g, view = 'courtyard') { camera(view, 1280, 800); await settle(trace === 'tri' ? 'tri' : trace, trace === 'tri' ? 'hit' : 'stored', g, { long: false });
+    const k = await pipe(`view/${trace}/${g?.dims}`, () => viewShader(trace, g?.dims || [128, 64, 96])); uniforms({ nE: g?.nE, dims: g?.dims }); const e = device.createCommandEncoder(), c = e.beginComputePass(); c.setPipeline(k.p); c.setBindGroup(0, bind(k, { ...srcOf(g), img: ctx.getCurrentTexture().createView() })); c.dispatchWorkgroups(160, 100); c.end(); device.queue.submit([e.finish()]); await device.queue.onSubmittedWorkDone(); }
+
+  /** One table row: error at the points, picture error in four views, how the hits differ, time and size. */
+  let ref = null, refPics = null;
+  async function row(trace, g, { shade = 'stored', skip = 0, timed = false, ...x } = {}) {
+    if (!ref) { say('Path tracing the reference…'); ref = await reference(64, 12); refPics = await giPictures(ref.full); }
+    api.skip = skip; const v = await settle(trace, shade, g, x), h = g && trace !== 'tri' ? await hits(trace, g) : null; api.skip = 0;
+    return { ...score(ref.full, v), pictures: giError(await giPictures(v), refPics), hits: h, ...(g ? { MB: g.MB, pieces: g.nE, occupied: g.occ, buildMs: g.buildMs } : {}), ...(timed ? { ms: await time(trace, shade, g) } : {}), refNoise: ref.noise };
+  }
+  api.short = r => `all ${r.all.rms} lit ${r.lit.rms} (mean ${r.lit.mean} med ${r.lit.median} p95 ${r.lit.p95}) buried ${r.buried.rms} | pic ${r.pictures.join(' ')}` + (r.hits ? ` | miss ${r.hits.missed} false ${r.hits.falseHit} far ${r.hits.tooFar} near ${r.hits.tooNear}` : '') + (r.MB ? ` | ${r.MB} MB ${r.pieces}` : '') + (r.ms ? ` | ms ${JSON.stringify(r.ms)}` : '');
+  Object.assign(api, { row, settle, reference, score, giPictures, giError, hits, time, picture, discs, planes, gpuPlanes, gpuBuildTime, grids, soup, solid, errors, NK, frags, pts });
+  window.pc = api; return api;
+}
+start().then(async a => {
+  const cells = K => a.planes('q' + K, a.solid, 1, { K, quant: true }), wait = () => new Promise(r => setTimeout(r, 20)); let busy = false;
+  const show = async () => { if (busy) return; busy = true; const w = $('what').value; say('Working…'); await wait(); const g = w === 'tri' ? null : w === 'discs' ? a.discs('discs', a.solid) : cells(+w.slice(6)); await a.picture(w === 'tri' ? 'tri' : w === 'discs' ? 'discs' : 'packed', g, $('view').value); say(g ? `${g.nE.toLocaleString('en')} pieces, ${g.MB} MB` : `${a.soup.nT.toLocaleString('en')} triangles`); busy = false; };
+  // The whole comparison: ?run=1 or the button. About a minute; ?seed=, ?elev=, ?azim= and ?lamps= change the points and the light.
+  a.run = async () => { busy = true; const res = {}, T = { timed: true }, put = async (n, ...x) => { say(n + '…'); await wait(); res[n] = await a.row(...x); $('out').textContent += n.padEnd(46) + a.short(res[n]) + '\n'; };
+    $('out').textContent = 'RMS error of the bounced light against 2,048 rays with 12 bounces (all points, lit points, buried points); pic = picture error in four views; miss/false/far/near = % of rays\n\n';
+    const d = a.discs('discs', a.solid);
+    await put('Triangles, light worked out at the hit', 'tri', null, { shade: 'hit', ...T }); await put('Triangles, light read from the grid', 'tri', d); await put('Discs, light worked out at the hit', 'discs', d, { shade: 'hit' });
+    await put('Discs as published', 'discs', d, T); await put('Discs, best tuning found', 'discs', a.discs('d.8', a.solid, 1, .8), { skip: .04, ...T });
+    await put('At most 2 pieces', 'packed', cells(2), T); await put('At most 4 pieces, cut', 'packed', cells(4), T); await put('At most 4 pieces, not cut', 'packed', a.planes('nocut', a.solid, 1, { K: 4, quant: true, cut: false }), T);
+    await put('Discs, half resolution', 'discs', a.discs('dh', a.solid, .5), T); await put('At most 4 pieces, cut, half resolution', 'packed', a.planes('ph', a.solid, .5, { K: 4, quant: true }), T);
+    await put('Discs, double resolution', 'discs', a.discs('d2', a.solid, 2), T); await put('At most 4 pieces, cut, double resolution', 'packed', a.planes('p2', a.solid, 2, { K: 4, quant: true }), T);
+    a.results = res; say(errors.length ? errors[0] : 'Done'); busy = false; return res; };
+  $('run').onclick = () => a.run(); $('what').onchange = $('view').onchange = show;
+  const qp = new URLSearchParams(location.search); if (qp.get('what')) $('what').value = qp.get('what'); if (qp.get('view')) $('view').value = qp.get('view');
+  if (qp.has('run')) await a.run(); else if (!qp.has('quiet')) await show(); else say('ready');
+  window.pcReady = true;
+}).catch(e => { errors.push(String(e.stack || e)); say(String(e.message || e)); console.error(e); });
+</script>
+</body>
+</html>

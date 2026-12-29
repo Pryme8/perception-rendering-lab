@@ -2,7 +2,7 @@
   "name": "perception-rendering-lab",
   "version": "0.1.0",
   "private": true,
-  "description": "Experiments in perception-inspired 3D rendering methods",
+  "description": "Experiments in 3D rendering methods built on ideas from perception research",
   "license": "UNLICENSED",
   "scripts": {
     "start": "python -m http.server 8123 --bind 127.0.0.1"

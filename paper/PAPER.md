@@ -1,4 +1,4 @@
-# Three perception-inspired alternatives to triangle rendering: resonant surfaces, support maps and one thread
+# Three alternatives to triangle rendering, built on ideas from perception research: resonant surfaces, support maps and one thread
 
 **Technical report, draft of 24 December 2026. Not peer reviewed.**
 
@@ -69,8 +69,9 @@ engines. The numbers here are a first measurement, not a ceiling. Where effort w
 345,451-packet town went from 22.3 s to 0.24 s by moving to the GPU), and much is still untried, so further gains
 in speed and capability look likely. They are not yet shown.
 
-The human author's aim was rendering that comes closer to how people and animals perceive the world than
-conventional renderers do. The methods borrow three ideas from perception research:
+This is a rendering paper. The human author's aim was to try rendering methods that start from ideas in
+perception research and to see what they are worth as renderers. It is not a study of perception and does not
+set out to reproduce perceived reality. Three ideas were borrowed:
 
 - Simple cells in primary visual cortex are well modelled by Gabor functions [Daugman 1985; Jones and Palmer
   1987]. The packets of method 1 are 3D Gabor functions.
@@ -78,8 +79,8 @@ conventional renderers do. The methods borrow three ideas from perception resear
   1999]. In method 1 a surface exists where the packets agree in phase.
 - Vision is coarse to fine. Methods 1 and 3 order their data so that any prefix is a coarser whole.
 
-These are analogies. We ran no perceptual experiment and make no claim about how perception works. The
-defensible phrase is "perception-inspired".
+They are starting points for the methods, not claims about how perception works, and no result below depends
+on them. The methods are judged as renderers: by error against a reference, time and memory.
 
 Everything was built and measured on one machine (NVIDIA GPU, Chromium, WebGPU). Times are GPU timestamp
 queries unless stated; the browser rounds these to about 0.07 to 0.1 ms.
@@ -1787,7 +1788,7 @@ novelty claim is submitted.
 - **Perception.** Phase alignment across space and frequency was recently used to synthesise peripheral
   image detail that observers cannot tell from the rendered image [Kergaßner and Didyk 2026‡]. It is the
   nearest rendering work built on the phase model of [Morrone and Burr 1988], but it acts on the image, not
-  on a 3D surface, and it includes the observer study that our work lacks.
+  on a 3D surface, and it is a result about observers, which this paper does not attempt.
 
 ‡ Found by a Consensus literature survey (2026-12-24); title, authors, venue and DOI checked against OpenAlex;
 read as abstract or survey summary only, not in full. The survey reported no close match for: a surface as the
@@ -2011,7 +2012,8 @@ native tests of Section 3.2 build and run with `native/dxr_bench/build_and_run.p
    triangles) and three real external point/splat datasets (`autzen_trim.laz`, `gs_Skull.splat`,
    `Halo_Believe.splat`); no rigged/animated assets or wide multi-asset benchmark suite.
 8. **Prior work.** Searches were capped and read mostly as summaries. Items marked † or ‡ were not read in full.
-9. **Perception.** No perceptual experiment was run.
+9. **Perception.** The ideas come from perception research; nothing here tests perception, and no result
+   relies on viewers. Section 2.9 is scored by published models only.
 10. **Open faults and unbuilt proposals.** Up to 4.9% ray-along depth error on rays skimming a flat face in
     resonant surfaces (perpendicular surface error ≤0.184%); 1.84% of the figure's pixels missing; thread order
     has not been compared against splat-specific lossy formats (SPZ, SOG); the unbuilt software adaptations in

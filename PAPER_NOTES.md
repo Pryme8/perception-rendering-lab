@@ -5,10 +5,11 @@ Every number here was measured in this project unless marked otherwise.
 
 ## Thesis
 
-The unifying aim (user, 2026-12-23): rendering that comes closer to how humans or other animals actually perceive reality
-than existing methods do. Each system should be judged and presented against that aim.
+A rendering article (owner, 2026-12-29): tests of rendering methods based on ideas from perception. It is not a test of
+perceived reality and was never meant as one; this replaces the wording of 2026-12-23 that said so. Each system is judged
+as a renderer: error against a reference, time, memory, and what it makes possible.
 
-Candidate links to perception science. All from memory; verify each against sources before it goes in the article.
+Where the ideas come from. All from memory; verify each against sources before it goes in the article.
 - Gabor functions, our wave packets, are the standard model of simple-cell receptive fields in primary visual cortex.
 - Phase congruency / local energy models: features are perceived where frequency components agree in phase. Closest match to "a surface is where the waves agree".
 - Spatial-frequency channels and coarse-to-fine processing: matches coarse plus fine wavelengths and detail by dropping short waves.
@@ -16,8 +17,8 @@ Candidate links to perception science. All from memory; verify each against sour
 - Echolocation in bats and dolphins: range from echo delay. Matches the ping view.
 - Vision does not shoot rays outward; perception is inference from incoming signals. Our ray marching is an implementation detail, not part of the claim.
 
-Standard to hold: these are analogies until tested. "Perception-inspired" is defensible now; "how perception works" is not.
-A real test would be a perceptual study or an established perceptual metric, ideally with a vision scientist's review.
+Standard to hold: say where an idea came from, and claim nothing about how perception works. No study with viewers is
+owed, because no result rests on one.
 
 ## Authorship and disclosure
 
@@ -2848,3 +2849,64 @@ One new page and five changed ones by the second agent. Every benchmark re-run o
 
 - The denser probes lead on three views of four (all four before). The cascades still settle in 2 frames (wall) and 4 (lantern), against 16 or more for the others.
 - The dark specks along the cornice are not gone: a thin dashed line remains, and the reference does not show it.
+
+### Audit of hand-off 97: 18 prototypes in `explore/` (2026-12-29)
+
+Second agent's overnight work. Every CPU check (18 of 18 pass) and every `?bench=1` page run by the orchestrator at 1280 by 800, RTX 5080, app's browser pane, one run each unless stated. Control runs in temporary copies, now deleted. Handed-off error figures reproduce; so do most times above one timer step (0.066 ms). Several headlines change once both sides do the same work.
+
+| Prototype | Handed off | Orchestrator |
+|---|---|---|
+| `jungle-sggx-stack`, foliage near / mid / far | 3.05 / 1.26 / 1.94 ms against 5.89 / 2.34 / 3.88: about 2 times faster | Baseline draws both sides of each box; `game/soft.js` draws back faces only (`cullBackFaces = false`, culling on; checked in the running scene). With that: 3.14 / 1.26 / 1.90 against **2.80 / 1.13 / 1.89 ms**, no gain. RMS against supersampling 0.014 / 0.016 against 0.006 / 0.008 for the existing shader (not in the hand-off's summary) |
+| The same with the earlier switch to SGGX (0.35 to 1.15) | 4.0 to 4.5 times | Mid / far 0.80 / 1.11 against 1.15 / 1.85 ms, 1.4 to 1.7 times. Shimmer 0.0027 / 0.0038 against 0.0064 / 0.0086 (far: supersampled 0.0033). RMS 0.015 / 0.017 |
+| `hiz-hybrid-rays` | 0.786 against 7.22 ms: 9.2 times faster; error 0.227 blamed on the grid fallback | The BVH row traces 4 bounce rays at every pixel, the hybrid at every fourth, and a reflection ray on every surface. BVH with the hybrid's own ray layout and filter: 2.16 ms, so **2.8 times** (light pass alone). The error is mostly a displaced sun shadow map: the same BVH scores 0.218 with that map and 0.057 with a traced sun |
+| The same, bounced light and reflections only (direct light removed from all rows) | not measured | Hybrid **0.081**, BVH with equal rays 0.059, BVH 4 rays a pixel without a filter 0.110, no bounce 0.155, screen space only 0.194 |
+| `octahedral-impostors`, 65,536 objects | 0.131 against 0.459 ms, 3.5 times | 16 frames per time stamp: 0.160 against 0.541 ms, **3.4 times** stands. At 16,384: 0.148 against 0.221, 1.5 times. With real meshes near by: 0.217, 2.5 times. RMS 0.070 against 0.058. 33.6 against 0.3 MB |
+| `hw-stencil-portals`, light shafts | 0.013 against 0.079 ms, 6 times; 37 times more accurate | 64 passes per time stamp: prisms 0.006 ms, 32-step march 0.078 plus shadow map 0.009: **14 times**. The reference is the prism formula itself, without the pillars. Against a 1,024-step march through the shadow map: 0.0038 against 0.0053, **1.4 times** |
+| `hw-plic-voxelizer` | 0.0041 ms, 2,197 times faster than the CPU | Both GPU paths read 0 in the page's own timing. 64 per time stamp: 0.0082 ms by rasterising, 0.0348 in compute: **4.2 times**. The CPU figure is JavaScript. Penetrations 4 to 6 against 43 to 65; the smoke-leak test reads 0 on both sides |
+| `plic-volumetric-upgrade` | 27.9 times smaller, 17 against 122 penetrations | 19 / 122 / 408. The carve row had one step and a 0.12 push limit against four and 0.45; with equal treatment (CPU test) it still leaks 69 of 400 particles through the 0.34-cell dam, two-plane cells 0. **Stands** |
+| Missing baseline: 8-bit signed distance grid | - | Same cells (136 KB) leaks 389; twice the resolution (1,056 KB) leaks 0 with better normals (6.9 against 10.5 deg). Two-plane cells: 190 KB, **5.6 times smaller** than the dense grid that seals the dam. No sparse distance grid tried |
+| `empty-space-stress`, shadows and one bounce | 7.60 against 16.71 ms, 2.2 times | 7.14 against 16.58, stands against this software BVH. A plain grid walk over the page's own 128 by 64 by 128 cells takes **4.78 ms**, at RMS 0.077 with 5% of pixels off by more than 0.1 |
+| `unified-hw-stack` | 0.579 against 0.644 (compute) and 0.415 ms (triangles) | 0.62 to 0.64 against 0.63 to 0.67 and 0.37 to 0.39 over three runs (first load of all 4.4 ms). **Level** with plain compute, 1.6 times slower than triangles; 16% to 19% of pixels re-traced, dark cracks at edges |
+| `card-space-lighting` | 1.97 against 2.29 ms | 2.03 against 2.29. '3.7 times' leaves out the 1.34 ms pass that fills the gaps. No baseline shades one pixel in 16 with a filter, which is the same number of light evaluations |
+| `hw-plane-cards`, `plic-predictive-engine`, `predictive-reproj` | 2.5 to 6.5 times faster than a full trace | Reproduce to within a few timer steps, but triangles read 0 on all three scenes. On `predictive-reproj` plain pixel reprojection has the lower RGB error (0.038 against 0.042) |
+| `contour-fill`, `microflake-mip`, `hw-plic-boxes`, `plic-height-columns` | negatives | Reproduce |
+
+Foliage in the real jungle (GPU time of the frame, high setting, 1280 by 800, median of 14): 10.9 / 7.5 / 7.4 / 12.0 ms at four places, of which foliage 1.9 / 2.0 / 1.1 / 1.7. Drawing both sides, as the baseline did, would add 0.6 to 1.5 ms.
+
+Relation to the wave packets: a cell stores n and d of a plane, which is a packet without its oscillation. No page here uses phase or frequency to place a surface. What carries over is the oriented local plane, now used for collision, not for pictures.
+
+Prior art (4 searches, abstracts only): two planes per cell for thin sheets is published in flow simulation (Han, Chiodi and Desjardins 2024, doi 10.1016/j.jcp.2024.113453); planes inside voxels for ray casting (Laine and Karras 2010, contours); fluids around thin obstacles by cutting cells (Azevedo, Batty and Oliveira 2016); walking rays through empty convex cells (Lagae and Dutre 2008, constrained tetrahedralizations). Impostors (Brucks 2018) and screen tracing with a world fallback (Lumen 2022) are named as prior work by the second agent. Possibly open: two planes in 64 bits, rebuilt from moving triangles by the rasteriser every frame, shared by water and smoke. Not established.
+
+Effect on the drafts in `papers/`: no claim in either is overturned. Not checked: any page in motion for faults, 1080p, a second scene for any prototype, the smoke seal on the GPU outside `plic-bricks`.
+
+### Cut flat pieces in the light grid (2026-12-29, orchestrator)
+
+`resonant/plane-cells.html`, full tables and limits in `resonant/PLANE_CELLS.md`. Bounced light on Sponza at 7,340 points against 2,048 rays with 12 bounces; same rays, light and probes on every row; two runs, errors identical.
+
+| | All points | Lit points | MB | Trace, ms |
+|---|---:|---:|---:|---:|
+| Exact triangle hits, stored light (best a better cell could reach) | 0.0216 | 0.0181 | - | - |
+| Discs as published | 0.0437 | 0.0551 | 4.18 | 0.18 |
+| Discs, best tuning found | 0.0379 | 0.0397 | 4.18 | 0.19 to 0.21 |
+| At most 2 flat pieces a voxel | 0.1170 | 0.0397 | 3.40 | 0.18 |
+| At most 4 flat pieces, cut by their neighbours | **0.0247** | **0.0242** | 4.13 | 0.21 |
+| The same without cuts | 0.0413 | 0.0521 | 4.13 | 0.18 |
+| Software triangle tree | 0.0199 | 0.0138 | - | 0.74 to 0.77 |
+
+- On new points and under a new light: 1.6 to 1.8 times lower error than the published discs (all points), 2.0 to 2.4 times on lit points; 1.3 to 1.7 and 1.3 to 1.9 times lower than tuned discs.
+- Correction to how earlier Sponza scores read: 3,678 of the 7,340 points are buried in walls and floors and get almost no light. The surfel RMS figures of hand-offs 41, 46 and 49 in this file average over them. The native scores in the light grid paper use a similar set of points; not checked.
+- The leaf cards are solid in the triangle tree and the reference but had holes in the disc grid. Matching them changes the disc score little (0.0433 to 0.0443 on the original page's scoring).
+
+## One set of cells for light, smoke and water (2026-12-29)
+
+`resonant/shared-room.html`; full tables, method and limits in `resonant/SHARED_CELLS.md`. RTX 5080, WebGPU, orchestrator's runs.
+
+| | cut pieces | solid voxels, same size |
+|---|---|---|
+| Bounced light RMS, wall closed / gate up / broken | 0.027 / 0.023 / 0.029 | 0.037 / 0.034 / 0.042 |
+| Typical error in the dark room, wall broken | 7% | 20% |
+| Drops through the closed wall | 0 of 166,608 in 30 s | 0 in 10 s |
+| Open area of the gate, true 0.042 / 0.084 / 0.126 m2 | 0.044 / 0.084 / 0.125 | 0 / 0.03 / 0.06 |
+
+Frame 3.61 ms at 1280 by 800 and 3.91 at 1080p (rebuild 0.99, light 0.63, fog 1.09, water 0.38), three runs within 3%. Rebuild of
+all of Sponza 2.9 ms, light error 0.035. Not compared with a triangle tree, ray-tracing hardware or a finer solid grid at equal memory.

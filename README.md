@@ -1,16 +1,37 @@
 # Perception rendering lab
 
-Three ways to represent and draw 3D shapes without triangles, each a working WebGPU demo with measurements
-against a reference. The aim is rendering that borrows from how people and animals perceive the world; the
-perception links are analogies, not tested claims.
+New ways to draw, light and simulate 3D scenes in real time, built as WebGPU demos you can open in a browser and
+measured against references. It began with three ways to draw shapes without triangles and has grown to light,
+smoke, water and whole scenes. This is rendering research: the methods start from ideas in perception research and
+are judged as renderers, by error, time and memory. It is not a study of perception.
 
-**[Watch the 13-minute film](https://youtu.be/aAc3wzRM9cA)** · **[Try the live demos](https://pryme8.github.io/perception-rendering-lab/)** (needs WebGPU) · **[Read the technical report](paper/PAPER.md)**
+**[Try the live demos](https://pryme8.github.io/perception-rendering-lab/)** (needs WebGPU) · **[Watch the 13-minute film](https://youtu.be/aAc3wzRM9cA)** · **[Read the technical report](paper/PAPER.md)**
 
-![1,024 colliding, lit bodies drawn without triangles](paper/figures/sm-balls-1k.png)
+[![A jungle river at dusk with waterfalls, glowing mushrooms, fires and a temple in the mist](paper/figures/jungle-river.jpg)](https://pryme8.github.io/perception-rendering-lab/game/)
 
-*The ball scene at 1,024 bodies: collisions, soft shadows, glowing bodies, bounced colour and reflections, no triangles.*
+*[Jungle river at dusk](https://pryme8.github.io/perception-rendering-lab/game/): bounced light, smoke, fire, water and soft foliage from the experiments below in
+one finished scene, with sound. Downloads about 37 MB and wants a strong graphics card.*
 
-![Six pictures from the three methods](paper/figures/fig-teaser.png)
+<table>
+<tr>
+<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/resonant/shared-room.html"><img src="paper/figures/res-shared-room.jpg" alt="A dark brick room flooding through a hole in its wall, lit by the sun coming through the same hole"></a><br><b>Break the wall</b><br>Sunlight, fog and water all find the same hole, because all three read one buffer rebuilt from the triangles every frame. 3.6 ms.</td>
+<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/resonant/living-world.html"><img src="paper/figures/res-living-world.png" alt="Jointed figures wading through simulated water under glass shapes"></a><br><b>Everything at once</b><br>Sixteen jointed figures, 32,768 water particles, glass, light patterns under water and bounced light in one frame.</td>
+<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/resonant/sparse-unified-world.html"><img src="paper/figures/res-one-pool.jpg" alt="A pool with glowing wax and jade figures, trees and a fire"></a><br><b>Fire, wax, jade and water</b><br>Simulated fire and fog, translucent solids, leaves and cloudy water share one light solution. 2.2 ms.</td>
+</tr>
+<tr>
+<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/resonant/clipmap-world.html?preset=valley_overview&amp;fly=1"><img src="paper/figures/res-clipmap-world.png" alt="An aqueduct and towers in a mountain valley"></a><br><b>A kilometre of bounced light</b><br>Four nested grids follow the camera, with cells from 12.5 cm to 8 m. About 2.3 ms.</td>
+<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/resonant/bit-kit/index.html"><img src="paper/figures/res-bit-kit.jpg" alt="A courtyard with a burning brazier, black smoke and coloured crates"></a><br><b>Drop-in light and smoke</b><br>Modules for any WebGPU triangle renderer. Push a shape through the smoke and it parts.</td>
+<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/wild/atrium.html"><img src="paper/figures/gal-atrium-hall.jpg" alt="A mirrored hall filled with hundreds of coloured bodies"></a><br><b>Hall of mirrors, no triangles</b><br>1,024 moving bodies and three-bounce mirrors, drawn from shape functions alone. 5.1 ms.</td>
+</tr>
+<tr>
+<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/flow/index.html"><img src="paper/figures/flow-tesla-water.jpg" alt="Red and blue dye running through two looped channels in opposite directions"></a><br><b>Tesla valve</b><br>Water or smoke that passes easily one way and is held back the other, with no moving parts.</td>
+<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/wild/soft-tear.html"><img src="paper/figures/sm-soft-tear.png" alt="Coloured banners and soft cubes torn open in a sunlit hall"></a><br><b>Tearing cloth</b><br>Banners and soft blocks that tear where they are cut and still collide.</td>
+<td width="33%" valign="top"><a href="https://pryme8.github.io/perception-rendering-lab/wild/megacrowd-vct.html"><img src="paper/figures/gal-megacrowd.jpg" alt="A heap of glossy coloured bodies reflecting each other"></a><br><b>Glossy crowd</b><br>Tens of thousands of colliding bodies with soft reflections and shadows.</td>
+</tr>
+</table>
+
+*Click a picture to open the demo. Times are GPU time a frame at 1280 by 800 on an RTX 5080. What each one was compared
+with, and where it loses, is in [Where things stand](#where-things-stand) and [Other measured results](#other-measured-results).*
 
 ## Where things stand
 
@@ -52,8 +73,8 @@ perception links are analogies, not tested claims.
   version is 1.5 to 3 times smaller than Draco mesh without normals at coarse to medium accuracy on two
   standard scans, level or larger at fine accuracy, and cannot reach a mesh's finest accuracy.
   [Details below](#rsi5-what-was-measured).
-- **Two perception experiments are done and neither is a result to claim.** Both match published work and were
-  scored by vision models, not by viewers or an eye tracker. [Details below](#perception-experiments).
+- **Two experiments with detail that follows the gaze are done and neither is a result to claim.** Both match
+  published work and were scored by vision models. [Details below](#detail-that-follows-the-gaze).
 - Everything here is early: weeks of work, one machine, demos rather than engines, nothing peer reviewed.
   The film, forum posts and parts of the report predate these measurements.
 
@@ -251,10 +272,10 @@ What is left, and what did not work:
 Sponza is not in the repository (it sits in the git-ignored `thread/external/sponza/`), so the Sponza pages
 run only where the model has been placed there.
 
-## Perception experiments
+## Detail that follows the gaze
 
 Both run in the tile engine (`resonant/engine.html`). Both were scored by published models of peripheral
-vision, with no viewers and no eye tracker, and both agree with earlier work. They are groundwork.
+vision, with no viewers and no eye tracker, and both agree with earlier work. This line is not being pursued.
 
 - **Detail follows the gaze.** Packets are thinned with distance from the gaze point. On the showcase scene at
   1080p, 3.2 times fewer packets gave 1.5 times less GPU time on a still scene (0.98 to 0.66 ms). Nested point
@@ -327,6 +348,13 @@ The scans and the G-PCC build are not in the repository (`thread/external/` is g
 `thread/scan_cases.mjs` says where they come from.
 
 ## Other measured results
+
+- **One set of cells for light, smoke and water** ([`resonant/shared-room.html`](resonant/shared-room.html),
+  [write-up](resonant/SHARED_CELLS.md)): each 10 cm voxel holds up to four flat pieces of surface, cut where they meet and
+  rebuilt from the moving triangles on the GPU every frame (1.0 ms). Light rays, fog and 166,608 water particles read the
+  same buffer. Bounced light is off by 0.029 against exact paths, where solid voxels of the same size are off by 0.042; no
+  drop passes the closed wall in 30 s, and a gate opened 10 cm lets water through where solid voxels stay shut. One small
+  room made of boxes; not compared with a triangle tree, ray-tracing hardware or finer solid voxels at equal memory.
 
 One run each on one machine unless the notes say otherwise; details and settings in [PAPER_NOTES.md](PAPER_NOTES.md).
 
@@ -523,7 +551,7 @@ One run each on one machine unless the notes say otherwise; details and settings
   frame (32-repeat timing) and agrees with a 512-ray reference computed on the same packets (correlation
   0.995). Not compared with a path-traced picture or with a conventional bounced-light method.
 
-- **Ball scene and perception experiments:** see the sections above.
+- **Ball scene and gaze experiments:** see the sections above.
 
 ## Run
 
@@ -551,6 +579,7 @@ times; the accuracy and stability figures should match.
 | Ball scene timing, whole table | `wild/balls.html?scalebench=1` | runs by itself and prints the table on the page; takes several minutes |
 | Ball scene accuracy, 0.023 | `wild/balls.html` | `await balls.accuracy(16384, 1280, 800, 64, null, {mix:'balls', morph:'some', lights:1024})` then read `rms01` |
 | Ball scene stability, 600 frames | `wild/balls.html` | `await balls.stability(16384, 600, 640, 400, null, {mix:'balls', morph:'some', lights:1024})` |
+| Shared cells: light, gate, leaks, timing | `resonant/shared-room.html?w=1280&h=800&test=1` | `await test.light('broken')`, `await test.gateArea()`, `await test.leaks({frames:1800})`, `await test.times(1280, 800)` |
 | Packet matter timing | `resonant/matter.html` | `await matter.benchSingle(16384, 1280, 800, 0)` |
 | Gaze-dependent detail | `resonant/engine.html` | `await eng.fovCompare(1920, 1080)` and `await eng.statCompare(1920, 1080)` |
 | Sponza packets, timing | `resonant/sponza.html?bench=1` | runs by itself and prints on the page; needs the Sponza model in `thread/external/sponza/` |

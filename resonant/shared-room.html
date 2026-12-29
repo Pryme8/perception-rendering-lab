@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>One set of cells for light, smoke and water</title>
+<style>
+  body{margin:0;background:#0c0e11;color:#dfe4ea;font:14px/1.45 system-ui,sans-serif;overflow:hidden} canvas{display:block;width:100vw;height:100vh;cursor:grab}
+  #ui{position:fixed;left:14px;top:14px;width:270px;background:#12161bdd;border:1px solid #2a313a;border-radius:8px;padding:12px 14px} h1{font-size:15px;margin:0 0 6px} p{margin:0 0 8px;color:#a9b3bf;font-size:13px}
+  button,select{background:#222a33;color:inherit;border:1px solid #37414d;border-radius:5px;padding:6px 10px;font:inherit;cursor:pointer} button.hot{background:#b4552a;border-color:#d0713f;color:#fff} label{display:flex;justify-content:space-between;gap:8px;align-items:center;margin:8px 0 0} input[type=range]{flex:1}
+  #t{margin:10px 0 0;font:12px/1.5 ui-monospace,Consolas,monospace;color:#a9b3bf;white-space:pre} .row{display:flex;gap:6px;flex-wrap:wrap}
+</style></head><body><canvas id="c"></canvas>
+<div id="ui"><h1>One set of cells for light, smoke and water</h1><p>Click the brown wall to knock a hole in it. Light, smoke and water all find the hole in the same buffer. Drag to look round, scroll to move closer.</p>
+<div class="row"><button class="hot" id="break">Break the wall</button><button id="reset">Start again</button></div>
+<label>Sluice gate <input id="gate" type="range" min="0" max="0.42" step="0.005" value="0"></label>
+<label>Show <select id="mode"><option value="0">Picture</option><option value="1">Light only</option><option value="2">The cells</option></select></label>
+<label>Look from <select id="view"><option value="cut">Both rooms, front wall off</option><option value="dark">Inside the dark room</option><option value="tank">Above the tank</option></select></label>
+<div id="t">starting</div></div>
+<script type="module" src="shared-room.js"></script></body></html>
