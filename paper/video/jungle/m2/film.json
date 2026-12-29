@@ -3609,7 +3609,7 @@
       {
         "name": "j01-canoe",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\mp4\\j01-canoe.mp4",
-        "seconds": 19.733333,
+        "seconds": 21.533333,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -3657,7 +3657,7 @@
       {
         "name": "j08-place-turn",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\mp4\\j08-place-turn.mp4",
-        "seconds": 9.166667,
+        "seconds": 9.133333,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -3665,7 +3665,7 @@
       {
         "name": "j09-rooted",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\mp4\\j09-rooted.mp4",
-        "seconds": 17.733333,
+        "seconds": 17.7,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -3721,7 +3721,7 @@
       {
         "name": "j16-moonbeams",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\mp4\\j16-moonbeams.mp4",
-        "seconds": 11.133333,
+        "seconds": 11.166667,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -3737,7 +3737,7 @@
       {
         "name": "j18-wind",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\mp4\\j18-wind.mp4",
-        "seconds": 6.533333,
+        "seconds": 6.5,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -3745,7 +3745,7 @@
       {
         "name": "j19-moon",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\mp4\\j19-moon.mp4",
-        "seconds": 10.933333,
+        "seconds": 10.966667,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -3777,7 +3777,7 @@
       {
         "name": "j23-soft",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\mp4\\j23-soft.mp4",
-        "seconds": 14.7,
+        "seconds": 14.733333,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -3785,7 +3785,7 @@
       {
         "name": "j24-finish",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\mp4\\j24-finish.mp4",
-        "seconds": 13.1,
+        "seconds": 13.133333,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -3793,7 +3793,7 @@
       {
         "name": "j25-sound",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\mp4\\j25-sound.mp4",
-        "seconds": 17.566667,
+        "seconds": 17.533333,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -3825,7 +3825,7 @@
       {
         "name": "j29-temple-back",
         "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\mp4\\j29-temple-back.mp4",
-        "seconds": 12.566667,
+        "seconds": 15.133333,
         "width": 1920,
         "height": 1080,
         "fps": 30.0
@@ -6320,15 +6320,8 @@
           {
             "media": "j01-canoe",
             "start": 0.0,
-            "length": 19.683,
+            "length": 20.734,
             "speed": 1.0
-          },
-          {
-            "media": "j01-canoe",
-            "start": 19.683,
-            "length": 1.051,
-            "offset": 19.583,
-            "freeze": true
           },
           {
             "media": "",
@@ -6653,15 +6646,8 @@
           {
             "media": "j29-temple-back",
             "start": 425.34,
-            "length": 12.517,
+            "length": 13.713,
             "speed": 1.0
-          },
-          {
-            "media": "j29-temple-back",
-            "start": 437.857,
-            "length": 1.196,
-            "offset": 12.417,
-            "freeze": true
           },
           {
             "media": "",

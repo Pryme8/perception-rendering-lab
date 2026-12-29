@@ -21,7 +21,7 @@ const cam = (a, at, b = a, bt = at) => t => { const e = ease(t), p = a.map((v, i
 const near = []; const home = (yaw0 = 0, yaw1 = 0, up = Math.atan(96 / 823)) => t => { const c = J.g.cam; c.position.set(0, 1.1, 0); c.cameraRotation?.set(0, 0); c.rotation.set(-up, mix(yaw0, yaw1, ease(t)) * Math.PI / 180, 0); };
 const once = () => { const f = new Set(); return (k, fn) => { if (!f.has(k)) { f.add(k); fn(); } }; }, LOG = [-3.4, 1.05, 6.3];
 J.list = {
-  'j01-canoe': [19.8, () => view('final'), () => home(-5, 6)],
+  'j01-canoe': [21.6, () => view('final'), () => home(-5, 6)],
   'j07-place-match': [11.2, () => view('final'), () => { home()(0); J.over = null; return t => { const w = span(t, .22, .85); J.over = x => { const m = J.painting, k = Math.max(W / m.width, H / m.height), iw = m.width * k, ih = m.height * k; x.save(); x.beginPath(); x.rect(w * W, 0, W, H); x.clip(); x.drawImage(m, (W - iw) / 2, (H - ih) / 2, iw, ih); x.restore(); if (w > 0 && w < 1) { x.fillStyle = '#6fe0d2'; x.fillRect(w * W - 1.5, 0, 3, H); } }; }; }],
   'j08-place-turn': [9.2, () => view('final'), () => home(-20, 200)],
   'j09-rooted': [17.8, () => view('final'), () => { const a = cam([-1.0, 1.55, 3.7], LOG, [-1.9, 1.45, 4.6], LOG), b = cam([-2.6, 1.6, -1.2], [-8.5, 1.2, 1.6], [-4.2, 1.5, -.2], [-8.5, 1.3, 1.6]); return t => t < .5 ? a(t * 2) : b(t * 2 - 1); }],
@@ -44,7 +44,7 @@ J.list = {
     J.over = x => { const B = BABYLON, e = J.g.engine, vp = J.g.cam.viewport.toGlobal(W, H), M = J.g.scene.getTransformMatrix(); x.font = '600 26px "Segoe UI"'; near.length = 0; for (const [n, p] of spots) { const s = B.Vector3.Project(new B.Vector3(...p), B.Matrix.IdentityReadOnly, M, vp); if (s.z < 0 || s.z > 1 || s.x < 60 || s.x > W - 220 || s.y < 150 || s.y > H - 170 || near.some(q => Math.abs(q[0] - s.x) < 260 && Math.abs(q[1] - s.y) < 46)) continue; near.push([s.x, s.y]); x.strokeStyle = '#6fe0d2'; x.lineWidth = 3; x.beginPath(); x.arc(s.x, s.y, 10 + 4 * Math.sin(performance.now() / 260 + s.x * .01), 0, 7); x.stroke(); const w = x.measureText(n).width; x.fillStyle = '#0e1013b8'; x.fillRect(s.x + 20, s.y - 19, w + 16, 38); x.fillStyle = '#f1eee7'; x.fillText(n, s.x + 28, s.y + 9); } }; return c; }],
   'j26-draws': [12.6, () => view('draws'), () => { const c = home(-14, 14); return t => { c(t); wipe(mix(.98, .45, span(t, .5, .9))); }; }],
   'j27-map': [16.2, () => view('map'), () => home(-100, 110)],
-  'j29-temple-back': [12.6, () => view('final'), () => cam([5, 3, 40], [2, 1.5, 20], [4.4, 3.2, 37], [1.6, 2.2, 18])]
+  'j29-temple-back': [15.2, () => view('final'), () => cam([5, 3, 40], [2, 1.5, 20], [4.4, 3.2, 37], [1.6, 2.2, 18])]
 };
 const reset = () => { for (const s of J.g.systems.switches) if (s.on !== s.base) s.flip(s.base); for (const k of Object.keys(J.g.look?.names ?? {})) { const s = J.g.systems.switches.find(q => q.name === J.g.look.names[k]); if (s) J.g.look.set(k, s.base); } J.label = ''; J.over = null; view('final'); };
 J.pose = async (n, t) => { reset(); const [, set, make] = J.list[n]; set(); const d = make(); d(0); await wait(400); if (t > 0) d(t); await wait(700); d(t); await wait(100); return n; }; // for a look before recording
