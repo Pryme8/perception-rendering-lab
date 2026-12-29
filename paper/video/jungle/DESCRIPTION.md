@@ -26,6 +26,19 @@ https://pryme8.github.io/perception-rendering-lab/game/
 The experiments behind it, with measurements:
 https://github.com/Pryme8/perception-rendering-lab
 
+Chapters:
+0:00 The jungle river
+0:47 The drawings
+1:28 From drawing to 3D model
+2:27 Putting the scene together
+3:15 Water
+3:55 Mist, fire and sky
+4:31 Light
+5:20 Finishing touches and sound
+5:47 Making it run fast enough
+6:12 What we dropped, and the loading scene
+6:36 What came from our experiments
+
 Sound (all edited):
 "Queda de agua, Laguna Negra" by Virgilio Oliveira, CC BY 3.0: https://archive.org/details/aporee_38599_44112
 "A small waterfall, White Sea" by Nikolaj Terent'ev, CC BY 3.0: https://archive.org/details/aporee_24923_28917
