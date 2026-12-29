@@ -27,11 +27,11 @@
       "solo": false,
       "patterns": {
         "bed": {
-          "length": 449.053,
+          "length": 445.905,
           "notes": [
             [
               0.0,
-              449.053,
+              445.905,
               60,
               127
             ]
@@ -65,11 +65,11 @@
       "solo": false,
       "patterns": {
         "bed": {
-          "length": 449.053,
+          "length": 445.905,
           "notes": [
             [
               0.0,
-              449.053,
+              445.905,
               60,
               127
             ]
@@ -244,7 +244,7 @@
       "name": "Narration 5",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l005-d5cb7829.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l005-58388505.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -259,11 +259,11 @@
       "solo": false,
       "patterns": {
         "The director is a real-time…": {
-          "length": 4.849708,
+          "length": 3.089125,
           "notes": [
             [
               0.0,
-              4.849708,
+              3.089125,
               60,
               127
             ]
@@ -312,7 +312,7 @@
       "clips": [
         {
           "pattern": "The look, the drawings and…",
-          "start": 29.837875
+          "start": 28.077292
         }
       ],
       "automation": [],
@@ -351,7 +351,7 @@
       "clips": [
         {
           "pattern": "I wrote the prompts, the…",
-          "start": 36.543417
+          "start": 34.782834
         }
       ],
       "automation": [],
@@ -390,7 +390,7 @@
       "clips": [
         {
           "pattern": "Machines made the pictures,…",
-          "start": 39.98125
+          "start": 38.220667
         }
       ],
       "automation": [],
@@ -429,7 +429,7 @@
       "clips": [
         {
           "pattern": "Everything starts with one…",
-          "start": 48.950042
+          "start": 47.189459
         }
       ],
       "automation": [],
@@ -468,7 +468,7 @@
       "clips": [
         {
           "pattern": "From it came a style guide…",
-          "start": 52.627334
+          "start": 50.866751
         }
       ],
       "automation": [],
@@ -507,7 +507,7 @@
       "clips": [
         {
           "pattern": "Every later drawing was made…",
-          "start": 57.790292
+          "start": 56.029709
         }
       ],
       "automation": [],
@@ -546,7 +546,7 @@
       "clips": [
         {
           "pattern": "Then each object was drawn…",
-          "start": 66.347167
+          "start": 64.586584
         }
       ],
       "automation": [],
@@ -585,7 +585,7 @@
       "clips": [
         {
           "pattern": "That is the part that makes a…",
-          "start": 71.957417
+          "start": 70.196834
         }
       ],
       "automation": [],
@@ -624,7 +624,7 @@
       "clips": [
         {
           "pattern": "It did not always work.",
-          "start": 75.709834
+          "start": 73.949251
         }
       ],
       "automation": [],
@@ -663,7 +663,7 @@
       "clips": [
         {
           "pattern": "Sometimes we asked for a…",
-          "start": 77.487542
+          "start": 75.726959
         }
       ],
       "automation": [],
@@ -702,7 +702,7 @@
       "clips": [
         {
           "pattern": "And once we asked for a giant…",
-          "start": 81.888834
+          "start": 80.128251
         }
       ],
       "automation": [],
@@ -741,7 +741,7 @@
       "clips": [
         {
           "pattern": "Some we drew again, and the…",
-          "start": 85.765042
+          "start": 84.004459
         }
       ],
       "automation": [],
@@ -780,7 +780,7 @@
       "clips": [
         {
           "pattern": "Step one Hunyuan3D looks at…",
-          "start": 90.37025
+          "start": 88.609667
         }
       ],
       "automation": [],
@@ -819,7 +819,7 @@
       "clips": [
         {
           "pattern": "The guess is dense, and it…",
-          "start": 95.545917
+          "start": 93.785334
         }
       ],
       "automation": [],
@@ -858,7 +858,7 @@
       "clips": [
         {
           "pattern": "Step two our own tool fills…",
-          "start": 99.539084
+          "start": 97.778501
         }
       ],
       "automation": [],
@@ -897,7 +897,7 @@
       "clips": [
         {
           "pattern": "What comes back is one clean,…",
-          "start": 107.222792
+          "start": 105.462209
         }
       ],
       "automation": [],
@@ -936,7 +936,7 @@
       "clips": [
         {
           "pattern": "Step three Blender rebuilds…",
-          "start": 110.159125
+          "start": 108.398542
         }
       ],
       "automation": [],
@@ -975,7 +975,7 @@
       "clips": [
         {
           "pattern": "The sixty-one finished models…",
-          "start": 113.824792
+          "start": 112.064209
         }
       ],
       "automation": [],
@@ -1014,7 +1014,7 @@
       "clips": [
         {
           "pattern": "The fine detail is not thrown…",
-          "start": 118.796792
+          "start": 117.036209
         }
       ],
       "automation": [],
@@ -1053,7 +1053,7 @@
       "clips": [
         {
           "pattern": "Step four the four drawings…",
-          "start": 126.072792
+          "start": 124.312209
         }
       ],
       "automation": [],
@@ -1092,7 +1092,7 @@
       "clips": [
         {
           "pattern": "Places no drawing could see…",
-          "start": 132.163375
+          "start": 130.402792
         }
       ],
       "automation": [],
@@ -1131,7 +1131,7 @@
       "clips": [
         {
           "pattern": "That is why the scene still…",
-          "start": 136.304125
+          "start": 134.543542
         }
       ],
       "automation": [],
@@ -1170,7 +1170,7 @@
       "clips": [
         {
           "pattern": "Leaves, vines and lily pads…",
-          "start": 139.250833
+          "start": 137.49025
         }
       ],
       "automation": [],
@@ -1209,7 +1209,7 @@
       "clips": [
         {
           "pattern": "Each leaf is cut out of its…",
-          "start": 142.78825
+          "start": 141.027667
         }
       ],
       "automation": [],
@@ -1248,7 +1248,7 @@
       "clips": [
         {
           "pattern": "The first layout was measured…",
-          "start": 148.870958
+          "start": 147.110375
         }
       ],
       "automation": [],
@@ -1287,7 +1287,7 @@
       "clips": [
         {
           "pattern": "But a picture only has to…",
-          "start": 157.361916
+          "start": 155.601333
         }
       ],
       "automation": [],
@@ -1326,7 +1326,7 @@
       "clips": [
         {
           "pattern": "As soon as you could look…",
-          "start": 160.833999
+          "start": 159.073416
         }
       ],
       "automation": [],
@@ -1365,7 +1365,7 @@
       "clips": [
         {
           "pattern": "So the director made three…",
-          "start": 165.044541
+          "start": 163.283958
         }
       ],
       "automation": [],
@@ -1404,7 +1404,7 @@
       "clips": [
         {
           "pattern": "right,",
-          "start": 168.185083
+          "start": 166.4245
         }
       ],
       "automation": [],
@@ -1443,7 +1443,7 @@
       "clips": [
         {
           "pattern": "and behind, and each was…",
-          "start": 169.125166
+          "start": 167.364583
         }
       ],
       "automation": [],
@@ -1482,7 +1482,7 @@
       "clips": [
         {
           "pattern": "Then we wrote rules.",
-          "start": 172.080791
+          "start": 170.320208
         }
       ],
       "automation": [],
@@ -1521,7 +1521,7 @@
       "clips": [
         {
           "pattern": "Small things look straight…",
-          "start": 173.763916
+          "start": 172.003333
         }
       ],
       "automation": [],
@@ -1560,7 +1560,7 @@
       "clips": [
         {
           "pattern": "When we checked the…",
-          "start": 179.250916
+          "start": 177.490333
         }
       ],
       "automation": [],
@@ -1599,7 +1599,7 @@
       "clips": [
         {
           "pattern": "Leaves that grow through a…",
-          "start": 183.644458
+          "start": 181.883875
         }
       ],
       "automation": [],
@@ -1638,7 +1638,7 @@
       "clips": [
         {
           "pattern": "The director called for…",
-          "start": 188.521458
+          "start": 186.760875
         }
       ],
       "automation": [],
@@ -1677,7 +1677,7 @@
       "clips": [
         {
           "pattern": "The first waterfalls were…",
-          "start": 197.320083
+          "start": 195.5595
         }
       ],
       "automation": [],
@@ -1716,7 +1716,7 @@
       "clips": [
         {
           "pattern": "Now they are up to about…",
-          "start": 202.096458
+          "start": 200.335875
         }
       ],
       "automation": [],
@@ -1755,7 +1755,7 @@
       "clips": [
         {
           "pattern": "The director's idea was to…",
-          "start": 207.536708
+          "start": 205.776125
         }
       ],
       "automation": [],
@@ -1794,7 +1794,7 @@
       "clips": [
         {
           "pattern": "Each one is a support map a…",
-          "start": 214.225
+          "start": 212.464417
         }
       ],
       "automation": [],
@@ -1833,7 +1833,7 @@
       "clips": [
         {
           "pattern": "That comes directly from the…",
-          "start": 220.2785
+          "start": 218.517917
         }
       ],
       "automation": [],
@@ -1872,7 +1872,7 @@
       "clips": [
         {
           "pattern": "Where the water lands, it…",
-          "start": 224.135542
+          "start": 222.374959
         }
       ],
       "automation": [],
@@ -1911,7 +1911,7 @@
       "clips": [
         {
           "pattern": "Falling water is the most…",
-          "start": 228.593459
+          "start": 226.832876
         }
       ],
       "automation": [],
@@ -1950,7 +1950,7 @@
       "clips": [
         {
           "pattern": "The mist is a simulated…",
-          "start": 236.519084
+          "start": 234.758501
         }
       ],
       "automation": [],
@@ -1989,7 +1989,7 @@
       "clips": [
         {
           "pattern": "Wind drives it, cliffs block…",
-          "start": 239.355042
+          "start": 237.594459
         }
       ],
       "automation": [],
@@ -2028,7 +2028,7 @@
       "clips": [
         {
           "pattern": "The flames come from the same…",
-          "start": 244.637584
+          "start": 242.877001
         }
       ],
       "automation": [],
@@ -2067,7 +2067,7 @@
       "clips": [
         {
           "pattern": "The light inside the mist…",
-          "start": 250.019167
+          "start": 248.258584
         }
       ],
       "automation": [],
@@ -2106,7 +2106,7 @@
       "clips": [
         {
           "pattern": "It is what makes the beams of…",
-          "start": 255.2045
+          "start": 253.443917
         }
       ],
       "automation": [],
@@ -2145,7 +2145,7 @@
       "clips": [
         {
           "pattern": "The sky is a simulation as…",
-          "start": 259.71775
+          "start": 257.957167
         }
       ],
       "automation": [],
@@ -2184,7 +2184,7 @@
       "clips": [
         {
           "pattern": "And one wind field moves all…",
-          "start": 267.419083
+          "start": 265.6585
         }
       ],
       "automation": [],
@@ -2223,7 +2223,7 @@
       "clips": [
         {
           "pattern": "There is one moon, and one…",
-          "start": 273.429708
+          "start": 271.669125
         }
       ],
       "automation": [],
@@ -2262,7 +2262,7 @@
       "clips": [
         {
           "pattern": "The shadow on the ground and…",
-          "start": 276.848291
+          "start": 275.087708
         }
       ],
       "automation": [],
@@ -2301,7 +2301,7 @@
       "clips": [
         {
           "pattern": "Everything after the first…",
-          "start": 282.075833
+          "start": 280.31525
         }
       ],
       "automation": [],
@@ -2340,7 +2340,7 @@
       "clips": [
         {
           "pattern": "The valley is divided into…",
-          "start": 285.431083
+          "start": 283.6705
         }
       ],
       "automation": [],
@@ -2379,7 +2379,7 @@
       "clips": [
         {
           "pattern": "This is that bounced light on…",
-          "start": 295.404833
+          "start": 293.64425
         }
       ],
       "automation": [],
@@ -2418,7 +2418,7 @@
       "clips": [
         {
           "pattern": "Each patch of mushrooms…",
-          "start": 300.608958
+          "start": 298.848375
         }
       ],
       "automation": [],
@@ -2457,7 +2457,7 @@
       "clips": [
         {
           "pattern": "Bushes and treetops are not…",
-          "start": 307.460208
+          "start": 305.699625
         }
       ],
       "automation": [],
@@ -2496,7 +2496,7 @@
       "clips": [
         {
           "pattern": "They are soft shapes with…",
-          "start": 310.697708
+          "start": 308.937125
         }
       ],
       "automation": [],
@@ -2535,7 +2535,7 @@
       "clips": [
         {
           "pattern": "They cost about two and a…",
-          "start": 316.297625
+          "start": 314.537042
         }
       ],
       "automation": [],
@@ -2574,7 +2574,7 @@
       "clips": [
         {
           "pattern": "The last touches are small…",
-          "start": 321.901458
+          "start": 320.140875
         }
       ],
       "automation": [],
@@ -2613,7 +2613,7 @@
       "clips": [
         {
           "pattern": "The sound is cut from…",
-          "start": 332.297375
+          "start": 330.536792
         }
       ],
       "automation": [],
@@ -2652,7 +2652,7 @@
       "clips": [
         {
           "pattern": "The background was mixed in…",
-          "start": 340.384042
+          "start": 338.623459
         }
       ],
       "automation": [],
@@ -2691,7 +2691,7 @@
       "clips": [
         {
           "pattern": "None of this matters if it…",
-          "start": 349.03775
+          "start": 347.277167
         }
       ],
       "automation": [],
@@ -2730,7 +2730,7 @@
       "clips": [
         {
           "pattern": "Two thousand four hundred…",
-          "start": 351.576292
+          "start": 349.815709
         }
       ],
       "automation": [],
@@ -2769,7 +2769,7 @@
       "clips": [
         {
           "pattern": "From above you can see what…",
-          "start": 359.231584
+          "start": 357.471001
         }
       ],
       "automation": [],
@@ -2808,7 +2808,7 @@
       "clips": [
         {
           "pattern": "Skipping saves the processor…",
-          "start": 363.725626
+          "start": 361.965043
         }
       ],
       "automation": [],
@@ -2847,7 +2847,7 @@
       "clips": [
         {
           "pattern": "Falls that nobody can see are…",
-          "start": 367.895251
+          "start": 366.134668
         }
       ],
       "automation": [],
@@ -2886,7 +2886,7 @@
       "clips": [
         {
           "pattern": "Not every idea helped.",
-          "start": 373.970876
+          "start": 372.210293
         }
       ],
       "automation": [],
@@ -2925,7 +2925,7 @@
       "clips": [
         {
           "pattern": "Asking the graphics card…",
-          "start": 375.798834
+          "start": 374.038251
         }
       ],
       "automation": [],
@@ -2964,7 +2964,7 @@
       "clips": [
         {
           "pattern": "The loading shrine was the…",
-          "start": 381.389917
+          "start": 379.629334
         }
       ],
       "automation": [],
@@ -3003,7 +3003,7 @@
       "clips": [
         {
           "pattern": "It times your graphics card,…",
-          "start": 386.20525
+          "start": 384.444667
         }
       ],
       "automation": [],
@@ -3042,7 +3042,7 @@
       "clips": [
         {
           "pattern": "Those levels were set on a…",
-          "start": 391.389083
+          "start": 389.6285
         }
       ],
       "automation": [],
@@ -3081,7 +3081,7 @@
       "clips": [
         {
           "pattern": "Three things in this scene…",
-          "start": 398.230458
+          "start": 396.469875
         }
       ],
       "automation": [],
@@ -3120,7 +3120,7 @@
       "clips": [
         {
           "pattern": "The light grid gives the…",
-          "start": 401.936083
+          "start": 400.1755
         }
       ],
       "automation": [],
@@ -3159,7 +3159,7 @@
       "clips": [
         {
           "pattern": "The cone method gives the…",
-          "start": 404.286916
+          "start": 402.526333
         }
       ],
       "automation": [],
@@ -3198,7 +3198,7 @@
       "clips": [
         {
           "pattern": "And support maps give the…",
-          "start": 407.058249
+          "start": 405.297666
         }
       ],
       "automation": [],
@@ -3237,7 +3237,7 @@
       "clips": [
         {
           "pattern": "The wave packets we started…",
-          "start": 410.609082
+          "start": 408.848499
         }
       ],
       "automation": [],
@@ -3276,7 +3276,7 @@
       "clips": [
         {
           "pattern": "For solid surfaces, triangles…",
-          "start": 413.477207
+          "start": 411.716624
         }
       ],
       "automation": [],
@@ -3315,7 +3315,7 @@
       "clips": [
         {
           "pattern": "Much of the rest is…",
-          "start": 419.690124
+          "start": 417.929541
         }
       ],
       "automation": [],
@@ -3325,7 +3325,7 @@
       "name": "Narration 84",
       "instrument": {
         "kind": "sampler",
-        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l084-9ca82619.wav",
+        "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l084-56709bf5.wav",
         "params": {
           "gain": 0.0,
           "one_shot": 1.0,
@@ -3340,11 +3340,11 @@
       "solo": false,
       "patterns": {
         "One painting, four views of…": {
-          "length": 11.413333,
+          "length": 10.025917,
           "notes": [
             [
               0.0,
-              11.413333,
+              10.025917,
               60,
               127
             ]
@@ -3354,7 +3354,7 @@
       "clips": [
         {
           "pattern": "One painting, four views of…",
-          "start": 425.639832
+          "start": 423.879249
         }
       ],
       "automation": [],
@@ -3408,171 +3408,171 @@
             0.0
           ],
           [
-            47.650042,
+            45.889459,
             0.0
           ],
           [
-            48.250042,
+            46.489459,
             0.5
           ],
           [
-            48.800042,
+            47.039459,
             0.5
           ],
           [
-            48.950042,
+            47.189459,
             0.0
           ],
           [
-            89.07025,
+            87.309667,
             0.0
           ],
           [
-            89.67025,
+            87.909667,
             0.5
           ],
           [
-            90.22025,
+            88.459667,
             0.5
           ],
           [
-            90.37025,
+            88.609667,
             0.0
           ],
           [
-            147.370958,
+            145.610375,
             0.0
           ],
           [
-            147.970958,
+            146.210375,
             0.5
           ],
           [
-            148.720958,
+            146.960375,
             0.5
           ],
           [
-            148.870958,
+            147.110375,
             0.0
           ],
           [
-            195.820083,
+            194.0595,
             0.0
           ],
           [
-            196.420083,
+            194.6595,
             0.5
           ],
           [
-            197.170083,
+            195.4095,
             0.5
           ],
           [
-            197.320083,
+            195.5595,
             0.0
           ],
           [
-            235.219084,
+            233.458501,
             0.0
           ],
           [
-            235.819084,
+            234.058501,
             0.5
           ],
           [
-            236.369084,
+            234.608501,
             0.5
           ],
           [
-            236.519084,
+            234.758501,
             0.0
           ],
           [
-            272.129708,
+            270.369125,
             0.0
           ],
           [
-            272.729708,
+            270.969125,
             0.5
           ],
           [
-            273.279708,
+            271.519125,
             0.5
           ],
           [
-            273.429708,
+            271.669125,
             0.0
           ],
           [
-            320.401458,
+            318.640875,
             0.0
           ],
           [
-            321.001458,
+            319.240875,
             0.5
           ],
           [
-            321.751458,
+            319.990875,
             0.5
           ],
           [
-            321.901458,
+            320.140875,
             0.0
           ],
           [
-            347.73775,
+            345.977167,
             0.0
           ],
           [
-            348.33775,
+            346.577167,
             0.5
           ],
           [
-            348.88775,
+            347.127167,
             0.5
           ],
           [
-            349.03775,
+            347.277167,
             0.0
           ],
           [
-            396.730458,
+            394.969875,
             0.0
           ],
           [
-            397.330458,
+            395.569875,
             0.5
           ],
           [
-            398.080458,
+            396.319875,
             0.5
           ],
           [
-            398.230458,
+            396.469875,
             0.0
           ],
           [
-            424.339832,
+            422.579249,
             0.0
           ],
           [
-            424.939832,
+            423.179249,
             0.5
           ],
           [
-            425.489832,
+            423.729249,
             0.5
           ],
           [
-            425.639832,
+            423.879249,
             0.0
           ],
           [
-            437.053165,
+            433.905166,
             0.0
           ],
           [
-            437.653165,
+            434.505166,
             0.5
           ]
         ],
@@ -3837,8 +3837,8 @@
         "clips": [
           {
             "media": "",
-            "start": 48.85,
-            "length": 3.277,
+            "start": 47.089,
+            "length": 3.278,
             "content": {
               "kind": "text",
               "text": "It starts with one painting",
@@ -3877,7 +3877,7 @@
           },
           {
             "media": "",
-            "start": 52.527,
+            "start": 50.767,
             "length": 4.763,
             "content": {
               "kind": "text",
@@ -3917,7 +3917,7 @@
           },
           {
             "media": "",
-            "start": 57.69,
+            "start": 55.93,
             "length": 8.157,
             "content": {
               "kind": "text",
@@ -3957,8 +3957,8 @@
           },
           {
             "media": "",
-            "start": 66.247,
-            "length": 8.963,
+            "start": 64.487,
+            "length": 8.962,
             "content": {
               "kind": "text",
               "text": "Four views of one object",
@@ -3997,7 +3997,7 @@
           },
           {
             "media": "",
-            "start": 75.61,
+            "start": 73.849,
             "length": 5.779,
             "content": {
               "kind": "text",
@@ -4037,8 +4037,8 @@
           },
           {
             "media": "",
-            "start": 81.789,
-            "length": 8.081,
+            "start": 80.028,
+            "length": 8.082,
             "content": {
               "kind": "text",
               "text": "Asked for a giant tree\ngot a stump",
@@ -4077,7 +4077,7 @@
           },
           {
             "media": "",
-            "start": 90.27,
+            "start": 88.51,
             "length": 8.769,
             "content": {
               "kind": "text",
@@ -4117,7 +4117,7 @@
           },
           {
             "media": "",
-            "start": 99.439,
+            "start": 97.679,
             "length": 10.22,
             "content": {
               "kind": "text",
@@ -4157,8 +4157,8 @@
           },
           {
             "media": "",
-            "start": 110.059,
-            "length": 15.514,
+            "start": 108.299,
+            "length": 15.513,
             "content": {
               "kind": "text",
               "text": "Step 3: few triangles",
@@ -4197,7 +4197,7 @@
           },
           {
             "media": "",
-            "start": 125.973,
+            "start": 124.212,
             "length": 12.778,
             "content": {
               "kind": "text",
@@ -4237,7 +4237,7 @@
           },
           {
             "media": "",
-            "start": 139.151,
+            "start": 137.39,
             "length": 9.22,
             "content": {
               "kind": "text",
@@ -4277,7 +4277,7 @@
           },
           {
             "media": "",
-            "start": 148.771,
+            "start": 147.01,
             "length": 8.091,
             "content": {
               "kind": "text",
@@ -4317,7 +4317,7 @@
           },
           {
             "media": "",
-            "start": 157.262,
+            "start": 155.501,
             "length": 7.283,
             "content": {
               "kind": "text",
@@ -4357,8 +4357,8 @@
           },
           {
             "media": "",
-            "start": 164.945,
-            "length": 2.74,
+            "start": 163.184,
+            "length": 2.741,
             "content": {
               "kind": "text",
               "text": "Three more views\nleft",
@@ -4397,7 +4397,7 @@
           },
           {
             "media": "",
-            "start": 168.085,
+            "start": 166.325,
             "length": 0.54,
             "content": {
               "kind": "text",
@@ -4437,8 +4437,8 @@
           },
           {
             "media": "",
-            "start": 169.025,
-            "length": 2.556,
+            "start": 167.265,
+            "length": 2.555,
             "content": {
               "kind": "text",
               "text": "Three more views\nbehind",
@@ -4477,8 +4477,8 @@
           },
           {
             "media": "",
-            "start": 171.981,
-            "length": 16.04,
+            "start": 170.22,
+            "length": 16.041,
             "content": {
               "kind": "text",
               "text": "Everything has to stand on something",
@@ -4517,7 +4517,7 @@
           },
           {
             "media": "",
-            "start": 188.421,
+            "start": 186.661,
             "length": 8.399,
             "content": {
               "kind": "text",
@@ -4557,8 +4557,8 @@
           },
           {
             "media": "",
-            "start": 197.22,
-            "length": 9.817,
+            "start": 195.46,
+            "length": 9.816,
             "content": {
               "kind": "text",
               "text": "Waterfalls: particles, not scrolling pictures",
@@ -4597,7 +4597,7 @@
           },
           {
             "media": "",
-            "start": 207.437,
+            "start": 205.676,
             "length": 16.199,
             "content": {
               "kind": "text",
@@ -4637,8 +4637,8 @@
           },
           {
             "media": "",
-            "start": 224.036,
-            "length": 11.983,
+            "start": 222.275,
+            "length": 11.984,
             "content": {
               "kind": "text",
               "text": "Where it lands, it makes ripples",
@@ -4677,8 +4677,8 @@
           },
           {
             "media": "",
-            "start": 236.419,
-            "length": 7.719,
+            "start": 234.659,
+            "length": 7.718,
             "content": {
               "kind": "text",
               "text": "Mist, smoke and fire",
@@ -4717,8 +4717,8 @@
           },
           {
             "media": "",
-            "start": 244.538,
-            "length": 4.981,
+            "start": 242.777,
+            "length": 4.982,
             "content": {
               "kind": "text",
               "text": "One flame solver",
@@ -4757,8 +4757,8 @@
           },
           {
             "media": "",
-            "start": 249.919,
-            "length": 9.299,
+            "start": 248.159,
+            "length": 9.298,
             "content": {
               "kind": "text",
               "text": "Light in the mist, from our cloud method",
@@ -4797,8 +4797,8 @@
           },
           {
             "media": "",
-            "start": 259.618,
-            "length": 7.301,
+            "start": 257.857,
+            "length": 7.302,
             "content": {
               "kind": "text",
               "text": "Clouds that form and fade",
@@ -4837,8 +4837,8 @@
           },
           {
             "media": "",
-            "start": 267.319,
-            "length": 5.611,
+            "start": 265.559,
+            "length": 5.61,
             "content": {
               "kind": "text",
               "text": "One wind for everything",
@@ -4877,7 +4877,7 @@
           },
           {
             "media": "",
-            "start": 273.33,
+            "start": 271.569,
             "length": 8.246,
             "content": {
               "kind": "text",
@@ -4917,7 +4917,7 @@
           },
           {
             "media": "",
-            "start": 281.976,
+            "start": 280.215,
             "length": 12.929,
             "content": {
               "kind": "text",
@@ -4957,7 +4957,7 @@
           },
           {
             "media": "",
-            "start": 295.305,
+            "start": 293.544,
             "length": 4.804,
             "content": {
               "kind": "text",
@@ -4997,8 +4997,8 @@
           },
           {
             "media": "",
-            "start": 300.509,
-            "length": 6.451,
+            "start": 298.748,
+            "length": 6.452,
             "content": {
               "kind": "text",
               "text": "Each patch has its own rhythm",
@@ -5037,7 +5037,7 @@
           },
           {
             "media": "",
-            "start": 307.36,
+            "start": 305.6,
             "length": 14.041,
             "content": {
               "kind": "text",
@@ -5077,7 +5077,7 @@
           },
           {
             "media": "",
-            "start": 321.801,
+            "start": 320.041,
             "length": 9.996,
             "content": {
               "kind": "text",
@@ -5117,8 +5117,8 @@
           },
           {
             "media": "",
-            "start": 332.197,
-            "length": 16.341,
+            "start": 330.437,
+            "length": 16.34,
             "content": {
               "kind": "text",
               "text": "Sound with a place",
@@ -5157,7 +5157,7 @@
           },
           {
             "media": "",
-            "start": 348.938,
+            "start": 347.177,
             "length": 9.794,
             "content": {
               "kind": "text",
@@ -5197,7 +5197,7 @@
           },
           {
             "media": "",
-            "start": 359.132,
+            "start": 357.371,
             "length": 14.339,
             "content": {
               "kind": "text",
@@ -5237,8 +5237,8 @@
           },
           {
             "media": "",
-            "start": 381.29,
-            "length": 9.599,
+            "start": 379.529,
+            "length": 9.6,
             "content": {
               "kind": "text",
               "text": "The loading scene is also a test",
@@ -5277,7 +5277,7 @@
           },
           {
             "media": "",
-            "start": 391.289,
+            "start": 389.529,
             "length": 6.441,
             "content": {
               "kind": "text",
@@ -5383,7 +5383,7 @@
           {
             "media": "",
             "start": 20.934,
-            "length": 27.516,
+            "length": 25.755,
             "content": {
               "kind": "text",
               "text": "Who made this",
@@ -5430,11 +5430,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 27.116,
+                  "at": 25.355,
                   "value": 1.0
                 },
                 {
-                  "at": 27.516,
+                  "at": 25.755,
                   "value": 0.0
                 }
               ]
@@ -5442,7 +5442,7 @@
           },
           {
             "media": "",
-            "start": 373.871,
+            "start": 372.11,
             "length": 7.019,
             "content": {
               "kind": "text",
@@ -5502,8 +5502,8 @@
           },
           {
             "media": "",
-            "start": 398.13,
-            "length": 27.01,
+            "start": 396.37,
+            "length": 27.009,
             "content": {
               "kind": "text",
               "text": "What we brought with us",
@@ -5550,11 +5550,11 @@
                   "value": 1.0
                 },
                 {
-                  "at": 26.610000000000003,
+                  "at": 26.609,
                   "value": 1.0
                 },
                 {
-                  "at": 27.01,
+                  "at": 27.009,
                   "value": 0.0
                 }
               ]
@@ -5562,7 +5562,7 @@
           },
           {
             "media": "",
-            "start": 439.253,
+            "start": 436.105,
             "length": 9.6,
             "content": {
               "kind": "text",
@@ -5726,10 +5726,10 @@
           {
             "media": "",
             "start": 24.588,
-            "length": 11.855,
+            "length": 10.095,
             "content": {
               "kind": "text",
-              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8: twenty years in real-time graphics",
+              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8, real-time graphics researcher",
               "font": "Segoe UI",
               "size": 0.044,
               "colour": "#f1eee7",
@@ -5764,11 +5764,11 @@
           },
           {
             "media": "",
-            "start": 36.443,
+            "start": 34.683,
             "length": 3.438,
             "content": {
               "kind": "text",
-              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8: twenty years in real-time graphics\nDrawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent",
+              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8, real-time graphics researcher\nDrawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent",
               "font": "Segoe UI",
               "size": 0.044,
               "colour": "#f1eee7",
@@ -5803,11 +5803,11 @@
           },
           {
             "media": "",
-            "start": 39.881,
-            "length": 8.569,
+            "start": 38.121,
+            "length": 8.568,
             "content": {
               "kind": "text",
-              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8: twenty years in real-time graphics\nDrawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent\nCode and tools: Claude",
+              "text": "Narrated by Claude, an AI model made by Anthropic\nDirected by Andrew V. Butt Sr., aka Pryme8, real-time graphics researcher\nDrawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent\nCode and tools: Claude",
               "font": "Segoe UI",
               "size": 0.044,
               "colour": "#f1eee7",
@@ -5842,8 +5842,8 @@
           },
           {
             "media": "",
-            "start": 332.197,
-            "length": 16.341,
+            "start": 330.437,
+            "length": 16.34,
             "content": {
               "kind": "text",
               "text": "Every recordist is credited in the project and in the description",
@@ -5881,7 +5881,7 @@
           },
           {
             "media": "",
-            "start": 375.699,
+            "start": 373.938,
             "length": 5.191,
             "content": {
               "kind": "text",
@@ -5920,8 +5920,8 @@
           },
           {
             "media": "",
-            "start": 401.836,
-            "length": 2.351,
+            "start": 400.076,
+            "length": 2.35,
             "content": {
               "kind": "text",
               "text": "The light grid: bounced light",
@@ -5959,8 +5959,8 @@
           },
           {
             "media": "",
-            "start": 404.187,
-            "length": 2.771,
+            "start": 402.426,
+            "length": 2.772,
             "content": {
               "kind": "text",
               "text": "The light grid: bounced light\nThe cone method: light in mist and smoke",
@@ -5998,8 +5998,8 @@
           },
           {
             "media": "",
-            "start": 406.958,
-            "length": 3.551,
+            "start": 405.198,
+            "length": 3.55,
             "content": {
               "kind": "text",
               "text": "The light grid: bounced light\nThe cone method: light in mist and smoke\nSupport maps: the rocks under the waterfalls",
@@ -6037,8 +6037,8 @@
           },
           {
             "media": "",
-            "start": 410.509,
-            "length": 9.081,
+            "start": 408.748,
+            "length": 9.082,
             "content": {
               "kind": "text",
               "text": "The light grid: bounced light\nThe cone method: light in mist and smoke\nSupport maps: the rocks under the waterfalls\nNot used: wave packets, still several times slower than triangles for solid surfaces",
@@ -6076,8 +6076,8 @@
           },
           {
             "media": "",
-            "start": 419.59,
-            "length": 5.55,
+            "start": 417.83,
+            "length": 5.549,
             "content": {
               "kind": "text",
               "text": "The light grid: bounced light\nThe cone method: light in mist and smoke\nSupport maps: the rocks under the waterfalls\nNot used: wave packets, still several times slower than triangles for solid surfaces\nBuilt on established methods, and on Babylon.js",
@@ -6115,7 +6115,7 @@
           },
           {
             "media": "",
-            "start": 439.253,
+            "start": 436.105,
             "length": 9.6,
             "content": {
               "kind": "text",
@@ -6179,8 +6179,8 @@
         "clips": [
           {
             "media": "",
-            "start": 332.197,
-            "length": 16.341,
+            "start": 330.437,
+            "length": 16.34,
             "content": {
               "kind": "shape",
               "shape": "rounded_rectangle",
@@ -6214,8 +6214,8 @@
         "clips": [
           {
             "media": "",
-            "start": 48.65,
-            "length": 3.677,
+            "start": 46.889,
+            "length": 3.678,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\d1-first-painting.png",
@@ -6224,7 +6224,7 @@
           },
           {
             "media": "",
-            "start": 52.327,
+            "start": 50.567,
             "length": 5.163,
             "content": {
               "kind": "image",
@@ -6234,7 +6234,7 @@
           },
           {
             "media": "",
-            "start": 57.49,
+            "start": 55.73,
             "length": 8.557,
             "content": {
               "kind": "image",
@@ -6244,8 +6244,8 @@
           },
           {
             "media": "",
-            "start": 66.047,
-            "length": 9.363,
+            "start": 64.287,
+            "length": 9.362,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\d4-four-views.png",
@@ -6254,7 +6254,7 @@
           },
           {
             "media": "",
-            "start": 75.41,
+            "start": 73.649,
             "length": 6.179,
             "content": {
               "kind": "image",
@@ -6264,8 +6264,8 @@
           },
           {
             "media": "",
-            "start": 81.589,
-            "length": 8.481,
+            "start": 79.828,
+            "length": 8.482,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\d6-hollow-stump.png",
@@ -6274,7 +6274,7 @@
           },
           {
             "media": "",
-            "start": 138.951,
+            "start": 137.19,
             "length": 9.62,
             "content": {
               "kind": "image",
@@ -6284,8 +6284,8 @@
           },
           {
             "media": "",
-            "start": 164.745,
-            "length": 3.14,
+            "start": 162.984,
+            "length": 3.141,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\d7-view-left.png",
@@ -6294,7 +6294,7 @@
           },
           {
             "media": "",
-            "start": 167.885,
+            "start": 166.125,
             "length": 0.94,
             "content": {
               "kind": "image",
@@ -6304,8 +6304,8 @@
           },
           {
             "media": "",
-            "start": 168.825,
-            "length": 2.956,
+            "start": 167.065,
+            "length": 2.955,
             "content": {
               "kind": "image",
               "path": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\d7-view-behind.png",
@@ -6326,7 +6326,7 @@
           {
             "media": "",
             "start": 20.734,
-            "length": 27.916,
+            "length": 26.155,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6337,8 +6337,8 @@
           },
           {
             "media": "",
-            "start": 48.65,
-            "length": 3.677,
+            "start": 46.889,
+            "length": 3.678,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6349,7 +6349,7 @@
           },
           {
             "media": "",
-            "start": 52.327,
+            "start": 50.567,
             "length": 5.163,
             "content": {
               "kind": "fill",
@@ -6361,7 +6361,7 @@
           },
           {
             "media": "",
-            "start": 57.49,
+            "start": 55.73,
             "length": 8.557,
             "content": {
               "kind": "fill",
@@ -6373,8 +6373,8 @@
           },
           {
             "media": "",
-            "start": 66.047,
-            "length": 9.363,
+            "start": 64.287,
+            "length": 9.362,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6385,7 +6385,7 @@
           },
           {
             "media": "",
-            "start": 75.41,
+            "start": 73.649,
             "length": 6.179,
             "content": {
               "kind": "fill",
@@ -6397,8 +6397,8 @@
           },
           {
             "media": "",
-            "start": 81.589,
-            "length": 8.481,
+            "start": 79.828,
+            "length": 8.482,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6409,31 +6409,31 @@
           },
           {
             "media": "j02-mesh-raw",
-            "start": 90.07,
+            "start": 88.31,
             "length": 9.169,
             "speed": 1.0
           },
           {
             "media": "j03-mesh-solid",
-            "start": 99.239,
+            "start": 97.479,
             "length": 10.62,
             "speed": 1.0
           },
           {
             "media": "j04-mesh-low",
-            "start": 109.859,
-            "length": 15.914,
+            "start": 108.099,
+            "length": 15.913,
             "speed": 1.0
           },
           {
             "media": "j05-mesh-paint",
-            "start": 125.773,
+            "start": 124.012,
             "length": 13.178,
             "speed": 1.0
           },
           {
             "media": "",
-            "start": 138.951,
+            "start": 137.19,
             "length": 9.62,
             "content": {
               "kind": "fill",
@@ -6445,21 +6445,21 @@
           },
           {
             "media": "j07-place-match",
-            "start": 148.571,
+            "start": 146.81,
             "length": 8.491,
             "offset": 1.7,
             "speed": 1.0
           },
           {
             "media": "j08-place-turn",
-            "start": 157.062,
+            "start": 155.301,
             "length": 7.683,
             "speed": 1.0
           },
           {
             "media": "",
-            "start": 164.745,
-            "length": 3.14,
+            "start": 162.984,
+            "length": 3.141,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6470,7 +6470,7 @@
           },
           {
             "media": "",
-            "start": 167.885,
+            "start": 166.125,
             "length": 0.94,
             "content": {
               "kind": "fill",
@@ -6482,8 +6482,8 @@
           },
           {
             "media": "",
-            "start": 168.825,
-            "length": 2.956,
+            "start": 167.065,
+            "length": 2.955,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6494,122 +6494,122 @@
           },
           {
             "media": "j09-rooted",
-            "start": 171.781,
-            "length": 16.44,
+            "start": 170.02,
+            "length": 16.441,
             "speed": 1.0
           },
           {
             "media": "j10-mesh-blend",
-            "start": 188.221,
+            "start": 186.461,
             "length": 8.799,
             "speed": 1.0
           },
           {
             "media": "j11-falls",
-            "start": 197.02,
-            "length": 10.217,
+            "start": 195.26,
+            "length": 10.216,
             "speed": 1.0
           },
           {
             "media": "j12-falls-surface",
-            "start": 207.237,
+            "start": 205.476,
             "length": 16.599,
             "speed": 1.0
           },
           {
             "media": "j13-ripples",
-            "start": 223.836,
-            "length": 12.383,
+            "start": 222.075,
+            "length": 12.384,
             "speed": 1.0
           },
           {
             "media": "j14-mist-density",
-            "start": 236.219,
-            "length": 8.119,
+            "start": 234.459,
+            "length": 8.118,
             "speed": 1.0
           },
           {
             "media": "j15-flames",
-            "start": 244.338,
-            "length": 5.381,
+            "start": 242.577,
+            "length": 5.382,
             "speed": 1.0
           },
           {
             "media": "j16-moonbeams",
-            "start": 249.719,
-            "length": 9.699,
+            "start": 247.959,
+            "length": 9.698,
             "speed": 1.0
           },
           {
             "media": "j17-sky",
-            "start": 259.418,
-            "length": 7.701,
+            "start": 257.657,
+            "length": 7.702,
             "speed": 1.0
           },
           {
             "media": "j18-wind",
-            "start": 267.119,
-            "length": 6.011,
+            "start": 265.359,
+            "length": 6.01,
             "speed": 1.0
           },
           {
             "media": "j19-moon",
-            "start": 273.13,
+            "start": 271.369,
             "length": 8.646,
             "speed": 1.0
           },
           {
             "media": "j20-light-grid",
-            "start": 281.776,
+            "start": 280.015,
             "length": 13.329,
             "speed": 1.0
           },
           {
             "media": "j21-bounced-light",
-            "start": 295.105,
+            "start": 293.344,
             "length": 5.204,
             "speed": 1.0
           },
           {
             "media": "j22-mushrooms",
-            "start": 300.309,
-            "length": 6.851,
+            "start": 298.548,
+            "length": 6.852,
             "speed": 1.0
           },
           {
             "media": "j23-soft",
-            "start": 307.16,
+            "start": 305.4,
             "length": 14.441,
             "speed": 1.0
           },
           {
             "media": "j24-finish",
-            "start": 321.601,
+            "start": 319.841,
             "length": 10.396,
             "offset": 2.2,
             "speed": 1.0
           },
           {
             "media": "j25-sound",
-            "start": 331.997,
-            "length": 16.741,
+            "start": 330.237,
+            "length": 16.74,
             "speed": 1.0
           },
           {
             "media": "j26-draws",
-            "start": 348.738,
+            "start": 346.977,
             "length": 10.194,
             "speed": 1.0
           },
           {
             "media": "j27-map",
-            "start": 358.932,
+            "start": 357.171,
             "length": 14.739,
             "speed": 1.0
           },
           {
             "media": "",
-            "start": 373.671,
+            "start": 371.91,
             "length": 7.419,
             "content": {
               "kind": "fill",
@@ -6621,20 +6621,20 @@
           },
           {
             "media": "j28-shrine",
-            "start": 381.09,
-            "length": 9.999,
+            "start": 379.329,
+            "length": 10.0,
             "speed": 1.0
           },
           {
             "media": "j01-canoe",
-            "start": 391.089,
+            "start": 389.329,
             "length": 6.841,
             "speed": 1.0
           },
           {
             "media": "",
-            "start": 397.93,
-            "length": 27.41,
+            "start": 396.17,
+            "length": 27.409,
             "content": {
               "kind": "fill",
               "colour": "#1a2030",
@@ -6645,13 +6645,13 @@
           },
           {
             "media": "j29-temple-back",
-            "start": 425.34,
-            "length": 13.713,
+            "start": 423.579,
+            "length": 12.326,
             "speed": 1.0
           },
           {
             "media": "",
-            "start": 439.053,
+            "start": 435.905,
             "length": 10.0,
             "content": {
               "kind": "fill",
@@ -6716,20 +6716,20 @@
         "normalised_db": 3.19
       },
       {
-        "text": "The director is a real-time graphics specialist with twenty years in the field.",
+        "text": "The director is a real-time graphics researcher.",
         "start": 24.688167,
-        "length": 4.849708,
-        "seconds": 4.849708,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l005-d5cb7829.wav",
+        "length": 3.089125,
+        "seconds": 3.089125,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l005-58388505.wav",
         "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L005.wav",
         "track": "Narration 5",
         "gain_db": 0.0,
-        "lufs": -17.97,
-        "normalised_db": 2.08
+        "lufs": -17.5,
+        "normalised_db": 2.18
       },
       {
         "text": "The look, the drawings and many of the techniques came from the director, who sent work back until it was right.",
-        "start": 29.837875,
+        "start": 28.077292,
         "length": 6.405542,
         "seconds": 6.405542,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l006-1f402f3d.wav",
@@ -6741,7 +6741,7 @@
       },
       {
         "text": "I wrote the prompts, the tools and the code of the scene.",
-        "start": 36.543417,
+        "start": 34.782834,
         "length": 3.137833,
         "seconds": 3.137833,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l007-515d3195.wav",
@@ -6753,7 +6753,7 @@
       },
       {
         "text": "Machines made the pictures, the shapes and the code. The vision, and the standard they had to meet, did not come from a machine.",
-        "start": 39.98125,
+        "start": 38.220667,
         "length": 7.668792,
         "seconds": 7.668792,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l008-cfa120fd.wav",
@@ -6765,7 +6765,7 @@
       },
       {
         "text": "Everything starts with one painting of the view from the canoe.",
-        "start": 48.950042,
+        "start": 47.189459,
         "length": 3.377292,
         "seconds": 3.377292,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l009-fb37cfc9.wav",
@@ -6777,7 +6777,7 @@
       },
       {
         "text": "From it came a style guide: the colours, the brush strokes, the inked edges, the light.",
-        "start": 52.627334,
+        "start": 50.866751,
         "length": 4.862958,
         "seconds": 4.862958,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l010-4f4417dd.wav",
@@ -6789,7 +6789,7 @@
       },
       {
         "text": "Every later drawing was made with that painting and that guide beside it, so that a rock and a temple look painted by the same hand.",
-        "start": 57.790292,
+        "start": 56.029709,
         "length": 8.256875,
         "seconds": 8.256875,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l011-0784adb5.wav",
@@ -6801,7 +6801,7 @@
       },
       {
         "text": "Then each object was drawn four times: from the front, the left, the back and the right.",
-        "start": 66.347167,
+        "start": 64.586584,
         "length": 5.31025,
         "seconds": 5.31025,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l012-b20645ad.wav",
@@ -6813,7 +6813,7 @@
       },
       {
         "text": "That is the part that makes a drawing useful to a computer.",
-        "start": 71.957417,
+        "start": 70.196834,
         "length": 3.452417,
         "seconds": 3.452417,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l013-2e3acb99.wav",
@@ -6825,7 +6825,7 @@
       },
       {
         "text": "It did not always work.",
-        "start": 75.709834,
+        "start": 73.949251,
         "length": 1.477708,
         "seconds": 1.477708,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l014-ce61a911.wav",
@@ -6837,7 +6837,7 @@
       },
       {
         "text": "Sometimes we asked for a different tree, and got nearly the same one.",
-        "start": 77.487542,
+        "start": 75.726959,
         "length": 4.101292,
         "seconds": 4.101292,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l015-318be4f1.wav",
@@ -6849,7 +6849,7 @@
       },
       {
         "text": "And once we asked for a giant tree, and got a hollow stump.",
-        "start": 81.888834,
+        "start": 80.128251,
         "length": 3.576208,
         "seconds": 3.576208,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l016-f035f885.wav",
@@ -6861,7 +6861,7 @@
       },
       {
         "text": "Some we drew again, and the stump found a place in the scene.",
-        "start": 85.765042,
+        "start": 84.004459,
         "length": 3.305208,
         "seconds": 3.305208,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l017-e5c2b6a1.wav",
@@ -6873,7 +6873,7 @@
       },
       {
         "text": "Step one: Hunyuan3D looks at the four views and guesses a solid shape.",
-        "start": 90.37025,
+        "start": 88.609667,
         "length": 4.875667,
         "seconds": 4.875667,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l018-e5d98039.wav",
@@ -6885,7 +6885,7 @@
       },
       {
         "text": "The guess is dense, and it can have leaks and loose crumbs inside.",
-        "start": 95.545917,
+        "start": 93.785334,
         "length": 3.693167,
         "seconds": 3.693167,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l019-f798bb31.wav",
@@ -6897,7 +6897,7 @@
       },
       {
         "text": "Step two: our own tool fills it with small cells, floods the outside, and keeps whatever the flood cannot reach.",
-        "start": 99.539084,
+        "start": 97.778501,
         "length": 7.383708,
         "seconds": 7.383708,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l020-0470ebad.wav",
@@ -6909,7 +6909,7 @@
       },
       {
         "text": "What comes back is one clean, closed solid.",
-        "start": 107.222792,
+        "start": 105.462209,
         "length": 2.636333,
         "seconds": 2.636333,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l021-99b7fd91.wav",
@@ -6921,7 +6921,7 @@
       },
       {
         "text": "Step three: Blender rebuilds the surface and reduces it.",
-        "start": 110.159125,
+        "start": 108.398542,
         "length": 3.365667,
         "seconds": 3.365667,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l022-2d1d608d.wav",
@@ -6933,7 +6933,7 @@
       },
       {
         "text": "The sixty-one finished models average about fifteen hundred triangles each.",
-        "start": 113.824792,
+        "start": 112.064209,
         "length": 4.672,
         "seconds": 4.672,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l023-5f6c94f5.wav",
@@ -6945,7 +6945,7 @@
       },
       {
         "text": "The fine detail is not thrown away: it is baked into a picture that tells the light which way the surface leans.",
-        "start": 118.796792,
+        "start": 117.036209,
         "length": 6.976,
         "seconds": 6.976,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l024-ca6f4729.wav",
@@ -6957,7 +6957,7 @@
       },
       {
         "text": "Step four: the four drawings are projected back onto the model, each one only where it could see.",
-        "start": 126.072792,
+        "start": 124.312209,
         "length": 5.790583,
         "seconds": 5.790583,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l025-391eb335.wav",
@@ -6969,7 +6969,7 @@
       },
       {
         "text": "Places no drawing could see take their colour from the paint around them.",
-        "start": 132.163375,
+        "start": 130.402792,
         "length": 3.84075,
         "seconds": 3.84075,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l026-4f60ee25.wav",
@@ -6981,7 +6981,7 @@
       },
       {
         "text": "That is why the scene still looks painted by hand.",
-        "start": 136.304125,
+        "start": 134.543542,
         "length": 2.646708,
         "seconds": 2.646708,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l027-a47b0e7d.wav",
@@ -6993,7 +6993,7 @@
       },
       {
         "text": "Leaves, vines and lily pads take a shorter road.",
-        "start": 139.250833,
+        "start": 137.49025,
         "length": 3.237417,
         "seconds": 3.237417,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l028-687c2fe5.wav",
@@ -7005,7 +7005,7 @@
       },
       {
         "text": "Each leaf is cut out of its drawing, and a flat mesh is fitted to its outline.",
-        "start": 142.78825,
+        "start": 141.027667,
         "length": 4.582708,
         "seconds": 4.582708,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l029-f139b3e5.wav",
@@ -7017,7 +7017,7 @@
       },
       {
         "text": "The first layout was measured straight from the painting: a position in the picture and a distance from the canoe give a place in the world.",
-        "start": 148.870958,
+        "start": 147.110375,
         "length": 8.190958,
         "seconds": 8.190958,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l030-61eeda05.wav",
@@ -7029,7 +7029,7 @@
       },
       {
         "text": "But a picture only has to make sense from one side.",
-        "start": 157.361916,
+        "start": 155.601333,
         "length": 3.172083,
         "seconds": 3.172083,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l031-747c14a5.wav",
@@ -7041,7 +7041,7 @@
       },
       {
         "text": "As soon as you could look around, trees floated and rocks hung in the air.",
-        "start": 160.833999,
+        "start": 159.073416,
         "length": 3.910542,
         "seconds": 3.910542,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l032-959750d5.wav",
@@ -7053,7 +7053,7 @@
       },
       {
         "text": "So the director made three more views: left,",
-        "start": 165.044541,
+        "start": 163.283958,
         "length": 2.840542,
         "seconds": 2.840542,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l033-99326d05.wav",
@@ -7065,7 +7065,7 @@
       },
       {
         "text": "right,",
-        "start": 168.185083,
+        "start": 166.4245,
         "length": 0.640083,
         "seconds": 0.640083,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l034-b8a73989.wav",
@@ -7077,7 +7077,7 @@
       },
       {
         "text": "and behind, and each was built the same way.",
-        "start": 169.125166,
+        "start": 167.364583,
         "length": 2.655625,
         "seconds": 2.655625,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l035-eddbb759.wav",
@@ -7089,7 +7089,7 @@
       },
       {
         "text": "Then we wrote rules.",
-        "start": 172.080791,
+        "start": 170.320208,
         "length": 1.383125,
         "seconds": 1.383125,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l036-e98ad471.wav",
@@ -7101,7 +7101,7 @@
       },
       {
         "text": "Small things look straight down for the ground, lean with the slope, and sink in a little.",
-        "start": 173.763916,
+        "start": 172.003333,
         "length": 5.187,
         "seconds": 5.187,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l037-0835f4bd.wav",
@@ -7113,7 +7113,7 @@
       },
       {
         "text": "When we checked the mushrooms, eleven of forty-two had nothing under them.",
-        "start": 179.250916,
+        "start": 177.490333,
         "length": 4.093542,
         "seconds": 4.093542,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l038-7291ba71.wav",
@@ -7125,7 +7125,7 @@
       },
       {
         "text": "Leaves that grow through a trunk are turned to a free side, or taken away.",
-        "start": 183.644458,
+        "start": 181.883875,
         "length": 4.577,
         "seconds": 4.577,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l039-99da05e5.wav",
@@ -7137,7 +7137,7 @@
       },
       {
         "text": "The director called for Babylon's mesh blending: where two surfaces touch, one runs into the other without a hard line.",
-        "start": 188.521458,
+        "start": 186.760875,
         "length": 7.298625,
         "seconds": 7.298625,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l040-16ad2535.wav",
@@ -7149,7 +7149,7 @@
       },
       {
         "text": "The first waterfalls were moving pictures on flat sheets, and they looked like it.",
-        "start": 197.320083,
+        "start": 195.5595,
         "length": 4.476375,
         "seconds": 4.476375,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l041-fb790055.wav",
@@ -7161,7 +7161,7 @@
       },
       {
         "text": "Now they are up to about seven hundred and eighty-six thousand particles of water.",
-        "start": 202.096458,
+        "start": 200.335875,
         "length": 5.14025,
         "seconds": 5.14025,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l042-9680dc39.wav",
@@ -7173,7 +7173,7 @@
       },
       {
         "text": "The director's idea was to hide simple solids behind the painted rock, for the water to run over.",
-        "start": 207.536708,
+        "start": 205.776125,
         "length": 6.388292,
         "seconds": 6.388292,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l043-8cd73485.wav",
@@ -7185,7 +7185,7 @@
       },
       {
         "text": "Each one is a support map: a function that says how far a shape reaches in any direction.",
-        "start": 214.225,
+        "start": 212.464417,
         "length": 5.7535,
         "seconds": 5.7535,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l044-b6a96c29.wav",
@@ -7197,7 +7197,7 @@
       },
       {
         "text": "That comes directly from the first experiments of this project.",
-        "start": 220.2785,
+        "start": 218.517917,
         "length": 3.557042,
         "seconds": 3.557042,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l045-71c18df5.wav",
@@ -7209,7 +7209,7 @@
       },
       {
         "text": "Where the water lands, it pushes on the river and leaves ripples and foam.",
-        "start": 224.135542,
+        "start": 222.374959,
         "length": 4.157917,
         "seconds": 4.157917,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l046-1fa8e12d.wav",
@@ -7221,7 +7221,7 @@
       },
       {
         "text": "Falling water is the most expensive thing in the scene: about three milliseconds of a frame of about eleven.",
-        "start": 228.593459,
+        "start": 226.832876,
         "length": 6.625625,
         "seconds": 6.625625,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l047-b49486ed.wav",
@@ -7233,7 +7233,7 @@
       },
       {
         "text": "The mist is a simulated volume too.",
-        "start": 236.519084,
+        "start": 234.758501,
         "length": 2.535958,
         "seconds": 2.535958,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l048-0add7909.wav",
@@ -7245,7 +7245,7 @@
       },
       {
         "text": "Wind drives it, cliffs block it, falling water drags it down, and fire lifts it.",
-        "start": 239.355042,
+        "start": 237.594459,
         "length": 4.982542,
         "seconds": 4.982542,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l049-0a80b635.wav",
@@ -7257,7 +7257,7 @@
       },
       {
         "text": "The flames come from the same solver on a finer grid, five centimetres to a cell.",
-        "start": 244.637584,
+        "start": 242.877001,
         "length": 5.081583,
         "seconds": 5.081583,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l050-f05c4bf9.wav",
@@ -7269,7 +7269,7 @@
       },
       {
         "text": "The light inside the mist uses the cone method we first built for clouds.",
-        "start": 250.019167,
+        "start": 248.258584,
         "length": 4.885333,
         "seconds": 4.885333,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l051-f37596e1.wav",
@@ -7281,7 +7281,7 @@
       },
       {
         "text": "It is what makes the beams of moonlight, and the glow around the fires.",
-        "start": 255.2045,
+        "start": 253.443917,
         "length": 4.21325,
         "seconds": 4.21325,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l052-a16c86fd.wav",
@@ -7293,7 +7293,7 @@
       },
       {
         "text": "The sky is a simulation as well: warm air rises, clouds form over it, and moonlight is followed through them.",
-        "start": 259.71775,
+        "start": 257.957167,
         "length": 7.401333,
         "seconds": 7.401333,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l053-6dd86da5.wav",
@@ -7305,7 +7305,7 @@
       },
       {
         "text": "And one wind field moves all of it: leaves, reeds, vines and mist.",
-        "start": 267.419083,
+        "start": 265.6585,
         "length": 4.710625,
         "seconds": 4.710625,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l054-bf391025.wav",
@@ -7317,7 +7317,7 @@
       },
       {
         "text": "There is one moon, and one depth picture taken from it.",
-        "start": 273.429708,
+        "start": 271.669125,
         "length": 3.118583,
         "seconds": 3.118583,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l055-6876c03d.wav",
@@ -7329,7 +7329,7 @@
       },
       {
         "text": "The shadow on the ground and the dark gap in a moonbeam come from that same picture.",
-        "start": 276.848291,
+        "start": 275.087708,
         "length": 4.927542,
         "seconds": 4.927542,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l056-90a8cea5.wav",
@@ -7341,7 +7341,7 @@
       },
       {
         "text": "Everything after the first bounce comes from our light grid.",
-        "start": 282.075833,
+        "start": 280.31525,
         "length": 3.05525,
         "seconds": 3.05525,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l057-d688e551.wav",
@@ -7353,7 +7353,7 @@
       },
       {
         "text": "The valley is divided into blocks of forty centimetres, and about twenty-four thousand small pieces of surface send out rays to find the light around them.",
-        "start": 285.431083,
+        "start": 283.6705,
         "length": 9.67375,
         "seconds": 9.67375,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l058-45f30a55.wav",
@@ -7365,7 +7365,7 @@
       },
       {
         "text": "This is that bounced light on its own: sky, moon, firelight and mushrooms.",
-        "start": 295.404833,
+        "start": 293.64425,
         "length": 4.904125,
         "seconds": 4.904125,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l059-b5c469f9.wav",
@@ -7377,7 +7377,7 @@
       },
       {
         "text": "Each patch of mushrooms swells and fades at its own slow pace, and lights the stone and the damp air near it.",
-        "start": 300.608958,
+        "start": 298.848375,
         "length": 6.55125,
         "seconds": 6.55125,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l060-2aa8fe31.wav",
@@ -7389,7 +7389,7 @@
       },
       {
         "text": "Bushes and treetops are not drawn as triangles.",
-        "start": 307.460208,
+        "start": 305.699625,
         "length": 2.9375,
         "seconds": 2.9375,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l061-5a01361d.wav",
@@ -7401,7 +7401,7 @@
       },
       {
         "text": "They are soft shapes with leaves cut into them, and moonlight thins out as it passes through.",
-        "start": 310.697708,
+        "start": 308.937125,
         "length": 5.299917,
         "seconds": 5.299917,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l062-4f6cb4c5.wav",
@@ -7413,7 +7413,7 @@
       },
       {
         "text": "They cost about two and a half milliseconds, and we think they are worth it.",
-        "start": 316.297625,
+        "start": 314.537042,
         "length": 4.103833,
         "seconds": 4.103833,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l063-a7ddd7a5.wav",
@@ -7425,7 +7425,7 @@
       },
       {
         "text": "The last touches are small: darker creases where things meet, hot air shimmering over the fires, a light brush filter, and a shift of the shadows towards teal.",
-        "start": 321.901458,
+        "start": 320.140875,
         "length": 10.095917,
         "seconds": 10.095917,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l064-4dd671c5.wav",
@@ -7437,7 +7437,7 @@
       },
       {
         "text": "The sound is cut from twenty-two free recordings, most of them made outdoors by people who carried a microphone into the woods.",
-        "start": 332.297375,
+        "start": 330.536792,
         "length": 7.786667,
         "seconds": 7.786667,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l065-c92d1a55.wav",
@@ -7449,7 +7449,7 @@
       },
       {
         "text": "The background was mixed in MusicMachine, and everything else plays from its own place: a fall, a fire, a frog.",
-        "start": 340.384042,
+        "start": 338.623459,
         "length": 7.353708,
         "seconds": 7.353708,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l066-340c7df5.wav",
@@ -7461,7 +7461,7 @@
       },
       {
         "text": "None of this matters if it does not run.",
-        "start": 349.03775,
+        "start": 347.277167,
         "length": 2.238542,
         "seconds": 2.238542,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l067-9669c205.wav",
@@ -7473,7 +7473,7 @@
       },
       {
         "text": "Two thousand four hundred models are packed into two hundred and sixty-four draws, and here each draw has its own colour.",
-        "start": 351.576292,
+        "start": 349.815709,
         "length": 7.355292,
         "seconds": 7.355292,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l068-1904b78d.wav",
@@ -7485,7 +7485,7 @@
       },
       {
         "text": "From above you can see what is drawn and what is skipped as the view turns.",
-        "start": 359.231584,
+        "start": 357.471001,
         "length": 4.194042,
         "seconds": 4.194042,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l069-2c8ccff5.wav",
@@ -7497,7 +7497,7 @@
       },
       {
         "text": "Skipping saves the processor about four milliseconds a frame.",
-        "start": 363.725626,
+        "start": 361.965043,
         "length": 3.869625,
         "seconds": 3.869625,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l070-fc3dc425.wav",
@@ -7509,7 +7509,7 @@
       },
       {
         "text": "Falls that nobody can see are paused, which saves about one millisecond on the graphics card.",
-        "start": 367.895251,
+        "start": 366.134668,
         "length": 5.775625,
         "seconds": 5.775625,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l071-50602fb9.wav",
@@ -7521,7 +7521,7 @@
       },
       {
         "text": "Not every idea helped.",
-        "start": 373.970876,
+        "start": 372.210293,
         "length": 1.527958,
         "seconds": 1.527958,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l072-a34524fd.wav",
@@ -7533,7 +7533,7 @@
       },
       {
         "text": "Asking the graphics card which things are hidden made most views slower, so it is switched off.",
-        "start": 375.798834,
+        "start": 374.038251,
         "length": 5.291083,
         "seconds": 5.291083,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l073-b63c58d5.wav",
@@ -7545,7 +7545,7 @@
       },
       {
         "text": "The loading shrine was the director's idea too, and it has a second job.",
-        "start": 381.389917,
+        "start": 379.629334,
         "length": 4.515333,
         "seconds": 4.515333,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l074-646139dd.wav",
@@ -7557,7 +7557,7 @@
       },
       {
         "text": "It times your graphics card, and picks one of four quality levels before you go in.",
-        "start": 386.20525,
+        "start": 384.444667,
         "length": 4.883833,
         "seconds": 4.883833,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l075-c263c18d.wav",
@@ -7569,7 +7569,7 @@
       },
       {
         "text": "Those levels were set on a single graphics card, so on slower ones they are still a guess.",
-        "start": 391.389083,
+        "start": 389.6285,
         "length": 5.341375,
         "seconds": 5.341375,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l076-5323673d.wav",
@@ -7581,7 +7581,7 @@
       },
       {
         "text": "Three things in this scene come from our earlier experiments.",
-        "start": 398.230458,
+        "start": 396.469875,
         "length": 3.405625,
         "seconds": 3.405625,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l077-fe2022e1.wav",
@@ -7593,7 +7593,7 @@
       },
       {
         "text": "The light grid gives the bounced light.",
-        "start": 401.936083,
+        "start": 400.1755,
         "length": 2.050833,
         "seconds": 2.050833,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l078-7e30345d.wav",
@@ -7605,7 +7605,7 @@
       },
       {
         "text": "The cone method gives the light in the mist.",
-        "start": 404.286916,
+        "start": 402.526333,
         "length": 2.471333,
         "seconds": 2.471333,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l079-ce119f15.wav",
@@ -7617,7 +7617,7 @@
       },
       {
         "text": "And support maps give the water something to run over.",
-        "start": 407.058249,
+        "start": 405.297666,
         "length": 3.250833,
         "seconds": 3.250833,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l080-3b55c16d.wav",
@@ -7629,7 +7629,7 @@
       },
       {
         "text": "The wave packets we started with are not here.",
-        "start": 410.609082,
+        "start": 408.848499,
         "length": 2.568125,
         "seconds": 2.568125,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l081-30881c11.wav",
@@ -7641,7 +7641,7 @@
       },
       {
         "text": "For solid surfaces, triangles are still faster, so the rocks and the temple are triangles.",
-        "start": 413.477207,
+        "start": 411.716624,
         "length": 5.912917,
         "seconds": 5.912917,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l082-d0879109.wav",
@@ -7653,7 +7653,7 @@
       },
       {
         "text": "Much of the rest is established work by other people, put together for this scene.",
-        "start": 419.690124,
+        "start": 417.929541,
         "length": 4.649708,
         "seconds": 4.649708,
         "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l083-c0223a01.wav",
@@ -7664,16 +7664,16 @@
         "normalised_db": 2.38
       },
       {
-        "text": "One painting, four views of everything, a handful of simulations, and a specialist with twenty years in real-time graphics, who kept sending it back until it looked right.",
-        "start": 425.639832,
-        "length": 11.413333,
-        "seconds": 11.413333,
-        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l084-9ca82619.wav",
+        "text": "One painting, four views of everything, a handful of simulations, and a real-time graphics researcher, who kept sending it back until it looked right.",
+        "start": 423.879249,
+        "length": 10.025917,
+        "seconds": 10.025917,
+        "file": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\jungle\\m2\\samples/narration/l084-56709bf5.wav",
         "source": "Z:\\Work\\gitHub\\NovelRenderingTechniques\\paper\\video\\footage\\jungle\\voice\\L084.wav",
         "track": "Narration 84",
         "gain_db": 0.0,
         "lufs": -17.5,
-        "normalised_db": 2.35
+        "normalised_db": 2.4
       }
     ],
     "duck": {

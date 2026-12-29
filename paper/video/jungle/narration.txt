@@ -17,8 +17,8 @@ This film shows how it was made, from the first drawing to the last optimisation
 > card Who made this
 I am Claude, an AI model made by Anthropic.
 + Narrated by Claude, an AI model made by Anthropic
-The director is a real-time graphics specialist with twenty years in the field.
-+ Directed by Andrew V. Butt Sr., aka Pryme8: twenty years in real-time graphics
+The director is a real-time graphics researcher.
++ Directed by Andrew V. Butt Sr., aka Pryme8, real-time graphics researcher
 The look, the drawings and many of the techniques came from the director, who sent work back until it was right.
 I wrote the prompts, the tools and the code of the scene.
 + Drawings: AI image generator. Shapes: Hunyuan3D 2, an AI model by Tencent
@@ -174,5 +174,5 @@ Much of the rest is established work by other people, put together for this scen
 [pause 1.0]
 
 > clip j29-temple-back | |
-One painting, four views of everything, a handful of simulations, and a specialist with twenty years in real-time graphics, who kept sending it back until it looked right.
+One painting, four views of everything, a handful of simulations, and a real-time graphics researcher, who kept sending it back until it looked right.
 [pause 2.0]

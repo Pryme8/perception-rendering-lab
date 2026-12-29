@@ -1,44 +1,44 @@
 L01    0.0-  20.7  j01-canoe  from 0.0 s, cut at 20.7 of 21.5 s
-L04   20.7-  48.7  card: Who made this
-L09   48.7-  52.3  still: d1-first-painting.png
-L10   52.3-  57.5  still: d2-style-guide.png
-L11   57.5-  66.0  still: d3-line-up.png
-L12   66.0-  75.4  still: d4-four-views.png
-L14   75.4-  81.6  still: d5-nearly-identical.png
-L16   81.6-  90.1  still: d6-hollow-stump.png
-L18   90.1-  99.2  j02-mesh-raw  from 0.0 s, cut at 9.2 of 11.4 s
-L20   99.2- 109.9  j03-mesh-solid  from 0.0 s, cut at 10.6 of 11.9 s
-L22  109.9- 125.8  j04-mesh-low  from 0.0 s, cut at 15.9 of 16.7 s
-L25  125.8- 139.0  j05-mesh-paint  from 0.0 s, cut at 13.2 of 14.5 s
-L28  139.0- 148.6  still: d8-leaves.png
-L30  148.6- 157.1  j07-place-match  from 1.7 s, cut at 10.2 of 11.1 s
-L31  157.1- 164.7  j08-place-turn  from 0.0 s, cut at 7.7 of 9.1 s
-L33  164.7- 167.9  still: d7-view-left.png
-L34  167.9- 168.8  still: d7-view-right.png
-L35  168.8- 171.8  still: d7-view-behind.png
-L36  171.8- 188.2  j09-rooted  from 0.0 s, cut at 16.4 of 17.6 s
-L40  188.2- 197.0  j10-mesh-blend  from 0.0 s, cut at 8.8 of 9.7 s
-L41  197.0- 207.2  j11-falls  from 0.0 s, cut at 10.2 of 12.7 s
-L43  207.2- 223.8  j12-falls-surface  from 0.0 s, cut at 16.6 of 16.9 s
-L46  223.8- 236.2  j13-ripples  from 0.0 s, cut at 12.4 of 12.7 s
-L48  236.2- 244.3  j14-mist-density  from 0.0 s, cut at 8.1 of 10.5 s
-L50  244.3- 249.7  j15-flames  from 0.0 s, cut at 5.4 of 6.8 s
-L51  249.7- 259.4  j16-moonbeams  from 0.0 s, cut at 9.7 of 11.1 s
-L53  259.4- 267.1  j17-sky  from 0.0 s, cut at 7.7 of 9.1 s
-L54  267.1- 273.1  j18-wind  from 0.0 s, cut at 6.0 of 6.5 s
-L55  273.1- 281.8  j19-moon  from 0.0 s, cut at 8.6 of 10.9 s
-L57  281.8- 295.1  j20-light-grid  from 0.0 s, cut at 13.3 of 14.7 s
-L59  295.1- 300.3  j21-bounced-light  from 0.0 s, cut at 5.2 of 6.7 s
-L60  300.3- 307.2  j22-mushrooms  from 0.0 s, cut at 6.9 of 8.3 s
-L61  307.2- 321.6  j23-soft  from 0.0 s, cut at 14.4 of 14.7 s
-L64  321.6- 332.0  j24-finish  from 2.2 s, cut at 12.6 of 13.1 s
-L65  332.0- 348.7  j25-sound  from 0.0 s, cut at 16.7 of 17.5 s
-L67  348.7- 358.9  j26-draws  from 0.0 s, cut at 10.2 of 12.5 s
-L69  358.9- 373.7  j27-map  from 0.0 s, cut at 14.7 of 16.1 s
-L72  373.7- 381.1  card: Tried, and dropped
-L74  381.1- 391.1  j28-shrine  from 0.0 s, cut at 10.0 of 16.3 s
-L76  391.1- 397.9  j01-canoe  from 0.0 s, cut at 6.8 of 21.5 s
-L77  397.9- 425.3  card: What we brought with us
-L84  425.3- 439.1  j29-temple-back  from 0.0 s, cut at 13.7 of 15.1 s
-credits 439.1-449.1
-ends 449.1 s
+L04   20.7-  46.9  card: Who made this
+L09   46.9-  50.6  still: d1-first-painting.png
+L10   50.6-  55.7  still: d2-style-guide.png
+L11   55.7-  64.3  still: d3-line-up.png
+L12   64.3-  73.6  still: d4-four-views.png
+L14   73.6-  79.8  still: d5-nearly-identical.png
+L16   79.8-  88.3  still: d6-hollow-stump.png
+L18   88.3-  97.5  j02-mesh-raw  from 0.0 s, cut at 9.2 of 11.4 s
+L20   97.5- 108.1  j03-mesh-solid  from 0.0 s, cut at 10.6 of 11.9 s
+L22  108.1- 124.0  j04-mesh-low  from 0.0 s, cut at 15.9 of 16.7 s
+L25  124.0- 137.2  j05-mesh-paint  from 0.0 s, cut at 13.2 of 14.5 s
+L28  137.2- 146.8  still: d8-leaves.png
+L30  146.8- 155.3  j07-place-match  from 1.7 s, cut at 10.2 of 11.1 s
+L31  155.3- 163.0  j08-place-turn  from 0.0 s, cut at 7.7 of 9.1 s
+L33  163.0- 166.1  still: d7-view-left.png
+L34  166.1- 167.1  still: d7-view-right.png
+L35  167.1- 170.0  still: d7-view-behind.png
+L36  170.0- 186.5  j09-rooted  from 0.0 s, cut at 16.4 of 17.6 s
+L40  186.5- 195.3  j10-mesh-blend  from 0.0 s, cut at 8.8 of 9.7 s
+L41  195.3- 205.5  j11-falls  from 0.0 s, cut at 10.2 of 12.7 s
+L43  205.5- 222.1  j12-falls-surface  from 0.0 s, cut at 16.6 of 16.9 s
+L46  222.1- 234.5  j13-ripples  from 0.0 s, cut at 12.4 of 12.7 s
+L48  234.5- 242.6  j14-mist-density  from 0.0 s, cut at 8.1 of 10.5 s
+L50  242.6- 248.0  j15-flames  from 0.0 s, cut at 5.4 of 6.8 s
+L51  248.0- 257.7  j16-moonbeams  from 0.0 s, cut at 9.7 of 11.1 s
+L53  257.7- 265.4  j17-sky  from 0.0 s, cut at 7.7 of 9.1 s
+L54  265.4- 271.4  j18-wind  from 0.0 s, cut at 6.0 of 6.5 s
+L55  271.4- 280.0  j19-moon  from 0.0 s, cut at 8.6 of 10.9 s
+L57  280.0- 293.3  j20-light-grid  from 0.0 s, cut at 13.3 of 14.7 s
+L59  293.3- 298.5  j21-bounced-light  from 0.0 s, cut at 5.2 of 6.7 s
+L60  298.5- 305.4  j22-mushrooms  from 0.0 s, cut at 6.9 of 8.3 s
+L61  305.4- 319.8  j23-soft  from 0.0 s, cut at 14.4 of 14.7 s
+L64  319.8- 330.2  j24-finish  from 2.2 s, cut at 12.6 of 13.1 s
+L65  330.2- 347.0  j25-sound  from 0.0 s, cut at 16.7 of 17.5 s
+L67  347.0- 357.2  j26-draws  from 0.0 s, cut at 10.2 of 12.5 s
+L69  357.2- 371.9  j27-map  from 0.0 s, cut at 14.7 of 16.1 s
+L72  371.9- 379.3  card: Tried, and dropped
+L74  379.3- 389.3  j28-shrine  from 0.0 s, cut at 10.0 of 16.3 s
+L76  389.3- 396.2  j01-canoe  from 0.0 s, cut at 6.8 of 21.5 s
+L77  396.2- 423.6  card: What we brought with us
+L84  423.6- 435.9  j29-temple-back  from 0.0 s, cut at 12.3 of 15.1 s
+credits 435.9-445.9
+ends 445.9 s
