@@ -3,6 +3,7 @@
 //
 //   head[brick * 4]    64 bits: which of the brick's 4x4x4 voxels hold surface; then the number of such voxels before it
 //   slots[rank * 4 + k]  64 bits a piece: normal 14, offset 9, two-sided 1, octants 8 | colour 18, cuts 14
+//   With the option objects the last bit of blue says instead that a piece belongs to the fixed scene.
 //   A voxel with more than four pieces has a second block of four behind the last voxel; slots[MV * 4 ...] says which.
 //   Its first block then stays full: a piece that came to nothing keeps its place with an empty octant mask.
 //
@@ -42,7 +43,7 @@ fn cutAway(r: u32, k: u32, cuts: u32, q: vec3f) -> bool { var ops = cuts;       
 fn onPiece(r: u32, k: u32, q: vec3f) -> bool { let w = ${slots}[slotOf(r, k)]; return ((w.x >> 24u) & octTouch(q * IVS)) != 0u && !cutAway(r, k, w.y >> 18u, q); }
 /** Four pieces against a ray; false when the block has room left, so nothing follows it. */
 fn hitBlock(h: ptr<function, Hit>, r: u32, base: u32, k0: u32, o: vec3f, rd: vec3f, tMin: f32) -> bool {
-  for (var k = 0u; k < 4u; k++) { let i = base + k; let w = ${slots}[i].x; if (w == 0u) { return false; } let n = pieceOf(w); let dn = dot(rd, n.xyz); if (${front ? 'dn > -1e-4 && (CULL || dn < 1e-4)' : 'abs(dn) < 1e-4'}) { continue; }
+  for (var k = 0u; k < 4u; k++) { let i = base + k; let w = ${slots}[i].x; if (w == 0u) { return false; }${front ? ` if (FIXED && ((${slots}[i].y >> 12u) & 1u) == 0u) { continue; }` : ''} let n = pieceOf(w); let dn = dot(rd, n.xyz); if (${front ? 'dn > -1e-4 && (CULL || dn < 1e-4)' : 'abs(dn) < 1e-4'}) { continue; }
     let t = (n.w - dot(o, n.xyz)) / dn; if (t <= tMin || t >= (*h).t) { continue; } let q = o + rd * t; if (any(abs(q) > 0.5 * VS + 0.06 * CL) || ((w >> 24u) & octTouch(q * IVS)) == 0u) { continue; }
     let cuts = ${slots}[i].y >> 18u; if (cuts != 0u && cutAway(r, k0 + k, cuts, q)) { continue; } *h = Hit(t, i32(i), dn < 0.0, n.xyz); }
   return true; }
@@ -152,7 +153,7 @@ fn walk(at: u32, job: u32) {
   for (var k = 0u; k < 4u; k++) { let w = atomicLoad(&slots[(r * 4u + k) * 2u]); if (w == 0u) { break; } let s = (r * 4u + k) * 9u; atomicStore(&slots[(r * 4u + k) * 2u], 0u); let mask = u32(atomicLoad(&sums[s + 8u])); let a = f32(atomicLoad(&sums[s])); if (mask == 0u || a < 1.0) { continue; }
     var v: array<f32, 8>; for (var i = 1u; i < 8u; i++) { v[i] = f32(atomicLoad(&sums[s + i])) / a; } let n0 = vec3f(v[1], v[2], v[3]); let l = length(n0); if (l < 0.05) { continue; } let n = n0 / l; let q = octPack(n);
     let off = u32(round((clamp(v[4] * CL / l / OFFR, -1.0, 1.0) * 0.5 + 0.5) * 510.0)); let c = vec3u(round(sqrt(clamp(vec3f(v[5], v[6], v[7]), vec3f(0.0), vec3f(1.0))) * 63.0));
-    atomicStore(&slots[(r * 4u + at) * 2u], q | (off << 14u) | (w & (1u << 23u)) | (mask << 24u)); atomicStore(&slots[(r * 4u + at) * 2u + 1u], c.x | (c.y << 6u) | (c.z << 12u) | ((w >> 24u) << 18u)); at++; }
+    atomicStore(&slots[(r * 4u + at) * 2u], q | (off << 14u) | (w & (1u << 23u)) | (mask << 24u)); atomicStore(&slots[(r * 4u + at) * 2u + 1u], c.x | (c.y << 6u) | (${j[6] ? 'select(c.z & 62u, c.z | 1u, (w >> 24u) == 1u)' : 'c.z'} << 12u) | ((w >> 24u) << 18u)); at++; }
   if (full) { for (var k = at; k < 4u; k++) { atomicStore(&slots[(r * 4u + k) * 2u], 255u << 14u); } }
   for (var i = 0u; i < 36u; i++) { atomicStore(&sums[r * 36u + i], 0); } atomicAdd(&tally[2], at); }
 @compute @workgroup_size(64) fn csBig(@builtin(global_invocation_id) id: vec3u) { walk(id.x, 1u); }
@@ -182,10 +183,10 @@ fn pop(b: u32) -> u32 { if (b >= NB) { return 0u; } return countOneBits(atomicLo
 
 export class SharedCells {
   /** grid: { dims, min, size }; maxVoxels: occupied voxels and second blocks the buffers can hold; maxTris: triangles a frame; maxWork: jobs a frame (a triangle makes more of them on a finer grid). status() tells whether anything ran over. */
-  static async create(device, { grid, maxVoxels = 98304, maxTris = 16384, maxWork = maxTris * 2 + 65536, join = [.9, .7, .25, .4, .2475], tile = 4 }) {
+  static async create(device, { grid, maxVoxels = 98304, maxTris = 16384, maxWork = maxTris * 2 + 65536, join = [.9, .7, .25, .4, .2475], tile = 4, objects = false }) {
     maxVoxels += maxVoxels & 1; grid = { ...grid, maxVoxels }; const s = new SharedCells(), S = GPUBufferUsage, mk = (size, usage = S.STORAGE | S.COPY_SRC | S.COPY_DST) => device.createBuffer({ size, usage }), nB = grid.dims.reduce((a, d) => a * d) / 64;
     Object.assign(s, { device, grid, maxVoxels, maxTris, nBricks: nB, nTris: 0, tris: mk(maxTris * 48), head: mk(nB * 16), slots: mk(maxVoxels * 36), tally: mk((8 + Math.ceil(nB / 64)) * 4, S.STORAGE | S.COPY_SRC | S.COPY_DST | S.INDIRECT), info: mk(16, S.UNIFORM | S.COPY_DST), maxWork, work: mk(maxWork * 8), sums: mk(maxVoxels * 144) });
-    const module = device.createShaderModule({ code: BUILD(grid, [...[...join, ...[.9, .7, .25, .4, .2475].slice(join.length)].map(x => x.toFixed(4)), tile]) }), msg = (await module.getCompilationInfo()).messages.filter(m => m.type === 'error'); if (msg.length) throw new Error('shared-cells build: ' + msg.map(m => m.lineNum + ': ' + m.message).join('; '));
+    const module = device.createShaderModule({ code: BUILD(grid, [...[...join, ...[.9, .7, .25, .4, .2475].slice(join.length)].map(x => x.toFixed(4)), tile, objects]) }), msg = (await module.getCompilationInfo()).messages.filter(m => m.type === 'error'); if (msg.length) throw new Error('shared-cells build: ' + msg.map(m => m.lineNum + ': ' + m.message).join('; '));
     const layout = device.createBindGroupLayout({ entries: ['read-only-storage', 'storage', 'storage', 'storage', 'uniform', 'storage', 'storage'].map((type, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } })) }), pl = device.createPipelineLayout({ bindGroupLayouts: [layout] });
     s.p = {}; await Promise.all(['csSplit', 'csSize', 'csMark', 'csScan1', 'csScan2', 'csScan3', 'csBig', 'csSmall', 'csMoving', 'csTotal', 'csFit', 'csResolve', 'csReach', 'csCuts'].map(async e => { s.p[e] = await device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint: e } }); }));
     // the last pass takes its size from the tally, so it runs with a copy of those three numbers

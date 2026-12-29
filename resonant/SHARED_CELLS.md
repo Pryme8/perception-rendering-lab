@@ -21,7 +21,9 @@ A voxel that needs more takes a second block of four, so eight at most.
    share of every voxel face; short rays tell whether a segment lies inside a solid. Air pressure uses these
    shares, and fog moves only by what crosses each face.
 4. **Water.** 166,608 particles with a pressure solve on the same grid and the same open faces; each drop is stopped by the
-   pieces it would cross. A drop that sees the back of a surface above it is inside something and is lifted out.
+   pieces it would cross. Each piece says whether it belongs to the fixed
+   scene. A drop that sees the back of a surface above it is inside something and is lifted out, fixed surfaces first; one that
+   sees backs on both sides is inside a wall and leaves by the nearer side, or inward at the edge of the grid.
 
 ## Results
 
@@ -65,12 +67,18 @@ loose, while the gate is slammed to a random height every 0.7 s.
 
 | | runs | drops lost of 166,608 |
 |---|---|---|
-| Plain room, 30 s each, final code | 6 | 0 in every run |
+| Plain room, 30 s, final code | 1 | 0; 1 and 2 drops inside a loose block at two of six checks |
+| Plain room, 30 s each, lift upwards only | 6 | 0 in every run |
 | Plain room, 30 s each, before the lift in step 4 was added | 10 | 0 in every run |
 | Plain room, 3 minutes, before the lift | 1 | 0 |
 | Wall whole, gate slammed for 2 minutes; gate shut for 2 minutes, before the lift | 1 each | 0 in both; no fog through the shut gate |
-| Rough room (19,000 triangles), 30 s each, final code | 3 | 1, 7 and 5 at the end, 11 at worst |
-| Rough room, gate left alone | 1 | 0 |
+| Rough room (19,000 triangles), 30 s each, lift upwards only | 3 | 1, 7 and 5 at the end, 11 at worst |
+| Rough room, 30 s each, fixed surfaces first and sideways, blocks stopped by furniture | 8 | 0 to 2 at any check |
+| Rough room, 30 s each, final code (inward at the edge) | 2 | 0; 3 drops inside a moving block at one of twelve checks |
+
+The last two rough rows and the first plain one are scored against the exact triangles (`test.buried`: more than 5 mm behind the floor
+or an outer wall, or deep inside a block, looked at every 5 s); the older rows used the flat floor's height. Few runs, so this says
+none was seen, not that none can be lost.
 
 No run gave a broken number (NaN or out of range), a graphics error or a full buffer. The page now warns when a buffer is full,
 because an overfull one drops walls without any other sign.
@@ -113,7 +121,8 @@ Bounced light with the wall broken, one figure per set of 2,048 points (noise 0.
 
 Averaged over the three sets, pieces are level with real triangles at 574 and 306,380 triangles and 3% worse at the two
 sizes between; single sets differ by -3% to +6%. In the dark room alone, which is lit only through the hole, they are
-19% worse in the plain room and between level and 6% worse in the rough ones. Triangles see the gate's opening within 5% from 2 cm up, pieces within 8%.
+19% worse in the plain room (nearly all of it from one of 2,048 points in the set looked at, 2 cm behind a fallen block; the
+typical error there is 7.9% against 7.8%) and between level and 6% worse in the rough ones. Triangles see the gate's opening within 5% from 2 cm up, pieces within 8%.
 
 **Finer solid voxels.** 5 cm voxels hold about four times as many voxels at a quarter of the bytes each, so about equal
 memory if packed (an estimate; our version is not packed). At an equal number of rays their error is about 1.6 times that of
@@ -127,14 +136,14 @@ Limits of the race: one room; our own tree in a WebGPU shader, no ray-tracing ha
 sets most of the lead; both sides reuse a neighbouring segment's answer; the refit is timed on a freshly built tree, and a
 tree refitted for long through a collapse would trace slower; the tree is built for one state, so the triangle version was
 not followed through a break; the time to rebuild solid voxels alone was not measured. Rough-room times were taken before the
-drop lift was added; it made no difference in the plain room.
+drop lift was added and before the blocks collided with the furniture; one plain set repeated afterwards gave the same errors (0.027 and 0.026).
 
 ## Where it breaks
 
 - **Eight pieces are not always enough.** While blocks tumble over each other, 14 to 82 triangles in a frame found no place at
   worst, almost all of them on loose blocks because the fixed scene goes first. At rest none is lost in the plain room and 0 to 4 in the rough ones.
-- **Pieces fitted to a rough surface are not watertight.** They meet with small steps, so a few drops get pressed into a
-  rough floor under falling blocks (table above). The lift gets most of them out.
+- **Pieces fitted to a rough surface are not watertight.** They meet with small steps, so drops still get pressed into a
+  rough floor or wall under falling blocks. The way out in step 4 brings them back within a few frames; it is a repair, not a seal.
 - Wide openings read 5% to 8% too small, and gaps under 1 cm close.
 - Falling blocks do not push the air, and water neither blocks nor bounces light. The blocks fall on the CPU and the
   water does not move them.

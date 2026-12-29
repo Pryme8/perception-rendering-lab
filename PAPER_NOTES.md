@@ -2912,8 +2912,10 @@ Final figures of the day; earlier ones (frame 3.6, then 4.1 ms; gate shut at 2 c
 Frame 3.51 ms at 1280 by 800 and 3.75 at 1080p (rebuild 0.67, light 0.79, fog 1.19, water 0.40), three runs within 1%. Rebuild of all
 of Sponza 3.5 ms, light error 0.034.
 
-Stress (wall wrecked at random, gate slammed, 30 s a run): plain room 0 drops lost in 6 runs, rough room 1 to 7 of 166,608 at the end in
-3 runs (11 at worst); no bad numbers, no full buffers.
+Stress (wall wrecked at random, gate slammed, 30 s a run), final code, against the exact triangles: no drop behind a floor or wall at any
+check in 1 plain and 2 rough runs; at most 3 drops were inside a loose block at any check. Before the fixed surfaces were marked: 1 to 7
+of 166,608 at the end in 3 rough runs. No bad numbers, no full buffers. The dark-room light gap in the plain room (0.018 against 0.015) is
+nearly all one of 2,048 points, 2 cm behind a fallen block (one set looked at).
 
 Race in the same room, wall broken. Sum of upkeep and every pass that touches the geometry, GPU ms; light RMS over three sets of
 points, noise 0.011. Triangles: our binned surface-area tree, fresh CPU build not counted, GPU refit counted.

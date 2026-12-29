@@ -356,7 +356,7 @@ The scans and the G-PCC build are not in the repository (`thread/external/` is g
   1.6 to 1.8 times at 19,000 to 306,000, with bounced light error level to 3% higher (19% higher in the dark half of the plain
   room). Most of that lead is the fog; for light alone the triangles are cheaper. A 2 cm gap under a gate is seen at its true
   size, where solid voxels of half the size see nothing and have 1.6 times the light error. With the wall wrecked at random
-  for 30 s, no drop is lost in the plain room and up to 11 of 166,608 in a rough one. One small room, our own tree, no
+  for 30 s, none of 166,608 drops ended up in a floor or wall, in the plain room or a rough one (three runs of the final code). One small room, our own tree, no
   ray-tracing hardware.
 
 One run each on one machine unless the notes say otherwise; details and settings in [PAPER_NOTES.md](PAPER_NOTES.md).
