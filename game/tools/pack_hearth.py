@@ -55,7 +55,7 @@ k = 400.0
 while (got := pack(k)) is None: k *= .985
 verts, index, base = [], [], 0
 for p, x, y, w in got: verts.append(np.concatenate([p["P"], p["N"], p["U"], (p["V"] * w + [x, y]) / ATLAS, np.full((len(p["P"]), 1), p["k"])], 1).astype(np.float32)); index.append(p["I"].astype(np.uint32) + base); base += len(p["P"])
-Vv, Ii = np.concatenate(verts), np.concatenate(index).reshape(-1); (OUT / "shrine.bin").write_bytes(Vv.tobytes() + Ii.tobytes()); n = len(pics)
+Vv, Ii = np.concatenate(verts), np.concatenate(index).reshape(-1); (OUT / "shrine.bin").write_bytes(Vv.tobytes() + Ii.tobytes()); __import__("pathlib").Path(OUT / "shrine.bin.z").write_bytes(__import__("gzip").compress(Vv.tobytes() + Ii.tobytes(), 9, mtime=0)); n = len(pics)
 def sheet(L):
     im = Image.new("RGB", (TEX, TEX * n)); [im.paste(t, (0, i * TEX)) for i, t in enumerate(L)]; return im
 sheet(pics).save(OUT / "colour.webp", quality=86, method=6); sheet(bumps).save(OUT / "bumps.webp", quality=84, method=6)

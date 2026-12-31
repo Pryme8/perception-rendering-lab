@@ -7,7 +7,7 @@
 //   the idol weighs a hundred kilograms. Nobody swims with it
 //   at the balcony the water finds the passage, and pushes the slab at its end down
 // The pool would really need a day to fill at this rate; here it takes a good minute. And it waits for whoever is under a ceiling. No graphics: the page and deep/flood-test.mjs use the same file.
-import { pool, LOW, HIGH, isStair, isSlab, waterAt } from './place.js?v=f6f795b3'; import { NEED, EYES } from './beams.js?v=f6f795b3';
+import { pool, LOW, HIGH, isStair, isSlab, waterAt } from './place.js?v=3c6b7408'; import { NEED, EYES } from './beams.js?v=3c6b7408';
 export const TOP = 12.07, SINK = 13.3, SLAB = 8.1, LAMP = [62, 8.9, -17.05], RATE = .21, STAIR = 7, SHUT = 5.5, OPEN = 3.2; // metres; metres a second; seconds
 const ease = t => t * t * (3 - 2 * t), unit = a => { const l = Math.hypot(...a); return a.map(v => v / l); }, EYE = EYES[0], AT = unit(LAMP.map((v, i) => v - EYE[i])), BEFORE = unit([-1, -.32, .1]);
 /** say(text): a word to the player. */
