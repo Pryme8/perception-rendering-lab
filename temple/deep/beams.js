@@ -4,7 +4,7 @@
 //   The raft's mirror turns but does not tilt. On a level raft its light goes over the god's head, and pots set down
 //   where one reaches first (the quay's side) send it higher still; it has to bow the way
 //   its mirror faces, to the island and the path, and that brings the light down to the eyes. The island's mirror does the fine aiming.
-import { placing } from './solid.js?v=080f7c29'; import { SUN } from './place.js?v=080f7c29';
+import { placing } from './solid.js?v=f2dd8f3f'; import { SUN } from './place.js?v=f2dd8f3f';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const RADIUS = .97, EYES = [[65.12, 15.72, -1.62], [65.12, 15.72, 1.62]], EYE = .60, NEED = .20, HOLD = 1.8, TILT = [-52, -8]; // metres; square metres of beam that wake an eye, seconds it takes; degrees the island's mirror can tilt
 export const bend = (d, n) => { const k = 2 * dot(d, n); return [d[0] - k * n[0], d[1] - k * n[1], d[2] - k * n[2]]; };
