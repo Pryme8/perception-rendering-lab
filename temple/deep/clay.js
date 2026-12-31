@@ -1,5 +1,5 @@
 // Shows the clay pots of pots.js: one model for a whole pot, one for each shard, all with the same paint. Moving pots move their models; a broken one is swapped for its shards.
-import { createPots } from './pots.js?v=f2dd8f3f'; import { waterAt } from './place.js?v=f2dd8f3f'; import { PAN } from './scales.js?v=f2dd8f3f';
+import { createPots } from './pots.js?v=9c796aa6'; import { waterAt } from './place.js?v=9c796aa6'; import { PAN } from './scales.js?v=9c796aa6';
 export async function loadClay(B, lv, load, dull, dir, V = '') {
   const kinds = await fetch(dir + 'pots.json' + V).then(r => r.json()); let paint = null;
   for (const n of Object.keys(kinds)) { const [[whole], shards] = await Promise.all([load(dir + n + '/whole.glb'), load(dir + n + '/shards.glb')]); paint ??= whole.material; dull(paint); for (const m of [whole, ...shards]) if (m.material !== paint) { const old = m.material; m.material = paint; old?.dispose(false, true); }
