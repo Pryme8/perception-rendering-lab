@@ -519,6 +519,8 @@ One run each on one machine unless the notes say otherwise; details and settings
   one instant) bounced light on surfaces has 97% of the right brightness and 12% to 14% relative error; clouds 95%.
   Smoke seen from inside the cloister is up to 37% too bright. A ball, cube or changing shape can be steered through
   the smoke and pushes it aside for about 0.1 ms; that part is a look, not a checked simulation.
+- **A small game** ([play it](https://pryme8.github.io/perception-rendering-lab/temple/), source in [`game/deep/`](game/deep/)). The deep temple: six puzzles in first person, with moving water, fire, mist, sunbeams off mirrors and bounced light.
+  About 88 MB, needs WebGPU, a mouse and a keyboard; tested on one graphics card. [Credits](temple/CREDITS.md).
 - **A finished scene** ([open it](https://pryme8.github.io/perception-rendering-lab/game/), [`game/`](game/)). A jungle river at dusk puts the light grid, the smoke and fire, water over support maps and
   soft foliage into one frame, about 11 ms on an RTX 5080, the only card it was tested on. It downloads about 37 MB and needs a browser with
   WebGPU. The shapes were made with Hunyuan3D 2; [sound credits](game/audio/CREDITS.md). [What it uses and what it costs](paper/PAPER.md#311-a-finished-scene-added-2026-12-28).
