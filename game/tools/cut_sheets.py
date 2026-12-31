@@ -1,19 +1,20 @@
 """Cuts every separate item out of the concept sheets as a picture with a clear background.
-python game/tools/cut_sheets.py  ->  game/assets/cut/<sheet>-<number>.png, numbered left to right, top to bottom by rows."""
+python game/tools/cut_sheets.py  ->  game/assets/cut/<sheet>-<number>.png, numbered left to right, top to bottom by rows.
+SHEETDIR and CUTDIR choose other folders; names listed in OPEN (comma separated) keep the gaps inside them clear, as between spokes."""
 import numpy as np, glob, os, sys
 from PIL import Image, ImageDraw
 from scipy import ndimage as nd
-R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); O = R + '/assets/cut'; os.makedirs(O, exist_ok=True)
+R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); O = os.environ.get('CUTDIR', R + '/assets/cut'); SRC = os.environ.get('SHEETDIR', R + '/concept/sheets'); OPEN = os.environ.get('OPEN', '').split(','); os.makedirs(O, exist_ok=True)
 SHEETS = sys.argv[1:] or ['ferns', 'broad-leaves', 'cattails-and-reeds', 'lily-pads', 'glow-mushrooms', 'vines-and-moss', 'big-trees', 'cliff-trees', 'logs', 'fire-bowls', 'fx-fire']
 def cut(name):
-    im = Image.open(f'{R}/concept/sheets/{name}.png').convert('RGB').resize((2752, 1536), Image.LANCZOS); a = np.asarray(im).astype('f4')
+    im = Image.open(f'{SRC}/{name}.png').convert('RGB').resize((2752, 1536), Image.LANCZOS); a = np.asarray(im).astype('f4')
     # the sheet's own light grey, which drifts slowly across the page
     t = a[::16, ::16].reshape(-1, 3); yy, xx = np.mgrid[0:1536:16, 0:2752:16]; f = lambda x, y: np.stack([np.ones_like(x), x, y, x * x, x * y, y * y], -1)
     A = f((xx / 2752).ravel(), (yy / 1536).ravel()); ok = (t.min(1) > 185) & (np.ptp(t, axis=1) < 16)
     for _ in range(4): k = np.linalg.lstsq(A[ok], t[ok], rcond=None)[0]; ok = np.abs(t - A @ k).max(1) < 7
     Y, X = np.mgrid[0:1536, 0:2752].astype('f4'); bg = f(X / 2752, Y / 1536).astype('f4') @ k.astype('f4')
     if name.startswith('fx'): bg = np.broadcast_to(np.median(a.reshape(-1, 3)[::97], 0), a.shape)
-    d = np.sqrt(((a - bg) ** 2).sum(2)); al = np.clip((d - 14) / 26, 0, 1); solid = nd.binary_fill_holes(d > 26) if not name.startswith('leaves-') and name not in ('ferns', 'vines-and-moss', 'cattails-and-reeds', 'big-trees', 'cliff-trees', 'broad-leaves') else d > 26
+    d = np.sqrt(((a - bg) ** 2).sum(2)); al = np.clip((d - 14) / 26, 0, 1); solid = nd.binary_fill_holes(d > 26) if not name.startswith('leaves-') and name not in ('ferns', 'vines-and-moss', 'cattails-and-reeds', 'big-trees', 'cliff-trees', 'broad-leaves') and name not in OPEN else d > 26
     lab, n = nd.label(nd.binary_closing(solid, iterations=5)); obj = nd.find_objects(lab); keep = []
     for i, s in enumerate(obj):
         m = lab[s] == i + 1

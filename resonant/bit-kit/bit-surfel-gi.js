@@ -1803,6 +1803,9 @@ fn sampleBitSurfelAir(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
     this.probeDim = [Math.max(4, pd[0] | 0), Math.max(4, pd[1] | 0), Math.max(4, pd[2] | 0)];
     this.raysPerSurfel = Math.max(4, Math.min(16, (options.raysPerSurfel ?? 8) | 0));
     this.maxSurfels = Math.max(64, (options.maxSurfels ?? 8192) | 0);
+    // Lamps of your own that light the grid's surfaces: { code: WGSL with fn extraLight(p: vec3f, n: vec3f) -> vec3f (irradiance), its
+    // resources at @group(0) @binding(14) and up, entries: the matching bind group entries }. Without it nothing changes.
+    this._extraLight = options.extraLight || null;
 
     this.span = [
       Math.max(this.boundsMax[0] - this.boundsMin[0], 1e-3),
@@ -2007,7 +2010,9 @@ fn sampleBitSurfelAir(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
       this._pipeAir,
     ] = await Promise.all([
       mkPipe('BitSurfelGI.updateDyn', SHADER_BIT_UPDATE_DYN, 'csBitUpdateDyn'),
-      mkPipe('BitSurfelGI.relight', SHADER_BIT_RELIGHT, 'csBitRelight'),
+      mkPipe('BitSurfelGI.relight', this._extraLight
+        ? this._extraLight.code + SHADER_BIT_RELIGHT.replace('dirIrr += sampleFireLight(p, n);', 'dirIrr += sampleFireLight(p, n) + extraLight(p, n);')
+        : SHADER_BIT_RELIGHT, 'csBitRelight'),
       mkPipe('BitSurfelGI.relightDyn', SHADER_BIT_RELIGHT_DYN, 'csBitRelightDyn'),
       mkPipe('BitSurfelGI.giTrace', SHADER_BIT_GI_TRACE, 'csBitGiTrace'),
       mkPipe('BitSurfelGI.probeBake', SHADER_PROBE_BAKE, 'csProbeBake'),
@@ -2093,6 +2098,7 @@ fn sampleBitSurfelAir(worldPos: vec3f, worldNormal: vec3f) -> vec3f {
         { binding: 8, resource: this.probeSampler },
         ...this.getMediumBindGroupEntries(9),
         { binding: 13, resource: { buffer: this._occCellRangeBuf } },
+        ...(this._extraLight ? this._extraLight.entries : []),
       ],
     });
     this._bgRelightDyn = d.createBindGroup({

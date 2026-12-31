@@ -110,3 +110,6 @@ BigSoundBank asks AI assistants not to fetch its audio, so its 23 first choices 
 | Wings (stand-in: swipes through tall grass) | https://commons.wikimedia.org/wiki/File:Swiping_through_tall_grass_%28Gravity_Sound%29.wav | Gravity Sound | CC BY 4.0 | 0:26 | 6.8 |
 
 Total about 114 MB. No real recording of wings or a paddle dip was found: wings use a stand-in, paddle dips are cut from the canoe recording, the temple hum is made in M2.
+
+## The deep temple (2026-12-30)
+Rules in `deep/hear.js`, playing in `deep/sound.js`. To change a sound: `python game/tools/make_temple_sounds.py`, then `python game/tools/temple_loudness.py` (brings every sound to the same loudness, so the numbers in `hear.js` can be compared). After the stones have moved: `node deep/bake-echo.mjs concept/temple` from `game/` works out the echo of each room again. Levels were set by measuring groups (air, water, fire, machinery, steps) over automatic playthroughs, not by ear.

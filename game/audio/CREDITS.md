@@ -27,3 +27,30 @@ Not required, given anyway (Public Domain Mark 1.0, set by the uploader):
 The sounds the scene plays are cut from these by tools/make_sounds.py; the ambient bed is mixed and the temple hum made in MusicMachine.
 
 Downloaded 2026-12-28; checksums matched those published by archive.org.
+
+# The deep temple
+
+Its own sounds are cut by tools/make_temple_sounds.py into audio/temple; its falls, fires, drips, creaks and splashes are the jungle scene's (above).
+
+Required (CC BY; all edited):
+- "Lapping waves of the sea, Russia, The White Sea - Lapping waves of the sea" by Nikolaj Terent'ev, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), https://archive.org/details/aporee_29930_34419
+- "六塊厝漁港, New Taipei City,Taiwan - Waves lapping the pier" by Wu,Tsan-Cheng, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), https://archive.org/details/aporee_32057_36818
+- "Quarry, Wolfe Island, Ontario - Rocks vs. crumbling cliffs" by Matt Rogalsky, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), https://archive.org/details/aporee_50020_57052
+- "Avaiki Cave, Makefu, Niue - Avaiki Cave Atmos" by Nature Sounds of New Zealand, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), https://archive.org/details/aporee_15438_17980
+- "WWS Quern-stones" by Work With Sounds / Museum of Municipal Engineering, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://commons.wikimedia.org/wiki/File:WWS_Quern-stones.ogg
+- "WWS OliveMill" by Work With Sounds / Technical Museum of Slovenia, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://commons.wikimedia.org/wiki/File:WWS_OliveMill.ogg
+- "WWS Waterwheel" by Work With Sounds / Torsten Nilsson, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://commons.wikimedia.org/wiki/File:WWS_Waterwheel.ogg
+- "WWS Woddenbevelgear" by Work With Sounds / Torsten Nilsson, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://commons.wikimedia.org/wiki/File:WWS_Woddenbevelgear.ogg
+- "WWS Crankwheel" by Work With Sounds / Konrad Gutkowski, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://commons.wikimedia.org/wiki/File:WWS_Crankwheel.ogg
+- "Metal pole hits (Gravity Sound)" by Gravity Sound, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://commons.wikimedia.org/wiki/File:Metal_pole_hits_%28Gravity_Sound%29.wav
+- "Rubbing metal door (Gravity Sound)" by Gravity Sound, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://commons.wikimedia.org/wiki/File:Rubbing_metal_door_%28Gravity_Sound%29.wav
+- "Scratching metal door (Gravity Sound)" by Gravity Sound, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://commons.wikimedia.org/wiki/File:Scratching_metal_door_%28Gravity_Sound%29.wav
+
+Not required, given anyway (public domain, as marked by the uploader):
+- "Nötö - Evening swim on Nötö", diarmuidprendergast, https://archive.org/details/aporee_53852_61570
+- "Grinding and tapping rocks", stilgar, https://commons.wikimedia.org/wiki/File:Grinding_and_tapping_ro.ogg
+- "Viaducto de Conchi - Footsteps on a wooden bridge", Felix BLUME, https://archive.org/details/aporee_37135_42540
+
+Made by us, no recording: clay and breaking pots (ringing tones with a little real stone and gravel), the bronze bowl, steam, the low part of heavy blows, the rub of a sole. The echoes are worked out from the temple's own stones (deep/bake-echo.mjs).
+
+Downloaded 2026-12-30 from Wikimedia Commons and archive.org (radio aporee); checksums matched.

@@ -1,0 +1,93 @@
+{
+ "roll": {
+  "loop": 1,
+  "s": 19.0
+ },
+ "grind": {
+  "loop": 1,
+  "s": 24.8
+ },
+ "gears": {
+  "loop": 1,
+  "s": 24.4
+ },
+ "axle": {
+  "loop": 1,
+  "s": 16.4
+ },
+ "onwheel": {
+  "loop": 1,
+  "s": 20.0
+ },
+ "bronze": {
+  "loop": 1,
+  "s": 3.5
+ },
+ "lap": {
+  "loop": 1,
+  "s": 27.5
+ },
+ "breath": {
+  "loop": 1,
+  "s": 65.0
+ },
+ "blaze": {
+  "loop": 1,
+  "s": 23.5
+ },
+ "blaze-b": {
+  "loop": 1,
+  "s": 23.5
+ },
+ "torrent": {
+  "loop": 1,
+  "s": 23.5
+ },
+ "pour": {
+  "loop": 1,
+  "s": 8.5
+ },
+ "under": {
+  "loop": 1,
+  "s": 23.0
+ },
+ "step": {
+  "n": 8
+ },
+ "stepwood": {
+  "n": 8
+ },
+ "stroke": {
+  "n": 6
+ },
+ "wade": {
+  "n": 6
+ },
+ "plunge": {
+  "n": 2
+ },
+ "thud": {
+  "n": 3
+ },
+ "rubble": {
+  "n": 4
+ },
+ "clank": {
+  "n": 4
+ },
+ "squeak": {
+  "n": 3
+ },
+ "shatter": {
+  "n": 4
+ },
+ "clay": {
+  "n": 4
+ },
+ "hiss": {
+  "n": 2
+ },
+ "bowl": {
+  "n": 3
+ }
+}

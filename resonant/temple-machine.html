@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Temple machine, plain blocks</title>
+<style>
+  body{margin:0;background:#0c0e11;color:#dfe4ea;font:14px/1.45 system-ui,sans-serif;overflow:hidden} canvas{display:block;width:100vw;height:100vh;cursor:grab}
+  #ui{position:fixed;left:14px;top:14px;width:290px;background:#12161bdd;border:1px solid #2a313a;border-radius:8px;padding:12px 14px} h1{font-size:15px;margin:0 0 6px} p{margin:0 0 8px;color:#a9b3bf;font-size:13px}
+  button,select{background:#222a33;color:inherit;border:1px solid #37414d;border-radius:5px;padding:6px 10px;font:inherit;cursor:pointer} button.hot{background:#b4552a;border-color:#d0713f;color:#fff} label{display:flex;justify-content:space-between;gap:8px;align-items:center;margin:8px 0 0} input[type=range]{flex:1}
+  #t{margin:10px 0 0;font:12px/1.5 ui-monospace,Consolas,monospace;color:#a9b3bf;white-space:pre} .row{display:flex;gap:6px;flex-wrap:wrap}
+</style></head><body><canvas id="c"></canvas>
+<div id="ui"><h1>Temple machine <small>(plain blocks)</small></h1><p>Water turns the wheel, and the wheel moves everything else: doors, valves, columns and the roof. Light, mist and water all find the moving stone in one buffer that is rebuilt every frame. Drag to look round, scroll to move closer.</p>
+<label>Look from <select id="view"><option value="cut">The whole machine, front cut away</option><option value="wheel">The wheel</option><option value="tubes">Tubes and valves</option><option value="chamber">Inside the sealed chamber</option><option value="hall">Inside, on the terrace</option><option value="top">Above, roof off</option></select></label>
+<label>Show <select id="mode"><option value="0">Picture</option><option value="1">Light only</option><option value="2">The cells</option></select></label>
+<label>Doors <select id="doors"><option value="">Run by the wheel</option><option value="open">Jam them open</option><option value="shut">Jam them shut</option></select></label>
+<label>Valves <select id="valves"><option value="">Run by the wheel</option><option value="open">Open all</option><option value="shut">Shut all</option></select></label>
+<label>Sluice <select id="sluice"><option value="">Run by the wheel</option><option value="open">Wide open</option><option value="shut">Shut</option></select></label>
+<div class="row" style="margin-top:10px"><button id="reset">Start again</button></div>
+<div id="t">starting</div></div>
+<script type="module" src="temple-machine.js"></script></body></html>

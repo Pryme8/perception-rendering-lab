@@ -1,0 +1,15 @@
+"""Quick picture of grown plants. Processor only.  blender -b -P grow_look.py -- out.png file[.npz|.glb] [file ...]"""
+import bpy, sys, math, numpy as np
+from mathutils import Vector as V
+A = [__import__('os').path.abspath(a) for a in sys.argv[sys.argv.index('--') + 1:]]; bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; x = 0; top = 0
+for f in A[1:]:
+    if f.endswith('.npz'):
+        Z = np.load(f); me = bpy.data.meshes.new('m'); me.vertices.add(len(Z['V'])); me.vertices.foreach_set('co', Z['V'].ravel()); T = Z['T']; me.loops.add(T.size); me.loops.foreach_set('vertex_index', T.ravel()); me.polygons.add(len(T)); me.polygons.foreach_set('loop_start', np.arange(0, T.size, 3)); me.update(calc_edges=True); me.shade_smooth(); m = bpy.data.materials.new('m'); m.use_nodes = True; b = m.node_tree.nodes['Principled BSDF']; b.inputs['Roughness'].default_value = .85
+        for k, s in (('C', 'Base Color'), ('E', 'Emission Color')): a = me.attributes.new(k, 'FLOAT_COLOR', 'POINT'); a.data.foreach_set('color', np.c_[Z[k] ** 2.2, np.ones(len(Z[k]))].astype('f4').ravel()); n = m.node_tree.nodes.new('ShaderNodeAttribute'); n.attribute_name = k; m.node_tree.links.new(n.outputs['Color'], b.inputs[s])
+        b.inputs['Emission Strength'].default_value = 1.6; me.materials.append(m); o = bpy.data.objects.new('m', me); sc.collection.objects.link(o); O = [o]
+    else: was = set(sc.objects); bpy.ops.import_scene.gltf(filepath=f); O = [o for o in sc.objects if o not in was and o.type == 'MESH']
+    bpy.context.view_layer.update(); P = [o.matrix_world @ V(c) for o in O for c in o.bound_box]; lo = [min(p[i] for p in P) for i in range(3)]; hi = [max(p[i] for p in P) for i in range(3)]; s = 3 / max(hi[0] - lo[0], hi[2] - lo[2])
+    for o in O: o.scale = [s * k for k in o.scale]; o.location = (x - lo[0] * s, -hi[1] * s, -lo[2] * s)
+    x += (hi[0] - lo[0]) * s + .35; top = max(top, (hi[2] - lo[2]) * s)
+w = bpy.data.worlds.new('w'); w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (.5, .62, .7, 1); w.node_tree.nodes['Background'].inputs[1].default_value = .55; sc.world = w; l = bpy.data.objects.new('s', bpy.data.lights.new('s', 'SUN')); sc.collection.objects.link(l); l.data.energy = 3; l.data.color = (1, .9, .75); l.data.angle = .2; l.rotation_euler = V((-.6, -.8, .9)).to_track_quat('Z', 'Y').to_euler()
+c = bpy.data.objects.new('c', bpy.data.cameras.new('c')); sc.collection.objects.link(c); sc.camera = c; c.data.type = 'ORTHO'; W, H = x - .35 + .3, top + .3; c.data.ortho_scale = max(W, H); d = V((.0, -1, float(__import__('os').environ.get('UP', '.18')))).normalized(); c.location = V((x / 2 - .17, 0, top / 2)) + d * 20; c.rotation_euler = d.to_track_quat('Z', 'Y').to_euler(); sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = 24; sc.cycles.use_denoising = True; sc.render.threads_mode = 'FIXED'; sc.render.threads = 8; sc.view_settings.view_transform = 'Standard'; sc.render.resolution_x = 1500 if W > H else int(1100 * W / H); sc.render.resolution_y = int(sc.render.resolution_x * H / W); sc.render.filepath = A[0]; bpy.ops.render.render(write_still=True)

@@ -197,7 +197,7 @@ export class SharedCells {
   async status() { if (this.reading) return this.last; this.reading = true; const n = 32, b = this.device.createBuffer({ size: n, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), e = this.device.createCommandEncoder(); e.copyBufferToBuffer(this.tally, 0, b, 0, n); this.device.queue.submit([e.finish()]); await b.mapAsync(GPUMapMode.READ); const t = new Uint32Array(b.getMappedRange().slice(0)); b.destroy(); this.reading = false;
     return this.last = { voxels: t[0], extra: t[7], blocksFree: this.maxVoxels - t[0] - t[7], pieces: t[2], work: t[3], workFree: this.maxWork - t[3], lost: t[1], ok: t[0] + t[7] <= this.maxVoxels && t[3] <= this.maxWork && t[1] === 0 }; }
   /** data: 12 floats a triangle (a.xyz colour, b.xyz two-sided, c.xyz 0). */
-  setTriangles(data, n = data.length / 12) { if (n > this.maxTris) throw new Error('too many triangles'); this.nTris = n; this.device.queue.writeBuffer(this.tris, 0, data, 0, n * 12); }
+  setTriangles(data, n = data.length / 12, from = 0) { if (n > this.maxTris) throw new Error('too many triangles'); this.nTris = n; this.device.queue.writeBuffer(this.tris, from * 48, data, from * 12, (n - from) * 12); }      // from: triangles before this one have not changed
   build(enc, ts = null) {
     this.device.queue.writeBuffer(this.info, 0, new Uint32Array([this.nTris, this.maxVoxels, this.maxWork, 0])); for (const b of [this.head, this.slots, this.tally, this.sums]) enc.clearBuffer(b);
     const g = Math.ceil(this.nTris / 64), nG = Math.ceil(this.nBricks / 64);

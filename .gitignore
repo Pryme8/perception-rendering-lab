@@ -36,3 +36,8 @@ game/**/__pycache__/
 paper/video/jungle/m2/*.autosave.json
 paper/video/jungle/m2/check-*.png
 paper/video/jungle/m2/samples/
+
+# Deep temple: the painting tools that carry the prompts stay on the owner's machine
+game/tools/kit_paint.py
+game/tools/paint_over.py
+game/tools/paint_sheet.py

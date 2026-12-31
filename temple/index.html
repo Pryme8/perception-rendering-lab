@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,">
+<title>The deep temple</title>
+<style>
+html,body{margin:0;height:100%;background:#0a1415;font:16px/1.5 Georgia,serif;color:#e9e2d2;overflow:hidden}canvas{width:100%;height:100%;display:block;outline:0}
+#menu{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;background:#0a1415d9;transition:opacity .6s;text-align:center}#menu.off{opacity:0;pointer-events:none}
+h1{font-size:34px;font-weight:400;margin:0;color:#f3d9a6}#bar{width:260px;height:3px;background:#24383a}#bar i{display:block;height:100%;width:0;background:#efa24a}
+button{font:inherit;font-size:18px;background:none;color:#f3d9a6;border:1px solid #a8743a;border-radius:3px;padding:8px 26px;cursor:pointer}button:hover:not(:disabled){background:#efa24a;color:#1a1206}button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:2px solid #efa24a;outline-offset:3px}
+dl{display:grid;grid-template-columns:auto auto;gap:3px 18px;margin:0;font-size:15px;color:#b9c4bd}dt{text-align:right;color:#e9e2d2}dd{margin:0;text-align:left}
+.set{display:flex;align-items:center;gap:12px;font-size:15px;color:#e9e2d2}.set input{width:180px;accent-color:#efa24a}.set select{font:inherit;background:#122022;color:#e9e2d2;border:1px solid #54666a;border-radius:3px;padding:2px 8px}.set output{width:2em;text-align:left;color:#b9c4bd}
+#dot{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:#fff8}#say{position:fixed;left:0;right:0;bottom:12vh;text-align:center;opacity:0;transition:opacity .25s;text-shadow:0 1px 4px #000}#say.on{opacity:1}#say b{font-weight:400;border:1px solid #e9e2d288;border-radius:3px;padding:0 8px;margin-right:8px}
+#veil{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none}#bars{position:fixed;inset:0;pointer-events:none;overflow:hidden}#bars::before,#bars::after{content:'';position:absolute;left:0;right:0;height:9vh;background:#000;transition:transform .7s}#bars::before{top:0;transform:translateY(-100%)}#bars::after{bottom:0;transform:translateY(100%)}#bars.on::before,#bars.on::after{transform:none}#bars span{position:absolute;right:22px;bottom:2.6vh;font-size:14px;color:#b9c4bd;opacity:0;transition:opacity .5s .7s;z-index:1}#bars.on span{opacity:1}#bars.on~#dot{opacity:0}
+@media(prefers-reduced-motion:reduce){#bars::before,#bars::after,#bars span{transition:none}}
+#tale{position:fixed;left:0;right:0;top:2.2vh;text-align:center;font-size:17px;color:#f3e6c8;text-shadow:0 1px 3px #000,0 0 10px #000;padding:0 8vw;z-index:2;pointer-events:none}
+#end{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:20px;background:#e9ece4;color:#22302c;text-align:center;opacity:0;pointer-events:none;transition:opacity 2.4s}#end.on{opacity:1;pointer-events:auto}#end h2{font-size:32px;font-weight:400;margin:0}#end p{margin:0;max-width:30em;padding:0 20px}#end button{color:#22302c;border-color:#5b6f66}
+#kept{position:fixed;right:18px;bottom:12px;font-size:14px;color:#b9c4bd;opacity:0;transition:opacity .6s;pointer-events:none}#kept.on{opacity:1}#fresh{font-size:15px;padding:4px 16px;border-color:#54666a;color:#b9c4bd}
+#info{position:fixed;left:14px;bottom:10px;font:13px system-ui;color:#b9c4bd}
+</style>
+<canvas id="c"></canvas><div id="veil"></div><div id="bars"><span>Space: skip</span></div><div id="dot"></div><div id="tale" hidden></div><div id="say"></div><div id="info" hidden></div><div id="kept" role="status">Progress saved</div>
+<div id="end"><h2>Out, with the idol</h2><p>Behind you the hall is full to the balcony, and the god has shut his eyes.</p><button id="again">Play again</button></div>
+<div id="menu"><h1>The deep temple</h1><div id="bar"><i></i></div><button id="go" disabled>Loading</button><button id="fresh" hidden>Start over</button>
+<label class="set">Picture <select id="picture"><option value="auto">Automatic</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+<label class="set">Mouse speed <input id="speed" type="range" min="-2" max="2" step="0.1" value="0"><output id="speed-now">1.0</output></label>
+<label class="set">Sound <input id="loud" type="range" min="0" max="10" step="1" value="8"><output id="loud-now">8</output></label>
+<dl><dt>W A S D</dt><dd>walk, or swim</dd><dt>Mouse</dt><dd>look around</dd><dt>Shift</dt><dd>run</dd><dt>Space</dt><dd>jump, or climb a ledge</dd><dt>C</dt><dd>dive</dd><dt>E</dt><dd>use what is in front of you</dd><dt>Esc</dt><dd>pause</dd></dl></div>
+<script src="lib/babylon.js"></script><script src="lib/babylonjs.loaders.min.js"></script><script>window.TEMPLE = { data: 'data/', version: 'ea7b047f', packed: true }; BABYLON.MeshoptCompression.Configuration.decoder.url = new URL('lib/meshopt_decoder.js', location.href).href;</script><script type="module" src="deep/main.js?v=ea7b047f"></script></html>

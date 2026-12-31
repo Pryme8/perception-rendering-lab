@@ -2929,3 +2929,10 @@ points, noise 0.011. Triangles: our binned surface-area tree, fresh CPU build no
 
 Reading: the shared cells pay when fog, water and light all need the surface (the fog openings carry most of the lead) and do not pay
 for light alone. Not compared with ray-tracing hardware or with a separate best structure for each use.
+
+## The temple machine in plain blocks, 2026-12-29 (orchestrator)
+
+`resonant/temple-machine.html`, full tables and limits in `resonant/TEMPLE_MACHINE.md`. RTX 5080, one run each. Frame 5.71 / 5.96 ms (1280 by 800 / 1080p).
+Upkeep and all geometry passes: cells 4.47 ms, triangles 8.56 (perfect tree, building not counted; 7.67 in an earlier run) and 11.6 (fitted tree) at 4,852 triangles;
+5.44, 9.22 and 21.6 at 136,530. Light RMS settled 0.0201 against 0.0194 (five moments, plain), 0.0173 against 0.0128 (two moments, rough). Use the perfect-tree
+column only: a tree a rigid part, not built, should come close to it.
