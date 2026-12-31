@@ -2,7 +2,7 @@
 // It leaves the aqueduct and the overflow as fast as flow.js says, runs over the real stones (the convex shapes of solid.js) and the wooden chute, and lands in
 // the buckets of the great wheel: drum, side rings and the two boards of each bucket turn in the simulation as they do in the model (temple_machine_parts.py).
 // What reaches the pool makes rings and foam there. This file only simulates; water.js draws. Nothing here needs a picture, so it can be tested alone.
-import { pool, POOLS } from './place.js';
+import { pool, POOLS } from './place.js?v=080f7c29';
 export const SPACE = .06, COUNT = 24576, DROPS = 4096, RIP = 512, POOL = { x: 14.2, z: -18, wide: 56.4 }, WHEEL = { at: [38, 2.9, -14.2], half: 1.15, buckets: 16 };
 const SUB = 1 / 120, TABLE = 16384, CELL = .5, POKES = 12, BOXES = [{ lo: [36.4, -1.5, -17.4], n: [22, 28, 14] }, { lo: [19.2, -1.5, -15.9], n: [8, 28, 12] }, { lo: [54, -1.5, -5], n: [24, 30, 20] }]; // under the wheel, under the overflow, before the god
 const f = x => { const t = String(+(+x).toPrecision(8)); return /[.e]/.test(t) ? t : t + '.0'; }, v3 = a => `vec3f(${a.map(f).join(', ')})`;
@@ -95,4 +95,4 @@ fn inside(q: vec2f) -> bool { return ${POOLS.map(([a, b, c, d]) => `(q.x > ${f(a
   return api;
 }
 /** Where and how fast the water leaves, from flow.js. */
-export const springs = (flow, C, mouth = 0) => { const h = Math.max(flow.h[flow.N - 1], .02), v = Math.min(Math.max(flow.end / (h * C.wide), .5), 2.6); return [{ rate: flow.end, at: [37.55, C.bed + .04, -15.0], width: .92, speed: [v, 0, 0], depth: Math.min(h, .6), across: [0, 0, 1] }, { rate: flow.side + flow.spill, at: [C.overflow, C.bed + .10, -13.86], width: .56, speed: [0, 0, 1.35], depth: .22, across: [1, 0, 0] }, { rate: 1.0 * mouth, at: [64.66, 12.70, 0], width: 2.4, speed: [-2.3, 0, 0], depth: .18, across: [0, 0, 1] }].map(s => s.at[1] < pool.y ? { ...s, rate: 0 } : s); }; // a spring under water shows nothing
+export const springs = (flow, C, mouth = 0) => { const h = Math.max(flow.h[flow.N - 1], .02), v = Math.min(Math.max(flow.end / (h * C.wide), .5), 2.6); return [{ rate: flow.end, at: [37.55, C.bed + .04, -15.0], width: .92, speed: [v, 0, 0], depth: Math.min(h, .6), across: [0, 0, 1] }, { rate: flow.side, at: [C.overflow, C.bed + .10, -13.86], width: .50, speed: [0, 0, 1.35], depth: Math.min(.22, .5 * flow.overflow), across: [1, 0, 0] }, { rate: 1.0 * mouth, at: [64.66, 12.70, 0], width: 2.4, speed: [-2.3, 0, 0], depth: .18, across: [0, 0, 1] }].map(s => s.at[1] < pool.y ? { ...s, rate: 0 } : s); }; // a spring under water shows nothing

@@ -21,4 +21,5 @@ for f in sorted(glob.glob(K + 'grown/*/painted.glb')):
     if p.startswith(('vine', 'root-hang', 'fern', 'broadleaf', 'mushroom')): continue
     m = trimesh.load(f, force='mesh', process=False); n = 60000 if p.startswith('root') else 4000; v = np.asarray(trimesh.sample.sample_surface(m, n, seed=1)[0])
     head[p] = dict(hulls=[hull(v)], balls=0) if not p.startswith('root') else dict(hulls=[], balls=balls(v, .34, .17))
+    if p in ('shrooms-tall', 'shrooms-wide'): head[p + '-rock'] = dict(hulls=[hull(v)], balls=0)
 j = json.dumps(dict(pieces=head)).encode(); j += b' ' * (-len(j) % 4); open(C + '/solid.bin', 'wb').write(struct.pack('<I', len(j)) + j + np.concatenate(data).tobytes()); print(len(head), 'pieces,', total[0], 'convex shapes,', total[1], 'sides,', sum(h['balls'] for h in head.values()), 'balls,', os.path.getsize(C + '/solid.bin') // 1024, 'KB')

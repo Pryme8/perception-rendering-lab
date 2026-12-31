@@ -1,0 +1,7 @@
+// Where two stones meet. Plants need earth, and in a stone floor that lies in the joints: between two slabs, or where a wall stands on the floor.
+/** How far a point lies outside (or, below zero, inside) the sides of a stone. */
+const out = (s, x, y, z) => { let m = -1e9; for (let i = 0; i < s.n.length; i += 4) m = Math.max(m, s.n[i] * x + s.n[i + 1] * y + s.n[i + 2] * z - s.n[i + 3]); return m; };
+/** Is there a joint at x, z in a floor whose top is at y? Returns how far its middle is at most (0: right here), or 9. */
+export function seam(S, x, y, z, skip = null) { let a = 9, b = 9; for (const s of S.near(x - .2, y - .14, z - .2, x + .2, y - .10, z + .2, [])) { if (s.ball || skip?.(s.item ?? s.body?.item)) continue; const d = out(s, x, y - .12, z); if (d < -.10) return 9; const q = Math.abs(d); if (q < a) b = a, a = q; else if (q < b) b = q; } return b < .10 ? Math.max(a, b) : 9; }
+/** The joint nearest to a place on the floor, no further than r: [x, z] or null. ok(x, z) may refuse places. */
+export function toSeam(S, x, y, z, r = .6, ok = null, skip = null) { let best = null, m = 9; for (let i = 0; i <= 24; i++) { const l = r * i / 24, n = Math.max(1, Math.round(l * 2 * Math.PI / .04)); if (best && l > m + .12) break; for (let k = 0; k < n; k++) { const a = k / n * 2 * Math.PI, u = x + l * Math.cos(a), v = z + l * Math.sin(a), d = seam(S, u, y, v, skip); if (d < .06 && l + d < m && (!ok || ok(u, v))) m = l + d, best = [u, v]; } } return best; }

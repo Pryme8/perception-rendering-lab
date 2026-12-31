@@ -30,7 +30,7 @@ Downloaded 2026-12-28; checksums matched those published by archive.org.
 
 # The deep temple
 
-Its own sounds are cut by tools/make_temple_sounds.py into audio/temple; its falls, fires, drips, creaks and splashes are the jungle scene's (above).
+Its own sounds are cut by tools/make_temple_sounds.py into audio/temple; its falls, fires, drips, creaks and splashes are the jungle scene's (above). The soft squish of a mushroom underfoot is made by the same script, without a recording.
 
 Required (CC BY; all edited):
 - "Lapping waves of the sea, Russia, The White Sea - Lapping waves of the sea" by Nikolaj Terent'ev, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), https://archive.org/details/aporee_29930_34419

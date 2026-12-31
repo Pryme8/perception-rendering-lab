@@ -78,4 +78,10 @@ shots("hiss", [noise(4.5, 1600, 9500, lambda s: np.minimum(s / .02, 1) * (.75 * 
 # when something wakes: a bronze bowl, struck softly. Two that nearly agree, so it wavers
 bowl = lambda f: add((0, ends(tone(7, [(f * r * e, a, d, 0) for r, a, d in ((1, 1, 2.6), (2.71, .5, 1.6), (5.15, .22, .8), (8.2, .08, .35)) for e in (1, 1.0035)]), .012, 1.5)))
 shots("bowl", [bowl(f) for f in (110, 146.8, 164.8)], -16, 1.5)
+# a foot on a mushroom: the wet flesh gives, water is pressed out in small bubbles, and it lets go again with a suck
+def bubble(f, T=.035, up=1.9): t = np.arange(int(T * SR)) / SR; return (np.sin(2 * np.pi * np.cumsum(f * (1 + (up - 1) * t / T)) / SR) * np.sin(np.pi * t / T) ** 2)[:, None].astype(np.float32)
+def squish(k):
+    lo = 1 + .12 * R.standard_normal(); press = noise(.17, 220 * lo, 1150 * lo, lambda s: np.minimum(s / .018, 1) * np.exp(-np.maximum(s - .03, 0) / .045) * (1 + .5 * np.sin(2 * np.pi * (34 + 9 * k % 17) * s))); suck = noise(.12, 500, 2300 * lo, lambda s: (s / .12) ** 2 * np.minimum((.12 - s) / .012, 1))
+    return add((0, level(ends(tone(.16, [(92 * lo, 1, .035, 0), (151 * lo, .5, .022, 1)]), .004, .05), -22)), (.006, level(press, -19)), (.19 + .03 * R.random(), level(suck, -27)), *[(.02 + .20 * R.random(), level(bubble(R.uniform(260, 780)), -26 - 5 * R.random())) for _ in range(5)])
+shots("squish", [squish(k) for k in range(6)], -18, .06)
 (OUT / "sounds.json").write_text(json.dumps(info, indent=1)); F = list(OUT.glob("*.ogg")); print(json.dumps(info)); print(round(sum(p.stat().st_size for p in F) / 1e6, 2), "MB in", len(F), "files")

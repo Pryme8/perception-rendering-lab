@@ -1,13 +1,14 @@
-// Sets the ferns and broad leaves where such plants would live: on level ground against a wall or a pier, near water, roots or mushrooms.
+// Sets the ferns and broad leaves where such plants would live: near a wall or a pier, near water, roots or mushrooms, and always in a joint between two stones.
 // node deep/plant.mjs concept/temple     writes plants.json: [kind, x, y, z, turn, size] in the page's coordinates
-import fs from 'node:fs'; import { createSolid } from './solid.js'; import { moves, POOLS } from './place.js';
+import fs from 'node:fs'; import { createSolid } from './solid.js'; import { moves, POOLS } from './place.js'; import { toSeam } from './seam.mjs';
 const C = process.argv[2], b = fs.readFileSync(C + '/solid.bin'), J = JSON.parse(fs.readFileSync(C + '/layout.json')), S = createSolid(b.buffer.slice(b.byteOffset, b.byteOffset + b.length), J.items, moves);
 let seed = 7; const R = (a = 0, b_ = 1) => { seed = (seed * 1664525 + 1013904223) >>> 0; return a + (b_ - a) * seed / 4294967296; }, ground = (x, y, z, far = 3) => y - S.ray(x, y, z, 1e-5, -1, 1e-5, far), out = [], damp = J.items.filter(q => /^(shrooms|root)/.test(q.p)).map(q => [q.x, q.z, -q.y]), hot = J.items.filter(q => q.fire).map(q => [q.x, q.z, -q.y]);
 const water = (x, y, z) => y > 3 ? 9 : Math.min(...POOLS.map(([a, c, d, e]) => Math.hypot(Math.max(a - x, 0, x - c), Math.max(d + z, 0, -z - e)))), near = (L, x, y, z) => L.reduce((m, q) => Math.min(m, Math.hypot(q[0] - x, (q[1] - y) * 2, q[2] - z)), 99);
 for (let n = 0; n < 400000 && out.length < 150; n++) {
-  const from = [1.6, 13.6, 21.6][Math.floor(R(0, 3))], x = R(-2, 92), z = R(-39, 39), y = ground(x, from, z); if (y < -.6 || y > from - .6 || y < from - 2.6) continue;
+  const from = [1.6, 13.6, 21.6][Math.floor(R(0, 3))], x0 = R(-2, 92), z0 = R(-39, 39), y = ground(x0, from, z0); if (y < -.6 || y > from - .6 || y < from - 2.6) continue;
+  const at = toSeam(S, x0, y, z0, .45, null, q => q && /^(vine|shrooms|root|jar|rubble)/.test(q.p)); if (!at) continue; const [x, z] = at;
   const wet = Math.min(water(x, y, z) * .8, near(damp, x, y, z)); if (R() > Math.exp(-wet / 1.5) || near(hot, x, y, z) < 1.7) continue;
-  const small = R() < .5, r = small ? .16 : .26; let flat = true; for (let k = 0; k < 6 && flat; k++) flat = Math.abs(ground(x + r * Math.cos(k * 1.047), y + .5, z + r * Math.sin(k * 1.047), 1) - y) < .06; if (!flat || S.ray(x, y + .1, z, 1e-5, 1, 1e-5, 1.6) < 1.5) continue;
+  const small = R() < .5, r = small ? .16 : .26; let level = 0; for (let k = 0; k < 8; k++) if (Math.abs(ground(x + r * Math.cos(k * .785 + .3), y + .5, z + r * Math.sin(k * .785 + .3), 1) - y) < .07) level++; if (level < 6 || S.ray(x, y + .1, z, 1e-5, 1, 1e-5, 1.6) < 1.5) continue;
   let wall = 9, open = 0, inside = false, ax = 0, az = 0; for (let k = 0; k < 12; k++) { const a = k * Math.PI / 6, c = Math.cos(a), s = Math.sin(a), d = S.ray(x, y + .35, z, c, 1e-5, s, 1.5); if (d < wall) wall = d; if (d > 1.3) { open++; ax += c; az += s; if (S.ray(x + c * 1.2, y + .35, z + s * 1.2, -c, 1e-5, -s, 1.2) < 1.15) inside = true; } }
   if (inside || open < 4 || wall < .14 || wall > (small ? .5 : .7)) continue; const kind = R() < (wet < 1.2 ? .5 : .25) ? (small ? 'broadleaf-low' : 'broadleaf') : (small ? 'fern-small' : 'fern'); if (out.some(q => Math.hypot(q[1] - x, q[2] - y, q[3] - z) < (small ? .55 : .85))) continue;
   out.push([kind, +x.toFixed(3), +(y - .03).toFixed(3), +z.toFixed(3), +R(0, 6.283).toFixed(2), +(R(.75, 1.25) * (small ? 1 : 1.1)).toFixed(2)]); }

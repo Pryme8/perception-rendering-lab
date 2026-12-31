@@ -1,6 +1,6 @@
 // What the walker sees and touches of story.js: valves, gates, the water in the aqueduct, the gears and the roof. All rules are in story.js, flow.js and works.js.
 // The water itself is simulated in run.js and drawn in water.js.
-import { PEGS, LOOSE, HALF } from './works.js'; import { placing, mul } from './solid.js'; import { REACH } from './story.js'; import { pool } from './place.js';
+import { PEGS, LOOSE, HALF } from './works.js?v=080f7c29'; import { placing, mul } from './solid.js?v=080f7c29'; import { REACH } from './story.js?v=080f7c29'; import { pool } from './place.js?v=080f7c29';
 const spin = a => { const c = Math.cos(a), g = Math.sin(a); return [c, -g, 0, 0, g, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; }, up = (m, y) => { const o = Float64Array.from(m); o[13] += y; return o; }, ease = t => t * t * (3 - 2 * t);
 /** The openings of the upper roof disc seen from above, 1 where light comes through; softened as much as the sun's own size does on the way down. */
 export function roofMask(solid, item, N = 128, half = 4.4) {

@@ -6,7 +6,7 @@ from scipy.spatial import cKDTree
 C_ = lambda *c: np.array(c, float); tile = lambda c, n: np.tile(C_(*c), (n, 1))
 def hat(c, ax, R, seed, tall=.62, low=None, bell=1.):
     """A heavy cap: a broad dome that hangs over at the rim, with a thick lip, splits running in from the edge and brush marks."""
-    U, W = low or (320, 150); f = np.linspace(0, 2 * math.pi, U, endpoint=False); t = np.linspace(0, 1, W) if low is None else np.interp(np.linspace(0, 1, W), [0, .45, .75, 1], [.03, .42, .66, 1]); r = np.random.default_rng(seed)
+    U, W = low or (320, 150); f = np.linspace(0, 2 * math.pi, U, endpoint=False); t = np.linspace(0, 1, W) if low is None else np.interp(np.linspace(0, 1, W), [0, .45, .75, 1], [0, .42, .66, 1]); r = np.random.default_rng(seed)
     key = np.array([[0, 1.0], [.22, .985], [.46, .90], [.68, .74], [.85, .47], [.965, .12], [1.0, -.13], [.985, -.22], [.92, -.235], [.78, -.12], [.50, .10], [.20, .16]]) * [1, tall]; key[1:6, 1] *= [1, 1, bell ** .5, bell, bell]; s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(key, axis=0), axis=1))]; s /= s[-1]; x = np.interp(t, s, key[:, 0]); z = np.interp(t, s, key[:, 1])
     if low is None: k = np.ones(9) / 9; pad = lambda a: np.convolve(np.pad(a, 4, mode='edge'), k, 'valid'); x, z = pad(x), pad(z); x[0] = 0
     w = sum(a / (k_ - 1) * np.cos(k_ * f + b) for k_, a, b in [(k_, r.uniform(.05, .10), r.uniform(0, 7)) for k_ in (2, 3, 5)]); cuts = [(r.uniform(0, 2 * math.pi), r.uniform(.022, .045), r.uniform(.18, .5)) for _ in range(9)]; n = U * W

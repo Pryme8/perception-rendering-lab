@@ -4,6 +4,7 @@ Design and direction: Pryme8. Built together with Claude (Anthropic), which wrot
 
 - Drawn with Babylon.js (Apache License 2.0, `lib/babylon-license.md`). Shapes are unpacked by meshoptimizer (MIT, `lib/meshoptimizer-license.md`).
 - Stone, wood and metal pieces are built in Blender. Their paint comes from Qwen-Image and Qwen-Image-Edit (Apache License 2.0), run on our own machine. The rain god's shape started from Direct3D-S2 (MIT).
+- The interface is painted with Qwen-Image and Qwen-Image-Edit too; its fire is live. Lettering: Lato by Lukasz Dziedzic (SIL Open Font License 1.1, https://openfontlicense.org).
 - Light, air, water and smoke are worked out live by the game itself.
 
 # Sound credits
@@ -38,7 +39,7 @@ Downloaded 2026-12-28; checksums matched those published by archive.org.
 
 # The deep temple
 
-Its own sounds are cut by tools/make_temple_sounds.py into audio/temple; its falls, fires, drips, creaks and splashes are the jungle scene's (above).
+Its own sounds are cut by tools/make_temple_sounds.py into audio/temple; its falls, fires, drips, creaks and splashes are the jungle scene's (above). The soft squish of a mushroom underfoot is made by the same script, without a recording.
 
 Required (CC BY; all edited):
 - "Lapping waves of the sea, Russia, The White Sea - Lapping waves of the sea" by Nikolaj Terent'ev, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), https://archive.org/details/aporee_29930_34419

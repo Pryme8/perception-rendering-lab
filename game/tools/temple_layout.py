@@ -1,7 +1,7 @@
 """Where every piece of the deep temple stands.  python temple_layout.py out.json
 Metres; x runs from the passage to the god, y to the left (wheel side), z up. Walkways are at 0, water at -1, hall floor at -4, balcony and passage at 12, ceiling at 28.
 An item: piece, x, y, z, turn (degrees about z), place, and extras: s (scale x, y, z), lie (1: axle upright), roll (about its own axle), part (name of a moving thing), state."""
-import json, sys, random
+import json, math, sys, random
 R = random.Random(3); L = []
 def put(p, x, y, z=0, a=0, at='hall', **k): L.append(dict(p=p, x=round(x, 3), y=round(y, 3), z=round(z, 3), a=a, at=at, **k))
 # walls: N looks at -y, S at +y, W at +x, E at -x; the line is where the back of the wall stands
@@ -30,6 +30,7 @@ for x in (26, 34, 42, 50, 58, 66):
     for y, a, ok in ((17.2, 0, True), (-17.2, 180, x > 40)):
         if ok and not (y > 0 and x == 42): put('pier', x, y, 0, a); put('pier-short', x, y, 8, a); put('pier', x, y, 12, a)
         if y > 0 and x == 42: put('pier-short', x, y, 8, a); put('pier', x, y, 12, a)
+for x, y, a in [(x, 17.2, 0) for x in (26, 34, 50, 58, 66)] + [(50, -17.2, 180), (69.2, 10.4, 90)]: put('pier-short', x, y, -4, a)      # a pier stands on the floor of the pool, not on the air over it
 for y in (10.4, -10.4): put('pier', 69.2, y, 0, 90); put('pier-short', 69.2, y, 8, 90); put('pier', 69.2, y, 12, 90)
 tiles(X, Y, 28, 'coffer', skip=[(x, y) for x in (40, 44, 48) for y in (-4, 0, 4)]); put('roof-ring', 44, 0, 28)
 put('roof-disc', 44, 0, 29.6, 0, lie=1, part='roof-disc-1', state='open'); put('roof-disc', 44, 0, 30.1, 0, lie=1, part='roof-disc-2', state='open')
@@ -53,7 +54,7 @@ put('chute', 37.97, 15.0, 9.9, 0, 'aqueduct')
 put('spout', 14, 16, 8, 90, 'aqueduct'); put('gate-frame', 26.6, 15.0, 10.2, 90, 'aqueduct', s=[.62, .6, .7]); put('gate', 26.6, 15.0, 9.92, 90, 'aqueduct', s=[.62, .6, .7], part='gate-main', state='shut')
 put('gate-frame', 21, 13.9, 9.95, 0, 'aqueduct', s=[.5, .55, .42]); put('backing', 21, 13.86, 9.9, 0, 'aqueduct', s=[.22, 1, 1.35]); put('gate', 21, 13.74, 9.95, 0, 'aqueduct', s=[.5, .6, .36], part='gate-overflow', state='open')
 for x, n in ((17.3, 'overflow'), (20.5, 'main')): put('valve', x, 4.35, 12, 0, 'balcony'); put('valve-wheel', x, 4.35, 13.06, 0, 'balcony', lie=1, part='valve-' + n)
-put('wheel', 38, 14.2, 2.9, 0, 'wheel', part='wheel'); put('wheel-stand', 38, 14.2, 2.9, 0, 'wheel'); put('fire-bowl', 46.8, 14.6, -.044, 0, 'wheel', fire=1)
+put('wheel', 38, 14.2, 2.9, 0, 'wheel', part='wheel'); put('wheel-stand', 38, 14.2, 2.9, 0, 'wheel'); put('column-totem', 50, 13.4, -7.0, 0, 'props'); put('fire-bowl', 50, 13.4, 1.0, 0, 'wheel', fire=1)      # beside the way to the wheel works, never on it
 # --- the god, his platform and the door behind him
 P = list(range(-16, 9, 4)); tiles((58, 62, 66, 70, 74), P, 0, at='god', skip=[(x, y) for x in (70, 74) for y in P if y < -8]); [put('floor-tile', 69, y, 0, 0, 'god', s=[.5, 1, 1]) for y in (-12, -16)]; run('E', 56.5, P, 0, 'edge', 'god'); run('S', 9.5, (58, 62, 66, 70), 0, 'edge', 'god'); put('GOD', 69, 0, 0, -90, 'god')
 for z, k in ((8, 'relief'), (12, 'wall')): run('E', 75.2, (-8, -4, 0, 4, 8), z, k, 'god'); run('N', 10, (72,), z, k, 'god'); run('S', -10, (72,), z, k, 'god')
@@ -95,8 +96,10 @@ for q in L:      # no window niche in a wall that has another room right behind 
 for p in ('root-wall', 'root-south', 'root-door', 'root-balcony', 'root-column', 'root-grip'): put(p, 0, 0, 0, 0, 'grown')
 for x, y, z, a, s in ((47.9, 2.2, 28.3, 20, 1.5), (40.3, -2.6, 28.3, 130, 1.25), (45.2, -4.6, 28.3, 250, 1.0), (43, 4.7, 28.3, 80, .8), (26, 6, 28, 10, 1.1), (59, -8, 28, 200, 1.2), (47.5, -30.5, 4.1, 0, .72), (64.5, -33, 4.1, 100, .6), (35, 27, 12.1, 60, .8)): put('root-hang', x, y, z, a, 'grown', s=[s, s, s])
 for p, x, y, z, a, s in (('vine-low', 22.2, 1.6, 11.98, 90, 1), ('vine-low', 22.2, -8.2, 11.98, 90, 1.1), ('vine', 22.2, -4.6, 11.98, 90, .9), ('vine', 18, 5.95, 11.98, 180, .8), ('vine', 22, 15.95, 19.95, 0, 1.2), ('vine-low', 30, 15.95, 19.95, 0, 1.3), ('vine', 37, 15.95, 19.95, 0, 1.0), ('vine', 55.5, 15.95, 19.95, 0, 1.3), ('vine', 27, -15.95, 19.95, 180, 1.3), ('vine-low', 34, -15.95, 19.95, 180, 1.2), ('vine', 45, -15.95, 19.95, 180, 1.4), ('vine', 58, -15.95, 19.95, 180, 1.1), ('vine-low', 66, -15.95, 19.95, 180, 1.2), ('vine', 67.95, -12.6, 19.95, -90, 1.2), ('vine-low', 67.95, 12.6, 19.95, -90, 1.2), ('vine', 16.05, 10, 19.95, 90, 1.2), ('vine-low', 16.05, -10, 19.95, 90, 1.2), ('vine-low', 16.4, 14.2, 10.75, 0, .9), ('vine', 31, 14.2, 10.75, 0, .8), ('vine-low', 56.4, 5, -.05, -90, .45), ('vine-low', 45.4, -10.4, -.05, 0, .45)): put(p, x, y, z, a, 'grown', s=[s * g for g in (1.7, 1.7, 1.55 if z > 15 else .95)])
-for x, y, z, a, s in ((30, 2.6, -4.1, 20, 2.35), (33.4, -3.6, -4.1, 140, 2.2), (60.4, 13, -4.1, 70, 2.3), (47, -31.5, -4.1, 200, 2.3), (66, -24.2, -4.1, 300, 2.4), (54.8, 7.6, -4.1, 10, 2.2)): put('boulder', x, y, z, a, 'grown', s=[s, s, round(s * 1.36, 2)])      # tall enough to reach out of the water: mushrooms stand on them
-for p, x, y, z, a, s in (('big', 30.1, 2.7, -1.0, 40, 2.3), ('small', 29.6, 3.3, -1.05, 90, 1.5), ('small', 33.5, -3.5, -1.15, 90, 3.0), ('big', 60.4, 13, -1.1, 200, 2.0), ('big', 47, -31.5, -1.05, 10, 2.2), ('big', 66, -24.2, -.95, 120, 2.0), ('small', 54.8, 7.6, -1.15, 0, 2.8), ('big', 58.6, -14.4, 0, 220, 2.1), ('small', 60.6, -15.4, 0, 20, 2.4), ('small', 57.6, -12.4, 0, 20, 1.6), ('big', 66.2, 7.9, 0, 60, 1.7), ('small', 64.0, 8.8, 0, 60, 2.0), ('small', 47.0, -11.4, 0, 0, 1.7), ('small', 41.4, 6.3, 0, 90, 1.6), ('small', 47.6, 6.0, 0, 40, 1.4), ('big', 31.6, 19.9, 0, 150, 1.8), ('small', 52.7, 36.4, 0, 0, 2.4), ('big', 15.4, -16.4, 12, 320, 1.5), ('small', 15.2, -14.4, 12, 320, 1.8), ('small', 20.2, 3.4, 12, 80, 1.3), ('big', 26, 16.4, 20.1, 0, 1.3), ('small', 36, 16.05, 20.1, 0, 2.4), ('small', 53.5, 16.6, 20.1, 50, 2.6), ('big', 44, -16.05, 20.1, 50, 1.4), ('small', 31, -16.05, 20.1, 50, 2.6), ('small', 60.6, -18.9, 0, 30, 1.2)): (lambda k, s: put(k, x, y, z, a, 'grown', s=[s, s, s]))(*(('shrooms-tall' if (x + y) % 2 < 1 else 'shrooms-wide', round(s * .95, 2)) if p == 'big' else ('shrooms-wide', round(s * .5, 2)) if s >= 2.4 else ('shrooms-few', round(s * 1.0, 2))))
+for x, y, z, a, s in ((30, 2.6, -4.1, 20, 2.35), (33.4, -3.6, -4.1, 140, 2.2), (60.4, 13, -4.1, 70, 2.3), (47, -31.5, -4.1, 200, 2.3), (66, -24.2, -4.1, 300, 2.4), (54.8, 7.6, -4.1, 10, 2.2)): put('boulder', x, y, z, a, 'grown', s=[round(s * 1.3, 2), round(s * 1.3, 2), round(s * 1.75, 2)])      # tall enough to stay out of the water when the pool is high: mushrooms stand on them, and they do not grow under water
+for p, x, y, z, a, s in (('big', 30.1, 2.7, -.07, 40, 2.3), ('small', 29.6, 3.3, -.1, 90, 1.5), ('small', 33.5, -3.5, -.39, 90, 3.0), ('big', 60.4, 13, -.2, 200, 2.0), ('big', 47, -31.5, -.2, 10, 2.2), ('big', 66, -24.2, -.02, 120, 2.0), ('small', 54.8, 7.6, -.36, 0, 2.8), ('big', 58.4, -14.38, 0, 220, 2.1), ('small', 60.59, -15.2, 0, 20, 2.4), ('small', 57.6, -12.4, 0, 20, 1.6), ('big', 66.4, 7.86, 0, 60, 1.7), ('small', 63.99, 9.0, 0, 60, 2.0), ('small', 46.99, -11.2, 0, 0, 1.7), ('small', 40.86, 6.03, 0, 90, 1.6), ('small', 47.63, 6.2, 0, 40, 1.4), ('big', 31.6, 19.9, 0, 150, 1.8), ('small', 52.7, 36.4, 0, 0, 2.4), ('big', 15.4, -16.4, 12, 320, 1.5), ('small', 15.23, -14.0, 12, 320, 1.8), ('small', 20.19, 3.6, 12, 80, 1.3), ('big', 26, 16.4, 20.1, 0, 1.3), ('small', 36.18, 16.13, 20.1, 0, 2.4), ('small', 53.11, 16.7, 20.1, 50, 2.6), ('big', 43.81, -16.11, 20.1, 50, 1.4), ('small', 31.73, -16.09, 20.1, 50, 2.6), ('small', 60.5, -19.15, 0, 30, 1.2)): (lambda k, s: put(k, x, y, z, a, 'grown', s=[s, s, s]))(*(('shrooms-tall' if (x + y) % 2 < 1 else 'shrooms-wide', round(s * .95, 2)) if p == 'big' else ('shrooms-wide', round(s * .5, 2)) if s >= 2.4 else ('shrooms-few', round(s * 1.0, 2))))
+for q in L:      # on a boulder the patch of moss hangs down over the round stone (deep/main.js bends it)
+    if q['p'] in ('shrooms-tall', 'shrooms-wide') and any(b['p'] == 'boulder' and math.hypot(b['x'] - q['x'], b['y'] - q['y']) < 1.2 for b in L): q['p'] += '-rock'
 # a plain dark sheet behind every wall, so that a joint between stones shows stone and not the void
 HIGH = {'wall': (8, .52), 'wall-niche': (8, 1.2), 'relief': (4, .52), 'edge': (4.2, .52), 'spout': (4, .52)}
 for q in [q for q in L if q['p'] in HIGH and not (q['at'] == 'works' and q['y'] == 18.36) and not (q['at'] == 'columns' and q['y'] == -18.36)]:      # the hall's own backing serves the shared walls; .36 keeps the hall's stones from coming through
@@ -111,12 +114,12 @@ for i, y in enumerate((-21, -25, -29)): put('floor-tile', 55, y, -1.15, 90 * (i 
 for y in (-21, -25, -29): put('edge', 53, y, -1.15, -90, 'columns'); put('edge', 57, y, -1.15, 90, 'columns')
 put('edge', 55, -31, -1.15, 0, 'columns')
 put('causeway', 58.35, -19.6, -.05, 0, 'columns', s=[.82, .62, 1])      # from the landing to the slip
-RS = [.72, .9, 1.15]; MS = .755; MZ = .9505; RX, RY = 54.4, -25.4; put('raft', RX, RY, -1.15, 0, 'raft', part='raft', s=RS); put('mirror-stand', RX, RY, -.161, 90, 'raft', part='raft-stand', s=[MS, MS, MZ]); put('mirror', RX, RY, -.161 + 1.95 * MZ, 90, 'raft', part='raft-mirror', tilt=-62, s=[MS] * 3)      # its tilt is fixed, too high for the god's eyes on a level raft (puzzle 4, deep/beams.js); as high as before, so it still just misses the arch
+RS = [.72, .9, 1.15]; MS = .755; MZ = .9505; RX, RY = 54.4, -25.4; put('raft', RX, RY, -1.15, 0, 'raft', part='raft', s=RS); put('mirror-stand', RX, RY, -.161, 90, 'raft', part='raft-stand', s=[MS, MS, MZ]); put('floor-tile', RX, RY, -.158, 90, 'raft', part='raft-bed', s=[.40, .27, 1.2]); put('mirror', RX, RY, -.161 + 1.95 * MZ, 90, 'raft', part='raft-mirror', tilt=-62, s=[MS] * 3)      # its tilt is fixed, too high for the god's eyes on a level raft (puzzle 4, deep/beams.js); as high as before, so it still just misses the arch
 put('column-totem', 25.4, 9.6, -4.0, 90, 'props'); put('fire-bowl', 25.4, 9.6, 4.0, 0, 'lights', fire=1)      # beside the fall: it lights the water, the channel and both gates from below
-for x, y, a, s in ((22.5, 14.24, 200, 1.0), (27.75, 14.24, 160, 1.0)): put('shrooms-tall', x, y, 10.93, a, 'grown', s=[s, s, s])      # on the rim of the channel, one beside each gate: they show what the valves do
+for x, y, a, s in ((22.2, 14.26, 200, .85), (28.22, 14.24, 160, 1.0)): put('shrooms-tall', x, y, 10.93, a, 'grown', s=[s, s, s])      # on the rim of the channel, one beside each gate: they show what the valves do
 put('fire-bowl', 20, 17.6, 13.74, 0, 'lights', fire=1, s=[.7, .7, .6])      # in the niche over the water gates: without it the first puzzle happens in the dark
 put('fire-bowl', 57.6, -19.05, -.024, 0, 'lights', fire=1, s=[.6, .6, .8]); put('fire-bowl', 63.45, -20.95, 0, 0, 'lights', fire=1, s=[.6, .6, .8])      # one shows the way through the arch from the hall
-for x in (51.5, 55.3): put('mooring', x, -1.62, .1, 180, 'paths')      # where the raft belongs: at the path between the island and the god
+for x in (51.5, 55.3): put('mooring', x, -1.62, -.05, 180, 'paths')      # where the raft belongs: at the path between the island and the god
 for i, (x, y, z) in enumerate(((63.45, -18.9, 0), (63.45, -19.7, 0), (62.6, -21.4, 0), (64.7, -15.5, 0), (59.6, -16.6, 0), (64.6, -16.5, 0))): put('jar', x, y, z, i * 97 % 360, 'pots')
 # --- the idol on the scale (puzzle 5, deep/scales.js knows these places). Also added last, so nothing else changes its look
 for q in L:
@@ -132,6 +135,10 @@ out = lambda q: q['y'] == 18 and q['p'] == 'wall-wide-b' and q['x'] == 62 and q[
 for q in L:
     if q['x'] in (60, 64) and (q['p'] == 'edge' and q['y'] == 18 and q['z'] == 0 or q['p'] == 'backing' and q['y'] == 18.52 and q['z'] == -4.3): q['z'] = round(q['z'] - 1, 3)
     if q['at'] == 'passage' and q['x'] < -2: q['part'] = 'end-wall'      # the slab at the entrance, and the dark sheet behind it
+# the round door runs in a slot: masonry close behind it and at both ends, and the way round the god ends at a wall, so nobody sees the door from behind
+for y, s in ((-6.2, 1), (-3.2, .5), (3.2, .5)): put('wall', 74.68, y, 0, -90, 'god', s=[s, 1, 1])
+for y in (-7.9, 4.2): put('pier', 73.5, y, 0, 0, 'god')
+for y, k in ((-8.6, 'wall-worn'), (8.6, 'wall-big')): put(k, 71.0, y, 0, -90, 'god')
 put('doorway', 62, 18, -1, 0, 'outlet', s=[1, 1, 1.125]); put('sun-door', 62, 19.8, -1, 0, 'outlet', part='outlet-door', s=[1, .8, .9])
 for y in (22.45, 26.4): put('vault', 62, y, -1.1, 0, 'outlet', s=[1, 1, 1.05])
 [put('shaft', 62 + .6 * i, 17.5, 1.1, 0, 'outlet', lie=1, s=[.22, 4.6, .22]) for i in (-1.5, -.5, .5, 1.5)]      # bars: water passes, people do not
