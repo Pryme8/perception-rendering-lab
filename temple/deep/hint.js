@@ -1,6 +1,6 @@
 // Help for whoever is stuck, without a word: the rain god looks at the next thing. After a while without progress two embers glow up in his eyes (while he sleeps; once
 // he is awake they are dark pupils in the light) and turn slowly to it. The first solved step lets them fade. nextThing holds all the knowledge and no graphics.
-import { REACH } from './story.js?v=9c796aa6'; import { EYES } from './beams.js?v=9c796aa6'; import { BERTH, LANDING, AIMED } from './raft.js?v=9c796aa6'; import { PAN } from './scales.js?v=9c796aa6'; import { LAMP } from './flood.js?v=9c796aa6'; import { pool, HIGH } from './place.js?v=9c796aa6';
+import { REACH } from './story.js?v=f6f795b3'; import { EYES } from './beams.js?v=f6f795b3'; import { BERTH, LANDING, AIMED } from './raft.js?v=f6f795b3'; import { PAN } from './scales.js?v=f6f795b3'; import { LAMP } from './flood.js?v=f6f795b3'; import { pool, HIGH } from './place.js?v=f6f795b3';
 export const AFTER = 110, TURN = 5; // seconds without progress; seconds the look takes
 const top = q => [q.b.x[0], q.b.x[1], q.b.x[2]];
 /** Where the next step is waiting, and a name for it: { name, at }. */
