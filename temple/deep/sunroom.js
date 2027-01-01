@@ -1,7 +1,7 @@
 // The picture that belongs to scales.js: the scale tips, its pans hang upright, light comes out of two small stone suns over the door, goes through the jade or off the
 // water, and fills the heart of a third sun over the altar. The numbers of the light go to light.js (rows [17] to [21]); the beams in the air are drawn by air.js.
-import { PORTS, LOCK, PAN, OTHER, level } from './scales.js?v=3c6b7408';
-import { mul, placing } from './solid.js?v=3c6b7408'; import { BASIN } from './place.js?v=3c6b7408';
+import { PORTS, LOCK, PAN, OTHER, level } from './scales.js?v=70bd8224';
+import { mul, placing } from './solid.js?v=70bd8224'; import { BASIN } from './place.js?v=70bd8224';
 const ARM = 1.45, AMBER = [21, 12.5, 4.6], JADE = [3.0, 13, 3.6];
 export const SCALE_GLOWS = [{ at: [LOCK[0] - .55, LOCK[1], LOCK[2]], reach: 7, color: [9, 7.5, 2.6] }, { at: [PAN[0] - .3, PAN[1] + .5, PAN[2]], reach: 2.6, color: [.06, .7, .19] }];
 /** A thin jet of water, falling freely: every bit of it keeps the speed and the ripple it left with, so ripples travel down with it and grow, and it gets thinner as it gets faster. */

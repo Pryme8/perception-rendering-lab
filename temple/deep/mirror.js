@@ -1,6 +1,6 @@
 // What shiny things mirror. From one point in every room the finished, lit scene is drawn in six directions, blurred for every roughness and kept as one
 // square picture a room (eight-sided folding). A surface bends its ray to the walls of the room it stands in, so a bronze ring by the fire mirrors that wall.
-import { PROBES } from './place.js?v=3c6b7408';
+import { PROBES } from './place.js?v=70bd8224';
 const SIZE = 128, MIPS = 6, f = x => { const t = String(+(+x).toPrecision(8)); return /[.e]/.test(t) ? t : t + '.0'; }, v3 = a => `vec3f(${a.map(f).join(', ')})`, N = PROBES.length;
 // mirrorAt: rgb what is seen that way, w how bright the room is all round
 export const MIRROR = `const PAT = array<vec3f, ${N}>(${PROBES.map(p => v3(p.at))}); const PLO = array<vec3f, ${N}>(${PROBES.map(p => v3(p.lo))}); const PHI = array<vec3f, ${N}>(${PROBES.map(p => v3(p.hi))});

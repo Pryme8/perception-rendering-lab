@@ -41,7 +41,9 @@ run('W', 21.6, BY, 0, 'edge', 'balcony'); run('S', 5.6, (16, 20), 4, 'wall', 'ba
 for y in range(-12, 5, 4): put('railing', 21.6, y, 12, 90, 'balcony', s=[1, 1, .68])
 for x in (16, 20): put('railing', x, 5.6, 12, 180, 'balcony', s=[1, 1, .68])
 for i in range(3): put('stairs', 22 + 6 * i, -16, 8 - 4 * i, 90, 'stair')
-run('S', -14.4, (20, 24), 8, 'edge', 'stair'); run('S', -14.4, (20, 24, 28, 32), 4, 'edge', 'stair', skip=(32,)); put('edge', 30, -14.4, 4, 180, 'stair', s=[.99, 1, 1]); run('S', -14.4, (20, 24, 28, 32, 36, 38), 0, 'edge', 'stair')
+# the wall under the flights: each row reaches from the balcony (22) to where the next flight stands on its own feet (28, 34, 40), stone against stone; a gap let one in under the steps, an overlap showed as a slanted cut
+for z, end, n in ((8, 28, 2), (4, 34, 3), (0, 40, 4)):
+    put('edge', 20, -14.4, z, 180, 'stair'); w = (end - 22) / n; [put('edge', 22 + w * (i + .5), -14.4, z, 180, 'stair', s=[w / 4, 1, 1]) for i in range(n)]
 tiles((42, 46), (-16, -12), 0, at='dock'); run('S', -10.5, (42, 46), 0, 'edge', 'dock'); run('W', 47.5, (-16, -12), 0, 'edge', 'dock'); run('E', 40.5, (-12,), 0, 'edge', 'dock')
 # --- the island and its three paths
 put('island', 44, 0, 0, 0, 'island'); put('gear-sun', 44, 0, -.32, 0, 'island', lie=1, part='great-gear'); put('mirror-stand', 44, 0, .0, 60, 'island', part='mirror-stand'); put('mirror', 44, 0, 1.95, 60, 'island', part='mirror', tilt=-49)
@@ -103,7 +105,7 @@ for q in L:      # on a boulder the patch of moss hangs down over the round ston
 # a plain dark sheet behind every wall, so that a joint between stones shows stone and not the void
 HIGH = {'wall': (8, .52), 'wall-niche': (8, 1.2), 'relief': (4, .52), 'edge': (4.2, .52), 'spout': (4, .52)}
 for q in [q for q in L if q['p'] in HIGH and not (q['at'] == 'works' and q['y'] == 18.36) and not (q['at'] == 'columns' and q['y'] == -18.36)]:      # the hall's own backing serves the shared walls; .36 keeps the hall's stones from coming through
-    h, b = HIGH[q['p']]; a = -q['a'] % 360; s, c = {0: (0, 1), 90: (-1, 0), 180: (0, -1), 270: (1, 0)}[a]; put('backing', q['x'] - s * b, q['y'] + c * b, q['z'] - (4.2 if q['p'] == 'edge' else 0) - .1, q['a'], q['at'], s=[1.02, 1, h])
+    h, b = HIGH[q['p']]; a = -q['a'] % 360; s, c = {0: (0, 1), 90: (-1, 0), 180: (0, -1), 270: (1, 0)}[a]; put('backing', q['x'] - s * b, q['y'] + c * b, q['z'] - (4.2 if q['p'] == 'edge' else 0) - .1, q['a'], q['at'], s=[round(1.02 * q.get('s', [1])[0], 3), 1, h])
 import temple_mix; before = temple_mix.alike(L); temple_mix.mix(L); [put(k, 76, y, z, t, 'god') for y, t in ((10, 0), (-10, 180)) for z, k in ((0, 'wall-worn'), (8, 'relief-two'), (12, 'wall'))]; print('neighbours alike:', before, '->', temple_mix.alike(L))
 # clay pots in small groups beside the fires (deep/clay.js moves them to the nearest clear spot)
 for i, (x, y, z) in enumerate(((42.7, -11.6, 0), (43.0, -10.7, 0), (61.1, -7.0, 0), (61.2, 6.8, 0), (60.6, 7.4, 0), (40.3, 20.5, 0), (39.6, 21.1, 0), (33.4, 36.2, 0), (34.0, 35.5, 0), (33.1, 34.8, 0), (51.5, 34.0, 0), (52.2, 34.6, 0), (42.2, -12.4, 0), (15.3, 3.3, 12), (15.3, -7.3, 12), (16.1, -7.6, 12), (86.5, 5.5, 0), (89.5, -5.7, 0), (86.6, -5.5, 0))): put('jar', x, y, z, i * 137 % 360, 'pots')

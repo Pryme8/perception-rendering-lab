@@ -2,7 +2,7 @@
 // It leaves the aqueduct and the overflow as fast as flow.js says, runs over the real stones (the convex shapes of solid.js) and the wooden chute, and lands in
 // the buckets of the great wheel: drum, side rings and the two boards of each bucket turn in the simulation as they do in the model (temple_machine_parts.py).
 // What reaches the pool makes rings and foam there. This file only simulates; water.js draws. Nothing here needs a picture, so it can be tested alone.
-import { pool, POOLS } from './place.js?v=3c6b7408';
+import { pool, POOLS } from './place.js?v=70bd8224';
 export const SPACE = .06, COUNT = 24576, DROPS = 4096, RIP = 512, POOL = { x: 14.2, z: -18, wide: 56.4 }, WHEEL = { at: [38, 2.9, -14.2], half: 1.15, buckets: 16 };
 const SUB = 1 / 120, TABLE = 16384, CELL = .5, POKES = 12, BOXES = [{ lo: [36.4, -1.5, -17.4], n: [22, 28, 14] }, { lo: [19.2, -1.5, -15.9], n: [8, 28, 12] }, { lo: [54, -1.5, -5], n: [24, 30, 20] }]; // under the wheel, under the overflow, before the god
 const f = x => { const t = String(+(+x).toPrecision(8)); return /[.e]/.test(t) ? t : t + '.0'; }, v3 = a => `vec3f(${a.map(f).join(', ')})`;

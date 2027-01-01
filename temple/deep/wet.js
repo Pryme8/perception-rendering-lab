@@ -2,7 +2,7 @@
 //   film: loose water. It shines, runs down in fingers, stops on floors, creeps sideways there and soaks in
 //   damp: what the stone has drunk. It makes the surface darker and dries slowly; both dry faster near a fire
 // The box wraps around: moving on only clears the cells that come into it. Materials read it in light.js and blend between their dry and their wet look.
-import { AIR, POOLS, pool } from './place.js?v=3c6b7408';
+import { AIR, POOLS, pool } from './place.js?v=70bd8224';
 const H = .125, N = [192, 64, 192], SIZE = N.map(k => k * H), Q = .25, G = AIR.lo.map((l, i) => Math.round((AIR.hi[i] - l) / Q)), MAX = 24, f = x => { const t = String(+(+x).toPrecision(8)); return /[.e]/.test(t) ? t : t + '.0'; }, v3 = a => `vec3f(${a.map(f).join(', ')})`;
 /** What a material needs: x damp, y film at a point of a surface. `wet` is the texture (repeating), `mid` the middle of the box. */
 export const WET = `fn wetAt(p: vec3f, mid: vec3f) -> vec2f { let e = ${v3(SIZE.map(s => s / 2 - .3))} - abs(p - mid); let k = clamp(min(min(e.x, e.y * 2.0), e.z), 0.0, 1.0); if (k <= 0.0) { return vec2f(0.0); } return textureSampleLevel(wet, wetSampler, p / ${v3(SIZE)}, 0.0).rg * k; }\n`;

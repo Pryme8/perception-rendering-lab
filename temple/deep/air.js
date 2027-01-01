@@ -3,7 +3,7 @@
 //   pushes it. It carries mist and smoke on a grid twice as fine. The same solver as the jungle's air (../air.js), without wind.
 //   the flames: 96 x 64 x 48 cells of 5 cm, two fires side by side, shown in all bowls turned different ways.
 // Light in the air: once a cell for all lamps with their shadows and for the bounced light of the grid; the sunbeam per pixel, so its edges are sharp.
-import { AIR, SUN, POOLS, pool } from './place.js?v=3c6b7408'; import { PORTS, IN, OUT, BEAM } from './scales.js?v=3c6b7408'; import { EYES } from './beams.js?v=3c6b7408';
+import { AIR, SUN, POOLS, pool } from './place.js?v=70bd8224'; import { PORTS, IN, OUT, BEAM } from './scales.js?v=70bd8224'; import { EYES } from './beams.js?v=70bd8224';
 const { lo: LO, hi: HI, n: NV } = AIR, SIZE = HI.map((h, i) => h - LO[i]), NS = NV.map(k => k * 2), NF = [96, 64, 48], CF = .05, STEP = 1 / 60;
 const f = x => { const t = String(+(+x).toPrecision(8)); return /[.e]/.test(t) ? t : t + '.0'; }, v3 = a => `vec3f(${a.map(f).join(', ')})`, i3 = a => `vec3i(${a.join(', ')})`;
 export async function createAir(B, scene, cam, { fires, stone, light, zbuf, clock }) {
