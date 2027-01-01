@@ -2,7 +2,7 @@
 //   it shows the room: the hall is drawn once more from the place behind the mirror from which the eye would see it straight, through a window that fits the disc
 //   exactly, so every pixel of that picture lands on the disc; the hammered bumps of the bronze bend it a little (light.js, kind glass);
 //   it sends the sunbeam on: light.js bends the rays at the discs (the way they take is worked out in beams.js), and here it is measured how far each part of a bent beam gets.
-import { SUN } from './place.js?v=373cdcb4';
+import { SUN } from './place.js?v=c0138689';
 export const GRID = 64; const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 /** beams: beams.js, which knows how both mirrors stand. put: the model of the island's mirror; the raft moves its own. */
 export function createGlass(B, scene, cam, { beams, put, solid, light, lv }) {

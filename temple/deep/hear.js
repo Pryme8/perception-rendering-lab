@@ -1,6 +1,6 @@
 // What can be heard in the temple, and why. Nothing here is played because a film or a text says so: the page's own state is asked twenty times a second, and what
 // moves, falls, burns or strikes makes its sound as strongly as it does it. g: the parts of the page (window.temple); out: sound.js, or anything with loop() and shot().
-import { pool, waterAt, POOLS, BASIN } from './place.js?v=373cdcb4'; import { CHANNEL } from './flow.js?v=373cdcb4'; import { PAN } from './scales.js?v=373cdcb4';
+import { pool, waterAt, POOLS, BASIN } from './place.js?v=c0138689'; import { CHANNEL } from './flow.js?v=c0138689'; import { PAN } from './scales.js?v=c0138689';
 const TICK = .05, clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), rnd = (a, b) => a + Math.random() * (b - a), far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), root = v => Math.sqrt(clamp(v));
 /** Which room answers, by where the ear is. Between two rooms both do. */
 export function answers([x, y, z]) {

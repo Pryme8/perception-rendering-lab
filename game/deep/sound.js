@@ -20,9 +20,11 @@ function answer(ctx, q) {
 export async function createSound({ ctx, data, solid, now = () => ctx.currentTime, hrtf = true }) {
   const gain = (v, to) => { const g = ctx.createGain(); g.gain.value = v; if (to) g.connect(to); return g; }, low = (f, to) => { const q = ctx.createBiquadFilter(); q.type = 'lowpass'; q.frequency.value = f; q.frequency.automationRate = 'k-rate'; q.Q.value = .5; if (to) q.connect(to); return q; };
   const buffers = new Map(); await Promise.all([...data.files].map(async ([n, f]) => { const a = await f; if (a) buffers.set(n, await ctx.decodeAudioData(a.slice(0)).catch(e => { data.failed.push(n + ': ' + e.message); return null; })); }));
-  const guard = ctx.createDynamicsCompressor(); guard.threshold.value = -9; guard.knee.value = 8; guard.ratio.value = 8; guard.attack.value = .003; guard.release.value = .25; guard.connect(ctx.destination);
+  const guard = ctx.createDynamicsCompressor(); guard.threshold.value = -9; guard.knee.value = 8; guard.ratio.value = 8; guard.attack.value = .003; guard.release.value = .25;
+  // what the guard lets through above full strength would be cut off flat, which sounds torn: bend it instead. Up to .8 nothing changes
+  const half = gain(.5), soft_ = ctx.createWaveShaper(), bent = new Float32Array(4097); for (let i = 0; i < 4097; i++) { const x = i / 1024 - 2, a = Math.abs(x); bent[i] = Math.sign(x) * (a < .8 ? a : .8 + .18 * Math.tanh((a - .8) / .18)); } soft_.curve = bent; guard.connect(half); half.connect(soft_); soft_.connect(ctx.destination);
   const volume = gain(1, guard), master = gain(0, volume), water = low(20000, master), near = gain(1, water), all = gain(1, water), rooms = {}; // water: everything heard while the head is under
-  for (const n in data.echo) { const c = ctx.createConvolver(); c.normalize = false; c.buffer = answer(ctx, data.echo[n]); rooms[n] = { in: gain(0, c), c, on: false, v: 0 }; }
+  for (const n in data.echo) { const c = ctx.createConvolver(); c.normalize = false; c.buffer = answer(ctx, data.echo[n]); rooms[n] = { in: gain(0, c), c, on: false, v: 0, rest: 0 }; }
   const wet = gain(1), dry = ctx.createBiquadFilter(); dry.type = 'highpass'; dry.frequency.value = 170; dry.Q.value = .6; wet.connect(dry); // a room this long would drown everything in rumble
   for (const n in rooms) dry.connect(rooms[n].in);
   const glide = (a, v, s) => a.setTargetAtTime(v, now(), s), put = ctx.startRendering ? (a, v) => a.setValueAtTime(v, now()) : (a, v) => { a.value = v; }; /* places jump in small steps: a gliding one makes every panner work sample by sample */ let ear = [0, 13, 0], under = false, shots = 0, turn = 0; const loops = new Map(), log = { shots: 0, most: 0, blocked: 0 };
@@ -47,7 +49,9 @@ export async function createSound({ ctx, data, solid, now = () => ctx.currentTim
     /** Twenty times a second. dived: the head is under water; answers: { hall: .4, ... } how much each room answers. */
     listen(dived, answers) {
       if (dived !== under) { under = dived; glide(water.frequency, dived ? 420 : 20000, .05); glide(all.gain, dived ? .5 : 1, .08); }
-      for (const n in rooms) { const q = rooms[n], v = answers[n] ?? 0; if (Math.abs(v - q.v) > .01 || !v && q.v) { q.v = v; glide(q.in.gain, v, .35); if (v && !q.on) q.c.connect(water), q.on = true; } }
+      for (const n in rooms) { const q = rooms[n], v = answers[n] ?? 0; if (Math.abs(v - q.v) > .01 || !v && q.v) { q.v = v; glide(q.in.gain, v, .35); if (v && !q.on) q.c.connect(water), q.on = true; }
+        // an echo is the dearest sound there is, and a room once entered kept working for good: when its last echo has died away it rests
+        q.rest = v ? 0 : q.rest + 1; if (q.on && q.rest > (q.c.buffer.duration + 3) * 20) q.c.disconnect(), q.on = false; }
       if (ctx.startRendering) { const t = now(); api.ends = api.ends.filter(e => e > t); shots = api.ends.length; }
       // two voices a turn are asked what stands between them and the ear
       const A = [...loops.values()].filter(q => q.p && q.v > 0), one = q => { const l = Math.hypot(...q.at.map((v, i) => v - ear[i])), f = q.through ? 1 : open(q.at); q.free += (f - q.free) * (q.fresh ? 1 : .5); if (f < .5) log.blocked++; const F = tone(q.free, l), W = q.reach * Math.min(1, (q.ref + 2) / (l * .5 + 2)) * (.45 + .55 * q.free), D = .4 + .6 * q.free; if (q.fresh || Math.abs(F - q.F) > .04 * q.F) glide(q.f.frequency, q.F = F, q.fresh ? .001 : .15); if (q.fresh || Math.abs(W - q.W) > .02) glide(q.send.gain, q.W = W, .15); if (q.fresh || Math.abs(D - q.D) > .03) glide(q.d.gain, q.D = D, .15); q.fresh = false; }; for (const q of A) if (q.fresh) one(q); for (let i = 0; i < 2 && A.length; i++) one(A[turn++ % A.length]); },

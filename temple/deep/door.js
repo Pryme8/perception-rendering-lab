@@ -1,6 +1,6 @@
 // The way into the temple while it loads: a fire bowl before an altar, drawn by its own thread (../shrine-worker.js) so it keeps moving while the page is
 // busy. The fire grows with the loading and stays lit until the player goes in; then it goes out and the temple is there. ?door=0 leaves it away.
-import { openShrine } from '../shrine.js?v=373cdcb4';
+import { openShrine } from '../shrine.js?v=c0138689';
 let lit; /** settles once the fire burns, or will not: the game waits for it (main.js), so that the two do not fight for the line and the card */ export const opened = new Promise(r => lit = r);
 const Q = new URLSearchParams(location.search), menu = document.getElementById('menu'), SHARE = { engine: .04, models: .54, placed: .55, triangles: .57, light: .64, water: .66, air: .70, settled: .82, mirror: .97, ready: 1 };
 const STEPS = [['models', 'stones and statues'], ['light', 'the fires'], ['water', 'the water'], ['air', 'smoke and mist'], ['settled', 'light between the walls'], ['ready', 'polished bronze']];
