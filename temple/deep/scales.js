@@ -5,7 +5,7 @@
 //   send the light on: jade lets it through to the polished pan. Clay stops it. Water in a wide bowl throws it back like a mirror; in a narrow neck the rim is in the way
 // The water stands higher than the pan's own floor, so the bowl has to hang a little lower than the idol did: the same weight is not quite enough, a full bowl is too much.
 // No graphics here: the page draws the same light, deep/test.mjs plays it.
-import { weigh } from './raft.js?v=d7485802';
+import { weigh } from './raft.js?v=373cdcb4';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], add = (a, b, t) => a.map((v, i) => v + b[i] * t), unit = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
 export const PAN = [84.6, 1.15, -1.45], OTHER = [84.6, 1.15, 1.45], LOCK = [91.08, 5.1, 0], BEAM = .15, SEEN = .22, NEED = .34, GIVE = .019, MOST = .50, WIDE = .42; // metres: the polished floor of both pans when they hang level, the heart of the sun on the far wall, how wide the beam and that heart are; share of the beam that has to arrive; metres a pan sinks for a kilogram too much, and at most; how wide the polish is
 export const HOME = [86.3, .02, -2.6]; // a free place on the floor before the altar

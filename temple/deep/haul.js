@@ -1,7 +1,7 @@
 // What the hands do in puzzle 3: carry pots, dip them full, set them on the raft, take hold of the raft and walk or swim it along. The rules are in raft.js; this is
 // the reaching, the messages and, when a page is there, the picture. deep/test.mjs uses the same offers, without a picture.
 // And in puzzle 5: set things on the pan of the scale, and move water from pot to pot for as long as the key is held.
-import { pool, waterAt, BASIN } from './place.js?v=d7485802'; import { weigh } from './raft.js?v=d7485802'; import { level, holds } from './scales.js?v=d7485802';
+import { pool, waterAt, BASIN } from './place.js?v=373cdcb4'; import { weigh } from './raft.js?v=373cdcb4'; import { level, holds } from './scales.js?v=373cdcb4';
 const EMBERS = 45, POUR = 7, /* kilograms of water a second */ wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 /** busy(): the hands hold something else. say(text). near offers go into uses, like every other thing in the temple. */
 export function createHaul({ player, solid, raft, pots, uses, scales = null, fires = [], busy = () => false, settled = () => false, say = () => { } }) {

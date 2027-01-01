@@ -3,7 +3,7 @@
 //   Once it lies at the path it leans to the side where the weight is (puzzle 4): its mirror turns but does not tilt, so the whole raft has to. On the way the hands
 //   that hold it keep it level.
 //   too little water: it lies on the slip and cannot be moved. Enough water: it floats, but light as it is the mirror strikes the arch. Three or four full pots push it down.
-import { pool } from './place.js?v=d7485802'; import { placing, mul } from './solid.js?v=d7485802';
+import { pool } from './place.js?v=373cdcb4'; import { placing, mul } from './solid.js?v=373cdcb4';
 export const LIGHT = 1110, MAN = 80, BERTH = { x: 53.4, z: 3.68 }, LANDING = { x: 23.72, z: 15.6 } /* where the stair used to begin, for a raft that comes up with the flood */, SLOTS = [[-.88, -1], [.88, -1], [-.88, 1], [.88, 1], [-.88, 0], [.88, 0]].map(([x, z], i) => ({ x, z, y: i < 4 ? .715 : .53 })); // kg; scene metres; places for pots seen from the raft's middle
 /** For trying the later steps: the raft at the path, loaded and aimed so that the sunbeam finds the god's eye. */
 export const AIMED = { slots: [0, 2, 4, 1], a: 66.88, tilt: -44.32, raft: -148.75, load(raft, pots) { pots.list.filter(q => q.kind !== 'idol').slice(-4).forEach((q, i) => { raft.take(q); raft.fill(); raft.load_(raft.slots[AIMED.slots[i]]); }); }, aim(raft, beams, level) { raft.a = AIMED.raft; raft.put(BERTH.x, BERTH.z, level - .36); for (let i = 0; i < 900; i++) raft.step(1 / 60, null); beams.a = AIMED.a; beams.tilt = AIMED.tilt; beams.pose(); beams.measure(); } };

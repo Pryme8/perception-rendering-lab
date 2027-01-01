@@ -1,7 +1,7 @@
 // The temple's water as one sees it. run.js moves the drops; here they become one surface: drawn as strokes along their motion into a picture of depths, smoothed,
 // and then lit like everything else, by every fire, mushroom and sunbeam, with the room mirrored in it. Thin and quiet water is clear, torn water is white.
 // The pools and the channel are surfaces with the material of light.js; their waves and foam come from the simulated pool and from flow.js.
-import { createRun, springs, COUNT, DROPS, SPACE } from './run.js?v=d7485802'; import { CHANNEL } from './flow.js?v=d7485802'; import { MIRROR } from './mirror.js?v=d7485802';
+import { createRun, springs, COUNT, DROPS, SPACE } from './run.js?v=373cdcb4'; import { CHANNEL } from './flow.js?v=373cdcb4'; import { MIRROR } from './mirror.js?v=373cdcb4';
 export async function createWater(B, scene, cam, { near, story, light, mirror, zbuf, clock }) {
   const engine = scene.getEngine(), dev = engine._device, U = GPUBufferUsage, T = GPUTextureUsage, run = await createRun(dev, near), buf = size => dev.createBuffer({ size, usage: U.UNIFORM | U.COPY_DST });
   const smooth = await dev.createComputePipelineAsync({ label: 'water smooth', layout: 'auto', compute: { entryPoint: 'main', module: dev.createShaderModule({ label: 'water smooth', code: `@group(0) @binding(0) var<uniform> q: vec4f; @group(0) @binding(1) var src: texture_2d<f32>; @group(0) @binding(2) var dst: texture_storage_2d<r32float, write>;
