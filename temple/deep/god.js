@@ -1,6 +1,6 @@
 // The rain god wakes: the picture that belongs to beams.js. An eye glimmers as soon as some of the beam finds it, fills with light while it holds, and keeps it.
 // Once one is full the other follows, water pours from the mouth (run.js) and his light goes on into the room behind him.
-import { EYES } from './beams.js?v=70bd8224';
+import { EYES } from './beams.js?v=d7485802';
 export const GLOWS = EYES.map(([x, y, z]) => ({ at: [x - .75, y - .1, z], reach: 10, color: [15, 9.2, 3.2] }));
 export function createGod({ B, scene, light, beams, story, dress }) {
   const eyes = EYES.map(([x, y, z], i) => { const m = B.MeshBuilder.CreateSphere('eye ' + i, { diameter: 1.28, segments: 24 }, scene), s = new B.PBRMaterial('eye ' + i, scene); m.position.set(x + .57, y, z); /* just in front of the glass the god has already */ m.isPickable = false; s.albedoColor = new B.Color3(.03, .022, .012); s.metallic = 0; s.roughness = .12; m.material = s; light.lit(s, 'solid'); m.setEnabled(false); dress(m); return { m, s, v: 0 }; });

@@ -1,6 +1,6 @@
 // The picture that belongs to flood.js: the stair and the slab sink, the disc rolls in front of the outlet, the god's look moves to the small sun over it as a beam,
 // the water spreads into rooms that were dry, and daylight falls into the passage. The beam's numbers go to light.js (rows [22] and [23]); air.js draws it in the mist.
-import { pool, FLOOD, pocket, isStair, isSlab } from './place.js?v=70bd8224'; import { LAMP } from './flood.js?v=70bd8224'; import { EYES } from './beams.js?v=70bd8224'; import { mul, placing } from './solid.js?v=70bd8224';
+import { pool, FLOOD, pocket, isStair, isSlab } from './place.js?v=d7485802'; import { LAMP } from './flood.js?v=d7485802'; import { EYES } from './beams.js?v=d7485802'; import { mul, placing } from './solid.js?v=d7485802';
 export const OUTLET_GLOWS = [{ at: [LAMP[0], LAMP[1], LAMP[2] + .55], reach: 7, color: [9, 6.2, 2.0] }, { at: [-1.7, 14.3, 2], reach: 17, color: [30, 34, 32], dull: true /* a whole doorway of light, and it knows no shadows: as one bright point it would glint in every joint */ }];
 /** glow: where OUTLET_GLOWS begin in light.glow. */
 export function showOutlet({ B, scene, light, placed, solid, items, plants, flood, air, water, glow, dress }) {
